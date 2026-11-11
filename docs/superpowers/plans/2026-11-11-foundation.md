@@ -1403,7 +1403,7 @@ git commit -m "feat: add IDs, crypto, errors, rate limiting, and audit"
 
 **Files:**
 - Create: `src/shared/types.ts`, `src/core/rbac.ts`, `src/core/auth.ts`, `src/server/plugins/auth.ts`
-- Test: `tests/unit/rbac.test.ts`
+- Test: `tests/unit/rbac.test.ts`, `tests/unit/auth.test.ts`, `tests/unit/auth-plugin.test.ts`
 
 **Interfaces:**
 - Consumes: `Db`, `crypto`, `ids`, `errors`, `db/schema`.
@@ -1450,6 +1450,14 @@ describe('rbac', () => {
     expect(canApproveSpec({ ...human, role: 'VIEWER' })).toBe(false);
     expect(canMerge({ ...human, role: 'FACTORY_USER' })).toBe(true);
     expect(canApproveSpec({ ...human, role: 'EDITOR' })).toBe(true);
+  });
+
+  it('denies when the resolved role is explicitly null', () => {
+    const admin = { isAgent: false, actorType: 'USER' as const, roles: ['ADMIN' as const] };
+    expect(canMerge({ ...admin, role: null })).toBe(false);
+    expect(canApproveSpec({ ...admin, role: null })).toBe(false);
+    expect(() => assertCanMerge(admin, null)).toThrow(AppError);
+    expect(() => assertCanApproveSpec(admin, null)).toThrow(AppError);
   });
 });
 ```
@@ -1532,14 +1540,20 @@ export function highestRole(roles: Role[]): Role | null {
 
 type Actor = Pick<AuthUser, 'isAgent' | 'actorType' | 'roles'> & { role?: Role | null };
 
+// `undefined` means "no resource-scoped role was supplied"; an explicit `null`
+// means the caller resolved no role for this resource and must be denied.
+function effectiveRole(actor: Actor): Role | null {
+  return actor.role === undefined ? highestRole(actor.roles) : actor.role;
+}
+
 export function canMerge(actor: Actor): boolean {
   if (actor.isAgent || actor.actorType === 'AGENT') return false;
-  return atLeast(actor.role ?? highestRole(actor.roles), 'FACTORY_USER');
+  return atLeast(effectiveRole(actor), 'FACTORY_USER');
 }
 
 export function canApproveSpec(actor: Actor): boolean {
   if (actor.isAgent || actor.actorType === 'AGENT') return false;
-  return atLeast(actor.role ?? highestRole(actor.roles), 'FACTORY_USER');
+  return atLeast(effectiveRole(actor), 'FACTORY_USER');
 }
 
 export function assertCanMerge(actor: Actor, role: Role | null): void {
@@ -1791,7 +1805,7 @@ export function registerAuth(app: FastifyInstance, db: Db): void {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `npx vitest run tests/unit/rbac.test.ts`
-Expected: PASS (4 tests).
+Expected: PASS (5 tests in `tests/unit/rbac.test.ts`; `tests/unit/auth.test.ts` and `tests/unit/auth-plugin.test.ts` also cover session expiry and the missing-cookie-secret path).
 
 - [ ] **Step 5: Commit**
 
