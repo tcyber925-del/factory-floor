@@ -70,7 +70,10 @@ export function validateSession(db: Db, token: string): AuthUser | null {
     .where(eq(sessions.tokenHash, hashToken(token)))
     .get();
   if (!row) return null;
-  if (new Date(row.expiresAt).getTime() <= Date.now()) {
+  // A malformed expiry must not read as "never expires": Date.parse returns NaN for
+  // unparsable input, and a non-finite value is treated as already expired.
+  const expiresAt = Date.parse(row.expiresAt);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
     db.delete(sessions).where(eq(sessions.id, row.id)).run();
     return null;
   }

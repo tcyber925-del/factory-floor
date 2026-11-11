@@ -36,4 +36,19 @@ describe('rbac', () => {
     expect(canMerge({ ...human, role: 'FACTORY_USER' })).toBe(true);
     expect(canApproveSpec({ ...human, role: 'EDITOR' })).toBe(true);
   });
+
+  it('treats an explicitly null role as no access', () => {
+    expect(canMerge({ ...human, role: null })).toBe(false);
+    expect(canApproveSpec({ ...human, role: null })).toBe(false);
+    expect(() => assertCanMerge(human, null)).toThrow(AppError);
+    expect(() => assertCanApproveSpec(human, null)).toThrow(AppError);
+  });
+
+  it('does not fall back to team roles when the resolved role is null', () => {
+    const admin = { ...human, roles: ['ADMIN' as const] };
+    expect(canMerge({ ...admin, role: null })).toBe(false);
+    expect(canApproveSpec({ ...admin, role: null })).toBe(false);
+    expect(() => assertCanMerge(admin, null)).toThrow(AppError);
+    expect(() => assertCanApproveSpec(admin, null)).toThrow(AppError);
+  });
 });

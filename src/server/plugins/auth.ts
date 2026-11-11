@@ -27,6 +27,10 @@ declare module 'fastify' {
 export function getSessionToken(request: FastifyRequest): string | null {
   const raw = request.cookies?.wf_session;
   if (!raw) return null;
+  // @fastify/cookie only decorates `unsignCookie` when a secret is configured.
+  // Without it there is no signature to check, so treat the request as anonymous
+  // rather than throwing a TypeError and turning the failure into a 500.
+  if (typeof request.unsignCookie !== 'function') return null;
   const unsigned = request.unsignCookie(raw);
   return unsigned.valid ? unsigned.value : null;
 }

@@ -31,14 +31,25 @@ export function highestRole(roles: Role[]): Role | null {
 
 export type Actor = Pick<AuthUser, 'isAgent' | 'actorType' | 'roles'> & { role?: Role | null };
 
+/**
+ * Resolves the effective role for an actor.
+ *
+ * `role` is the role resolved for the resource being acted on (for example the
+ * factory-scoped role). An explicit `null` means the actor has no role there and
+ * must be denied, so only an *absent* `role` falls back to the actor's team roles.
+ */
+function effectiveRole(actor: Actor): Role | null {
+  return actor.role === undefined ? highestRole(actor.roles) : actor.role;
+}
+
 export function canMerge(actor: Actor): boolean {
   if (actor.isAgent || actor.actorType === 'AGENT') return false;
-  return atLeast(actor.role ?? highestRole(actor.roles), 'FACTORY_USER');
+  return atLeast(effectiveRole(actor), 'FACTORY_USER');
 }
 
 export function canApproveSpec(actor: Actor): boolean {
   if (actor.isAgent || actor.actorType === 'AGENT') return false;
-  return atLeast(actor.role ?? highestRole(actor.roles), 'FACTORY_USER');
+  return atLeast(effectiveRole(actor), 'FACTORY_USER');
 }
 
 export function assertCanMerge(actor: Actor, role: Role | null): void {
