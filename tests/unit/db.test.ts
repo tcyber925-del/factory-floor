@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest';
+import { createDb } from '../../src/db/client';
+import { migrate } from '../../src/db/migrate';
+
+describe('migrations', () => {
+  it('creates the foundation tables and enforces foreign keys', () => {
+    const { sqlite } = createDb(':memory:');
+    migrate(sqlite);
+    const names = sqlite
+      .prepare("select name from sqlite_master where type = 'table'")
+      .all()
+      .map((row) => (row as { name: string }).name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'teams',
+        'users',
+        'team_memberships',
+        'sessions',
+        'api_keys',
+        'factories',
+        'factory_members',
+        'audit_log',
+        '_migrations',
+      ]),
+    );
+    expect(sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+    sqlite.close();
+  });
+});
