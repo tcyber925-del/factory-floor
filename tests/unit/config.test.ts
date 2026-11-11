@@ -18,6 +18,8 @@ describe('loadConfig', () => {
   it('defaults to local demo settings', () => {
     const config = loadConfig({});
     expect(config.port).toBe(3001);
+    expect(config.host).toBe('127.0.0.1');
+    expect(loadConfig({ HOST: '0.0.0.0' }).host).toBe('0.0.0.0');
     expect(config.appUrl).toBe('http://localhost:5173');
     expect(config.dbPath).toBe('./data/factory.db');
     expect(config.demoMode).toBe(true);

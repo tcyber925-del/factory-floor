@@ -27,6 +27,7 @@ const bool = (defaultValue: boolean) =>
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: optionalPort,
+  HOST: optionalString,
   APP_URL: optionalUrl,
   DATABASE_URL: databaseUrl,
   SESSION_SECRET: optionalString,
@@ -60,6 +61,7 @@ export interface Config {
   env: 'development' | 'test' | 'production';
   isProduction: boolean;
   port: number;
+  host: string;
   appUrl: string;
   dbPath: string;
   dataDir: string;
@@ -102,6 +104,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = EnvSchema.parse(env);
   const isProduction = parsed.NODE_ENV === 'production';
   const port = parsed.PORT ?? (isProduction ? 3000 : 3001);
+  // The API is local-first: it binds to loopback unless HOST says otherwise.
+  const host = parsed.HOST ?? '127.0.0.1';
   const appUrl = parsed.APP_URL ?? (isProduction ? 'http://localhost:3000' : 'http://localhost:5173');
   const dbPath = parsed.DATABASE_URL.replace(/^file:/, '') || './data/factory.db';
   const dataDir = resolveDataDir(dbPath);
@@ -119,6 +123,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     env: parsed.NODE_ENV,
     isProduction,
     port,
+    host,
     appUrl,
     dbPath,
     dataDir,

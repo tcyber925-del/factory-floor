@@ -1,0 +1,54 @@
+import type { FastifyInstance } from 'fastify';
+import { seed } from '../../src/core/seed';
+import { createDb, type Db, type Sqlite } from '../../src/db/client';
+import { migrate } from '../../src/db/migrate';
+import { buildApp } from '../../src/server/app';
+import { loadConfig, type RuntimeConfig } from '../../src/shared/config';
+
+const testKey = Buffer.alloc(32, 7).toString('base64');
+
+export function testConfig(): RuntimeConfig {
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    DEMO_MODE: 'true',
+    DATABASE_URL: 'file::memory:',
+    SESSION_SECRET: 'test-session-secret-1234',
+    FACTORY_SECRET_KEY: testKey,
+  });
+  if (!config.sessionSecret || !config.secretKey) throw new Error('test secrets missing');
+  return { ...config, sessionSecret: config.sessionSecret, secretKey: config.secretKey };
+}
+
+export interface TestContext {
+  app: FastifyInstance;
+  db: Db;
+  sqlite: Sqlite;
+}
+
+export async function makeApp(): Promise<TestContext> {
+  const { sqlite, db } = createDb(':memory:');
+  migrate(sqlite);
+  seed(db);
+  const app = await buildApp({ db, sqlite, config: testConfig() });
+  return { app, db, sqlite };
+}
+
+export async function loginAs(app: FastifyInstance, email: string): Promise<string> {
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/app/login',
+    payload: { email, password: 'factory' },
+  });
+  if (response.statusCode !== 200) {
+    throw new Error(`login failed for ${email}: ${response.statusCode} ${response.body}`);
+  }
+  const setCookie = response.headers['set-cookie'];
+  const cookie = setCookie ? String(setCookie).split(';')[0] : '';
+  if (!cookie) throw new Error('missing session cookie');
+  return cookie;
+}
+
+export async function closeApp(ctx: TestContext): Promise<void> {
+  await ctx.app.close();
+  ctx.sqlite.close();
+}
