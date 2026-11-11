@@ -18,6 +18,7 @@ This plan implements **Phase 1 (Foundation)** from spec §22: repository, config
 
 - Node.js 24, TypeScript strict mode, ESM (`"type": "module"`), one `tsconfig.json`.
 - Dev ports: Fastify `3001`, Vite `5173`; production: Fastify `3000`.
+- The API binds to loopback (`127.0.0.1`) by default; set `HOST=0.0.0.0` to expose it beyond this machine.
 - API failures use `{ "error": { "code", "message", "details" } }`.
 - Sessions: random 32-byte token, SHA-256 at rest, signed cookie using `SESSION_SECRET`, HttpOnly, `SameSite=Lax`, 7-day expiry. Logout deletes the session row.
 - Demo mode writes generated `data/demo-session-secret` and `data/demo-factory-secret` when the corresponding env vars are unset. Non-demo mode fails startup when either secret is missing or invalid.
@@ -380,6 +381,7 @@ test-results/
 # Dev defaults. For production set PORT=3000 and APP_URL=http://localhost:3000.
 APP_URL=http://localhost:5173
 PORT=3001
+HOST=127.0.0.1
 DATABASE_URL=file:./data/factory.db
 SESSION_SECRET=
 FACTORY_SECRET_KEY=
@@ -465,6 +467,7 @@ const bool = (defaultValue: boolean) =>
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: optionalPort,
+  HOST: optionalString,
   APP_URL: optionalUrl,
   DATABASE_URL: z.string().default('file:./data/factory.db'),
   SESSION_SECRET: optionalString,
@@ -498,6 +501,7 @@ export interface Config {
   env: 'development' | 'test' | 'production';
   isProduction: boolean;
   port: number;
+  host: string;
   appUrl: string;
   dbPath: string;
   dataDir: string;
@@ -534,6 +538,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = EnvSchema.parse(env);
   const isProduction = parsed.NODE_ENV === 'production';
   const port = parsed.PORT ?? (isProduction ? 3000 : 3001);
+  const host = parsed.HOST ?? '127.0.0.1';
   const appUrl = parsed.APP_URL ?? (isProduction ? 'http://localhost:3000' : 'http://localhost:5173');
   const dbPath = parsed.DATABASE_URL.replace(/^file:/, '');
 
@@ -550,6 +555,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     env: parsed.NODE_ENV,
     isProduction,
     port,
+    host,
     appUrl,
     dbPath,
     dataDir: dirname(dbPath),
@@ -1890,6 +1896,7 @@ git commit -m "feat: add idempotent demo seed"
 
 **Files:**
 - Create: `src/server/plugins/errors.ts`, `src/server/plugins/security.ts`, `src/server/routes/health.ts`, `src/server/routes/auth.ts`, `src/server/routes/api-keys.ts`, `src/server/routes/factories.ts`, `src/server/app.ts`, `src/server/index.ts`
+- Modify: `src/shared/config.ts` (add the `host` field parsed from `HOST`, default `127.0.0.1`)
 - Test: `tests/api/helpers.ts`, `tests/api/health.test.ts`, `tests/api/auth.test.ts`, `tests/api/factories.test.ts`
 
 **Interfaces:**
@@ -2284,7 +2291,7 @@ async function main() {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
-  await app.listen({ port: config.port, host: '0.0.0.0' });
+  await app.listen({ port: config.port, host: config.host });
   app.log.info(
     { port: config.port, db: config.dbPath, demoMode: config.demoMode },
     'factory api started',
@@ -3365,6 +3372,7 @@ Open http://localhost:5173/login and choose a demo user. Password: `factory`.
 | Vic Owen | vic@acme.dev | Viewer |
 
 The API runs on http://localhost:3001. Health: `curl http://localhost:3001/api/health`.
+It binds to loopback by default; set `HOST=0.0.0.0` to expose it beyond this machine.
 
 Demo mode needs no external credentials. It generates `data/demo-session-secret` and
 `data/demo-factory-secret` on first start. Set `SESSION_SECRET` and `FACTORY_SECRET_KEY` to
