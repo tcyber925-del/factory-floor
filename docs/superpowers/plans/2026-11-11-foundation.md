@@ -998,6 +998,9 @@ import {
 } from '../../src/core/crypto';
 import { newId, uuid } from '../../src/core/ids';
 import { AppError, errorResponse } from '../../src/shared/errors';
+import { writeAudit } from '../../src/core/audit';
+import { createDb } from '../../src/db/client';
+import { migrate } from '../../src/db/migrate';
 
 describe('core primitives', () => {
   it('creates prefixed ULIDs and UUIDs', () => {
@@ -1010,6 +1013,26 @@ describe('core primitives', () => {
     expect(hash).not.toContain('factory');
     expect(verifyPassword('factory', hash)).toBe(true);
     expect(verifyPassword('wrong', hash)).toBe(false);
+  });
+
+  it('rejects malformed stored password hashes', () => {
+    expect(verifyPassword('factory', 'garbage')).toBe(false);
+    expect(verifyPassword('factory', 'scrypt$YWJj$')).toBe(false);
+    expect(verifyPassword('factory', 'scrypt$YWJj$=')).toBe(false);
+  });
+
+  it('rejects a truncated stored password digest', () => {
+    const hash = hashPassword('factory');
+    const [scheme, salt, digest] = hash.split('$');
+    const truncated = Buffer.from(digest ?? '', 'base64')
+      .subarray(0, 32)
+      .toString('base64');
+    expect(verifyPassword('factory', `${scheme}$${salt}$${truncated}`)).toBe(false);
+    expect(verifyPassword('factory', `${scheme}$${salt}$${digest}`)).toBe(true);
+  });
+
+  it('salts each password hash independently', () => {
+    expect(hashPassword('factory')).not.toBe(hashPassword('factory'));
   });
 
   it('hashes tokens deterministically', () => {
@@ -1031,6 +1054,63 @@ describe('core primitives', () => {
     expect(errorResponse(error)).toEqual({
       error: { code: 'not_authorized', message: 'Nope', details: {} },
     });
+  });
+
+  it('writes an audit row for every mutation', () => {
+    const { sqlite, db } = createDb(':memory:');
+    migrate(sqlite);
+    writeAudit(db, {
+      actorUserId: null,
+      action: 'factory.created',
+      subjectType: 'factory',
+      subjectId: 'fac_abc',
+      detail: { name: 'demo' },
+    });
+    const rows = sqlite.prepare('select * from audit_log').all() as Array<{
+      id: string;
+      action: string;
+      subject_type: string;
+      subject_id: string;
+      detail: string;
+      created_at: string;
+    }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.id).toMatch(/^aud_[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(rows[0]?.action).toBe('factory.created');
+    expect(rows[0]?.subject_type).toBe('factory');
+    expect(rows[0]?.subject_id).toBe('fac_abc');
+    expect(JSON.parse(rows[0]?.detail ?? '{}')).toEqual({ name: 'demo' });
+    expect(rows[0]?.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('keeps an audit row inside the transaction that describes it', () => {
+    const { sqlite, db } = createDb(':memory:');
+    migrate(sqlite);
+    const countRows = () =>
+      (sqlite.prepare('select count(*) as count from audit_log').get() as { count: number }).count;
+
+    expect(() =>
+      db.transaction((tx) => {
+        writeAudit(tx, {
+          actorUserId: null,
+          action: 'factory.created',
+          subjectType: 'factory',
+          subjectId: 'fac_rolled_back',
+        });
+        throw new Error('rollback the mutation');
+      }),
+    ).toThrow('rollback the mutation');
+    expect(countRows()).toBe(0);
+
+    db.transaction((tx) => {
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'factory.created',
+        subjectType: 'factory',
+        subjectId: 'fac_committed',
+      });
+    });
+    expect(countRows()).toBe(1);
   });
 });
 ```
@@ -1119,9 +1199,12 @@ export interface EncryptedSecret {
   tag: string;
 }
 
+/** Length in bytes of the scrypt digest stored in a password hash. */
+const PASSWORD_DIGEST_BYTES = 64;
+
 export function hashPassword(password: string): string {
   const salt = randomBytes(16);
-  const derived = scryptSync(password, salt, 64);
+  const derived = scryptSync(password, salt, PASSWORD_DIGEST_BYTES);
   return `scrypt$${salt.toString('base64')}$${derived.toString('base64')}`;
 }
 
@@ -1129,7 +1212,8 @@ export function verifyPassword(password: string, stored: string): boolean {
   const [scheme, saltB64, hashB64] = stored.split('$');
   if (scheme !== 'scrypt' || !saltB64 || !hashB64) return false;
   const expected = Buffer.from(hashB64, 'base64');
-  const actual = scryptSync(password, Buffer.from(saltB64, 'base64'), expected.length);
+  if (expected.length !== PASSWORD_DIGEST_BYTES) return false;
+  const actual = scryptSync(password, Buffer.from(saltB64, 'base64'), PASSWORD_DIGEST_BYTES);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
@@ -1280,7 +1364,13 @@ export interface AuditEntry {
   detail?: unknown;
 }
 
-export function writeAudit(db: Db, entry: AuditEntry): void {
+/**
+ * Accepts anything with Drizzle's `insert`, so callers can pass either the root
+ * `Db` or a transaction handle. Passing the transaction keeps the audit row and
+ * the mutation it describes atomic: if the transaction rolls back, the audit row
+ * is rolled back with it.
+ */
+export function writeAudit(db: Pick<Db, 'insert'>, entry: AuditEntry): void {
   db.insert(auditLog)
     .values({
       id: newId.audit(),
@@ -1298,7 +1388,7 @@ export function writeAudit(db: Db, entry: AuditEntry): void {
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/unit/crypto.test.ts tests/unit/rate-limit.test.ts`
-Expected: PASS (7 tests).
+Expected: PASS (10 tests).
 
 - [ ] **Step 5: Commit**
 

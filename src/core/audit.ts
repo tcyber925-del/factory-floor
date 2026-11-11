@@ -10,7 +10,13 @@ export interface AuditEntry {
   detail?: unknown;
 }
 
-export function writeAudit(db: Db, entry: AuditEntry): void {
+/**
+ * Accepts anything with Drizzle's `insert`, so callers can pass either the root
+ * `Db` or a transaction handle. Passing the transaction keeps the audit row and
+ * the mutation it describes atomic: if the transaction rolls back, the audit row
+ * is rolled back with it.
+ */
+export function writeAudit(db: Pick<Db, 'insert'>, entry: AuditEntry): void {
   db.insert(auditLog)
     .values({
       id: newId.audit(),

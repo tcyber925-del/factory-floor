@@ -15,9 +15,12 @@ export interface EncryptedSecret {
   tag: string;
 }
 
+/** Length in bytes of the scrypt digest stored in a password hash. */
+const PASSWORD_DIGEST_BYTES = 64;
+
 export function hashPassword(password: string): string {
   const salt = randomBytes(16);
-  const derived = scryptSync(password, salt, 64);
+  const derived = scryptSync(password, salt, PASSWORD_DIGEST_BYTES);
   return `scrypt$${salt.toString('base64')}$${derived.toString('base64')}`;
 }
 
@@ -25,9 +28,10 @@ export function verifyPassword(password: string, stored: string): boolean {
   const [scheme, saltB64, hashB64] = stored.split('$');
   if (scheme !== 'scrypt' || !saltB64 || !hashB64) return false;
   const expected = Buffer.from(hashB64, 'base64');
-  // A zero-length digest would make scryptSync and timingSafeEqual trivially agree.
-  if (expected.length === 0) return false;
-  const actual = scryptSync(password, Buffer.from(saltB64, 'base64'), expected.length);
+  // The digest length is fixed by the storage format, never derived from the
+  // stored value, so a truncated or empty digest cannot weaken the comparison.
+  if (expected.length !== PASSWORD_DIGEST_BYTES) return false;
+  const actual = scryptSync(password, Buffer.from(saltB64, 'base64'), PASSWORD_DIGEST_BYTES);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 

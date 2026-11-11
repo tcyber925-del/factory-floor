@@ -33,6 +33,16 @@ describe('core primitives', () => {
     expect(verifyPassword('factory', 'scrypt$YWJj$=')).toBe(false);
   });
 
+  it('rejects a truncated stored password digest', () => {
+    const hash = hashPassword('factory');
+    const [scheme, salt, digest] = hash.split('$');
+    const truncated = Buffer.from(digest ?? '', 'base64')
+      .subarray(0, 32)
+      .toString('base64');
+    expect(verifyPassword('factory', `${scheme}$${salt}$${truncated}`)).toBe(false);
+    expect(verifyPassword('factory', `${scheme}$${salt}$${digest}`)).toBe(true);
+  });
+
   it('salts each password hash independently', () => {
     expect(hashPassword('factory')).not.toBe(hashPassword('factory'));
   });
@@ -83,5 +93,35 @@ describe('core primitives', () => {
     expect(rows[0]?.subject_id).toBe('fac_abc');
     expect(JSON.parse(rows[0]?.detail ?? '{}')).toEqual({ name: 'demo' });
     expect(rows[0]?.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('keeps an audit row inside the transaction that describes it', () => {
+    const { sqlite, db } = createDb(':memory:');
+    migrate(sqlite);
+    const countRows = () =>
+      (sqlite.prepare('select count(*) as count from audit_log').get() as { count: number }).count;
+
+    expect(() =>
+      db.transaction((tx) => {
+        writeAudit(tx, {
+          actorUserId: null,
+          action: 'factory.created',
+          subjectType: 'factory',
+          subjectId: 'fac_rolled_back',
+        });
+        throw new Error('rollback the mutation');
+      }),
+    ).toThrow('rollback the mutation');
+    expect(countRows()).toBe(0);
+
+    db.transaction((tx) => {
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'factory.created',
+        subjectType: 'factory',
+        subjectId: 'fac_committed',
+      });
+    });
+    expect(countRows()).toBe(1);
   });
 });
