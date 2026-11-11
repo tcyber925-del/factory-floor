@@ -7,6 +7,10 @@ import { decodeKey } from './keys';
 const emptyToUndefined = (value: unknown) => (value === '' || value === undefined ? undefined : value);
 const optionalString = z.preprocess(emptyToUndefined, z.string().optional());
 const optionalUrl = z.preprocess(emptyToUndefined, z.string().url().optional());
+const databaseUrl = z.preprocess(
+  (value) => (typeof value === 'string' ? value.trim() || undefined : value),
+  z.string().default('file:./data/factory.db'),
+);
 const optionalPort = z.preprocess(
   emptyToUndefined,
   z.coerce.number().int().min(1).max(65535).optional(),
@@ -24,7 +28,7 @@ const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: optionalPort,
   APP_URL: optionalUrl,
-  DATABASE_URL: z.string().default('file:./data/factory.db'),
+  DATABASE_URL: databaseUrl,
   SESSION_SECRET: optionalString,
   FACTORY_SECRET_KEY: optionalString,
   DEMO_MODE: bool(true),
@@ -88,12 +92,19 @@ export interface Config {
 
 export type RuntimeConfig = Config & { sessionSecret: string; secretKey: string };
 
+function resolveDataDir(dbPath: string): string {
+  if (dbPath === ':memory:') return './data';
+  const dir = dirname(dbPath);
+  return dir === '.' ? './data' : dir;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = EnvSchema.parse(env);
   const isProduction = parsed.NODE_ENV === 'production';
   const port = parsed.PORT ?? (isProduction ? 3000 : 3001);
   const appUrl = parsed.APP_URL ?? (isProduction ? 'http://localhost:3000' : 'http://localhost:5173');
-  const dbPath = parsed.DATABASE_URL.replace(/^file:/, '');
+  const dbPath = parsed.DATABASE_URL.replace(/^file:/, '') || './data/factory.db';
+  const dataDir = resolveDataDir(dbPath);
 
   if (parsed.SESSION_SECRET && parsed.SESSION_SECRET.length < 16) {
     throw new Error('SESSION_SECRET must be at least 16 characters');
@@ -110,7 +121,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     appUrl,
     dbPath,
-    dataDir: dirname(dbPath),
+    dataDir,
     demoMode: parsed.DEMO_MODE,
     allowAgentCommands: parsed.ALLOW_AGENT_COMMANDS,
     demoSpeed: parsed.HARNESS_DEMO_SPEED,

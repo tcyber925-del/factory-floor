@@ -44,6 +44,19 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ PORT: '0' })).toThrow();
   });
 
+  it('keeps the data directory under data for blank and in-memory database paths', () => {
+    const defaults = loadConfig({});
+    expect(defaults.dbPath).toBe('./data/factory.db');
+    expect(defaults.dataDir).toBe('./data');
+
+    const blank = loadConfig({ DATABASE_URL: '   ' });
+    expect(blank.dbPath).toBe('./data/factory.db');
+    expect(blank.dataDir).toBe('./data');
+
+    const memory = loadConfig({ DATABASE_URL: 'file::memory:' });
+    expect(memory.dataDir).toBe('./data');
+  });
+
   it('requires secrets outside demo mode', () => {
     expect(() => loadConfig({ DEMO_MODE: 'false' })).toThrow(/SESSION_SECRET/);
     expect(() => loadConfig({ DEMO_MODE: 'false', SESSION_SECRET: 'x'.repeat(16) })).toThrow(/FACTORY_SECRET_KEY/);
