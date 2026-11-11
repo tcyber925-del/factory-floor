@@ -1,0 +1,26 @@
+import { randomUUID } from 'node:crypto';
+import { ulid } from 'ulid';
+
+export function uuid(): string {
+  return randomUUID();
+}
+
+const prefixed = (prefix: string) => () => `${prefix}${ulid()}`;
+
+export const newId = {
+  team: prefixed('team_'),
+  user: prefixed('usr_'),
+  session: prefixed('ses_'),
+  apiKey: prefixed('key_'),
+  factory: prefixed('fac_'),
+  workItem: prefixed('wi_'),
+  run: prefixed('run_'),
+  agent: prefixed('agt_'),
+  automation: prefixed('aut_'),
+  webhook: prefixed('wh_'),
+  pullRequest: prefixed('pr_'),
+  scorer: prefixed('sc_'),
+  benchmark: prefixed('bm_'),
+  router: prefixed('rt_'),
+  audit: prefixed('aud_'),
+};
