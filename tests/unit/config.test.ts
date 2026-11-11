@@ -1,0 +1,71 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ensureRuntimeSecrets, loadConfig } from '../../src/shared/config';
+
+const testKey = Buffer.alloc(32, 7).toString('base64');
+const dirs: string[] = [];
+
+afterEach(() => {
+  while (dirs.length) {
+    const dir = dirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('loadConfig', () => {
+  it('defaults to local demo settings', () => {
+    const config = loadConfig({});
+    expect(config.port).toBe(3001);
+    expect(config.appUrl).toBe('http://localhost:5173');
+    expect(config.dbPath).toBe('./data/factory.db');
+    expect(config.demoMode).toBe(true);
+    expect(config.isProduction).toBe(false);
+  });
+
+  it('uses production defaults when NODE_ENV=production', () => {
+    const config = loadConfig({
+      NODE_ENV: 'production',
+      SESSION_SECRET: 'test-session-secret-1234',
+      FACTORY_SECRET_KEY: testKey,
+    });
+    expect(config.port).toBe(3000);
+    expect(config.appUrl).toBe('http://localhost:3000');
+  });
+
+  it('parses booleans explicitly', () => {
+    expect(loadConfig({ DEMO_MODE: 'false', SESSION_SECRET: 'x'.repeat(16), FACTORY_SECRET_KEY: testKey }).demoMode).toBe(false);
+    expect(loadConfig({ DEMO_MODE: 'true' }).demoMode).toBe(true);
+    expect(loadConfig({ DEMO_MODE: '' }).demoMode).toBe(true);
+  });
+
+  it('rejects an invalid port', () => {
+    expect(() => loadConfig({ PORT: '0' })).toThrow();
+  });
+
+  it('requires secrets outside demo mode', () => {
+    expect(() => loadConfig({ DEMO_MODE: 'false' })).toThrow(/SESSION_SECRET/);
+    expect(() => loadConfig({ DEMO_MODE: 'false', SESSION_SECRET: 'x'.repeat(16) })).toThrow(/FACTORY_SECRET_KEY/);
+  });
+
+  it('rejects a malformed factory secret key', () => {
+    expect(() => loadConfig({ FACTORY_SECRET_KEY: 'not-a-key' })).toThrow(/32 bytes/);
+  });
+});
+
+describe('ensureRuntimeSecrets', () => {
+  it('generates and reuses demo secrets under the data directory', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wf-config-'));
+    dirs.push(dir);
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: `file:${join(dir, 'factory.db')}` });
+
+    const first = ensureRuntimeSecrets(config);
+    const second = ensureRuntimeSecrets(config);
+
+    expect(first.sessionSecret.length).toBeGreaterThanOrEqual(16);
+    expect(Buffer.from(first.secretKey, 'base64')).toHaveLength(32);
+    expect(second.sessionSecret).toBe(first.sessionSecret);
+    expect(second.secretKey).toBe(first.secretKey);
+  });
+});

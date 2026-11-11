@@ -1,0 +1,169 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { z } from 'zod';
+import { decodeKey } from './keys';
+
+const emptyToUndefined = (value: unknown) => (value === '' || value === undefined ? undefined : value);
+const optionalString = z.preprocess(emptyToUndefined, z.string().optional());
+const optionalUrl = z.preprocess(emptyToUndefined, z.string().url().optional());
+const optionalPort = z.preprocess(
+  emptyToUndefined,
+  z.coerce.number().int().min(1).max(65535).optional(),
+);
+const bool = (defaultValue: boolean) =>
+  z.preprocess(
+    (value) =>
+      value === undefined || value === ''
+        ? defaultValue
+        : value === true || value === 'true' || value === '1',
+    z.boolean(),
+  );
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: optionalPort,
+  APP_URL: optionalUrl,
+  DATABASE_URL: z.string().default('file:./data/factory.db'),
+  SESSION_SECRET: optionalString,
+  FACTORY_SECRET_KEY: optionalString,
+  DEMO_MODE: bool(true),
+  ALLOW_AGENT_COMMANDS: bool(true),
+  HARNESS_DEMO_SPEED: z.coerce.number().positive().default(1),
+  KEEP_WORKSPACES: bool(false),
+  OPENAI_BASE_URL: optionalUrl,
+  OPENAI_API_KEY: optionalString,
+  OPENAI_MODEL: optionalString,
+  ANTHROPIC_API_KEY: optionalString,
+  ANTHROPIC_MODEL: optionalString,
+  GITHUB_TOKEN: optionalString,
+  GITHUB_WEBHOOK_SECRET: optionalString,
+  SLACK_SIGNING_SECRET: optionalString,
+  SLACK_BOT_TOKEN: optionalString,
+  LINEAR_API_KEY: optionalString,
+  LINEAR_WEBHOOK_SECRET: optionalString,
+  JIRA_WEBHOOK_SECRET: optionalString,
+  GITLAB_TOKEN: optionalString,
+  GITLAB_WEBHOOK_SECRET: optionalString,
+  AZURE_DEVOPS_TOKEN: optionalString,
+  AZURE_DEVOPS_WEBHOOK_SECRET: optionalString,
+  JIRA_API_TOKEN: optionalString,
+  JIRA_BASE_URL: optionalUrl,
+  TEAMS_WEBHOOK_URL: optionalUrl,
+});
+
+export interface Config {
+  env: 'development' | 'test' | 'production';
+  isProduction: boolean;
+  port: number;
+  appUrl: string;
+  dbPath: string;
+  dataDir: string;
+  demoMode: boolean;
+  allowAgentCommands: boolean;
+  demoSpeed: number;
+  keepWorkspaces: boolean;
+  sessionSecret?: string;
+  secretKey?: string;
+  openaiBaseUrl?: string;
+  openaiApiKey?: string;
+  openaiModel?: string;
+  anthropicApiKey?: string;
+  anthropicModel?: string;
+  githubToken?: string;
+  githubWebhookSecret?: string;
+  slackSigningSecret?: string;
+  slackBotToken?: string;
+  linearApiKey?: string;
+  linearWebhookSecret?: string;
+  jiraWebhookSecret?: string;
+  gitlabToken?: string;
+  gitlabWebhookSecret?: string;
+  azureDevOpsToken?: string;
+  azureDevOpsWebhookSecret?: string;
+  jiraApiToken?: string;
+  jiraBaseUrl?: string;
+  teamsWebhookUrl?: string;
+}
+
+export type RuntimeConfig = Config & { sessionSecret: string; secretKey: string };
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = EnvSchema.parse(env);
+  const isProduction = parsed.NODE_ENV === 'production';
+  const port = parsed.PORT ?? (isProduction ? 3000 : 3001);
+  const appUrl = parsed.APP_URL ?? (isProduction ? 'http://localhost:3000' : 'http://localhost:5173');
+  const dbPath = parsed.DATABASE_URL.replace(/^file:/, '');
+
+  if (parsed.SESSION_SECRET && parsed.SESSION_SECRET.length < 16) {
+    throw new Error('SESSION_SECRET must be at least 16 characters');
+  }
+  if (parsed.FACTORY_SECRET_KEY) decodeKey(parsed.FACTORY_SECRET_KEY);
+  if (!parsed.DEMO_MODE) {
+    if (!parsed.SESSION_SECRET) throw new Error('SESSION_SECRET is required when DEMO_MODE=false');
+    if (!parsed.FACTORY_SECRET_KEY) throw new Error('FACTORY_SECRET_KEY is required when DEMO_MODE=false');
+  }
+
+  return {
+    env: parsed.NODE_ENV,
+    isProduction,
+    port,
+    appUrl,
+    dbPath,
+    dataDir: dirname(dbPath),
+    demoMode: parsed.DEMO_MODE,
+    allowAgentCommands: parsed.ALLOW_AGENT_COMMANDS,
+    demoSpeed: parsed.HARNESS_DEMO_SPEED,
+    keepWorkspaces: parsed.KEEP_WORKSPACES,
+    sessionSecret: parsed.SESSION_SECRET,
+    secretKey: parsed.FACTORY_SECRET_KEY,
+    openaiBaseUrl: parsed.OPENAI_BASE_URL,
+    openaiApiKey: parsed.OPENAI_API_KEY,
+    openaiModel: parsed.OPENAI_MODEL,
+    anthropicApiKey: parsed.ANTHROPIC_API_KEY,
+    anthropicModel: parsed.ANTHROPIC_MODEL,
+    githubToken: parsed.GITHUB_TOKEN,
+    githubWebhookSecret: parsed.GITHUB_WEBHOOK_SECRET,
+    slackSigningSecret: parsed.SLACK_SIGNING_SECRET,
+    slackBotToken: parsed.SLACK_BOT_TOKEN,
+    linearApiKey: parsed.LINEAR_API_KEY,
+    linearWebhookSecret: parsed.LINEAR_WEBHOOK_SECRET,
+    jiraWebhookSecret: parsed.JIRA_WEBHOOK_SECRET,
+    gitlabToken: parsed.GITLAB_TOKEN,
+    gitlabWebhookSecret: parsed.GITLAB_WEBHOOK_SECRET,
+    azureDevOpsToken: parsed.AZURE_DEVOPS_TOKEN,
+    azureDevOpsWebhookSecret: parsed.AZURE_DEVOPS_WEBHOOK_SECRET,
+    jiraApiToken: parsed.JIRA_API_TOKEN,
+    jiraBaseUrl: parsed.JIRA_BASE_URL,
+    teamsWebhookUrl: parsed.TEAMS_WEBHOOK_URL,
+  };
+}
+
+function readOrCreate(path: string, generate: () => string): string {
+  const existing = existsSync(path) ? readFileSync(path, 'utf8').trim() : '';
+  if (existing) return existing;
+  const value = generate();
+  writeFileSync(path, `${value}\n`, { mode: 0o600 });
+  return value;
+}
+
+export function ensureRuntimeSecrets(config: Config): RuntimeConfig {
+  if (!config.demoMode) {
+    if (!config.sessionSecret) throw new Error('SESSION_SECRET is required when DEMO_MODE=false');
+    if (!config.secretKey) throw new Error('FACTORY_SECRET_KEY is required when DEMO_MODE=false');
+    if (config.sessionSecret.length < 16) throw new Error('SESSION_SECRET must be at least 16 characters');
+    decodeKey(config.secretKey);
+    return { ...config, sessionSecret: config.sessionSecret, secretKey: config.secretKey };
+  }
+
+  mkdirSync(config.dataDir, { recursive: true });
+  const sessionSecret =
+    config.sessionSecret ??
+    readOrCreate(join(config.dataDir, 'demo-session-secret'), () => randomBytes(32).toString('base64url'));
+  const secretKey =
+    config.secretKey ??
+    readOrCreate(join(config.dataDir, 'demo-factory-secret'), () => randomBytes(32).toString('base64'));
+  if (sessionSecret.length < 16) throw new Error('SESSION_SECRET must be at least 16 characters');
+  decodeKey(secretKey);
+  return { ...config, sessionSecret, secretKey };
+}
