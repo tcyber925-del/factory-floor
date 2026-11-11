@@ -24,6 +24,27 @@ declare module 'fastify' {
   }
 }
 
+/**
+ * Projects a factory row onto the fields that may leave the API.
+ *
+ * The stored row also holds the credential strategy, the definition source,
+ * the analysis model, the settings, and the timestamps. None of them belong to
+ * the public factory summary, so they are dropped here instead of being spread
+ * into a response.
+ */
+export function toFactorySummary(factory: FactorySummary): FactorySummary {
+  return {
+    id: factory.id,
+    uid: factory.uid,
+    teamId: factory.teamId,
+    name: factory.name,
+    alias: factory.alias,
+    description: factory.description,
+    avatar: factory.avatar,
+    definitionMode: factory.definitionMode,
+  };
+}
+
 export function getSessionToken(request: FastifyRequest): string | null {
   const raw = request.cookies?.wf_session;
   if (!raw) return null;
@@ -92,7 +113,9 @@ export function registerAuth(app: FastifyInstance, db: Db): void {
       if (!role || !atLeast(role, minimum)) {
         throw new AppError('not_authorized', 'You do not have access to this factory', 403);
       }
-      return { factory, role };
+      // The summary is built here so the declared type matches what callers
+      // receive: the full row never leaves this function.
+      return { factory: toFactorySummary(factory), role };
     },
   );
 }

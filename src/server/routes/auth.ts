@@ -26,19 +26,23 @@ export function createAuthRoutes(deps: { db: Db; config: RuntimeConfig }) {
         throw new AppError('invalid_request', 'Too many login attempts', 429);
       }
 
-      const result = login(deps.db, body.email, body.password);
+      const result = deps.db.transaction((tx) => {
+        const loggedIn = login(tx, body.email, body.password);
+        if (!loggedIn) return null;
+        writeAudit(tx, {
+          actorUserId: loggedIn.user.id,
+          action: 'auth.login',
+          subjectType: 'user',
+          subjectId: loggedIn.user.id,
+        });
+        return loggedIn;
+      });
       if (!result) {
         limiter.fail(key);
         throw new AppError('authentication_required', 'Invalid email or password', 401);
       }
 
       limiter.reset(key);
-      writeAudit(deps.db, {
-        actorUserId: result.user.id,
-        action: 'auth.login',
-        subjectType: 'user',
-        subjectId: result.user.id,
-      });
       reply.setCookie('wf_session', result.token, {
         signed: true,
         httpOnly: true,
@@ -53,16 +57,18 @@ export function createAuthRoutes(deps: { db: Db; config: RuntimeConfig }) {
     app.post('/api/app/logout', async (request, reply) => {
       const token = getSessionToken(request);
       if (token) {
-        const user = validateSession(deps.db, token);
-        deleteSession(deps.db, token);
-        if (user) {
-          writeAudit(deps.db, {
-            actorUserId: user.id,
-            action: 'auth.logout',
-            subjectType: 'user',
-            subjectId: user.id,
-          });
-        }
+        deps.db.transaction((tx) => {
+          const user = validateSession(tx, token);
+          deleteSession(tx, token);
+          if (user) {
+            writeAudit(tx, {
+              actorUserId: user.id,
+              action: 'auth.logout',
+              subjectType: 'user',
+              subjectId: user.id,
+            });
+          }
+        });
       }
       reply.clearCookie('wf_session', { path: '/' });
       return { ok: true };

@@ -19,7 +19,9 @@ export interface AppDeps {
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: deps.config.env !== 'test',
-    trustProxy: true,
+    // The client address drives the login rate limit, so a client-supplied
+    // `X-Forwarded-For` header is only trusted when the deployment says so.
+    trustProxy: deps.config.trustProxy,
   });
 
   await app.register(cookie, { secret: deps.config.sessionSecret });

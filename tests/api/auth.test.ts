@@ -29,6 +29,10 @@ describe('auth API', () => {
       isAgent: false,
     });
     expect(me.json().user.roles).toContain('ADMIN');
+
+    const actions = ctx.db.select().from(auditLog).all().map((row) => row.action);
+    expect(actions).toContain('auth.login');
+    expect(ctx.db.select().from(sessions).all()).toHaveLength(1);
   });
 
   it('rejects invalid credentials and missing sessions', async () => {
@@ -67,6 +71,29 @@ describe('auth API', () => {
     expect(blocked.statusCode).toBe(429);
     expect(blocked.headers['retry-after']).toBeDefined();
     expect(blocked.json().error.message).toMatch(/too many/i);
+  });
+
+  it('rate limits failed logins that spoof the forwarded address', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    for (let index = 0; index < 5; index += 1) {
+      const response = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/app/login',
+        headers: { 'x-forwarded-for': `10.0.0.${index + 1}` },
+        payload: { email: 'ada@acme.dev', password: 'wrong' },
+      });
+      expect(response.statusCode).toBe(401);
+    }
+
+    const blocked = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { 'x-forwarded-for': '10.0.0.6' },
+      payload: { email: 'ada@acme.dev', password: 'wrong' },
+    });
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.headers['retry-after']).toBeDefined();
   });
 
   it('creates, authenticates, and revokes an agent API key', async () => {
@@ -132,6 +159,10 @@ describe('auth API', () => {
       headers: { cookie },
     });
     expect(me.statusCode).toBe(401);
+
+    const actions = ctx.db.select().from(auditLog).all().map((row) => row.action);
+    expect(actions).toContain('auth.logout');
+    expect(ctx.db.select().from(sessions).all()).toHaveLength(0);
   });
 
   it('rejects an expired session', async () => {

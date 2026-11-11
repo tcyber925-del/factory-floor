@@ -24,13 +24,16 @@ export function createApiKeyRoutes(deps: { db: Db }) {
         throw new AppError('not_authorized', 'Only Admin or Editor can create agent keys', 403);
       }
 
-      const created = createApiKey(deps.db, user.id, body.name, body.actorType);
-      writeAudit(deps.db, {
-        actorUserId: user.id,
-        action: 'api_key.create',
-        subjectType: 'api_key',
-        subjectId: created.id,
-        detail: { name: body.name, actorType: body.actorType },
+      const created = deps.db.transaction((tx) => {
+        const apiKey = createApiKey(tx, user.id, body.name, body.actorType);
+        writeAudit(tx, {
+          actorUserId: user.id,
+          action: 'api_key.create',
+          subjectType: 'api_key',
+          subjectId: apiKey.id,
+          detail: { name: body.name, actorType: body.actorType },
+        });
+        return apiKey;
       });
       reply.status(201);
       return { id: created.id, key: created.key, name: body.name, actorType: body.actorType };
@@ -61,14 +64,18 @@ export function createApiKeyRoutes(deps: { db: Db }) {
       async (request) => {
         const user = request.auth;
         if (!user) throw new AppError('authentication_required', 'Authentication required', 401);
-        const revoked = revokeApiKey(deps.db, user.id, request.params.id);
-        if (!revoked) throw new AppError('resource_not_found', 'API key not found', 404);
-        writeAudit(deps.db, {
-          actorUserId: user.id,
-          action: 'api_key.revoke',
-          subjectType: 'api_key',
-          subjectId: request.params.id,
+        const revoked = deps.db.transaction((tx) => {
+          const didRevoke = revokeApiKey(tx, user.id, request.params.id);
+          if (!didRevoke) return false;
+          writeAudit(tx, {
+            actorUserId: user.id,
+            action: 'api_key.revoke',
+            subjectType: 'api_key',
+            subjectId: request.params.id,
+          });
+          return true;
         });
+        if (!revoked) throw new AppError('resource_not_found', 'API key not found', 404);
         return { ok: true };
       },
     );

@@ -6,7 +6,16 @@ import { hashPassword, hashToken, newToken, verifyPassword } from './crypto';
 import { newId } from './ids';
 import { parseRole } from './rbac';
 
-function loadRoles(db: Db, userId: string): Role[] {
+/**
+ * The database operations the auth helpers need.
+ *
+ * A Drizzle transaction handle satisfies these shapes, so a session or an API
+ * key can be written together with the audit row that describes it: both then
+ * commit or roll back as one unit.
+ */
+export type AuthDb = Pick<Db, 'select' | 'insert' | 'delete' | 'update'>;
+
+function loadRoles(db: Pick<AuthDb, 'select'>, userId: string): Role[] {
   return db
     .select({ role: teamMemberships.role })
     .from(teamMemberships)
@@ -31,7 +40,7 @@ function toAuthUser(
   };
 }
 
-export function login(db: Db, email: string, password: string): AuthResult | null {
+export function login(db: AuthDb, email: string, password: string): AuthResult | null {
   const row = db
     .select()
     .from(users)
@@ -43,7 +52,7 @@ export function login(db: Db, email: string, password: string): AuthResult | nul
   return { token, user: toAuthUser(row, loadRoles(db, row.id), actorType) };
 }
 
-export function createSession(db: Db, userId: string): string {
+export function createSession(db: Pick<AuthDb, 'insert'>, userId: string): string {
   const token = newToken();
   const now = new Date();
   const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -59,11 +68,11 @@ export function createSession(db: Db, userId: string): string {
   return token;
 }
 
-export function deleteSession(db: Db, token: string): void {
+export function deleteSession(db: Pick<AuthDb, 'delete'>, token: string): void {
   db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token))).run();
 }
 
-export function validateSession(db: Db, token: string): AuthUser | null {
+export function validateSession(db: AuthDb, token: string): AuthUser | null {
   const row = db
     .select()
     .from(sessions)
@@ -84,7 +93,7 @@ export function validateSession(db: Db, token: string): AuthUser | null {
 }
 
 export function createApiKey(
-  db: Db,
+  db: Pick<AuthDb, 'insert'>,
   userId: string,
   name: string,
   actorType: ActorType = 'USER',
@@ -106,7 +115,7 @@ export function createApiKey(
   return { key, id };
 }
 
-export function validateApiKey(db: Db, key: string): AuthUser | null {
+export function validateApiKey(db: AuthDb, key: string): AuthUser | null {
   if (!key.startsWith('wf_')) return null;
   const row = db
     .select()
@@ -124,7 +133,7 @@ export function validateApiKey(db: Db, key: string): AuthUser | null {
   return toAuthUser(user, loadRoles(db, user.id), actorType);
 }
 
-export function revokeApiKey(db: Db, userId: string, keyId: string): boolean {
+export function revokeApiKey(db: Pick<AuthDb, 'delete'>, userId: string, keyId: string): boolean {
   const result = db
     .delete(apiKeys)
     .where(and(eq(apiKeys.id, keyId), eq(apiKeys.userId, userId)))

@@ -33,6 +33,7 @@ const EnvSchema = z.object({
   SESSION_SECRET: optionalString,
   FACTORY_SECRET_KEY: optionalString,
   DEMO_MODE: bool(true),
+  TRUST_PROXY: bool(false),
   ALLOW_AGENT_COMMANDS: bool(true),
   HARNESS_DEMO_SPEED: z.coerce.number().positive().default(1),
   KEEP_WORKSPACES: bool(false),
@@ -66,6 +67,12 @@ export interface Config {
   dbPath: string;
   dataDir: string;
   demoMode: boolean;
+  /**
+   * Whether the API trusts `X-Forwarded-For` when it resolves the client
+   * address. Off by default: a trusted proxy header is client-supplied
+   * otherwise, and the client address feeds the login rate limit.
+   */
+  trustProxy: boolean;
   allowAgentCommands: boolean;
   demoSpeed: number;
   keepWorkspaces: boolean;
@@ -128,6 +135,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbPath,
     dataDir,
     demoMode: parsed.DEMO_MODE,
+    trustProxy: parsed.TRUST_PROXY,
     allowAgentCommands: parsed.ALLOW_AGENT_COMMANDS,
     demoSpeed: parsed.HARNESS_DEMO_SPEED,
     keepWorkspaces: parsed.KEEP_WORKSPACES,

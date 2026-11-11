@@ -1,31 +1,11 @@
-import { asc, eq, inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { parseRole, resolveRole } from '../../core/rbac';
 import type { Db } from '../../db/client';
 import { factories, factoryMembers, teamMemberships } from '../../db/schema';
 import { AppError } from '../../shared/errors';
 import type { FactorySummary, Role } from '../../shared/types';
-
-/**
- * Projects a factory row onto the fields that may leave the API.
- *
- * The stored row also holds credential strategy, definition source, analysis
- * model, settings, and timestamps. None of them are part of the public factory
- * summary, so they are dropped explicitly instead of being spread into the
- * response.
- */
-function toFactorySummary(factory: FactorySummary): FactorySummary {
-  return {
-    id: factory.id,
-    uid: factory.uid,
-    teamId: factory.teamId,
-    name: factory.name,
-    alias: factory.alias,
-    description: factory.description,
-    avatar: factory.avatar,
-    definitionMode: factory.definitionMode,
-  };
-}
+import { toFactorySummary } from '../plugins/auth';
 
 export function createFactoryRoutes(deps: { db: Db }) {
   return async function factoryRoutes(app: FastifyInstance): Promise<void> {
@@ -38,33 +18,50 @@ export function createFactoryRoutes(deps: { db: Db }) {
         .from(teamMemberships)
         .where(eq(teamMemberships.userId, user.id))
         .all();
-      const teamIds = memberships.map((row) => row.teamId);
-      if (!teamIds.length) return { factories: [] };
-
-      const teamRoles = new Map(memberships.map((row) => [row.teamId, parseRole(row.role)]));
-      const rows = deps.db
-        .select()
-        .from(factories)
-        .where(inArray(factories.teamId, teamIds))
-        .orderBy(asc(factories.name))
-        .all();
       const memberRows = deps.db
         .select()
         .from(factoryMembers)
         .where(eq(factoryMembers.userId, user.id))
         .all();
-      const factoryRoles = new Map(
-        memberRows.map((row) => [row.factoryId, parseRole(row.role)]),
-      );
+
+      const teamRoles = new Map(memberships.map((row) => [row.teamId, parseRole(row.role)]));
+      const factoryRoles = new Map(memberRows.map((row) => [row.factoryId, parseRole(row.role)]));
+
+      // A factory is a candidate when the user is a member of its team or when
+      // the user holds an explicit membership in the factory itself. Both
+      // routes resolve access the same way, so a factory that the detail route
+      // would open is also listed here.
+      const candidates = new Map<string, typeof factories.$inferSelect>();
+      const teamIds = memberships.map((row) => row.teamId);
+      if (teamIds.length) {
+        const teamFactories = deps.db
+          .select()
+          .from(factories)
+          .where(inArray(factories.teamId, teamIds))
+          .all();
+        for (const row of teamFactories) candidates.set(row.id, row);
+      }
+      const memberFactoryIds = memberRows
+        .map((row) => row.factoryId)
+        .filter((id) => !candidates.has(id));
+      if (memberFactoryIds.length) {
+        const memberFactories = deps.db
+          .select()
+          .from(factories)
+          .where(inArray(factories.id, memberFactoryIds))
+          .all();
+        for (const row of memberFactories) candidates.set(row.id, row);
+      }
 
       const visible: Array<FactorySummary & { role: Role }> = [];
-      for (const factory of rows) {
+      for (const factory of candidates.values()) {
         const role = resolveRole({
           teamRole: teamRoles.get(factory.teamId),
           factoryRole: factoryRoles.get(factory.id),
         });
         if (role) visible.push({ ...toFactorySummary(factory), role });
       }
+      visible.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
       return { factories: visible };
     });
 

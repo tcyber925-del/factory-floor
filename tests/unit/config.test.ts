@@ -23,6 +23,8 @@ describe('loadConfig', () => {
     expect(config.appUrl).toBe('http://localhost:5173');
     expect(config.dbPath).toBe('./data/factory.db');
     expect(config.demoMode).toBe(true);
+    expect(config.trustProxy).toBe(false);
+    expect(loadConfig({ TRUST_PROXY: 'true' }).trustProxy).toBe(true);
     expect(config.isProduction).toBe(false);
   });
 
