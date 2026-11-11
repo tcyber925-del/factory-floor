@@ -382,6 +382,7 @@ test-results/
 APP_URL=http://localhost:5173
 PORT=3001
 HOST=127.0.0.1
+TRUST_PROXY=false
 DATABASE_URL=file:./data/factory.db
 SESSION_SECRET=
 FACTORY_SECRET_KEY=
@@ -473,6 +474,7 @@ const EnvSchema = z.object({
   SESSION_SECRET: optionalString,
   FACTORY_SECRET_KEY: optionalString,
   DEMO_MODE: bool(true),
+  TRUST_PROXY: bool(false),
   ALLOW_AGENT_COMMANDS: bool(true),
   HARNESS_DEMO_SPEED: z.coerce.number().positive().default(1),
   KEEP_WORKSPACES: bool(false),
@@ -506,6 +508,7 @@ export interface Config {
   dbPath: string;
   dataDir: string;
   demoMode: boolean;
+  trustProxy: boolean;
   allowAgentCommands: boolean;
   demoSpeed: number;
   keepWorkspaces: boolean;
@@ -560,6 +563,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbPath,
     dataDir: dirname(dbPath),
     demoMode: parsed.DEMO_MODE,
+    trustProxy: parsed.TRUST_PROXY,
     allowAgentCommands: parsed.ALLOW_AGENT_COMMANDS,
     demoSpeed: parsed.HARNESS_DEMO_SPEED,
     keepWorkspaces: parsed.KEEP_WORKSPACES,
@@ -2345,7 +2349,7 @@ export interface AppDeps {
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: deps.config.env !== 'test',
-    trustProxy: true,
+    trustProxy: deps.config.trustProxy,
   });
 
   await app.register(cookie, { secret: deps.config.sessionSecret });
@@ -2772,6 +2776,16 @@ Expected: PASS for config, DB, crypto, rate limit, RBAC, seed, health, auth, and
 git add src/server tests/api
 git commit -m "feat: add Fastify app, auth routes, API keys, and factory API"
 ```
+
+---
+
+**Implementation sync notes (Task 6 review rounds — the code on the branch is authoritative):**
+
+- `Config` gained `host` (from `HOST`, default `127.0.0.1`) and `trustProxy` (from `TRUST_PROXY`, default `false`). `trustProxy` is `false` by default so the per-IP login rate limit cannot be defeated with a spoofed `X-Forwarded-For`; set `TRUST_PROXY=true` only behind a proxy you control.
+- Login, logout, and API-key mutations write their audit row inside the same transaction as the state change.
+- `authorizeFactory` projects a `FactorySummary` (`id`, `uid`, `teamId`, `name`, `alias`, `description`, `avatar`, `definitionMode`) plus the resolved role; the full factory row never leaves the plugin.
+- `GET /api/app/factories` lists the user's team factories plus any factory they hold an explicit membership in.
+- Fastify's own 4xx errors render in the standard envelope as `400 invalid_request` instead of `500 internal_error`.
 
 ---
 
