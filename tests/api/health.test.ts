@@ -1,12 +1,20 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
 const apps: TestContext[] = [];
+const dirs: string[] = [];
 
 afterEach(async () => {
   while (apps.length) {
     const ctx = apps.pop();
     if (ctx) await closeApp(ctx);
+  }
+  while (dirs.length) {
+    const dir = dirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -64,5 +72,26 @@ describe('health and security', () => {
       headers: { cookie },
     });
     expect(me.statusCode).toBe(200);
+  });
+
+  it('serves the built SPA and keeps API 404s JSON', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wf-web-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><div id="root"></div>');
+
+    const ctx = await makeApp({ webRoot: dir });
+    apps.push(ctx);
+
+    const spa = await ctx.app.inject({ method: 'GET', url: '/' });
+    expect(spa.statusCode).toBe(200);
+    expect(spa.body).toContain('<div id="root">');
+
+    const fallback = await ctx.app.inject({ method: 'GET', url: '/factories/demo-payments' });
+    expect(fallback.statusCode).toBe(200);
+    expect(fallback.body).toContain('<div id="root">');
+
+    const api404 = await ctx.app.inject({ method: 'GET', url: '/api/nope' });
+    expect(api404.statusCode).toBe(404);
+    expect(api404.json().error.code).toBe('resource_not_found');
   });
 });

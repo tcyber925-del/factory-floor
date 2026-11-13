@@ -25,11 +25,16 @@ export interface TestContext {
   sqlite: Sqlite;
 }
 
-export async function makeApp(): Promise<TestContext> {
+export async function makeApp(options: { webRoot?: string } = {}): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
   migrate(sqlite);
   seed(db);
-  const app = await buildApp({ db, sqlite, config: testConfig() });
+  const app = await buildApp({
+    db,
+    sqlite,
+    config: testConfig(),
+    webRoot: options.webRoot,
+  });
   return { app, db, sqlite };
 }
 

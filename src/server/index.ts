@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { ensureRuntimeSecrets, loadConfig } from '../shared/config';
 import { createDb } from '../db/client';
@@ -20,7 +21,14 @@ async function main() {
   migrate(sqlite);
   if (config.demoMode) seed(db);
 
-  const app = await buildApp({ db, sqlite, config });
+  const app = await buildApp({
+    db,
+    sqlite,
+    config,
+    // The built SPA lives next to the server sources. When there is no build
+    // yet, the API keeps working on its own.
+    webRoot: join(process.cwd(), 'dist/web'),
+  });
   const shutdown = async () => {
     await app.close();
     sqlite.close();

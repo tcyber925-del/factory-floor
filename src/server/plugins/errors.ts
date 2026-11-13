@@ -1,9 +1,29 @@
-import type { FastifyError, FastifyInstance } from 'fastify';
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import { AppError, errorResponse } from '../../shared/errors';
 
+/**
+ * Handles a request that matched no route. It returns true when it produced a
+ * response, which lets an alternative responder (the SPA fallback) take over
+ * the not-found handler without replacing it.
+ */
+export type NotFoundFallback = (request: FastifyRequest, reply: FastifyReply) => boolean;
+
+const fallbacks = new WeakMap<FastifyInstance, NotFoundFallback>();
+
+/**
+ * Installs the fallback used by the not-found handler of `app`. Fastify allows
+ * one not-found handler per scope, so the fallback is consulted by the handler
+ * that `registerErrorHandling` installs.
+ */
+export function setNotFoundFallback(app: FastifyInstance, fallback: NotFoundFallback): void {
+  fallbacks.set(app, fallback);
+}
+
 export function registerErrorHandling(app: FastifyInstance): void {
-  app.setNotFoundHandler((_request, reply) => {
+  app.setNotFoundHandler((request, reply) => {
+    const fallback = fallbacks.get(app);
+    if (fallback?.(request, reply)) return;
     reply.status(404).send(errorResponse(new AppError('resource_not_found', 'Route not found', 404)));
   });
 

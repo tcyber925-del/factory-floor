@@ -9,11 +9,17 @@ import { createApiKeyRoutes } from './routes/api-keys';
 import { createAuthRoutes } from './routes/auth';
 import { createFactoryRoutes } from './routes/factories';
 import { createHealthRoutes } from './routes/health';
+import { registerStatic } from './static';
 
 export interface AppDeps {
   db: Db;
   sqlite: Sqlite;
   config: RuntimeConfig;
+  /**
+   * Directory holding the built SPA. When it is set and holds a build, the app
+   * serves the app shell and falls back to it for unknown page routes.
+   */
+  webRoot?: string;
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
@@ -33,6 +39,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createAuthRoutes(deps));
   await app.register(createApiKeyRoutes(deps));
   await app.register(createFactoryRoutes(deps));
+
+  if (deps.webRoot) await registerStatic(app, deps.webRoot);
 
   return app;
 }
