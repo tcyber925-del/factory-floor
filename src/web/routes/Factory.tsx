@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router-dom';
 import AppShell from '../components/AppShell';
-import { api, roleLabel, type Factory } from '../lib/api';
+import { api, isUnauthorized, roleLabel, type Factory } from '../lib/api';
 
 export default function FactoryPage() {
   const { uid } = useParams();
@@ -10,6 +10,12 @@ export default function FactoryPage() {
     queryFn: () => api<{ factory: Factory; role: string }>(`/api/app/factories/${uid}`),
     enabled: Boolean(uid),
   });
+
+  // A 401 means the session is gone: the user belongs on the login page, not
+  // in front of a load error that would look like a missing factory.
+  if (factory.isError && isUnauthorized(factory.error)) {
+    return <Navigate to="/login" replace />;
+  }
 
   return (
     <AppShell>

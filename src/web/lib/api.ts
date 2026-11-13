@@ -33,6 +33,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+/** True when the failure is an authentication failure (HTTP 401). */
+export function isUnauthorized(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
 export function roleLabel(role: string): string {
   const labels: Record<string, string> = {
     ADMIN: 'Admin',

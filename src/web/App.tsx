@@ -1,17 +1,16 @@
-import { useQuery } from '@tanstack/react-query';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import { api, type User } from './lib/api';
+import { useSession } from './lib/session';
 import FactoryPage from './routes/Factory';
 import Home from './routes/Home';
 import Login from './routes/Login';
 
 export default function App() {
-  const me = useQuery({
-    queryKey: ['me'],
-    queryFn: () => api<{ user: User }>('/api/app/me'),
-  });
+  const me = useSession();
 
-  if (me.isLoading) {
+  // The redirect waits for the answer. `isPending` stays true until the
+  // session check has settled, so a signed-in user who reloads the page is not
+  // bounced through the login page.
+  if (me.isPending) {
     return (
       <div className="grid min-h-screen place-items-center text-sm text-[var(--muted)]">
         Loading…
@@ -21,13 +20,13 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={me.data ? <Navigate to="/" replace /> : <Login />} />
-      <Route path="/" element={me.data ? <Home /> : <Navigate to="/login" replace />} />
+      <Route path="/login" element={me.signedIn ? <Navigate to="/" replace /> : <Login />} />
+      <Route path="/" element={me.signedIn ? <Home /> : <Navigate to="/login" replace />} />
       <Route
         path="/factories/:uid"
-        element={me.data ? <FactoryPage /> : <Navigate to="/login" replace />}
+        element={me.signedIn ? <FactoryPage /> : <Navigate to="/login" replace />}
       />
-      <Route path="*" element={<Navigate to={me.data ? '/' : '/login'} replace />} />
+      <Route path="*" element={<Navigate to={me.signedIn ? '/' : '/login'} replace />} />
     </Routes>
   );
 }

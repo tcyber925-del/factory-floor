@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import DemoBanner from '../components/DemoBanner';
 import { api, ApiError, type User } from '../lib/api';
+import { meQueryKey } from '../lib/session';
 
 const demoUsers = [
   { name: 'Ada Lovelace', email: 'ada@acme.dev', role: 'Admin' },
@@ -18,8 +19,12 @@ export default function Login() {
         body: JSON.stringify({ email, password: 'factory' }),
       }),
     onSuccess: (data) => {
-      queryClient.setQueryData(['me'], data);
-      void queryClient.invalidateQueries({ queryKey: ['factories'] });
+      // The cached factory lists belong to the previous user. They are removed
+      // rather than invalidated, so the new list is fetched from scratch and
+      // the old cards never appear under the new user's header.
+      queryClient.removeQueries({ queryKey: ['factories'] });
+      queryClient.removeQueries({ queryKey: ['factory'] });
+      queryClient.setQueryData(meQueryKey, data);
     },
   });
 

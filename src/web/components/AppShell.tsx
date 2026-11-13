@@ -1,27 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { api, roleLabel, type User } from '../lib/api';
+import { api, roleLabel } from '../lib/api';
+import { clearSession, useSession } from '../lib/session';
 import DemoBanner from './DemoBanner';
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const me = useQuery({
-    queryKey: ['me'],
-    queryFn: () => api<{ user: User }>('/api/app/me'),
-  });
+  const me = useSession();
   const logout = useMutation({
     mutationFn: () => api<{ ok: boolean }>('/api/app/logout', { method: 'POST' }),
-    onSuccess: () => {
-      // The session is gone, so the cached identity is dropped and the cached
-      // factory lists are removed: they belonged to the user who just left.
-      queryClient.setQueryData(['me'], null);
-      queryClient.removeQueries({ queryKey: ['factories'] });
-      queryClient.removeQueries({ queryKey: ['factory'] });
-    },
+    onSuccess: () => clearSession(queryClient),
   });
 
-  const user = me.data?.user;
+  const user = me.user;
   const role = user?.roles[0] ?? 'VIEWER';
 
   return (
