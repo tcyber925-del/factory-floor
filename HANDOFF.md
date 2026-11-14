@@ -2,7 +2,7 @@
 
 > Auto-generated handoff for cloud agents continuing work on this repository.
 > Repository: https://github.com/tcyber925-del/warp-software-factory (private)
-> Default branch: `main` · HEAD: `9b26d62` (after adding this handoff)
+> Default branch: `main` · HEAD: `38a1b6e` (AGENTS.md added)
 
 ## 1. Project summary
 - **Name:** `warp-software-factory` v0.1.0 (private, `private: true`).
