@@ -30,3 +30,105 @@ export interface FactorySummary {
   avatar: string;
   definitionMode: string;
 }
+
+export const AGENT_TYPES = ['FOREMAN','TRIAGE','SPEC','IMPLEMENT','REVIEW','VERIFY','CUSTOM'] as const;
+export type AgentType = (typeof AGENT_TYPES)[number];
+export const WORK_ITEM_STAGES = ['TRIAGE','SPEC','IMPLEMENT','REVIEW','COMPLETE','CANCELLED'] as const;
+export type WorkItemStage = (typeof WORK_ITEM_STAGES)[number];
+export const WORK_ITEM_STATUSES = ['ACTIVE','WAITING_ON_HUMAN','BLOCKED','FAILED','COMPLETE','CANCELLED'] as const;
+export type WorkItemStatus = (typeof WORK_ITEM_STATUSES)[number];
+export const CHECKPOINTS = ['NONE','SPEC_APPROVAL','QUESTION','PR_REVIEW','MERGE'] as const;
+export type Checkpoint = (typeof CHECKPOINTS)[number];
+export const PRIORITIES = ['LOW','MEDIUM','HIGH','URGENT'] as const;
+export type Priority = (typeof PRIORITIES)[number];
+export const CONVERSATION_ROLES = ['USER','FOREMAN','AGENT','SYSTEM'] as const;
+export type ConversationRole = (typeof CONVERSATION_ROLES)[number];
+export const PROVIDERS = ['GITHUB','SLACK','LINEAR','JIRA','GITLAB','AZURE_DEVOPS','TEAMS','CUSTOM'] as const;
+export type Provider = (typeof PROVIDERS)[number];
+
+/**
+ * API response shapes. JSON columns are exposed as parsed values, never as
+ * strings, and secrets never include ciphertext, IV, or tag.
+ */
+export interface RepositoryDto {
+  id: string; factoryId: string; owner: string; name: string;
+  codeForge: Provider; defaultBranch: string; localPath: string | null;
+  cloneUrl: string | null; isPrimary: boolean; createdAt: string;
+}
+export interface AgentDto {
+  id: string; uid: string; factoryId: string; name: string; displayName: string;
+  agentType: AgentType; description: string; instructions: string;
+  model: string | null; harness: string | null; authSecretId: string | null;
+  runnerId: string | null; runnerName: string | null;
+  environmentId: string | null; environmentName: string | null;
+  enabled: boolean; isDefault: boolean;
+  settings: Record<string, unknown>; metadata: Record<string, unknown>;
+  createdAt: string; updatedAt: string;
+}
+export interface RouterDto {
+  id: string; factoryId: string; name: string; description: string;
+  type: 'COMPLEXITY' | 'PROMPT'; defaultModel: string; routing: unknown;
+  sourcePath: string | null;
+}
+export interface SkillDto {
+  id: string; factoryId: string; agentId: string | null; name: string;
+  description: string; content: string; sourcePath: string | null;
+}
+export interface RunnerDto {
+  id: string; factoryId: string; name: string; description: string;
+  os: 'linux' | 'macos' | 'windows'; arch: 'aarch64' | 'x86_64';
+  vcpus: number; memoryGb: number; dockerImage: string | null;
+  macosVersion: string | null; setupCommands: string[]; enabled: boolean;
+}
+export interface EnvironmentDto {
+  id: string; factoryId: string; name: string; description: string;
+  image: string | null; repositories: string[]; setupCommands: string[];
+  envVars: Record<string, string>;
+}
+export interface McpServerDto {
+  id: string; factoryId: string; name: string;
+  transport: 'WARP' | 'STDIO' | 'HTTP'; warpId: string | null;
+  command: string | null; args: string[]; env: Record<string, string>;
+  url: string | null; headers: Record<string, string>; enabled: boolean;
+}
+export interface SecretSummaryDto {
+  id: string; teamId: string; factoryId: string | null; name: string;
+  description: string; createdBy: string | null; creatorName: string | null;
+  createdAt: string; rotatedAt: string | null;
+}
+export interface IntegrationDto {
+  id: string; factoryId: string; provider: Provider;
+  status: 'NOT_CONNECTED' | 'SIMULATED' | 'CONNECTED' | 'ERROR';
+  account: string | null; config: Record<string, unknown>;
+  permissions: Record<string, unknown>; connectedAt: string | null;
+}
+export interface AccessMemberDto {
+  userId: string; name: string; email: string; role: Role;
+  explicit: boolean; teamRole: Role | null;
+}
+export interface ConfigCheckDto {
+  id: string; factoryId: string; commitSha: string | null;
+  status: 'SUCCESS' | 'FAILED'; errors: unknown[]; createdAt: string;
+}
+export interface WorkItemDto {
+  id: string; uid: string; factoryId: string; factoryUid: string; factoryName: string;
+  title: string; prompt: string; stage: WorkItemStage; status: WorkItemStatus;
+  checkpoint: Checkpoint; priority: Priority; requesterUserId: string | null;
+  labels: string[]; revisionCount: number;
+  createdAt: string; updatedAt: string; completedAt: string | null;
+}
+export interface MessageDto {
+  id: string; workItemId: string; runId: string | null; agentId: string | null;
+  role: ConversationRole; content: string; metadata: Record<string, unknown>;
+  createdAt: string;
+}
+export type DomainEventType =
+  | 'work_item.created'
+  | 'work_item.updated'
+  | 'conversation.message'
+  | 'factory.updated'
+  | 'config.changed';
+export interface DomainEvent {
+  seq: number; type: DomainEventType; factoryId: string; factoryUid: string;
+  at: string; workItemUid?: string; data?: Record<string, unknown>;
+}
