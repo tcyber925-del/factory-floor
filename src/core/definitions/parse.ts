@@ -99,8 +99,8 @@ function classify(path: string): Classified | null {
   if (segments.length === 3 && a === 'benchmarks' && c === 'suite.yaml') {
     return { kind: 'benchmark-suite', name: b! };
   }
-  if (segments.length === 5 && a === 'benchmarks' && c === 'tasks' && e!.endsWith('.yaml')) {
-    const name = e!.slice(0, -'.yaml'.length);
+  if (segments.length === 4 && a === 'benchmarks' && c === 'tasks' && d!.endsWith('.yaml')) {
+    const name = d!.slice(0, -'.yaml'.length);
     if (name) return { kind: 'benchmark-task', name };
   }
   return null;
@@ -273,6 +273,19 @@ export function parseDefinitionTree(files: DefinitionFile[]): ParseResult {
     }
 
     const repositories = factoryData ? resolveRepositories(factoryData, issues) : [];
+
+    if (factoryData) {
+      const defaults = isRecord(factoryData.agentDefaults) ? factoryData.agentDefaults : {};
+      if (isRecord(defaults.harness)) {
+        const type = asString(defaults.harness.type);
+        if (type && !SUPPORTED_HARNESSES.has(type)) {
+          issues.push({
+            path: 'factory.yaml',
+            message: `Unsupported harness type '${type}' in agentDefaults (supported: ${[...SUPPORTED_HARNESSES].join(', ')})`,
+          });
+        }
+      }
+    }
 
     const runners: ParsedRunner[] = [];
     const runnerNames = new Set<string>();
@@ -534,7 +547,9 @@ export function parseDefinitionTree(files: DefinitionFile[]): ParseResult {
     for (const router of routers) {
       const targets = routingTargets(router);
       for (const target of targets) {
-        if (!target) {
+        // A null target (or routing: null) inherits the router default.
+        if (target === null) continue;
+        if (target.trim().length === 0) {
           issues.push({ path: router.sourcePath, message: 'Router targets must be non-empty' });
         } else if (target === 'auto') {
           issues.push({
@@ -641,18 +656,18 @@ function resolveRepositories(
   return repositories;
 }
 
-function routingTargets(router: ParsedRouter): string[] {
+function routingTargets(router: ParsedRouter): Array<string | null> {
   const routing = router.routing;
   if (routing === null || routing === undefined) return [];
   if (Array.isArray(routing)) {
     return routing.map((item) => {
       if (typeof item === 'string') return item;
-      if (isRecord(item)) return asString(item.model) ?? '';
-      return '';
+      if (isRecord(item)) return asString(item.model) ?? null;
+      return null;
     });
   }
   if (isRecord(routing)) {
-    return Object.values(routing).map((value) => asString(value) ?? '');
+    return Object.values(routing).map((value) => asString(value) ?? null);
   }
   return [];
 }

@@ -109,6 +109,70 @@ describe('parseDefinitionTree', () => {
     expect(nested.ok).toBe(false);
   });
 
+  it('accepts null router targets and a null routing block', () => {
+    const nullTargets = parseDefinitionTree(
+      tree({
+        'routers/by-task.yaml':
+          'type: complexity\ndefault: gpt-5\nrouting:\n  easy: null\n  medium: gpt-5\n  hard: null\n',
+      }),
+    );
+    expect(nullTargets.ok).toBe(true);
+
+    const nullRouting = parseDefinitionTree(
+      tree({ 'routers/by-task.yaml': 'type: complexity\ndefault: gpt-5\nrouting: null\n' }),
+    );
+    expect(nullRouting.ok).toBe(true);
+  });
+
+  it('still rejects an auto or router-name target and an empty target', () => {
+    const autoTarget = parseDefinitionTree(
+      tree({ 'routers/by-task.yaml': 'type: complexity\ndefault: gpt-5\nrouting:\n  easy: auto\n' }),
+    );
+    expect(autoTarget.ok).toBe(false);
+
+    const routerTarget = parseDefinitionTree(
+      tree({ 'routers/by-task.yaml': 'type: complexity\ndefault: gpt-5\nrouting:\n  easy: by-task\n' }),
+    );
+    expect(routerTarget.ok).toBe(false);
+
+    const emptyTarget = parseDefinitionTree(
+      tree({ 'routers/by-task.yaml': 'type: complexity\ndefault: gpt-5\nrouting:\n  easy: "  "\n' }),
+    );
+    expect(emptyTarget.ok).toBe(false);
+  });
+
+  it('rejects an unsupported harness in agentDefaults and accepts a supported one', () => {
+    const withDefaults = (block: string) =>
+      factoryYaml.replace('agentDefaults:\n  model: auto\n', `agentDefaults:\n${block}`);
+
+    const gemini = parseDefinitionTree(
+      tree({
+        'factory.yaml': withDefaults('  harness:\n    type: gemini\n    model: gemini-2.5-pro\n'),
+      }),
+    );
+    expect(gemini.ok).toBe(false);
+    expect(gemini.ok ? [] : gemini.issues.map((issue) => issue.message).join(' ')).toMatch(/gemini/);
+
+    const oz = parseDefinitionTree(
+      tree({ 'factory.yaml': withDefaults('  harness:\n    type: oz\n    model: gpt-5\n') }),
+    );
+    expect(oz.ok).toBe(true);
+  });
+
+  it('preserves a benchmark suite task file', () => {
+    const result = parseDefinitionTree([
+      ...tree(),
+      {
+        path: 'benchmarks/perf/tasks/fix-bug.yaml',
+        content: 'title: Fix bug\nprompt: Do it\nsuccessCriteria: It passes\n',
+      },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(result.ok ? result.definition.preserved.map((entry) => entry.path) : []).toContain(
+      'benchmarks/perf/tasks/fix-bug.yaml',
+    );
+  });
+
   it('rejects an unknown runner reference', () => {
     const result = parseDefinitionTree(
       tree({
