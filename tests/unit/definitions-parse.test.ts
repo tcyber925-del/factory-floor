@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import { parseDefinitionTree, type DefinitionFile } from '../../src/core/definitions';
+
+const factoryYaml = `schemaVersion: v1alpha1
+name: payments
+description: Payments factory
+alias: Acme
+credentialStrategy: EXECUTOR
+repositories:
+  - owner: acme
+    name: payments-api
+agentDefaults:
+  model: auto
+`;
+
+const agent = (type: string, extra = '') => `---
+description: ${type} agent
+agentType: ${type}
+model: auto
+${extra}---
+# Prompt
+
+Do the ${type} work.
+`;
+
+function tree(overrides: Record<string, string> = {}, omit: string[] = []): DefinitionFile[] {
+  const files: DefinitionFile[] = [
+    { path: 'factory.yaml', content: factoryYaml },
+    { path: 'agents/foreman/agent.md', content: agent('FOREMAN') },
+    { path: 'agents/implementer/agent.md', content: agent('IMPLEMENT') },
+    { path: 'agents/implementer/skills/test-first/SKILL.md', content: '---\nname: test-first\ndescription: Write tests first.\n---\n\n# Test first\n' },
+    { path: 'skills/conventions/SKILL.md', content: '---\nname: conventions\ndescription: Shared conventions.\n---\n\n# Conventions\n' },
+    { path: 'skills/style/SKILL.md', content: '---\nname: style\ndescription: Shared style.\n---\n\n# Style\n' },
+    { path: 'runners/linux-standard.yaml', content: 'description: Linux\nsetupCommands:\n  - npm ci\ninstanceShape:\n  vcpus: 4\n  memoryGb: 8\nplatform:\n  os: linux\n  arch: x86_64\n  linux:\n    dockerImage: ubuntu:24.04\n' },
+    { path: 'routers/by-task.yaml', content: 'type: complexity\ndefault: gpt-5\nrouting:\n  easy: gpt-5-mini\n  medium: gpt-5\n  hard: claude-4.5-sonnet\n' },
+    { path: 'automations/labeled-issue/automation.md', content: '---\ntriggers:\n  - provider: github\n    event: issue_labeled\n---\n\nHandle it.\n' },
+  ];
+  for (const path of omit) {
+    const index = files.findIndex((file) => file.path === path);
+    if (index >= 0) files.splice(index, 1);
+  }
+  return files.map((file) => (overrides[file.path] ? { ...file, content: overrides[file.path]! } : file));
+}
+
+describe('parseDefinitionTree', () => {
+  it('parses a valid tree and preserves later-phase documents', () => {
+    const result = parseDefinitionTree(tree());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.definition.factory.name).toBe('payments');
+    expect(result.definition.repositories).toEqual([
+      { owner: 'acme', name: 'payments-api', codeForge: 'GITHUB' },
+    ]);
+    expect(result.definition.agents.map((entry) => entry.agentType).sort()).toEqual([
+      'FOREMAN',
+      'IMPLEMENT',
+    ]);
+    expect(
+      result.definition.agents.map((entry) => `${entry.name}:${entry.displayName}`).sort(),
+    ).toEqual(['foreman:foreman', 'implementer:implementer']);
+    expect(result.definition.skills).toHaveLength(3);
+    expect(result.definition.routers[0]?.name).toBe('by-task');
+    expect(result.definition.preserved.map((entry) => entry.path)).toContain(
+      'automations/labeled-issue/automation.md',
+    );
+  });
+
+  it('normalizes the MAIN alias to FOREMAN', () => {
+    const result = parseDefinitionTree(
+      tree({ 'agents/foreman/agent.md': agent('MAIN') }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.definition.agents[0]?.agentType).toBe('FOREMAN');
+  });
+
+  it('rejects a missing foreman', () => {
+    const result = parseDefinitionTree(tree({}, ['agents/foreman/agent.md']));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.issues[0]?.message).toMatch(/exactly one FOREMAN/i);
+  });
+
+  it('rejects two foremen', () => {
+    const result = parseDefinitionTree(
+      tree({ 'agents/implementer/agent.md': agent('FOREMAN') }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.issues.some((issue) => /exactly one FOREMAN/i.test(issue.message))).toBe(true);
+  });
+
+  it('rejects model and harness together', () => {
+    const result = parseDefinitionTree(
+      tree({
+        'agents/implementer/agent.md': `---\ndescription: bad\nagentType: IMPLEMENT\nmodel: auto\nharness:\n  type: oz\n---\n\nPrompt\n`,
+      }),
+    );
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects a router target that names auto or another router', () => {
+    const auto = parseDefinitionTree(
+      tree({ 'routers/by-task.yaml': 'type: complexity\ndefault: auto\nrouting:\n  easy: gpt-5-mini\n' }),
+    );
+    expect(auto.ok).toBe(false);
+    expect(auto.ok ? [] : auto.issues.map((issue) => issue.message).join(' ')).toMatch(/concrete model|auto/);
+
+    const nested = parseDefinitionTree(
+      tree({ 'routers/by-task.yaml': 'type: complexity\ndefault: gpt-5\nrouting:\n  easy: by-task\n' }),
+    );
+    expect(nested.ok).toBe(false);
+  });
+
+  it('rejects an unknown runner reference', () => {
+    const result = parseDefinitionTree(
+      tree({
+        'agents/implementer/agent.md': `---\ndescription: agent\nagentType: IMPLEMENT\nmodel: auto\nrunner: missing-runner\n---\n\nPrompt\n`,
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.ok ? [] : result.issues.map((issue) => issue.message).join(' ')).toMatch(/missing-runner/);
+  });
+
+  it('reports YAML line numbers', () => {
+    const result = parseDefinitionTree(
+      tree({ 'runners/linux-standard.yaml': 'description: [unclosed\n' }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.issues[0]?.path).toBe('runners/linux-standard.yaml');
+      expect(result.issues[0]?.line).toBeGreaterThan(0);
+    }
+  });
+
+  it('rejects path traversal and unknown definition files', () => {
+    const traversal = parseDefinitionTree([
+      { path: '../factory.yaml', content: factoryYaml },
+    ]);
+    expect(traversal.ok).toBe(false);
+
+    const unknown = parseDefinitionTree([
+      ...tree(),
+      { path: 'agents/foreman/unknown.yaml', content: 'x: 1\n' },
+    ]);
+    expect(unknown.ok).toBe(false);
+  });
+
+  it('rejects a duplicate skill name in the same scope', () => {
+    const result = parseDefinitionTree(
+      tree({
+        'skills/style/SKILL.md': '---\nname: conventions\ndescription: Duplicate.\n---\n\n# Duplicate\n',
+      }),
+    );
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects an empty factories tree', () => {
+    const result = parseDefinitionTree([]);
+    expect(result.ok).toBe(false);
+    expect(result.ok ? [] : result.issues[0]?.message).toMatch(/factory\.yaml/);
+  });
+});
