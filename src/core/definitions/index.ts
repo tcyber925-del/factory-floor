@@ -1,6 +1,16 @@
 export * from './types';
 export { definitionDocuments, schemaDocumentJson, validateDocument } from './schema';
 export { parseDefinitionTree } from './parse';
+export { buildDefinitionFiles, isManagedPath, treeDigest } from './build';
+export {
+  applyDefinition,
+  applyDefinitionTx,
+  exportDefinition,
+  syncFactoryFiles,
+  type ApplyDefinitionInput,
+  type ApplyDefinitionResult,
+} from './apply';
+export { writeDefinitionMirror } from './mirror';
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

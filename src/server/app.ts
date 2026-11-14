@@ -7,6 +7,7 @@ import { registerErrorHandling } from './plugins/errors';
 import { registerSecurity } from './plugins/security';
 import { createApiKeyRoutes } from './routes/api-keys';
 import { createAuthRoutes } from './routes/auth';
+import { createDefinitionRoutes } from './routes/definitions';
 import { createFactoryRoutes } from './routes/factories';
 import { createHealthRoutes } from './routes/health';
 import { registerStatic } from './static';
@@ -20,6 +21,11 @@ export interface AppDeps {
    * serves the app shell and falls back to it for unknown page routes.
    */
   webRoot?: string;
+  /**
+   * Root directory of the on-disk definition mirror. When it is set, an applied
+   * definition is mirrored to `<definitionsDir>/<factoryUid>/` after commit.
+   */
+  definitionsDir?: string;
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
@@ -39,6 +45,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createAuthRoutes(deps));
   await app.register(createApiKeyRoutes(deps));
   await app.register(createFactoryRoutes(deps));
+  await app.register(
+    createDefinitionRoutes({
+      db: deps.db,
+      config: deps.config,
+      definitionsDir: deps.definitionsDir,
+    }),
+  );
 
   if (deps.webRoot) await registerStatic(app, deps.webRoot);
 
