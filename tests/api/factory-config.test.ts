@@ -293,4 +293,89 @@ describe('factory configuration API', () => {
     expect(unknownSetting.statusCode).toBe(400);
     await closeApp(ctx);
   });
+
+  it('keeps one primary repository and rejects duplicate or demoted-foreman input', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const twoPrimary = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories',
+      headers: { cookie },
+      payload: {
+        name: 'Two Primary',
+        repositories: [
+          { owner: 'acme', name: 'one', isPrimary: true },
+          { owner: 'acme', name: 'two', isPrimary: true },
+        ],
+      },
+    });
+    expect(twoPrimary.statusCode).toBe(201);
+    const repoRows = ctx.db
+      .select()
+      .from(repositories)
+      .where(eq(repositories.factoryId, twoPrimary.json().factory.id))
+      .all();
+    expect(repoRows.filter((row) => row.isPrimary)).toHaveLength(1);
+
+    const duplicateRepos = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories',
+      headers: { cookie },
+      payload: {
+        name: 'Duplicate Repos',
+        repositories: [
+          { owner: 'acme', name: 'same' },
+          { owner: 'acme', name: 'same' },
+        ],
+      },
+    });
+    expect(duplicateRepos.statusCode).toBe(409);
+
+    const aliasCollision = await ctx.app.inject({
+      method: 'PATCH',
+      url: '/api/app/factories/demo-payments',
+      headers: { cookie },
+      payload: { alias: 'DOCS' },
+    });
+    expect(aliasCollision.statusCode).toBe(409);
+
+    const foreman = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/agents',
+      headers: { cookie },
+      payload: { name: 'solo-foreman', agentType: 'FOREMAN', model: 'auto' },
+    });
+    expect(foreman.statusCode).toBe(201);
+    const demoted = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${foreman.json().agent.id}`,
+      headers: { cookie },
+      payload: { agentType: 'CUSTOM' },
+    });
+    expect(demoted.statusCode).toBe(409);
+    await closeApp(ctx);
+  });
+
+  it('revokes an explicit admin override by falling back to the team role', async () => {
+    const ctx = await makeApp();
+    const admin = await loginAs(ctx.app, 'ada@acme.dev');
+    const granted = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/app/factories/demo-payments/access/usr_ada',
+      headers: { cookie: admin },
+      payload: { role: 'ADMIN' },
+    });
+    expect(granted.statusCode).toBe(200);
+
+    // The sole admin holds an explicit ADMIN override that mirrors the team
+    // role; revoking it must not be rejected as "no admin left".
+    const revoked = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/api/app/factories/demo-payments/access/usr_ada',
+      headers: { cookie: admin },
+    });
+    expect(revoked.statusCode).toBe(200);
+    await closeApp(ctx);
+  });
 });

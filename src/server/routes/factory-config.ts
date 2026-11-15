@@ -239,6 +239,9 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
         'A factory with this alias already exists',
       );
 
+      const repoKeys = body.repositories.map((repo) => `${repo.owner}/${repo.name}/${repo.codeForge}`);
+      assertUnique(new Set(repoKeys).size !== repoKeys.length, 'The payload has duplicate repositories');
+
       const id = newId.factory();
       const uid = uuid();
       const now = new Date().toISOString();
@@ -261,6 +264,9 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
           .run();
         tx.insert(factoryMembers).values({ factoryId: id, userId: user.id, role: 'ADMIN' }).run();
 
+        // Exactly one repository is primary: the first explicitly flagged one,
+        // otherwise the first repository in the payload.
+        const primaryIndex = body.repositories.findIndex((repo) => repo.isPrimary === true);
         body.repositories.forEach((repo, index) => {
           tx.insert(repositories)
             .values({
@@ -272,7 +278,7 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
               defaultBranch: repo.defaultBranch,
               localPath: repo.localPath ?? null,
               cloneUrl: repo.cloneUrl ?? null,
-              isPrimary: repo.isPrimary ?? index === 0,
+              isPrimary: index === (primaryIndex === -1 ? 0 : primaryIndex),
               createdAt: now,
             })
             .run();
@@ -324,9 +330,14 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
           const siblings = db
             .select()
             .from(factories)
-            .where(and(eq(factories.teamId, ctx.teamId), eq(factories.alias, alias)))
+            .where(eq(factories.teamId, ctx.teamId))
             .all();
-          assertUnique(siblings.length > 0, 'A factory with this alias already exists');
+          assertUnique(
+            siblings.some(
+              (row) => row.id !== current.id && row.alias.toLowerCase() === alias.toLowerCase(),
+            ),
+            'A factory with this alias already exists',
+          );
         }
 
         const now = new Date().toISOString();
@@ -664,6 +675,9 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
         assertModelOrHarness(model, harness, routerNames(ctx.id));
         assertBelongsToFactory(ctx.id, body.runnerId, body.environmentId);
         if (body.agentType) assertForemanRule(ctx.id, body.agentType, current.id);
+        if (current.agentType === 'FOREMAN' && body.agentType && body.agentType !== 'FOREMAN') {
+          throw new AppError('conflict', 'A factory must keep its Foreman; assign another agent first', 409);
+        }
 
         const now = new Date().toISOString();
         const row = db.transaction((tx) => {
@@ -1452,7 +1466,16 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
         const user = requireUser(request);
         const ctx = await scoped(request, request.params.uid, 'ADMIN');
         const target = request.params.userId;
-        assertAdminsRemain(ctx.id, ctx.teamId, [{ userId: target, role: null }]);
+        // Removing the override falls back to the team role, so that is the
+        // effective role to test against the "keep one admin" rule.
+        const teamMembership = db
+          .select()
+          .from(teamMemberships)
+          .where(and(eq(teamMemberships.teamId, ctx.teamId), eq(teamMemberships.userId, target)))
+          .get();
+        assertAdminsRemain(ctx.id, ctx.teamId, [
+          { userId: target, role: parseRole(teamMembership?.role) },
+        ]);
         db.transaction((tx) => {
           tx.delete(factoryMembers)
             .where(and(eq(factoryMembers.factoryId, ctx.id), eq(factoryMembers.userId, target)))
