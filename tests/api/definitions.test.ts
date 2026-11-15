@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { agents, configChecks, factoryFiles, routers } from '../../src/db/schema';
+import { agentMcpServers, agents, configChecks, factoryFiles, mcpServers, routers } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp } from './helpers';
 
 const dirs: string[] = [];
@@ -215,6 +215,63 @@ describe('definition endpoints', () => {
       payload: { files: files() },
     });
     expect(denied.statusCode).toBe(403);
+    await closeApp(ctx);
+  });
+
+  it('removes agent MCP attachments when the server leaves the definition tree', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const withServer = files({
+      'factory.yaml': `schemaVersion: v1alpha1
+name: payments
+description: Payments factory
+alias: payments
+credentialStrategy: EXECUTOR
+repositories:
+  - owner: acme
+    name: payments-api
+agentDefaults:
+  model: auto
+mcpServers:
+  linear:
+    warpId: linear
+`,
+    });
+
+    const applied = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/app/factories/demo-payments/definition',
+      headers: { cookie },
+      payload: { files: withServer },
+    });
+    expect(applied.statusCode).toBe(200);
+    expect(applied.json().applied).toBe(true);
+
+    const servers = ctx.db.select().from(mcpServers).all();
+    expect(servers).toHaveLength(1);
+    const serverId = servers[0]!.id;
+
+    const attachments = ctx.db.select().from(agentMcpServers).all();
+    expect(attachments.length).toBeGreaterThan(0);
+    expect(attachments.every((row) => row.mcpServerId === serverId)).toBe(true);
+
+    // Re-apply with the factory-level MCP server removed. `upsertDefinitionMcp`
+    // deletes the mcp_servers row but skips the explicit agent_mcp_servers
+    // delete when the tree declares no servers; cleanup must come from the
+    // agent_mcp_servers.mcp_server_id ON DELETE CASCADE.
+    const withoutServer = files();
+    const reapplied = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/app/factories/demo-payments/definition',
+      headers: { cookie },
+      payload: { files: withoutServer },
+    });
+    expect(reapplied.statusCode).toBe(200);
+    expect(reapplied.json().applied).toBe(true);
+
+    expect(ctx.db.select().from(mcpServers).where(eq(mcpServers.id, serverId)).all()).toHaveLength(0);
+    expect(ctx.db.select().from(agentMcpServers).where(eq(agentMcpServers.mcpServerId, serverId)).all()).toHaveLength(0);
     await closeApp(ctx);
   });
 });
