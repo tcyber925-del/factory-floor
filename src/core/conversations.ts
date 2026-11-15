@@ -1,0 +1,65 @@
+import { eq } from 'drizzle-orm';
+import type { Db } from '../db/client';
+import { conversations, workItems } from '../db/schema';
+import type { ConversationRole, MessageDto } from '../shared/types';
+import { writeAudit } from './audit';
+import { newId } from './ids';
+
+type DbLike = Pick<Db, 'select' | 'insert' | 'update'>;
+
+export type MessageSummary = MessageDto;
+
+export function toMessage(row: typeof conversations.$inferSelect): MessageSummary {
+  return {
+    ...row,
+    role: row.role as ConversationRole,
+    metadata: JSON.parse(row.metadata) as Record<string, unknown>,
+  };
+}
+
+export function listMessages(db: DbLike, workItemId: string, after?: string): MessageSummary[] {
+  const rows = db.select().from(conversations).where(eq(conversations.workItemId, workItemId)).all();
+  const ordered = rows.sort(
+    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+  );
+  const start = after ? ordered.findIndex((row) => row.id === after) + 1 : 0;
+  return ordered.slice(start).map(toMessage);
+}
+
+export function createMessage(
+  db: Db,
+  input: {
+    workItemId: string;
+    content: string;
+    role: ConversationRole;
+    agentId: string | null;
+    metadata?: Record<string, unknown>;
+    createdAt?: string;
+    actorUserId?: string | null;
+  },
+): MessageSummary {
+  const timestamp = input.createdAt ?? new Date().toISOString();
+  const id = newId.conversation();
+  db.transaction((tx) => {
+    tx.insert(conversations)
+      .values({
+        id,
+        workItemId: input.workItemId,
+        agentId: input.agentId,
+        role: input.role,
+        content: input.content,
+        metadata: JSON.stringify(input.metadata ?? {}),
+        createdAt: timestamp,
+      })
+      .run();
+    tx.update(workItems).set({ updatedAt: timestamp }).where(eq(workItems.id, input.workItemId)).run();
+    writeAudit(tx, {
+      actorUserId: input.actorUserId ?? null,
+      action: 'work_item.message.created',
+      subjectType: 'work_item',
+      subjectId: input.workItemId,
+      detail: { role: input.role },
+    });
+  });
+  return toMessage(db.select().from(conversations).where(eq(conversations.id, id)).get()!);
+}

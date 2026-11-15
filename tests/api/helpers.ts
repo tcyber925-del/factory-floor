@@ -3,6 +3,7 @@ import { seed } from '../../src/core/seed';
 import { createDb, type Db, type Sqlite } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { buildApp } from '../../src/server/app';
+import { EventBus } from '../../src/server/events';
 import { loadConfig, type RuntimeConfig } from '../../src/shared/config';
 
 const testKey = Buffer.alloc(32, 7).toString('base64');
@@ -23,20 +24,23 @@ export interface TestContext {
   app: FastifyInstance;
   db: Db;
   sqlite: Sqlite;
+  events: EventBus;
 }
 
 export async function makeApp(options: { webRoot?: string; definitionsDir?: string } = {}): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
   migrate(sqlite);
   seed(db);
+  const events = new EventBus();
   const app = await buildApp({
     db,
     sqlite,
     config: testConfig(),
     webRoot: options.webRoot,
     definitionsDir: options.definitionsDir,
+    events,
   });
-  return { app, db, sqlite };
+  return { app, db, sqlite, events };
 }
 
 export async function loginAs(app: FastifyInstance, email: string): Promise<string> {
