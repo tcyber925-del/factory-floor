@@ -8,6 +8,7 @@ import { registerSecurity } from './plugins/security';
 import { createApiKeyRoutes } from './routes/api-keys';
 import { createAuthRoutes } from './routes/auth';
 import { createDefinitionRoutes } from './routes/definitions';
+import { createFactoryConfigRoutes } from './routes/factory-config';
 import { createFactoryRoutes } from './routes/factories';
 import { createHealthRoutes } from './routes/health';
 import { registerStatic } from './static';
@@ -45,6 +46,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createAuthRoutes(deps));
   await app.register(createApiKeyRoutes(deps));
   await app.register(createFactoryRoutes(deps));
+  await app.register(createFactoryConfigRoutes({ db: deps.db, config: deps.config }));
   await app.register(
     createDefinitionRoutes({
       db: deps.db,
