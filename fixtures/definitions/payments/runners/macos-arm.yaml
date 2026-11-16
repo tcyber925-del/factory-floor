@@ -1,0 +1,11 @@
+description: macOS sandbox for browser verification.
+platform:
+  os: macos
+  arch: aarch64
+  mac:
+    version: "15"
+instanceShape:
+  vcpus: 6
+  memoryGb: 14
+setupCommands:
+  - npm ci

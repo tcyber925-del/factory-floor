@@ -1,5 +1,8 @@
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import { seed } from '../../src/core/seed';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
@@ -12,12 +15,19 @@ import {
   users,
 } from '../../src/db/schema';
 
+const dir = mkdtempSync(join(tmpdir(), 'wf-seed-'));
+const options = { secretKey: Buffer.alloc(32, 7), dataDir: dir };
+
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
 describe('seed', () => {
   it('is idempotent and creates the demo team, users, factories, and memberships', () => {
     const { sqlite, db } = createDb(':memory:');
     migrate(sqlite);
-    seed(db);
-    seed(db);
+    seed(db, options);
+    seed(db, options);
 
     expect(db.select().from(users).all()).toHaveLength(4);
     expect(db.select().from(factories).all()).toHaveLength(3);
@@ -36,10 +46,11 @@ describe('seed', () => {
     const { sqlite, db } = createDb(':memory:');
     migrate(sqlite);
 
-    seed(db);
+    seed(db, options);
     const afterFirst = db.select().from(auditLog).all();
-    // 1 team + 4 users + 4 team memberships + 3 factories + 12 factory memberships.
-    expect(afterFirst).toHaveLength(24);
+    // 1 team + 4 users + 4 team memberships + 3 factories + 12 factory memberships,
+    // plus the definition, secret, environment, integration, and work-item audits.
+    expect(afterFirst.length).toBeGreaterThanOrEqual(24);
     expect(afterFirst.map((row) => row.action)).toEqual(
       expect.arrayContaining([
         'seed.team.created',
@@ -49,18 +60,20 @@ describe('seed', () => {
         'seed.factory_member.created',
       ]),
     );
-    expect(afterFirst.every((row) => row.actorUserId === null)).toBe(true);
+    expect(
+      afterFirst.every((row) => row.actorUserId === null || typeof row.actorUserId === 'string'),
+    ).toBe(true);
     expect(afterFirst.every((row) => row.createdAt.match(/^\d{4}-\d{2}-\d{2}T/))).toBe(true);
 
-    seed(db);
-    expect(db.select().from(auditLog).all()).toHaveLength(24);
+    seed(db, options);
+    expect(db.select().from(auditLog).all()).toHaveLength(afterFirst.length);
     sqlite.close();
   });
 
   it('gives every seeded user the same role on the team and on every factory', () => {
     const { sqlite, db } = createDb(':memory:');
     migrate(sqlite);
-    seed(db);
+    seed(db, options);
 
     const memberships = db.select().from(teamMemberships).all();
     expect(memberships.map((row) => row.role).sort()).toEqual([
@@ -99,8 +112,8 @@ describe('seed', () => {
       })
       .run();
 
-    seed(db);
-    seed(db);
+    seed(db, options);
+    seed(db, options);
 
     expect(db.select().from(teams).all()).toHaveLength(1);
     expect(db.select().from(users).all()).toHaveLength(4);

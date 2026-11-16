@@ -46,15 +46,15 @@ describe('factory configuration API', () => {
     });
     expect(duplicate.statusCode).toBe(409);
 
-    // The Phase 1 seed creates no agents, so the first Foreman is created here
-    // before asserting that a second one is rejected.
-    const firstForeman = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/app/factories/demo-payments/agents',
-      headers: { cookie },
-      payload: { name: 'foreman-one', agentType: 'FOREMAN', model: 'auto' },
-    });
-    expect(firstForeman.statusCode).toBe(201);
+    // The demo seed applies the definition tree, so demo-payments already has a
+    // FOREMAN. Creating another is rejected directly.
+    const seededForeman = ctx.db
+      .select()
+      .from(agents)
+      .where(eq(agents.factoryId, 'fac_demo_payments'))
+      .all()
+      .filter((row) => row.agentType === 'FOREMAN');
+    expect(seededForeman).toHaveLength(1);
 
     const secondForeman = await ctx.app.inject({
       method: 'POST',
@@ -340,16 +340,18 @@ describe('factory configuration API', () => {
     });
     expect(aliasCollision.statusCode).toBe(409);
 
-    const foreman = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/app/factories/demo-payments/agents',
-      headers: { cookie },
-      payload: { name: 'solo-foreman', agentType: 'FOREMAN', model: 'auto' },
-    });
-    expect(foreman.statusCode).toBe(201);
+    // The demo seed already applied a definition tree, so demo-payments has a
+    // FOREMAN; demoting it must be rejected (a factory always keeps one).
+    const foreman = ctx.db
+      .select()
+      .from(agents)
+      .where(eq(agents.factoryId, 'fac_demo_payments'))
+      .all()
+      .find((row) => row.agentType === 'FOREMAN');
+    expect(foreman).toBeTruthy();
     const demoted = await ctx.app.inject({
       method: 'PATCH',
-      url: `/api/app/factories/demo-payments/agents/${foreman.json().agent.id}`,
+      url: `/api/app/factories/demo-payments/agents/${foreman!.id}`,
       headers: { cookie },
       payload: { agentType: 'CUSTOM' },
     });

@@ -1,0 +1,12 @@
+description: Default Linux sandbox for Payments work.
+platform:
+  os: linux
+  arch: x86_64
+  linux:
+    dockerImage: ubuntu:24.04
+instanceShape:
+  vcpus: 4
+  memoryGb: 8
+setupCommands:
+  - npm ci
+  - npm test

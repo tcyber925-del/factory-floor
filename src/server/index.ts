@@ -4,6 +4,7 @@ import { loadEnvFile } from 'node:process';
 import { ensureRuntimeSecrets, loadConfig } from '../shared/config';
 import { createDb } from '../db/client';
 import { migrate } from '../db/migrate';
+import { deriveKey } from '../core/crypto';
 import { seed } from '../core/seed';
 import { buildApp } from './app';
 
@@ -19,7 +20,9 @@ async function main() {
 
   const { sqlite, db } = createDb(config.dbPath);
   migrate(sqlite);
-  if (config.demoMode) seed(db);
+  if (config.demoMode) {
+    seed(db, { secretKey: deriveKey(config.secretKey), dataDir: config.dataDir });
+  }
 
   const app = await buildApp({
     db,

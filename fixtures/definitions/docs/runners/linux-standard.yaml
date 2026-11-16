@@ -1,0 +1,11 @@
+description: Lightweight Linux sandbox for documentation checks.
+platform:
+  os: linux
+  arch: x86_64
+  linux:
+    dockerImage: ubuntu:24.04
+instanceShape:
+  vcpus: 2
+  memoryGb: 4
+setupCommands:
+  - npm ci

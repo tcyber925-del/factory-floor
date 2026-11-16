@@ -1,0 +1,13 @@
+schemaVersion: v1alpha1
+name: Docs
+description: Keep the product documentation accurate and consistent.
+alias: docs
+credentialStrategy: EXECUTOR
+codeForges:
+  - GITHUB
+repositories:
+  - owner: acme
+    name: docs
+    codeForge: GITHUB
+agentDefaults:
+  model: auto

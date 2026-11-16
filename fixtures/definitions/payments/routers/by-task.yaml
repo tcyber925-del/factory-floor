@@ -1,0 +1,6 @@
+type: complexity
+default: gpt-5
+routing:
+  easy: gpt-5-mini
+  medium: gpt-5
+  hard: claude-4.5-sonnet

@@ -1,9 +1,35 @@
 import { and, eq } from 'drizzle-orm';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Db } from '../db/client';
-import { factories, factoryMembers, teamMemberships, teams, users } from '../db/schema';
-import type { Role } from '../shared/types';
+import {
+  agentMcpServers,
+  agents,
+  conversations,
+  environments,
+  factories,
+  factoryFiles,
+  factoryMembers,
+  integrations,
+  mcpServers,
+  repositories,
+  secrets,
+  teamMemberships,
+  teams,
+  users,
+  workItems,
+} from '../db/schema';
+import type { ConversationRole, Role } from '../shared/types';
 import { writeAudit } from './audit';
 import { hashUserPassword } from './auth';
+import { encryptSecret } from './crypto';
+import {
+  applyDefinitionTx,
+  parseDefinitionTree,
+  readDefinitionDir,
+  writeDefinitionMirror,
+} from './definitions';
+import { newId } from './ids';
 
 export const demoTeamId = 'team_demo';
 export const demoFactoryIds = {
@@ -14,6 +40,18 @@ export const demoFactoryIds = {
 
 /** The transaction handle Drizzle hands to a `db.transaction` callback. */
 type SeedTx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+export interface SeedOptions {
+  secretKey: Buffer;
+  dataDir: string;
+  now?: Date;
+}
+
+const fixturesDir = fileURLToPath(new URL('../../fixtures/definitions/', import.meta.url));
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
 
 const demoUsers: Array<{
   id: string;
@@ -52,6 +90,321 @@ const demoFactories = [
   },
 ] as const;
 
+type FactoryKey = keyof typeof demoFactoryIds;
+
+const demoSecrets: Array<{ factory: FactoryKey; name: string; value: string; description: string }> = [
+  {
+    factory: 'payments',
+    name: 'GITHUB_TOKEN',
+    value: 'ghp_demo_payments_local_only',
+    description: 'Demo GitHub token for the Payments implementer and reviewer.',
+  },
+  {
+    factory: 'payments',
+    name: 'SLACK_BOT_TOKEN',
+    value: 'xoxb_demo_payments_local_only',
+    description: 'Demo Slack token for the Payments foreman.',
+  },
+  {
+    factory: 'payments',
+    name: 'LINEAR_API_KEY',
+    value: 'lin_api_demo_payments_local_only',
+    description: 'Demo Linear key for the Payments foreman.',
+  },
+  {
+    factory: 'docs',
+    name: 'DOCS_DEPLOY_TOKEN',
+    value: 'docs_demo_deploy_local_only',
+    description: 'Demo deploy token for the Docs reviewer.',
+  },
+];
+
+const demoMcpServers: Array<{
+  factory: FactoryKey;
+  name: string;
+  transport: 'STDIO' | 'WARP';
+  warpId?: string;
+  command?: string;
+  args?: string[];
+  agents: string[];
+}> = [
+  {
+    factory: 'payments',
+    name: 'repo-tools',
+    transport: 'STDIO',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-filesystem', 'data/repos'],
+    agents: ['implementer', 'reviewer'],
+  },
+  { factory: 'payments', name: 'linear', transport: 'WARP', warpId: 'linear', agents: ['foreman'] },
+  {
+    factory: 'web',
+    name: 'repo-tools',
+    transport: 'STDIO',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-filesystem', 'data/repos'],
+    agents: ['verifier'],
+  },
+];
+
+const demoIntegrations: Array<{ factory: FactoryKey; provider: string }> = [
+  { factory: 'payments', provider: 'GITHUB' },
+  { factory: 'payments', provider: 'SLACK' },
+  { factory: 'payments', provider: 'LINEAR' },
+  { factory: 'docs', provider: 'GITHUB' },
+  { factory: 'web', provider: 'GITHUB' },
+  { factory: 'web', provider: 'SLACK' },
+];
+
+interface DemoMessage {
+  role: ConversationRole;
+  content: string;
+  agent: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+interface DemoWorkItem {
+  id: string;
+  uid: string;
+  factory: FactoryKey;
+  title: string;
+  prompt: string;
+  stage: string;
+  status: string;
+  checkpoint: string;
+  priority: string;
+  requester: string | null;
+  labels: string[];
+  sourceType?: 'SCHEDULE';
+  sourceRef?: Record<string, unknown>;
+  complete?: boolean;
+  messages: DemoMessage[];
+}
+
+const demoWorkItems: DemoWorkItem[] = [
+  {
+    id: 'wi_demo_1',
+    uid: 'a1b2c3d4-0001-4000-8000-000000000001',
+    factory: 'payments',
+    title: 'Add idempotency keys to refunds',
+    prompt: 'Make a retried refund request safe to replay.',
+    stage: 'REVIEW',
+    status: 'WAITING_ON_HUMAN',
+    checkpoint: 'PR_REVIEW',
+    priority: 'HIGH',
+    requester: 'usr_sam',
+    labels: ['backend', 'payments'],
+    messages: [
+      {
+        role: 'USER',
+        agent: null,
+        content:
+          'Add an idempotency key to the refund endpoint so a retried request cannot refund twice.',
+      },
+      {
+        role: 'FOREMAN',
+        agent: 'foreman',
+        content: 'Triage is done and the implementation is ready for review. The pull request is open.',
+      },
+      {
+        role: 'AGENT',
+        agent: 'reviewer',
+        content:
+          'The key is stored and checked before the refund runs. One advisory finding: the replay window is not documented.',
+        metadata: {
+          findings: [{ severity: 'advisory', message: 'Document the idempotency replay window.' }],
+        },
+      },
+    ],
+  },
+  {
+    id: 'wi_demo_2',
+    uid: 'a1b2c3d4-0002-4000-8000-000000000002',
+    factory: 'payments',
+    title: 'Fix timezone bug in invoice PDF',
+    prompt: 'Invoices show the wrong date for tenants east of UTC.',
+    stage: 'SPEC',
+    status: 'WAITING_ON_HUMAN',
+    checkpoint: 'SPEC_APPROVAL',
+    priority: 'HIGH',
+    requester: 'usr_ada',
+    labels: ['bug', 'pdf'],
+    messages: [
+      {
+        role: 'USER',
+        agent: null,
+        content: 'Invoice PDFs show the wrong date for tenants in UTC+13.',
+      },
+      {
+        role: 'FOREMAN',
+        agent: 'foreman',
+        content: 'This spans two date-formatting paths, so a spec is required.',
+      },
+      {
+        role: 'AGENT',
+        agent: 'spec',
+        content:
+          '## Spec\n\n- Render invoice dates from the tenant timezone, not the server clock.\n- Add a test for a UTC+13 tenant crossing midnight.',
+        metadata: { kind: 'spec' },
+      },
+    ],
+  },
+  {
+    id: 'wi_demo_3',
+    uid: 'a1b2c3d4-0003-4000-8000-000000000003',
+    factory: 'payments',
+    title: 'Add a Local development section to README',
+    prompt: 'Document how to run the API and web app locally.',
+    stage: 'COMPLETE',
+    status: 'COMPLETE',
+    checkpoint: 'NONE',
+    priority: 'LOW',
+    requester: 'usr_lin',
+    labels: ['docs'],
+    complete: true,
+    messages: [
+      {
+        role: 'USER',
+        agent: null,
+        content: 'Add a Local development section to the README.',
+      },
+      { role: 'FOREMAN', agent: 'foreman', content: 'Docs-only change; review is complete.' },
+      { role: 'SYSTEM', agent: null, content: 'Merged as PR #138.' },
+    ],
+  },
+  {
+    id: 'wi_demo_4',
+    uid: 'a1b2c3d4-0004-4000-8000-000000000004',
+    factory: 'payments',
+    title: 'Investigate 500s on checkout',
+    prompt: 'Checkout returns 500s for a few tenants since this morning.',
+    stage: 'TRIAGE',
+    status: 'BLOCKED',
+    checkpoint: 'QUESTION',
+    priority: 'URGENT',
+    requester: 'usr_ada',
+    labels: ['incident'],
+    messages: [
+      {
+        role: 'USER',
+        agent: null,
+        content: 'Checkout returns 500s for a few tenants since this morning.',
+      },
+      {
+        role: 'AGENT',
+        agent: 'triage',
+        content: 'The failing requests share a tenant id I cannot map from the logs alone.',
+        metadata: {
+          kind: 'question',
+          question: 'Please share a failing request ID so I can identify the tenant.',
+        },
+      },
+      { role: 'SYSTEM', agent: null, content: 'Waiting on a human answer.' },
+    ],
+  },
+  {
+    id: 'wi_demo_5',
+    uid: 'a1b2c3d4-0005-4000-8000-000000000005',
+    factory: 'payments',
+    title: 'Rate-limit the public API',
+    prompt: 'Protect the public API from bursts with a token bucket.',
+    stage: 'IMPLEMENT',
+    status: 'FAILED',
+    checkpoint: 'NONE',
+    priority: 'MEDIUM',
+    requester: 'usr_sam',
+    labels: ['api', 'reliability'],
+    messages: [
+      { role: 'USER', agent: null, content: 'Add rate limiting to the public API.' },
+      { role: 'FOREMAN', agent: 'foreman', content: 'Implementation started.' },
+      {
+        role: 'SYSTEM',
+        agent: null,
+        content: 'Setup failed: npm ci exited with code 1. The work item is blocked.',
+      },
+    ],
+  },
+  {
+    id: 'wi_demo_6',
+    uid: 'a1b2c3d4-0006-4000-8000-000000000006',
+    factory: 'web',
+    title: 'Add dark mode to the web app',
+    prompt: 'Let people switch the web app between light and dark themes.',
+    stage: 'IMPLEMENT',
+    status: 'ACTIVE',
+    checkpoint: 'NONE',
+    priority: 'MEDIUM',
+    requester: 'usr_sam',
+    labels: ['frontend'],
+    messages: [
+      { role: 'USER', agent: null, content: 'Add dark mode to the web app.' },
+      {
+        role: 'FOREMAN',
+        agent: 'foreman',
+        content: 'The spec was approved. Implementation is in progress.',
+      },
+      {
+        role: 'AGENT',
+        agent: 'implementer',
+        content:
+          'The theme provider and toggle are in place; the remaining work is the settings persistence test.',
+      },
+    ],
+  },
+  {
+    id: 'wi_demo_7',
+    uid: 'a1b2c3d4-0007-4000-8000-000000000007',
+    factory: 'docs',
+    title: 'Broken link in getting-started docs',
+    prompt: 'The getting-started guide links to a page that no longer exists.',
+    stage: 'COMPLETE',
+    status: 'COMPLETE',
+    checkpoint: 'NONE',
+    priority: 'LOW',
+    requester: 'usr_lin',
+    labels: ['docs'],
+    complete: true,
+    messages: [
+      {
+        role: 'USER',
+        agent: null,
+        content: 'The getting-started guide has a broken link to the auth page.',
+      },
+      {
+        role: 'AGENT',
+        agent: 'reviewer',
+        content: 'The link now points at the current guide. No code changes were needed.',
+      },
+      { role: 'SYSTEM', agent: null, content: 'Complete.' },
+    ],
+  },
+  {
+    id: 'wi_demo_8',
+    uid: 'a1b2c3d4-0008-4000-8000-000000000008',
+    factory: 'payments',
+    title: 'Nightly dependency audit',
+    prompt: 'Audit dependencies for advisories every night.',
+    stage: 'COMPLETE',
+    status: 'COMPLETE',
+    checkpoint: 'NONE',
+    priority: 'LOW',
+    requester: null,
+    labels: ['automation'],
+    sourceType: 'SCHEDULE',
+    sourceRef: { schedule: 'nightly' },
+    complete: true,
+    messages: [
+      { role: 'SYSTEM', agent: null, content: 'Nightly dependency audit started.' },
+      {
+        role: 'AGENT',
+        agent: 'triage',
+        content: 'Two low-severity advisories and one patch update were found.',
+      },
+      { role: 'SYSTEM', agent: null, content: 'The report is attached to the run.' },
+    ],
+  },
+];
+
 /**
  * Inserts the demo team, returns its id.
  *
@@ -89,11 +442,7 @@ function ensureTeam(tx: SeedTx, timestamp: string): string {
  * The password hash is only computed when the row is actually created: hashing
  * is deliberately slow, and a repeated seed must not pay for it.
  */
-function ensureUser(
-  tx: SeedTx,
-  user: (typeof demoUsers)[number],
-  timestamp: string,
-): string {
+function ensureUser(tx: SeedTx, user: (typeof demoUsers)[number], timestamp: string): string {
   const byEmail = tx.select().from(users).where(eq(users.email, user.email)).get();
   if (byEmail) return byEmail.id;
 
@@ -206,21 +555,246 @@ function ensureFactory(
 }
 
 /**
- * Seeds the demo team, users, factories, and memberships.
+ * Inserts a demo secret if the factory does not already hold a secret by that
+ * name. The plaintext is encrypted before it touches the database and is never
+ * written to an audit row.
+ */
+function ensureSecret(
+  tx: SeedTx,
+  teamId: string,
+  factoryId: string,
+  entry: (typeof demoSecrets)[number],
+  key: Buffer,
+  timestamp: string,
+): void {
+  const existing = tx
+    .select()
+    .from(secrets)
+    .where(and(eq(secrets.factoryId, factoryId), eq(secrets.name, entry.name)))
+    .get();
+  if (existing) return;
+
+  const encrypted = encryptSecret(entry.value, key);
+  const id = newId.secret();
+  tx.insert(secrets)
+    .values({
+      id,
+      teamId,
+      factoryId,
+      name: entry.name,
+      ciphertext: encrypted.ciphertext,
+      iv: encrypted.iv,
+      tag: encrypted.tag,
+      description: entry.description,
+      createdBy: null,
+      createdAt: timestamp,
+    })
+    .run();
+  writeAudit(tx, {
+    actorUserId: null,
+    action: 'secret.created',
+    subjectType: 'secret',
+    subjectId: id,
+    detail: { name: entry.name, scope: 'factory' },
+  });
+}
+
+/** Applies a factory's definition tree when it has no agents yet. */
+function applyFactoryDefinition(tx: SeedTx, factoryId: string, alias: string): void {
+  const existing = tx.select().from(agents).where(eq(agents.factoryId, factoryId)).all();
+  if (existing.length > 0) return;
+
+  const files = readDefinitionDir(join(fixturesDir, alias));
+  const parsed = parseDefinitionTree(files);
+  if (!parsed.ok) {
+    const summary = parsed.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ');
+    throw new Error(`the ${alias} definition fixture is invalid: ${summary}`);
+  }
+  applyDefinitionTx(tx, factoryId, parsed.definition, null);
+}
+
+function agentIdByName(tx: SeedTx, factoryId: string, name: string): string | null {
+  return (
+    tx
+      .select()
+      .from(agents)
+      .where(and(eq(agents.factoryId, factoryId), eq(agents.name, name)))
+      .get()?.id ?? null
+  );
+}
+
+function ensureEnvironment(
+  tx: SeedTx,
+  factoryId: string,
+  repositoryIds: string[],
+): void {
+  tx.insert(environments)
+    .values({
+      id: newId.environment(),
+      factoryId,
+      name: 'default',
+      description: 'Default sandbox for this factory.',
+      image: 'node:24-bookworm',
+      repositories: JSON.stringify(repositoryIds),
+      setupCommands: JSON.stringify(['npm ci']),
+      envVars: JSON.stringify({ NODE_ENV: 'test' }),
+    })
+    .onConflictDoNothing()
+    .run();
+}
+
+function ensureMcpServer(tx: SeedTx, factoryId: string, entry: (typeof demoMcpServers)[number]): void {
+  tx.insert(mcpServers)
+    .values({
+      id: newId.mcpServer(),
+      factoryId,
+      name: entry.name,
+      transport: entry.transport,
+      warpId: entry.warpId ?? null,
+      command: entry.command ?? null,
+      args: JSON.stringify(entry.args ?? []),
+      env: '{}',
+      url: null,
+      headers: '{}',
+      enabled: true,
+    })
+    .onConflictDoNothing()
+    .run();
+
+  const server = tx
+    .select()
+    .from(mcpServers)
+    .where(and(eq(mcpServers.factoryId, factoryId), eq(mcpServers.name, entry.name)))
+    .get();
+  if (!server) return;
+  for (const agentName of entry.agents) {
+    const agentId = agentIdByName(tx, factoryId, agentName);
+    if (!agentId) continue;
+    tx.insert(agentMcpServers)
+      .values({ agentId, mcpServerId: server.id })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+function ensureIntegration(
+  tx: SeedTx,
+  factoryId: string,
+  entry: (typeof demoIntegrations)[number],
+  timestamp: string,
+): void {
+  tx.insert(integrations)
+    .values({
+      id: newId.integration(),
+      factoryId,
+      provider: entry.provider,
+      status: 'SIMULATED',
+      account: 'acme',
+      config: JSON.stringify({ simulated: true }),
+      permissions: JSON.stringify({ scopes: [] }),
+      connectedAt: timestamp,
+    })
+    .onConflictDoNothing()
+    .run();
+}
+
+function seedWorkItems(tx: SeedTx, now: Date, userIdByCanonical: Map<string, string>): void {
+  demoWorkItems.forEach((item, index) => {
+    if (tx.select().from(workItems).where(eq(workItems.uid, item.uid)).get()) return;
+
+    const factoryId = demoFactoryIds[item.factory];
+    // The requester is stored as the canonical demo id; a pre-existing user row
+    // under a different id is reused, so resolve through the actual id map.
+    const requesterUserId = item.requester ? userIdByCanonical.get(item.requester) ?? null : null;
+    const createdAt = new Date(now.getTime() - (20 - index) * DAY_MS).toISOString();
+    const updatedAt = new Date(now.getTime() - index * HOUR_MS).toISOString();
+
+    tx.insert(workItems)
+      .values({
+        id: item.id,
+        uid: item.uid,
+        factoryId,
+        title: item.title,
+        prompt: item.prompt,
+        sourceType: item.sourceType ?? 'MANUAL',
+        sourceRef: JSON.stringify(item.sourceRef ?? {}),
+        stage: item.stage,
+        status: item.status,
+        checkpoint: item.checkpoint,
+        priority: item.priority,
+        requesterUserId,
+        parentWorkItemId: null,
+        labels: JSON.stringify(item.labels),
+        revisionCount: 0,
+        createdAt,
+        updatedAt,
+        completedAt: item.complete ? updatedAt : null,
+        cancelledAt: null,
+      })
+      .run();
+
+    writeAudit(tx, {
+      actorUserId: requesterUserId,
+      action: 'work_item.created',
+      subjectType: 'work_item',
+      subjectId: item.id,
+      detail: { uid: item.uid, factoryId },
+    });
+
+    const count = item.messages.length;
+    item.messages.forEach((message, position) => {
+      const at = new Date(
+        new Date(updatedAt).getTime() - (count - 1 - position) * 30 * MINUTE_MS,
+      ).toISOString();
+      tx.insert(conversations)
+        .values({
+          id: newId.conversation(),
+          workItemId: item.id,
+          runId: null,
+          agentId: message.agent ? agentIdByName(tx, factoryId, message.agent) : null,
+          role: message.role,
+          content: message.content,
+          metadata: JSON.stringify(message.metadata ?? {}),
+          createdAt: at,
+        })
+        .run();
+      writeAudit(tx, {
+        actorUserId: message.role === 'USER' ? requesterUserId : null,
+        action: 'work_item.message.created',
+        subjectType: 'work_item',
+        subjectId: item.id,
+        detail: { role: message.role },
+      });
+    });
+  });
+}
+
+/**
+ * Seeds the demo team, users, factories, memberships, definition trees, and the
+ * demo work-item history.
  *
  * The seed is idempotent: running it against a database that is already seeded
  * leaves it unchanged. Every row it creates is audited, and the audit rows are
- * written inside the same transaction as the rows they describe.
+ * written inside the same transaction as the rows they describe. The definition
+ * mirror on disk is written after the transaction commits so a read-only
+ * filesystem can never roll back a committed seed.
  */
-export function seed(db: Db): void {
+export function seed(db: Db, options: SeedOptions): void {
+  const now = options.now ?? new Date();
+  const timestamp = now.toISOString();
+
   db.transaction((tx) => {
-    const timestamp = new Date().toISOString();
     const teamId = ensureTeam(tx, timestamp);
 
     const userIds = new Map<string, string>();
+    // Canonical demo id (usr_ada) -> the id the row actually has, which may be a
+    // pre-existing row reused by email. Work-item requesters reference the
+    // canonical id and must be resolved through this map.
+    const canonicalUserIds = new Map<string, string>();
     for (const user of demoUsers) {
       const userId = ensureUser(tx, user, timestamp);
       userIds.set(user.email, userId);
+      canonicalUserIds.set(user.id, userId);
 
       const membership = tx
         .insert(teamMemberships)
@@ -238,13 +812,14 @@ export function seed(db: Db): void {
       }
     }
 
+    const factoryIds = new Map<string, string>();
     for (const factory of demoFactories) {
       const factoryId = ensureFactory(tx, factory, teamId, timestamp);
+      factoryIds.set(factory.alias, factoryId);
 
       for (const user of demoUsers) {
         const userId = userIds.get(user.email);
         if (!userId) throw new Error(`missing seeded user ${user.email}`);
-
         const member = tx
           .insert(factoryMembers)
           .values({ factoryId, userId, role: user.role })
@@ -261,5 +836,72 @@ export function seed(db: Db): void {
         }
       }
     }
+
+    // The secrets exist before the definition trees are applied so the
+    // `agent_secrets` attachments come from the tree in the same transaction.
+    for (const entry of demoSecrets) {
+      const factoryId = factoryIds.get(entry.factory);
+      if (!factoryId) throw new Error(`missing seeded factory ${entry.factory}`);
+      ensureSecret(tx, teamId, factoryId, entry, options.secretKey, timestamp);
+    }
+
+    for (const factory of demoFactories) {
+      const factoryId = factoryIds.get(factory.alias);
+      if (!factoryId) throw new Error(`missing seeded factory ${factory.alias}`);
+      applyFactoryDefinition(tx, factoryId, factory.alias);
+    }
+
+    for (const repo of tx.select().from(repositories).all()) {
+      tx.update(repositories)
+        .set({
+          localPath: join(options.dataDir, 'repos', repo.name),
+          cloneUrl: `https://github.com/${repo.owner}/${repo.name}.git`,
+        })
+        .where(eq(repositories.id, repo.id))
+        .run();
+    }
+
+    for (const factory of demoFactories) {
+      const factoryId = factoryIds.get(factory.alias);
+      if (!factoryId) throw new Error(`missing seeded factory ${factory.alias}`);
+      const repoIds = tx
+        .select()
+        .from(repositories)
+        .where(eq(repositories.factoryId, factoryId))
+        .all()
+        .map((repo) => repo.id);
+      ensureEnvironment(tx, factoryId, repoIds);
+    }
+
+    for (const entry of demoMcpServers) {
+      const factoryId = factoryIds.get(entry.factory);
+      if (!factoryId) throw new Error(`missing seeded factory ${entry.factory}`);
+      ensureMcpServer(tx, factoryId, entry);
+    }
+
+    for (const entry of demoIntegrations) {
+      const factoryId = factoryIds.get(entry.factory);
+      if (!factoryId) throw new Error(`missing seeded factory ${entry.factory}`);
+      ensureIntegration(tx, factoryId, entry, timestamp);
+    }
+
+    seedWorkItems(tx, now, canonicalUserIds);
   });
+
+  // The database is authoritative. A read-only or full disk must not turn a
+  // committed seed into an error, so the mirror only warns on failure.
+  try {
+    for (const factory of demoFactories) {
+      const files = db
+        .select()
+        .from(factoryFiles)
+        .where(eq(factoryFiles.factoryId, factory.id))
+        .all()
+        .map((row) => ({ path: row.path, content: row.content }));
+      if (!files.length) continue;
+      writeDefinitionMirror(join(options.dataDir, 'definitions'), factory.uid, files);
+    }
+  } catch (error) {
+    console.warn(`seed: could not write the definition mirror: ${(error as Error).message}`);
+  }
 }

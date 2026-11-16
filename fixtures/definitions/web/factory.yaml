@@ -1,0 +1,15 @@
+schemaVersion: v1alpha1
+name: Web
+description: Ship user-facing web changes behind reviewed pull requests.
+alias: web
+credentialStrategy: EXECUTOR
+codeForges:
+  - GITHUB
+repositories:
+  - owner: acme
+    name: webapp
+    codeForge: GITHUB
+integrations:
+  - type: slack
+agentDefaults:
+  model: auto

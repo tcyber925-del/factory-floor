@@ -160,8 +160,14 @@ describe('definition endpoints', () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json().applied).toBe(true);
-    expect(ctx.db.select().from(agents).all()).toHaveLength(2);
-    expect(ctx.db.select().from(routers).all()).toHaveLength(1);
+    // The demo seed populates every factory, so scope the counts to the factory
+    // under test rather than the whole database.
+    expect(
+      ctx.db.select().from(agents).where(eq(agents.factoryId, 'fac_demo_payments')).all(),
+    ).toHaveLength(2);
+    expect(
+      ctx.db.select().from(routers).where(eq(routers.factoryId, 'fac_demo_payments')).all(),
+    ).toHaveLength(1);
 
     const stored = ctx.db.select().from(factoryFiles).all().map((row) => row.path);
     expect(stored).toContain('agents/foreman/agent.md');
@@ -248,11 +254,27 @@ mcpServers:
     expect(applied.statusCode).toBe(200);
     expect(applied.json().applied).toBe(true);
 
-    const servers = ctx.db.select().from(mcpServers).all();
+    // Scope to the factory under test: the demo seed also gives other factories
+    // MCP servers.
+    const servers = ctx.db
+      .select()
+      .from(mcpServers)
+      .where(eq(mcpServers.factoryId, 'fac_demo_payments'))
+      .all();
     expect(servers).toHaveLength(1);
     const serverId = servers[0]!.id;
 
-    const attachments = ctx.db.select().from(agentMcpServers).all();
+    const agentIds = ctx.db
+      .select()
+      .from(agents)
+      .where(eq(agents.factoryId, 'fac_demo_payments'))
+      .all()
+      .map((row) => row.id);
+    const attachments = ctx.db
+      .select()
+      .from(agentMcpServers)
+      .all()
+      .filter((row) => agentIds.includes(row.agentId));
     expect(attachments.length).toBeGreaterThan(0);
     expect(attachments.every((row) => row.mcpServerId === serverId)).toBe(true);
 
