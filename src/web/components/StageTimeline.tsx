@@ -41,22 +41,24 @@ export default function StageTimeline({
         const stateLabel = done ? 'done' : active ? 'current' : 'pending';
         return (
           <li key={step} className="flex items-center gap-2">
-            <span
-              className={`mono flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] ${
-                done
-                  ? 'border-[var(--success)] bg-[var(--success-bg)] text-[var(--success)]'
-                  : active
-                    ? 'border-[var(--accent)] bg-[var(--violet-bg)] text-[var(--accent)]'
-                    : 'border-[var(--hairline)] bg-[var(--triage-bg)] text-[var(--muted)]'
-              }`}
-            >
-              {done && <Check size={11} aria-hidden="true" />}
-              {titleCase(step)}
-              <span className="sr-only"> ({stateLabel})</span>
+            <span className="flex flex-col items-center gap-1">
+              <span
+                className={`mono flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] ${
+                  done
+                    ? 'border-[var(--success)] bg-[var(--success-bg)] text-[var(--success)]'
+                    : active
+                      ? 'border-[var(--accent)] bg-[var(--violet-bg)] text-[var(--accent)]'
+                      : 'border-[var(--hairline)] bg-[var(--triage-bg)] text-[var(--muted)]'
+                }`}
+              >
+                {done && <Check size={11} aria-hidden="true" />}
+                {titleCase(step)}
+                <span className="sr-only"> ({stateLabel})</span>
+              </span>
+              {active && checkpointLabel && (
+                <span className="text-xs text-[var(--muted)]">{checkpointLabel}</span>
+              )}
             </span>
-            {active && checkpointLabel && (
-              <span className="text-xs text-[var(--muted)]">{checkpointLabel}</span>
-            )}
             {index < STEPS.length - 1 && (
               <span aria-hidden="true" className="text-[var(--muted)]">
                 →

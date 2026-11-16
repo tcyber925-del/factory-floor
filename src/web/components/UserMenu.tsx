@@ -1,8 +1,9 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, LogOut } from 'lucide-react';
-import { api, roleLabel, type User } from '../lib/api';
+import { ApiError, api, roleLabel, type User } from '../lib/api';
 import { demoUsers } from '../lib/demo-users';
+import { useToast } from './ui/Toast';
 
 export default function UserMenu({
   user,
@@ -14,6 +15,7 @@ export default function UserMenu({
   onLogout: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const switchUser = useMutation({
     mutationFn: (email: string) =>
       api<{ user: User }>('/api/app/switch-user', {
@@ -22,6 +24,9 @@ export default function UserMenu({
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries();
+    },
+    onError: (error) => {
+      toast(error instanceof ApiError ? error.message : 'Something went wrong', 'error');
     },
   });
 

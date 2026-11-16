@@ -7,6 +7,7 @@ import NewWorkItemButton from '../components/NewWorkItemButton';
 import WorkItemRow from '../components/WorkItemRow';
 import Button from '../components/ui/Button';
 import EmptyState from '../components/ui/EmptyState';
+import { inputClass } from '../components/ui/Field';
 import Skeleton from '../components/ui/Skeleton';
 import { api, isUnauthorized, roleLabel } from '../lib/api';
 import { atLeast, highestRole } from '../lib/permissions';
@@ -94,7 +95,7 @@ export default function Home() {
             id="inbox-factory"
             value={factory}
             onChange={(event) => setFactory(event.target.value)}
-            className="rounded-lg border border-[var(--hairline)] bg-white px-2.5 py-2 text-sm"
+            className={`${inputClass} w-auto`}
           >
             <option value="">All factories</option>
             {(factories.data?.factories ?? []).map((entry) => (

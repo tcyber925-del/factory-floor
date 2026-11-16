@@ -19,7 +19,7 @@ import { Link } from 'react-router-dom';
 import AppShell from '../components/AppShell';
 import WorkItemRow from '../components/WorkItemRow';
 import Skeleton from '../components/ui/Skeleton';
-import { api, isUnauthorized, roleLabel } from '../lib/api';
+import { ApiError, api, isUnauthorized, roleLabel } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { qk, useFactory, useFactoryResource } from '../lib/queries';
 import type { Agent, ConfigCheck, Repository, Runner, WorkItem, WorkItemStage } from '../lib/types';
@@ -152,6 +152,13 @@ export default function FactoryPage() {
                   <ShieldCheck size={16} aria-hidden="true" /> Definition health
                 </h2>
                 {definition.isLoading && <Skeleton height={40} className="mt-3" />}
+                {definition.isError && (
+                  <p className="mt-3 text-sm text-[var(--danger)]">
+                    {definition.error instanceof ApiError
+                      ? definition.error.message
+                      : 'Could not load the definition.'}
+                  </p>
+                )}
                 {definition.data && (
                   <div className="mt-3 grid gap-2 text-sm">
                     <p>
