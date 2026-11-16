@@ -11,6 +11,16 @@
   --success: #059669;
   --danger: #dc2626;
   --radius: 12px;
+  --amber: #b45309;
+  --amber-bg: #fffbeb;
+  --success-bg: #ecfdf5;
+  --danger-bg: #fef2f2;
+  --violet-bg: #f1ebff;
+  --triage-bg: #f4f4f5;
+  --spec-bg: #fff1e6;
+  --implement-bg: #eaf2ff;
+  --review-bg: #ffeaf4;
+  --verify-bg: #e8f7ee;
 }
 
 * { box-sizing: border-box; }
@@ -31,3 +41,19 @@ body {
 }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.live-dot { animation: live-pulse 1.8s ease-in-out infinite; }

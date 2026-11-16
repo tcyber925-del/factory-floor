@@ -9,7 +9,8 @@ test('Ada can log in, see factories, and log out', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Payments' })).toBeVisible();
   await expect(page.getByText('Local demo — data stays on this machine.')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Log out' }).click();
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('menuitem', { name: 'Log out' }).click();
   await expect(page).toHaveURL(/\/login$/);
 });
 
@@ -39,7 +40,8 @@ test('A signed-out visitor cannot get back into the app after logging out', asyn
   await page.getByRole('button', { name: /Ada Lovelace/ }).click();
   await expect(page).toHaveURL(/\/$/);
 
-  await page.getByRole('button', { name: 'Log out' }).click();
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('menuitem', { name: 'Log out' }).click();
   await expect(page).toHaveURL(/\/login$/);
 
   await page.goto('/');
