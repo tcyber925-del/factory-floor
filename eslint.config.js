@@ -1,7 +1,16 @@
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'data/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
+  {
+    ignores: [
+      'dist/**',
+      'data/**',
+      'node_modules/**',
+      'playwright-report/**',
+      'test-results/**',
+      '.openhands/**',
+    ],
+  },
   ...tseslint.configs.recommended,
   {
     rules: {

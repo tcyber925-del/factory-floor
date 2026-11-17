@@ -50,7 +50,8 @@ jobs:
             - Tests use `:memory:` or temp dirs and must not point at the real
               `data/factory.db`.
             - No Warp assets, fonts, icons, prompts, or copy; Lucide icons and original labels.
-            - Definitions must validate against the vendored `v1alpha1` schemas.
+            - Where the diff touches factory definitions, they must validate against the
+              vendored `v1alpha1` schemas (skip this rule if `schemas/` is absent).
             Then check for code quality issues and potential bugs.
             Cite file paths for each finding, ordered by severity. If nothing needs
             attention, say so briefly.

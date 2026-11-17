@@ -5,6 +5,9 @@ export default defineConfig({
   fullyParallel: false,
   retries: 0,
   workers: 1,
+  // The default CI reporter (`dot`) writes no report directory, which would
+  // make the workflow's artifact upload a no-op.
+  reporter: [['list'], ['html', { open: 'never' }]],
   use: { baseURL: 'http://localhost:5173', trace: 'retain-on-failure' },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   // The API and the web server are started as two entries so the API is up
