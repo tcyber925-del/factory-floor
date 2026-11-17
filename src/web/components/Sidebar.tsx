@@ -1,5 +1,5 @@
 import { Boxes, Inbox, Plus } from 'lucide-react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import { roleLabel, type FactoryWithRole, type User } from '../lib/api';
 import { atLeast } from '../lib/permissions';
 
@@ -58,13 +58,16 @@ export default function Sidebar({ user, role, factories, onNewFactory, onNavigat
           ))}
         </nav>
         {atLeast(role, 'EDITOR') && (
-          <button
-            type="button"
-            onClick={onNewFactory}
+          <Link
+            to="/factories/new"
+            onClick={() => {
+              onNewFactory();
+              onNavigate?.();
+            }}
             className="mt-3 flex w-full items-center gap-2 rounded-lg border border-dashed border-[var(--hairline)] px-3 py-2 text-sm text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
           >
             <Plus size={16} /> New factory
-          </button>
+          </Link>
         )}
       </nav>
       {user && (

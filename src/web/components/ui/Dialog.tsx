@@ -11,17 +11,20 @@ export function DialogContent({
   footer,
   children,
   width = 'max-w-lg',
+  onOpenAutoFocus,
 }: {
   title: string;
   description?: string;
   footer?: ReactNode;
   children: ReactNode;
   width?: string;
+  onOpenAutoFocus?: (event: Event) => void;
 }) {
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
       <RadixDialog.Content
+        onOpenAutoFocus={onOpenAutoFocus}
         className={`fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[var(--hairline)] bg-[var(--panel)] p-5 shadow-xl ${width}`}
       >
         <div className="flex items-start justify-between gap-4">

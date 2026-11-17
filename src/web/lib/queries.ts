@@ -1,6 +1,6 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { api, type FactoryWithRole } from './api';
-import type { FactoryDetail } from './types';
+import type { AccessMember, FactoryDetail } from './types';
 
 export const qk = {
   me: ['me'] as const,
@@ -35,6 +35,18 @@ export function useFactoryResource<T>(uid: string | undefined, resource: string)
   return useQuery({
     queryKey: qk.resource(uid ?? '', resource),
     queryFn: () => api<Record<string, T[]>>(`/api/app/factories/${uid}/${resource}`),
+    enabled: Boolean(uid),
+  });
+}
+
+/**
+ * The effective access list. It shares the `resource` key shape so a mutation
+ * can invalidate it with `qk.resource(uid, 'access')` like any other list.
+ */
+export function useFactoryAccess(uid: string | undefined) {
+  return useQuery({
+    queryKey: qk.resource(uid ?? '', 'access'),
+    queryFn: () => api<{ members: AccessMember[] }>(`/api/app/factories/${uid}/access`),
     enabled: Boolean(uid),
   });
 }
