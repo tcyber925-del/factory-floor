@@ -1,8 +1,14 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useSession } from './lib/session';
 import FactoryPage from './routes/Factory';
+import FactoryAgent from './routes/FactoryAgent';
+import FactoryAgents from './routes/FactoryAgents';
+import FactoryEnvironments from './routes/FactoryEnvironments';
 import FactoryNew from './routes/FactoryNew';
+import FactoryRouters from './routes/FactoryRouters';
+import FactoryRunners from './routes/FactoryRunners';
 import FactorySettings from './routes/FactorySettings';
+import FactorySkills from './routes/FactorySkills';
 import Home from './routes/Home';
 import Login from './routes/Login';
 import WorkItemPage from './routes/WorkItem';
@@ -32,6 +38,30 @@ export default function App() {
       <Route
         path="/factories/:uid"
         element={me.signedIn ? <FactoryPage /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/agents"
+        element={me.signedIn ? <FactoryAgents /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/agents/:name"
+        element={me.signedIn ? <FactoryAgent /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/routers"
+        element={me.signedIn ? <FactoryRouters /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/runners"
+        element={me.signedIn ? <FactoryRunners /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/environments"
+        element={me.signedIn ? <FactoryEnvironments /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/skills"
+        element={me.signedIn ? <FactorySkills /> : <Navigate to="/login" replace />}
       />
       <Route
         path="/factories/:uid/settings"
