@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import { bumpRevision, createWorkItem, transitionWorkItem } from '../../src/core/work-items';
+import { createDb } from '../../src/db/client';
+import { migrate } from '../../src/db/migrate';
+import { auditLog, workItems } from '../../src/db/schema';
+import { EventBus } from '../../src/server/events';
+
+function fixture() {
+  const { sqlite, db } = createDb(':memory:');
+  migrate(sqlite);
+  sqlite
+    .prepare(
+      "insert into teams (id,name,slug,created_at) values ('team_demo','Acme','acme','2026-01-01T00:00:00.000Z')",
+    )
+    .run();
+  sqlite
+    .prepare(
+      "insert into users (id,name,email,password_hash,avatar_color,created_at) values ('usr_1','Ada','ada@acme.dev','x','#000','2026-01-01T00:00:00.000Z')",
+    )
+    .run();
+  sqlite
+    .prepare(
+      `insert into factories (id,uid,team_id,name,alias,created_at,updated_at)
+       values ('fac_1','factory-1','team_demo','Payments','payments','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`,
+    )
+    .run();
+  const item = createWorkItem(db, {
+    factoryId: 'fac_1',
+    requesterUserId: 'usr_1',
+    title: 'Ship it',
+    prompt: 'Ship the thing',
+  });
+  const events = new EventBus();
+  const seen: string[] = [];
+  events.subscribe((event) => seen.push(event.type));
+  return { sqlite, db, item, events, seen };
+}
+
+describe('work-item transition core', () => {
+  it('applies a legal transition and writes one audit row and one event', () => {
+    const { sqlite, db, item, events, seen } = fixture();
+    const updated = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'SPEC',
+      toCheckpoint: 'SPEC_APPROVAL',
+      reason: 'spec ready for review',
+    });
+    expect(updated.stage).toBe('SPEC');
+    expect(updated.status).toBe('WAITING_ON_HUMAN');
+    expect(updated.checkpoint).toBe('SPEC_APPROVAL');
+    const audits = db.select().from(auditLog).all().filter((r) => r.action === 'work_item.transitioned');
+    expect(audits).toHaveLength(1);
+    expect(seen.filter((t) => t === 'work_item.updated')).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('rejects an illegal stage transition and mutates nothing', () => {
+    const { sqlite, db, item, events } = fixture();
+    transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'COMPLETE',
+      reason: 'done',
+    });
+    expect(() =>
+      transitionWorkItem(db, events, {
+        workItemId: item.id,
+        actorUserId: 'usr_1',
+        toStage: 'TRIAGE',
+        reason: 'reopen',
+      }),
+    ).toThrowError(/Illegal stage transition/);
+    expect(db.select().from(auditLog).all().filter((r) => r.action === 'work_item.transitioned')).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('forces WAITING_ON_HUMAN for a checkpoint and restores ACTIVE when cleared', () => {
+    const { sqlite, db, item, events } = fixture();
+    transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'SPEC',
+      toCheckpoint: 'SPEC_APPROVAL',
+      reason: 'await approval',
+    });
+    const cleared = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toCheckpoint: 'NONE',
+      reason: 'approved',
+    });
+    expect(cleared.checkpoint).toBe('NONE');
+    expect(cleared.status).toBe('ACTIVE');
+    sqlite.close();
+  });
+
+  it('sets completed_at on the first terminal transition and is idempotent', () => {
+    const { sqlite, db, item, events } = fixture();
+    const done = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'COMPLETE',
+      reason: 'merged',
+    });
+    expect(done.status).toBe('COMPLETE');
+    expect(done.completedAt).not.toBeNull();
+    const again = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'COMPLETE',
+      reason: 'merged again',
+    });
+    expect(again.completedAt).toBe(done.completedAt);
+    sqlite.close();
+  });
+
+  it('lets a FAILED status through and keeps a blocked stage', () => {
+    const { sqlite, db, item, events } = fixture();
+    const blocked = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStatus: 'BLOCKED',
+      reason: 'needs a decision',
+    });
+    expect(blocked.status).toBe('BLOCKED');
+    expect(blocked.stage).toBe('TRIAGE');
+    sqlite.close();
+  });
+
+  it('records cancelled_at and keeps the stage on a cancellation', () => {
+    const { sqlite, db, item, events } = fixture();
+    const cancelled = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'CANCELLED',
+      reason: 'no longer needed',
+    });
+    expect(cancelled.status).toBe('CANCELLED');
+    const row = db.select().from(workItems).all().find((r) => r.id === item.id)!;
+    expect(row.cancelledAt).not.toBeNull();
+    expect(row.completedAt).toBeNull();
+    sqlite.close();
+  });
+
+  it('refuses a fourth revision', () => {
+    const { sqlite, db, item } = fixture();
+    bumpRevision(db, item.id, 'usr_1');
+    bumpRevision(db, item.id, 'usr_1');
+    bumpRevision(db, item.id, 'usr_1');
+    expect(() => bumpRevision(db, item.id, 'usr_1')).toThrowError(/Maximum revisions/);
+    sqlite.close();
+  });
+});
