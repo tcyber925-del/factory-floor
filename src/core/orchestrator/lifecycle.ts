@@ -1,0 +1,88 @@
+import type { Db } from '../../db/client';
+import { agents } from '../../db/schema';
+import type { AgentDto, AgentType, Checkpoint, RunStage, WorkItemStage } from '../../shared/types';
+import { parseJson } from '../json';
+
+const STAGE_FOR_RUN: Record<RunStage, WorkItemStage> = {
+  TRIAGE: 'TRIAGE',
+  SPEC: 'SPEC',
+  IMPLEMENT: 'IMPLEMENT',
+  REVIEW: 'REVIEW',
+  VERIFY: 'REVIEW',
+};
+
+export interface Dispatch {
+  stage: RunStage;
+  agent: AgentDto;
+}
+
+function toAgentDto(row: typeof agents.$inferSelect): AgentDto {
+  return {
+    ...row,
+    agentType: row.agentType as AgentType,
+    runnerName: null,
+    environmentName: null,
+    settings: parseJson<Record<string, unknown>>(row.settings, {}),
+    metadata: parseJson<Record<string, unknown>>(row.metadata, {}),
+  };
+}
+
+function enabledAgents(db: Db, factoryId: string): AgentDto[] {
+  return db
+    .select()
+    .from(agents)
+    .all()
+    .filter((row) => row.factoryId === factoryId && Boolean(row.enabled))
+    .map(toAgentDto);
+}
+
+function pickAgent(pool: AgentDto[], agentType: string): AgentDto | null {
+  const matches = pool.filter((agent) => agent.agentType === agentType);
+  if (matches.length === 0) return null;
+  return matches.find((agent) => agent.isDefault) ?? matches[0]!;
+}
+
+export interface NextDispatchInput {
+  factoryId: string;
+  stage: WorkItemStage;
+  checkpoint: Checkpoint;
+  status: string;
+}
+
+/**
+ * §8.5 stage → agent mapping. Returns the stage-advancing run to enqueue, or
+ * `null` when the work item sits at a human gate, is terminal, or the factory
+ * has no agent of the required type.
+ */
+export function nextDispatchFor(db: Db, input: NextDispatchInput): Dispatch | null {
+  if (input.status === 'WAITING_ON_HUMAN' && input.checkpoint !== 'NONE') return null;
+  const pool = enabledAgents(db, input.factoryId);
+  switch (input.stage) {
+    case 'TRIAGE': {
+      const agent = pickAgent(pool, 'TRIAGE') ?? pickAgent(pool, 'FOREMAN');
+      return agent ? { stage: 'TRIAGE', agent } : null;
+    }
+    case 'SPEC': {
+      const agent = pickAgent(pool, 'SPEC');
+      return agent ? { stage: 'SPEC', agent } : null;
+    }
+    case 'IMPLEMENT': {
+      const agent = pickAgent(pool, 'IMPLEMENT');
+      return agent ? { stage: 'IMPLEMENT', agent } : null;
+    }
+    case 'REVIEW': {
+      const agent = pickAgent(pool, 'REVIEW');
+      return agent ? { stage: 'REVIEW', agent } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+export function hasVerifyAgent(db: Db, factoryId: string): boolean {
+  return enabledAgents(db, factoryId).some((agent) => agent.agentType === 'VERIFY');
+}
+
+export function workItemStageForRun(stage: RunStage): WorkItemStage {
+  return STAGE_FOR_RUN[stage];
+}

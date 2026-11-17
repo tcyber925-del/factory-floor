@@ -10,7 +10,11 @@ export interface WorktreeHandle {
 }
 
 function run(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' });
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 export function worktreeList(repoDir: string): string[] {
@@ -20,9 +24,20 @@ export function worktreeList(repoDir: string): string[] {
     .map((line) => line.slice('worktree '.length).trim());
 }
 
+export function branchExists(repoDir: string, branch: string): boolean {
+  try {
+    run(repoDir, ['rev-parse', '--verify', `refs/heads/${branch}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Creates a worktree at `workspacePath` on `branch` from `base`, or reuses the
  * existing one. Idempotent so a retried run does not fail on a leftover tree.
+ * A branch that already exists is checked out as-is so earlier commits survive;
+ * a new branch is reset to `base`.
  */
 export function createWorktree(
   repoDir: string,
@@ -34,9 +49,11 @@ export function createWorktree(
     return { path: workspacePath, branch, base, created: false };
   }
   mkdirSync(dirname(workspacePath), { recursive: true });
-  // `-B` resets the branch to `base` so a stale branch from a previous attempt
-  // does not carry old commits into a new run.
-  run(repoDir, ['worktree', 'add', '-B', branch, workspacePath, base]);
+  if (branchExists(repoDir, branch)) {
+    run(repoDir, ['worktree', 'add', workspacePath, branch]);
+  } else {
+    run(repoDir, ['worktree', 'add', '-b', branch, workspacePath, base]);
+  }
   return { path: workspacePath, branch, base, created: true };
 }
 

@@ -1,8 +1,10 @@
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
-import { attentionItems } from '../db/schema';
+import { attentionItems, factories, workItems } from '../db/schema';
 import type { AttentionDto, AttentionKind } from '../shared/types';
+import { AppError } from '../shared/errors';
 import { newId } from './ids';
+import type { EventPublisher } from './work-items';
 
 function toDto(row: typeof attentionItems.$inferSelect): AttentionDto {
   return {
@@ -26,7 +28,11 @@ export interface CreateAttentionInput {
   metadata?: Record<string, unknown>;
 }
 
-export function createAttention(db: Db, input: CreateAttentionInput): AttentionDto {
+export function createAttention(
+  db: Db,
+  events: EventPublisher,
+  input: CreateAttentionInput,
+): AttentionDto {
   const id = newId.attention();
   db.insert(attentionItems)
     .values({
@@ -40,7 +46,28 @@ export function createAttention(db: Db, input: CreateAttentionInput): AttentionD
       createdAt: new Date().toISOString(),
     })
     .run();
-  return toDto(db.select().from(attentionItems).where(eq(attentionItems.id, id)).get()!);
+  const dto = toDto(db.select().from(attentionItems).where(eq(attentionItems.id, id)).get()!);
+  publishAttention(db, events, dto, 'attention.created');
+  return dto;
+}
+
+function publishAttention(
+  db: Db,
+  events: EventPublisher,
+  dto: AttentionDto,
+  type: 'attention.created' | 'attention.resolved',
+): void {
+  const item = db.select().from(workItems).where(eq(workItems.id, dto.workItemId)).get();
+  if (!item) return;
+  const factory = db.select().from(factories).where(eq(factories.id, item.factoryId)).get();
+  if (!factory) return;
+  events.publish({
+    type,
+    factoryId: item.factoryId,
+    factoryUid: factory.uid,
+    workItemUid: item.uid,
+    data: { attentionId: dto.id, kind: dto.kind, status: dto.status },
+  });
 }
 
 export function listAttention(db: Db, userId: string, status?: AttentionDto['status']): AttentionDto[] {
@@ -55,12 +82,40 @@ export function listAttention(db: Db, userId: string, status?: AttentionDto['sta
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export function resolveAttention(db: Db, id: string): AttentionDto | null {
+export function resolveAttention(db: Db, events: EventPublisher, id: string): AttentionDto | null {
   const row = db.select().from(attentionItems).where(eq(attentionItems.id, id)).get();
   if (!row) return null;
   db.update(attentionItems)
     .set({ status: 'RESOLVED', resolvedAt: new Date().toISOString() })
     .where(eq(attentionItems.id, id))
     .run();
-  return toDto(db.select().from(attentionItems).where(eq(attentionItems.id, id)).get()!);
+  const dto = toDto(db.select().from(attentionItems).where(eq(attentionItems.id, id)).get()!);
+  publishAttention(db, events, dto, 'attention.resolved');
+  return dto;
+}
+
+export function undoAttention(db: Db, events: EventPublisher, id: string): AttentionDto | null {
+  const row = db.select().from(attentionItems).where(eq(attentionItems.id, id)).get();
+  if (!row) return null;
+  db.update(attentionItems)
+    .set({ status: 'OPEN', resolvedAt: null })
+    .where(eq(attentionItems.id, id))
+    .run();
+  const dto = toDto(db.select().from(attentionItems).where(eq(attentionItems.id, id)).get()!);
+  publishAttention(db, events, dto, 'attention.created');
+  return dto;
+}
+
+export function getAttention(db: Db, id: string): AttentionDto | null {
+  const row = db.select().from(attentionItems).where(eq(attentionItems.id, id)).get();
+  return row ? toDto(row) : null;
+}
+
+export function assertAttentionVisible(db: Db, id: string, userId: string): AttentionDto {
+  const dto = getAttention(db, id);
+  if (!dto) throw new AppError('resource_not_found', 'Attention item not found', 404);
+  if (dto.userId !== userId) {
+    throw new AppError('resource_not_found', 'Attention item not found', 404);
+  }
+  return dto;
 }

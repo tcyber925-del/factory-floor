@@ -6,6 +6,8 @@ import { createDb } from '../db/client';
 import { migrate } from '../db/migrate';
 import { deriveKey } from '../core/crypto';
 import { seed } from '../core/seed';
+import { recoverStaleRuns } from '../core/runs';
+import { startWorker, stopWorker } from '../core/orchestrator';
 import { buildApp } from './app';
 
 try {
@@ -32,7 +34,21 @@ async function main() {
     // yet, the API keeps working on its own.
     webRoot: join(process.cwd(), 'dist/web'),
   });
+
+  // §9.1: fail runs left INPROGRESS by a previous crash before claiming new work.
+  recoverStaleRuns(db, app.domainEvents, { timeoutMs: config.demoMode ? 15 * 60_000 : 60 * 60_000 });
+  startWorker({
+    db,
+    events: app.domainEvents,
+    dataDir: config.dataDir,
+    secretKey: config.secretKey,
+    allowCommands: config.allowAgentCommands,
+    demoSpeed: config.demoSpeed,
+    keepWorkspaces: config.keepWorkspaces,
+  });
+
   const shutdown = async () => {
+    stopWorker();
     await app.close();
     sqlite.close();
     process.exit(0);

@@ -76,6 +76,42 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
   const id = newId.pullRequest();
   const uid = uuid();
   const timestamp = new Date().toISOString();
+  const existing = db
+    .select()
+    .from(pullRequests)
+    .where(eq(pullRequests.repositoryId, input.repositoryId))
+    .all()
+    .find(
+      (row) =>
+        row.branch === input.branch && row.status !== 'MERGED' && row.status !== 'CLOSED',
+    );
+
+  // Spec creates the draft PR; implement updates it. One open PR per branch.
+  if (existing) {
+    db.update(pullRequests)
+      .set({
+        title: input.title,
+        body: input.body ?? existing.body,
+        status: existing.status === 'DRAFT' ? 'OPEN' : existing.status,
+        runId: input.runId ?? existing.runId,
+        diff: input.diff ?? existing.diff,
+        additions: input.additions ?? existing.additions,
+        deletions: input.deletions ?? existing.deletions,
+        filesChanged: input.filesChanged ?? existing.filesChanged,
+      })
+      .where(eq(pullRequests.id, existing.id))
+      .run();
+    const updated = getPr(db, existing.id)!;
+    events.publish({
+      type: 'pr.updated',
+      factoryId: input.factoryId,
+      factoryUid: factory.uid,
+      workItemUid: workItem.uid,
+      data: { prUid: existing.uid, number: existing.number, status: updated.status },
+    });
+    return updated;
+  }
+
   db.transaction((tx) => {
     const maxNumber = tx
       .select()

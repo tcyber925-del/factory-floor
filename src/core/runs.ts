@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { agents, factories, runs, workItems } from '../db/schema';
-import type { RunDto, RunSource, RunStage, RunStatus, WorkItemStage } from '../shared/types';
+import type { Checkpoint, RunDto, RunSource, RunStage, RunStatus, WorkItemStage } from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { createAttention } from './attention';
@@ -258,6 +258,16 @@ export interface FinishRunInput {
   error?: string | null;
   /** Advance the work item on success; omitted for runs that do not advance. */
   advanceTo?: WorkItemStage;
+  /** Checkpoint to set alongside the advance (e.g. SPEC_APPROVAL). */
+  advanceToCheckpoint?: Checkpoint;
+  /** Extra run fields persisted on completion (branch, sha, PR, tokens, cost). */
+  branch?: string | null;
+  baseBranch?: string | null;
+  commitSha?: string | null;
+  pullRequestId?: string | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  costCents?: number | null;
 }
 
 export function finishRun(
@@ -270,7 +280,19 @@ export function finishRun(
   if (!row) throw new AppError('resource_not_found', 'Run not found', 404);
   const timestamp = new Date().toISOString();
   db.update(runs)
-    .set({ status: input.status, error: input.error ?? null, finishedAt: timestamp, updatedAt: timestamp })
+    .set({
+      status: input.status,
+      error: input.error ?? null,
+      branch: input.branch ?? row.branch,
+      baseBranch: input.baseBranch ?? row.baseBranch,
+      commitSha: input.commitSha ?? row.commitSha,
+      pullRequestId: input.pullRequestId ?? row.pullRequestId,
+      inputTokens: input.inputTokens ?? row.inputTokens,
+      outputTokens: input.outputTokens ?? row.outputTokens,
+      costCents: input.costCents ?? row.costCents,
+      finishedAt: timestamp,
+      updatedAt: timestamp,
+    })
     .where(eq(runs.id, runId))
     .run();
 
@@ -281,21 +303,47 @@ export function finishRun(
     factoryUid: factory.uid,
     data: { runUid: row.uid, status: input.status },
   });
+  recordRunEvent(db, runId, {
+    type: 'run.finished',
+    title: `Run ${input.status.toLowerCase()}`,
+    detail: input.error ?? '',
+    payload: { status: input.status },
+  });
 
   if (input.status === 'SUCCEEDED' && input.advanceTo) {
     transitionWorkItem(db, events, {
       workItemId: row.workItemId,
       actorUserId: null,
       toStage: input.advanceTo,
-      toCheckpoint: 'NONE',
+      toCheckpoint: input.advanceToCheckpoint ?? 'NONE',
       reason: `run ${row.uid} succeeded`,
     });
   }
-  if (input.status === 'BLOCKED' || input.status === 'FAILED') {
+  // §8.6: a failed or blocked run moves the work item to a state a human can
+  // retry, unless the run itself advanced the item (the review → implement path).
+  if (input.status === 'FAILED') {
+    transitionWorkItem(db, events, {
+      workItemId: row.workItemId,
+      actorUserId: null,
+      toStatus: 'FAILED',
+      toCheckpoint: 'NONE',
+      reason: `run ${row.uid} failed`,
+    });
+  }
+  if (input.status === 'BLOCKED' && !input.advanceTo) {
+    transitionWorkItem(db, events, {
+      workItemId: row.workItemId,
+      actorUserId: null,
+      toStatus: 'BLOCKED',
+      toCheckpoint: 'NONE',
+      reason: `run ${row.uid} blocked`,
+    });
+  }
+  if (input.status === 'FAILED' || (input.status === 'BLOCKED' && !input.advanceTo)) {
     const workItem = db.select().from(workItems).where(eq(workItems.id, row.workItemId)).get();
     const userId = row.createdByUserId ?? workItem?.requesterUserId ?? null;
     if (userId) {
-      createAttention(db, {
+      createAttention(db, events, {
         userId,
         workItemId: row.workItemId,
         runId: row.id,
@@ -346,7 +394,7 @@ export function recoverStaleRuns(
     const workItem = db.select().from(workItems).where(eq(workItems.id, row.workItemId)).get();
     const userId = row.createdByUserId ?? workItem?.requesterUserId ?? null;
     if (userId) {
-      createAttention(db, {
+      createAttention(db, events, {
         userId,
         workItemId: row.workItemId,
         runId: row.id,
