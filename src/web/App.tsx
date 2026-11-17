@@ -3,6 +3,7 @@ import { useSession } from './lib/session';
 import FactoryPage from './routes/Factory';
 import Home from './routes/Home';
 import Login from './routes/Login';
+import WorkItemPage from './routes/WorkItem';
 
 export default function App() {
   const me = useSession();
@@ -25,6 +26,10 @@ export default function App() {
       <Route
         path="/factories/:uid"
         element={me.signedIn ? <FactoryPage /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/work-items/:uid"
+        element={me.signedIn ? <WorkItemPage /> : <Navigate to="/login" replace />}
       />
       <Route path="*" element={<Navigate to={me.signedIn ? '/' : '/login'} replace />} />
     </Routes>

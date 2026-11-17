@@ -34,7 +34,7 @@ export default function StageTimeline({
   const checkpointLabel = CHECKPOINT_LABELS[checkpoint];
 
   return (
-    <ol className="flex flex-wrap items-center gap-x-2 gap-y-2">
+    <ol aria-label="Stage timeline" className="flex flex-wrap items-center gap-x-2 gap-y-2">
       {STEPS.map((step, index) => {
         const done = index < currentIndex;
         const active = index === currentIndex;

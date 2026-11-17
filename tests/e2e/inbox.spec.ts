@@ -36,10 +36,12 @@ test('the factory dashboard shows configuration and recent work', async ({ page 
   await expect(page.getByRole('link', { name: /Fix timezone bug in invoice PDF/ })).toBeVisible();
 });
 
-// Enabled in Task 9 when the work-item route lands.
-test.fixme('the command palette searches factories and work items', async ({ page }) => {
+test('the command palette searches factories and work items', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('button', { name: /Ada Lovelace/ }).click();
+  // Wait for the shell to mount so its global ⌘K listener is attached before
+  // the keypress, otherwise the shortcut is dropped.
+  await expect(page.getByRole('heading', { name: 'Waiting on you' })).toBeVisible();
   await page.keyboard.press('Control+K');
   await page.getByRole('combobox', { name: 'Search' }).fill('invoice');
   await expect(page.getByRole('option', { name: /Fix timezone bug in invoice PDF/ })).toBeVisible();
