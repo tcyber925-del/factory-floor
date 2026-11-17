@@ -3,10 +3,14 @@ import { useSession } from './lib/session';
 import FactoryPage from './routes/Factory';
 import FactoryAgent from './routes/FactoryAgent';
 import FactoryAgents from './routes/FactoryAgents';
+import FactoryDefinition from './routes/FactoryDefinition';
 import FactoryEnvironments from './routes/FactoryEnvironments';
+import FactoryIntegrations from './routes/FactoryIntegrations';
+import FactoryMcp from './routes/FactoryMcp';
 import FactoryNew from './routes/FactoryNew';
 import FactoryRouters from './routes/FactoryRouters';
 import FactoryRunners from './routes/FactoryRunners';
+import FactorySecrets from './routes/FactorySecrets';
 import FactorySettings from './routes/FactorySettings';
 import FactorySkills from './routes/FactorySkills';
 import Home from './routes/Home';
@@ -62,6 +66,22 @@ export default function App() {
       <Route
         path="/factories/:uid/skills"
         element={me.signedIn ? <FactorySkills /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/secrets"
+        element={me.signedIn ? <FactorySecrets /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/mcp"
+        element={me.signedIn ? <FactoryMcp /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/integrations"
+        element={me.signedIn ? <FactoryIntegrations /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/definition"
+        element={me.signedIn ? <FactoryDefinition /> : <Navigate to="/login" replace />}
       />
       <Route
         path="/factories/:uid/settings"

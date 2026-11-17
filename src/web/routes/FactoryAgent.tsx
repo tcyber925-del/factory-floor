@@ -4,6 +4,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import AppShell from '../components/AppShell';
+import AgentTools from '../components/AgentTools';
 import ConfirmDialog from '../components/ConfirmDialog';
 import SkillDialog from '../components/SkillDialog';
 import Badge from '../components/ui/Badge';
@@ -173,6 +174,12 @@ export default function FactoryAgent() {
                   className="rounded-t-lg px-3 py-2 text-sm data-[state=active]:border-b-2 data-[state=active]:border-[var(--accent)] data-[state=active]:font-medium"
                 >
                   Prompt
+                </Tabs.Trigger>
+                <Tabs.Trigger
+                  value="tools"
+                  className="rounded-t-lg px-3 py-2 text-sm data-[state=active]:border-b-2 data-[state=active]:border-[var(--accent)] data-[state=active]:font-medium"
+                >
+                  Tools
                 </Tabs.Trigger>
                 <Tabs.Trigger
                   value="skills"
@@ -364,6 +371,10 @@ export default function FactoryAgent() {
                     </div>
                   )}
                 </form>
+              </Tabs.Content>
+
+              <Tabs.Content value="tools" className="pt-6">
+                <AgentTools factoryUid={uid!} agentId={agent.id} canEdit={canEdit} />
               </Tabs.Content>
 
               <Tabs.Content value="skills" className="pt-6">
