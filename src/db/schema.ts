@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const teams = sqliteTable(
@@ -106,5 +107,250 @@ export const auditLog = sqliteTable('audit_log', {
   subjectType: text('subject_type').notNull(),
   subjectId: text('subject_id').notNull(),
   detail: text('detail').notNull().default('{}'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const repositories = sqliteTable(
+  'repositories',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    owner: text('owner').notNull(),
+    name: text('name').notNull(),
+    codeForge: text('code_forge').notNull().default('GITHUB'),
+    defaultBranch: text('default_branch').notNull().default('main'),
+    localPath: text('local_path'),
+    cloneUrl: text('clone_url'),
+    isPrimary: integer('is_primary', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('repositories_factory_owner_name_forge_idx').on(
+      table.factoryId,
+      table.owner,
+      table.name,
+      table.codeForge,
+    ),
+    uniqueIndex('repositories_one_primary_idx').on(table.factoryId).where(sql`is_primary = 1`),
+  ],
+);
+
+export const runners = sqliteTable(
+  'runners',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    os: text('os').notNull().default('linux'),
+    arch: text('arch').notNull().default('x86_64'),
+    vcpus: integer('vcpus').notNull().default(4),
+    memoryGb: integer('memory_gb').notNull().default(8),
+    dockerImage: text('docker_image'),
+    macosVersion: text('macos_version'),
+    setupCommands: text('setup_commands').notNull().default('[]'),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  },
+  (table) => [uniqueIndex('runners_factory_name_idx').on(table.factoryId, table.name)],
+);
+
+export const environments = sqliteTable(
+  'environments',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    image: text('image'),
+    repositories: text('repositories').notNull().default('[]'),
+    setupCommands: text('setup_commands').notNull().default('[]'),
+    envVars: text('env_vars').notNull().default('{}'),
+  },
+  (table) => [uniqueIndex('environments_factory_name_idx').on(table.factoryId, table.name)],
+);
+
+export const secrets = sqliteTable('secrets', {
+  id: text('id').primaryKey(),
+  teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' }),
+  factoryId: text('factory_id').references(() => factories.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  ciphertext: text('ciphertext').notNull(),
+  iv: text('iv').notNull(),
+  tag: text('tag').notNull(),
+  description: text('description').notNull().default(''),
+  createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull(),
+  rotatedAt: text('rotated_at'),
+});
+
+export const agents = sqliteTable(
+  'agents',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    displayName: text('display_name').notNull(),
+    agentType: text('agent_type').notNull().default('CUSTOM'),
+    description: text('description').notNull().default(''),
+    instructions: text('instructions').notNull().default(''),
+    model: text('model'),
+    harness: text('harness'),
+    authSecretId: text('auth_secret_id').references(() => secrets.id, { onDelete: 'set null' }),
+    runnerId: text('runner_id').references(() => runners.id, { onDelete: 'set null' }),
+    environmentId: text('environment_id').references(() => environments.id, { onDelete: 'set null' }),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+    settings: text('settings').notNull().default('{}'),
+    metadata: text('metadata').notNull().default('{}'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('agents_factory_name_idx').on(table.factoryId, table.name),
+    uniqueIndex('agents_uid_idx').on(table.uid),
+    uniqueIndex('agents_one_foreman_idx').on(table.factoryId).where(sql`agent_type = 'FOREMAN'`),
+  ],
+);
+
+export const agentSecrets = sqliteTable(
+  'agent_secrets',
+  {
+    agentId: text('agent_id').notNull().references(() => agents.id, { onDelete: 'cascade' }),
+    secretId: text('secret_id').notNull().references(() => secrets.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.agentId, table.secretId] })],
+);
+
+export const mcpServers = sqliteTable(
+  'mcp_servers',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    transport: text('transport').notNull(),
+    warpId: text('warp_id'),
+    command: text('command'),
+    args: text('args').notNull().default('[]'),
+    env: text('env').notNull().default('{}'),
+    url: text('url'),
+    headers: text('headers').notNull().default('{}'),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  },
+  (table) => [uniqueIndex('mcp_servers_factory_name_idx').on(table.factoryId, table.name)],
+);
+
+export const agentMcpServers = sqliteTable(
+  'agent_mcp_servers',
+  {
+    agentId: text('agent_id').notNull().references(() => agents.id, { onDelete: 'cascade' }),
+    mcpServerId: text('mcp_server_id').notNull().references(() => mcpServers.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.agentId, table.mcpServerId] })],
+);
+
+export const routers = sqliteTable(
+  'routers',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    type: text('type').notNull(),
+    defaultModel: text('default_model').notNull(),
+    routing: text('routing').notNull().default('null'),
+    sourcePath: text('source_path'),
+  },
+  (table) => [uniqueIndex('routers_factory_name_idx').on(table.factoryId, table.name)],
+);
+
+export const skills = sqliteTable(
+  'skills',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id').references(() => agents.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    content: text('content').notNull(),
+    sourcePath: text('source_path'),
+  },
+  (table) => [
+    uniqueIndex('skills_factory_scope_idx').on(table.factoryId, table.name).where(sql`agent_id is null`),
+    uniqueIndex('skills_agent_scope_idx').on(table.agentId, table.name).where(sql`agent_id is not null`),
+  ],
+);
+
+export const integrations = sqliteTable(
+  'integrations',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    status: text('status').notNull().default('NOT_CONNECTED'),
+    account: text('account'),
+    config: text('config').notNull().default('{}'),
+    permissions: text('permissions').notNull().default('{}'),
+    connectedAt: text('connected_at'),
+  },
+  (table) => [uniqueIndex('integrations_factory_provider_idx').on(table.factoryId, table.provider)],
+);
+
+export const workItems = sqliteTable(
+  'work_items',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    prompt: text('prompt').notNull(),
+    sourceType: text('source_type').notNull().default('MANUAL'),
+    sourceRef: text('source_ref').notNull().default('{}'),
+    stage: text('stage').notNull().default('TRIAGE'),
+    status: text('status').notNull().default('ACTIVE'),
+    checkpoint: text('checkpoint').notNull().default('NONE'),
+    priority: text('priority').notNull().default('MEDIUM'),
+    requesterUserId: text('requester_user_id').references(() => users.id, { onDelete: 'set null' }),
+    parentWorkItemId: text('parent_work_item_id'),
+    labels: text('labels').notNull().default('[]'),
+    revisionCount: integer('revision_count').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    completedAt: text('completed_at'),
+    cancelledAt: text('cancelled_at'),
+  },
+  (table) => [uniqueIndex('work_items_uid_idx').on(table.uid)],
+);
+
+export const conversations = sqliteTable('conversations', {
+  id: text('id').primaryKey(),
+  workItemId: text('work_item_id').notNull().references(() => workItems.id, { onDelete: 'cascade' }),
+  runId: text('run_id'),
+  agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
+  role: text('role').notNull(),
+  content: text('content').notNull(),
+  metadata: text('metadata').notNull().default('{}'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const factoryFiles = sqliteTable(
+  'factory_files',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    content: text('content').notNull(),
+    sha256: text('sha256').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('factory_files_factory_path_idx').on(table.factoryId, table.path)],
+);
+
+export const configChecks = sqliteTable('config_checks', {
+  id: text('id').primaryKey(),
+  factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+  commitSha: text('commit_sha'),
+  status: text('status').notNull(),
+  errors: text('errors').notNull().default('[]'),
   createdAt: text('created_at').notNull(),
 });

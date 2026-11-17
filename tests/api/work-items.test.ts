@@ -1,0 +1,135 @@
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { auditLog, conversations } from '../../src/db/schema';
+import { closeApp, loginAs, makeApp } from './helpers';
+
+describe('work item API', () => {
+  it('creates a work item with a conversation message and audit row', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie },
+      payload: { title: 'Add a refund note', prompt: 'Add a note field to refunds.', priority: 'HIGH', labels: ['backend'] },
+    });
+    expect(response.statusCode).toBe(201);
+    const item = response.json().workItem;
+    expect(item.uid).toMatch(/^[0-9a-f-]{36}$/);
+    expect(item.stage).toBe('TRIAGE');
+    expect(item.status).toBe('ACTIVE');
+    expect(item.labels).toEqual(['backend']);
+    expect(ctx.db.select().from(conversations).where(eq(conversations.workItemId, item.id)).all()).toHaveLength(1);
+    expect(
+      ctx.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.subjectId, item.id))
+        .all()
+        .some((row) => row.action === 'work_item.created'),
+    ).toBe(true);
+    await closeApp(ctx);
+  });
+
+  it('hides the create action from Viewers and the config action from Factory users', async () => {
+    const ctx = await makeApp();
+    const viewer = await loginAs(ctx.app, 'vic@acme.dev');
+    const factoryUser = await loginAs(ctx.app, 'sam@acme.dev');
+
+    const createDenied = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie: viewer },
+      payload: { title: 'x', prompt: 'y' },
+    });
+    expect(createDenied.statusCode).toBe(403);
+
+    // The seed does not create work items yet (Task 7 adds them), so create one
+    // as an admin before asserting the Factory user cannot patch it.
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie: await loginAs(ctx.app, 'ada@acme.dev') },
+      payload: { title: 'existing', prompt: 'existing' },
+    });
+    const patchDenied = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/work-items/${created.json().workItem.uid}`,
+      headers: { cookie: factoryUser },
+      payload: { priority: 'LOW' },
+    });
+    expect(patchDenied.statusCode).toBe(403);
+    await closeApp(ctx);
+  });
+
+  it('lists only visible work items and returns groups', async () => {
+    const ctx = await makeApp();
+    const ada = await loginAs(ctx.app, 'ada@acme.dev');
+    const create = (factory: string, cookie: string, title: string) =>
+      ctx.app.inject({
+        method: 'POST', url: `/api/app/factories/${factory}/work-items`, headers: { cookie }, payload: { title, prompt: title },
+      });
+    await create('demo-payments', ada, 'Payments item');
+    await create('demo-docs', ada, 'Docs item');
+
+    const list = await ctx.app.inject({
+      method: 'GET', url: '/api/app/work-items?factory=demo-payments', headers: { cookie: ada },
+    });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().workItems.some((item: { title: string }) => item.title === 'Payments item')).toBe(true);
+    expect(
+      list.json().workItems.every((item: { factoryUid: string }) => item.factoryUid === 'demo-payments'),
+    ).toBe(true);
+    expect(list.json().counts).toHaveProperty('active');
+    await closeApp(ctx);
+  });
+
+  it('returns work item detail to a Viewer and messages in order', async () => {
+    const ctx = await makeApp();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const vic = await loginAs(ctx.app, 'vic@acme.dev');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie: sam },
+      payload: { title: 'Message test', prompt: 'First message' },
+    });
+    const uid = created.json().workItem.uid;
+    const detail = await ctx.app.inject({ method: 'GET', url: `/api/app/work-items/${uid}`, headers: { cookie: vic } });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().role).toBe('VIEWER');
+
+    const message = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${uid}/messages`,
+      headers: { cookie: sam },
+      payload: { content: 'Second message' },
+    });
+    expect(message.statusCode).toBe(201);
+
+    const messages = await ctx.app.inject({
+      method: 'GET', url: `/api/app/work-items/${uid}/messages`, headers: { cookie: vic },
+    });
+    expect(messages.json().messages.map((row: { content: string }) => row.content)).toEqual([
+      'First message', 'Second message',
+    ]);
+    await closeApp(ctx);
+  });
+
+  it('returns 404 for a work item in an invisible factory', async () => {
+    const ctx = await makeApp();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const created = await ctx.app.inject({
+      method: 'POST', url: '/api/app/factories/demo-payments/work-items', headers: { cookie: sam },
+      payload: { title: 'Secret', prompt: 'Secret' },
+    });
+    // Remove Sam's memberships: he must no longer see the item.
+    ctx.sqlite.prepare("delete from factory_members where user_id = 'usr_sam'").run();
+    ctx.sqlite.prepare("delete from team_memberships where user_id = 'usr_sam'").run();
+    const response = await ctx.app.inject({
+      method: 'GET', url: `/api/app/work-items/${created.json().workItem.uid}`, headers: { cookie: sam },
+    });
+    expect(response.statusCode).toBe(404);
+    await closeApp(ctx);
+  });
+});

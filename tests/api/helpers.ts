@@ -1,8 +1,13 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { seed } from '../../src/core/seed';
 import { createDb, type Db, type Sqlite } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { buildApp } from '../../src/server/app';
+import { EventBus } from '../../src/server/events';
+import { deriveKey } from '../../src/core/crypto';
 import { loadConfig, type RuntimeConfig } from '../../src/shared/config';
 
 const testKey = Buffer.alloc(32, 7).toString('base64');
@@ -23,19 +28,28 @@ export interface TestContext {
   app: FastifyInstance;
   db: Db;
   sqlite: Sqlite;
+  events: EventBus;
+  dataDir: string;
 }
 
-export async function makeApp(options: { webRoot?: string } = {}): Promise<TestContext> {
+export async function makeApp(options: { webRoot?: string; definitionsDir?: string } = {}): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
   migrate(sqlite);
-  seed(db);
+  const config = testConfig();
+  // A per-app temp directory keeps the seed's repositories and definition
+  // mirror out of the shared working tree.
+  const dataDir = mkdtempSync(join(tmpdir(), 'wf-api-'));
+  seed(db, { secretKey: deriveKey(config.secretKey), dataDir });
+  const events = new EventBus();
   const app = await buildApp({
     db,
     sqlite,
-    config: testConfig(),
+    config,
     webRoot: options.webRoot,
+    definitionsDir: options.definitionsDir,
+    events,
   });
-  return { app, db, sqlite };
+  return { app, db, sqlite, events, dataDir };
 }
 
 export async function loginAs(app: FastifyInstance, email: string): Promise<string> {
@@ -56,4 +70,5 @@ export async function loginAs(app: FastifyInstance, email: string): Promise<stri
 export async function closeApp(ctx: TestContext): Promise<void> {
   await ctx.app.close();
   ctx.sqlite.close();
+  rmSync(ctx.dataDir, { recursive: true, force: true });
 }

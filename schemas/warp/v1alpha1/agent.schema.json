@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent.schema.json",
+  "$comment": "Generated from the Factory file parser and the catalogues its apply path validates against. Edit logic/factoryfile/schema, then regenerate; a hand edit is reverted by the drift test.",
+  "title": "agents/<name>/agent.md frontmatter (v1alpha1)",
+  "description": "YAML frontmatter of an Agent file. The Agent's name comes from its directory, never from a field. The Markdown body after the closing fence is the Agent's prompt.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "extends": {
+      "$ref": "common.schema.json#/$defs/agentRef"
+    },
+    "params": {
+      "$ref": "common.schema.json#/$defs/promptParams"
+    },
+    "networkPolicy": {
+      "$ref": "common.schema.json#/$defs/networkPolicy"
+    },
+    "prewarmedPool": {
+      "$ref": "common.schema.json#/$defs/prewarmedPool"
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/optionalText"
+    },
+    "agentType": {
+      "$ref": "common.schema.json#/$defs/agentType"
+    },
+    "credentialStrategy": {
+      "$ref": "common.schema.json#/$defs/credentialStrategy"
+    },
+    "spawnableBy": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "common.schema.json#/$defs/nonEmptyString"
+      },
+      "description": "Factory Agents allowed to spawn this Agent, named by their Agent directory names. Omit to allow only the Factory foreman. An empty list allows no Factory Agent. A non-empty list is the exact allowlist, so include the foreman explicitly to retain its access. Not valid when factory.yaml declares a blueprint, which derives every Agent's allowlist itself."
+    },
+    "model": {
+      "$ref": "common.schema.json#/$defs/ozModelOverride"
+    },
+    "harness": {
+      "$ref": "common.schema.json#/$defs/agentHarnessOverride"
+    },
+    "runner": {
+      "$ref": "common.schema.json#/$defs/runnerRef"
+    },
+    "environmentId": {
+      "$ref": "common.schema.json#/$defs/environmentId"
+    },
+    "secrets": {
+      "$ref": "common.schema.json#/$defs/secrets"
+    },
+    "mcpServers": {
+      "$ref": "common.schema.json#/$defs/mcpServers"
+    },
+    "workerHost": {
+      "$ref": "common.schema.json#/$defs/workerHost"
+    },
+    "computerUseModel": {
+      "$ref": "common.schema.json#/$defs/computerUseModel"
+    },
+    "idleTimeoutMinutes": {
+      "$ref": "common.schema.json#/$defs/idleTimeoutMinutes"
+    },
+    "required_repos": {
+      "$ref": "common.schema.json#/$defs/requiredRepos"
+    }
+  },
+  "allOf": [
+    {
+      "$ref": "common.schema.json#/$defs/modelXorHarnessOptional"
+    }
+  ]
+}

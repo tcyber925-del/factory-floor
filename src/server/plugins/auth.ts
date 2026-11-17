@@ -2,11 +2,10 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 // Type-only import: pulls in @fastify/cookie's `fastify` module augmentation so
 // `request.cookies` and `request.unsignCookie` are typed on FastifyRequest.
 import type {} from '@fastify/cookie';
-import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
-import { factories, factoryMembers, teamMemberships } from '../../db/schema';
+import { resolveFactoryAccess, type FactoryRow } from '../../core/access';
 import { validateApiKey, validateSession } from '../../core/auth';
-import { atLeast, parseRole, resolveRole } from '../../core/rbac';
+import { atLeast } from '../../core/rbac';
 import { AppError } from '../../shared/errors';
 import type { AuthUser, FactorySummary, Role } from '../../shared/types';
 
@@ -42,6 +41,20 @@ export function toFactorySummary(factory: FactorySummary): FactorySummary {
     description: factory.description,
     avatar: factory.avatar,
     definitionMode: factory.definitionMode,
+  };
+}
+
+export function toFactoryDetail(factory: FactoryRow) {
+  return {
+    ...toFactorySummary(factory),
+    definitionRepo: factory.definitionRepo,
+    definitionBranch: factory.definitionBranch,
+    definitionPath: factory.definitionPath,
+    credentialStrategy: factory.credentialStrategy,
+    analysisModel: factory.analysisModel,
+    settings: JSON.parse(factory.settings) as Record<string, unknown>,
+    createdAt: factory.createdAt,
+    updatedAt: factory.updatedAt,
   };
 }
 
@@ -82,40 +95,15 @@ export function registerAuth(app: FastifyInstance, db: Db): void {
       const auth = request.auth;
       if (!auth) throw new AppError('authentication_required', 'Authentication required', 401);
 
-      const factory = db.select().from(factories).where(eq(factories.uid, factoryUid)).get();
-      if (!factory) throw new AppError('resource_not_found', 'Factory not found', 404);
+      const access = resolveFactoryAccess(db, auth.id, factoryUid);
+      if (!access) throw new AppError('resource_not_found', 'Factory not found', 404);
 
-      const team = db
-        .select()
-        .from(teamMemberships)
-        .where(
-          and(
-            eq(teamMemberships.teamId, factory.teamId),
-            eq(teamMemberships.userId, auth.id),
-          ),
-        )
-        .get();
-      const member = db
-        .select()
-        .from(factoryMembers)
-        .where(
-          and(
-            eq(factoryMembers.factoryId, factory.id),
-            eq(factoryMembers.userId, auth.id),
-          ),
-        )
-        .get();
-
-      const role = resolveRole({
-        teamRole: parseRole(team?.role),
-        factoryRole: parseRole(member?.role),
-      });
-      if (!role || !atLeast(role, minimum)) {
+      if (!atLeast(access.role, minimum)) {
         throw new AppError('not_authorized', 'You do not have access to this factory', 403);
       }
       // The summary is built here so the declared type matches what callers
       // receive: the full row never leaves this function.
-      return { factory: toFactorySummary(factory), role };
+      return { factory: toFactorySummary(access.factory), role: access.role };
     },
   );
 }

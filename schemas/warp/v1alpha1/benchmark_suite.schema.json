@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "benchmark_suite.schema.json",
+  "$comment": "Generated from the Factory file parser and the catalogues its apply path validates against. Edit logic/factoryfile/schema, then regenerate; a hand edit is reverted by the drift test.",
+  "title": "benchmarks/<suite-slug>/suite.yaml (v1alpha1)",
+  "description": "A benchmark suite manifest. <suite-slug> is a stable file location, not the suite name: name is a required field so a rename does not move the file or change the suite's identity. Each tasks entry is a slug naming a file at benchmarks/<suite-slug>/tasks/<slug>.yaml, described by benchmark_suite_task.schema.json. The slug is a task's stable file location, not its title.",
+  "type": "object",
+  "required": [
+    "name"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scope_mode": {
+      "type": "string",
+      "const": "task",
+      "description": "Evaluate the complete logical task tree. Mutually exclusive with individual agent or stage selection."
+    },
+    "name": {
+      "$ref": "common.schema.json#/$defs/nonEmptyString",
+      "description": "Suite display name. Must be unique across the Factory."
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/optionalText"
+    },
+    "correctnessScorer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runner": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString"
+        },
+        "model": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString"
+        }
+      }
+    },
+    "agent": {
+      "$ref": "common.schema.json#/$defs/nonEmptyString",
+      "description": "Name of an Agent declared by this Factory. Every task in the suite dispatches as this Agent."
+    },
+    "configurations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString"
+          },
+          "role": {
+            "deprecated": true,
+            "description": "Ignored legacy configuration metadata."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "agent"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "agent": {
+                  "$ref": "common.schema.json#/$defs/nonEmptyString"
+                },
+                "model": {
+                  "$ref": "common.schema.json#/$defs/nonEmptyString"
+                },
+                "harness": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "model"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "claude",
+                        "claude-code",
+                        "codex",
+                        "gemini",
+                        "oz",
+                        "pi"
+                      ]
+                    },
+                    "model": {
+                      "$ref": "common.schema.json#/$defs/nonEmptyString"
+                    },
+                    "auth": {
+                      "$ref": "common.schema.json#/$defs/harnessAuth"
+                    }
+                  }
+                }
+              },
+              "oneOf": [
+                {
+                  "required": [
+                    "model"
+                  ]
+                },
+                {
+                  "required": [
+                    "harness"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "description": "Ordered task slugs, each unique within the suite. A missing value and an empty list both mean no tasks; the suite can be saved, but launch is rejected until at least one task exists. Every slug here must have a matching file, and every task file must appear here exactly once.",
+      "items": {
+        "$ref": "common.schema.json#/$defs/nonEmptyString"
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "agent"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "scope_mode"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "scope_mode"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "agent"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

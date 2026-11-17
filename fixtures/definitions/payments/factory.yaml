@@ -1,0 +1,22 @@
+schemaVersion: v1alpha1
+name: Payments
+description: Ship payments changes with reviewed pull requests.
+alias: payments
+credentialStrategy: EXECUTOR
+codeForges:
+  - GITHUB
+repositories:
+  - owner: acme
+    name: payments-api
+    codeForge: GITHUB
+  - owner: acme
+    name: webapp
+    codeForge: GITHUB
+  - owner: acme
+    name: docs
+    codeForge: GITHUB
+integrations:
+  - type: slack
+  - type: linear
+agentDefaults:
+  model: auto

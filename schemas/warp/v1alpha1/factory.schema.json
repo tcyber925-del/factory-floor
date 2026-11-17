@@ -1,0 +1,449 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory.schema.json",
+  "$comment": "Generated from the Factory file parser and the catalogues its apply path validates against. Edit logic/factoryfile/schema, then regenerate; a hand edit is reverted by the drift test.",
+  "title": "factory.yaml (v1alpha1)",
+  "description": "The Factory root document. Exactly one factory.yaml must exist at the registered Factory root.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "name",
+    "repositories",
+    "agentDefaults"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "networkPolicy": {
+      "$ref": "common.schema.json#/$defs/networkPolicy"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "const": "v1alpha1",
+      "description": "Tree schema version. This document describes v1alpha1 only; fetch the document for another version rather than validating against this one."
+    },
+    "benchmarkRepoSubstitutions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": [
+          "source",
+          "target"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "object",
+            "required": [
+              "codeForge",
+              "name",
+              "owner"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "codeForge": {
+                "type": "string",
+                "const": "GITHUB"
+              },
+              "name": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "owner": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              }
+            }
+          },
+          "target": {
+            "type": "object",
+            "required": [
+              "codeForge",
+              "name",
+              "owner"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "codeForge": {
+                "type": "string",
+                "const": "GITHUB"
+              },
+              "name": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "owner": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              }
+            }
+          }
+        }
+      }
+    },
+    "name": {
+      "$ref": "common.schema.json#/$defs/nonEmptyString",
+      "description": "Factory name."
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/optionalText"
+    },
+    "github": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GitHub-specific Factory settings.",
+      "properties": {
+        "factoryConfigChecks": {
+          "type": "string",
+          "enum": [
+            "all",
+            "main"
+          ],
+          "default": "main",
+          "description": "main validates only PRs targeting the registered production branch, regardless of its name; all validates PRs targeting any base branch. Omitted defaults to main. Validation uses this PR's changed paths and the full head snapshot; deployment remains production-only. Base-only edits and base or production branch advances do not refresh unchanged PRs."
+        }
+      }
+    },
+    "experimental": {
+      "type": "object",
+      "description": "Internal per-Factory experiments. Values are JSON primitives; unknown keys are preserved.",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "alias": {
+      "$ref": "common.schema.json#/$defs/alias"
+    },
+    "credentialStrategy": {
+      "$ref": "common.schema.json#/$defs/credentialStrategy"
+    },
+    "compactOnCacheTTLExpiry": {
+      "type": "boolean",
+      "default": false,
+      "description": "Compact conversations above 40% PRIMARY context window usage when their expected prompt cache TTL has expired. Applies to new Factory runs on staging only."
+    },
+    "restrictFollowupsToStarter": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, only the Warp user who started a run may send it follow-ups. Senders on Slack, GitHub, Linear and other integrations are matched by their linked Warp account."
+    },
+    "allowServiceAccountFollowups": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, follow-ups sent with a service account's API key are accepted even when restrictFollowupsToStarter is true. Has no effect otherwise."
+    },
+    "automations": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Factory-wide automation settings.",
+      "properties": {
+        "githubOnboardingNotices": {
+          "type": "boolean",
+          "description": "Defaults to true. False suppresses future GitHub account-connection and team-membership notices from this Factory, without changing access requirements."
+        }
+      }
+    },
+    "codeForges": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Configured code forges for the Factory. Omit the field to keep the stored set. An empty list is a Factory with no enabled forge. A mixed list requires every repository to declare its own codeForge.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "GITHUB",
+          "GITLAB",
+          "AZURE_DEVOPS"
+        ]
+      }
+    },
+    "repositories": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Repositories in the Factory's scope. Each repository's code forge must be in codeForges. An entry that names no code forge uses the only forge in codeForges. The list may be empty, and a forge in codeForges may have no repositories.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "owner"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString"
+          },
+          "owner": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString"
+          },
+          "codeForge": {
+            "type": "string",
+            "enum": [
+              "GITHUB",
+              "GITLAB",
+              "AZURE_DEVOPS"
+            ],
+            "description": "Code forge hosting this repository. Omit it only when codeForges names exactly one forge; declare it on every entry otherwise."
+          },
+          "deferred": {
+            "type": "boolean",
+            "description": "Defaults to false. True attaches the repository to the Factory without eagerly preparing it for a run, unless an Agent or Automation required_repos entry, or a task-level additional repository, makes it eager for that run."
+          }
+        }
+      }
+    },
+    "secrets": {
+      "$ref": "common.schema.json#/$defs/uniqueSecrets"
+    },
+    "mcpServers": {
+      "$ref": "common.schema.json#/$defs/mcpServers"
+    },
+    "cloudProviders": {
+      "$ref": "#/$defs/cloudProviders",
+      "description": "Cloud-provider identity federation used by agent runs."
+    },
+    "providers": {
+      "$ref": "#/$defs/cloudProviders",
+      "description": "Legacy read-only alias for cloudProviders, recognized so a file written before the rename keeps parsing. Author cloudProviders in new files; a rewrite emits cloudProviders."
+    },
+    "integrations": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Integration providers attached to the Factory. An empty list explicitly detaches every provider. github is not declarable here: repository access comes from repositories.",
+      "items": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString",
+            "description": "Provider slug. The parser accepts any non-empty slug; the catalogue is checked when the plan is applied."
+          },
+          "slack": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Persisted Slack settings. Valid only when type is slack. Omitted fields keep their default-on behavior.",
+            "properties": {
+              "autoRespondToThreadReplies": {
+                "type": "boolean",
+                "description": "When true or omitted, eligible plain channel thread replies still reach the reply-intent classifier. When false, those replies are ignored unless they @-mention the Factory. DMs are unchanged."
+              }
+            }
+          },
+          "microsoft-teams": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Persisted Teams reply settings. Valid only when type is microsoft-teams. Omitted fields keep their default-on behavior.",
+            "properties": {
+              "autoRespondToThreadReplies": {
+                "type": "boolean",
+                "description": "When the shared per-Factory reply-setting rollout is enabled, true or omitted lets eligible plain channel-thread replies reach the reply-intent classifier; false requires an app mention."
+              }
+            }
+          },
+          "linear": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Legacy Linear settings. Valid only when type is linear. teamIds is accepted on read but ignored for issue discovery and omitted on rewrite.",
+            "properties": {
+              "teamIds": {
+                "type": "array",
+                "items": {
+                  "$ref": "common.schema.json#/$defs/nonEmptyString"
+                },
+                "description": "Legacy team IDs; issue discovery reads enabled agent-session automation filters instead."
+              }
+            }
+          },
+          "jira": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Legacy Jira settings. Valid only when type is jira. projectKeys is accepted on read but ignored for issue discovery and omitted on rewrite.",
+            "properties": {
+              "projectKeys": {
+                "type": "array",
+                "items": {
+                  "$ref": "common.schema.json#/$defs/nonEmptyString"
+                },
+                "description": "Legacy project keys; issue discovery reads enabled agent-session automation filters instead."
+              }
+            }
+          }
+        }
+      }
+    },
+    "agentDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Execution defaults every Agent inherits. Exactly one of model or harness is required.",
+      "properties": {
+        "prewarmedPool": {
+          "$ref": "common.schema.json#/$defs/prewarmedPool"
+        },
+        "model": {
+          "$ref": "common.schema.json#/$defs/ozModelDefault"
+        },
+        "harness": {
+          "$ref": "common.schema.json#/$defs/harnessDefault"
+        },
+        "runner": {
+          "$ref": "common.schema.json#/$defs/runnerRef"
+        },
+        "environmentId": {
+          "$ref": "common.schema.json#/$defs/environmentId"
+        },
+        "secrets": {
+          "$ref": "common.schema.json#/$defs/secrets"
+        },
+        "mcpServers": {
+          "$ref": "common.schema.json#/$defs/mcpServers"
+        },
+        "workerHost": {
+          "$ref": "common.schema.json#/$defs/workerHost"
+        },
+        "computerUseModel": {
+          "$ref": "common.schema.json#/$defs/computerUseModel"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/modelXorHarnessRequired"
+        }
+      ]
+    },
+    "scorerDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Execution defaults for scorers. Models inherit only from scorerDefaults, not agentDefaults.",
+      "properties": {
+        "model": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString"
+        },
+        "runner": {
+          "$ref": "common.schema.json#/$defs/runnerRef"
+        },
+        "secrets": {
+          "$ref": "common.schema.json#/$defs/secrets"
+        },
+        "mcpServers": {
+          "$ref": "common.schema.json#/$defs/mcpServers"
+        }
+      }
+    },
+    "selfImprovement": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Factory self-improvement settings.",
+      "properties": {
+        "failedRunThreshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Distinct scored-failing source runs per Agent required for scheduled self-improvement. Omit to use the server default. Must be between 1 and 50: one self-improvement run can triage at most that many failure findings. The age-based flush and manual dispatch are unchanged."
+        },
+        "model": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString",
+          "description": "Migration-only Oz model ID or custom:<slug> for a unique team endpoint model. Put model in self-improvement/agent.md instead; canonical rewrites remove this key.",
+          "deprecated": true
+        },
+        "reviewerType": {
+          "type": "string",
+          "enum": [
+            "none",
+            "admins",
+            "team",
+            "custom"
+          ],
+          "description": "Pool from which one reviewer is randomly selected for self-improvement pull requests and Factory reviews in GitHub-managed or Warp-managed Factories. admins is team admins and owners, team is any team member, custom uses reviewerEmails, and none requests no one. Omit to use the server default."
+        },
+        "reviewerEmails": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString"
+          },
+          "description": "Emails of owning-team members. Required when reviewerType is custom and not allowed otherwise."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "reviewerType"
+            ],
+            "properties": {
+              "reviewerType": {
+                "const": "custom"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reviewerEmails"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "reviewerEmails"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "cloudProviders": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gcp": {
+          "type": "object",
+          "required": [
+            "projectNumber",
+            "workloadIdentityFederationPoolId",
+            "workloadIdentityFederationProviderId"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "projectNumber": {
+              "$ref": "common.schema.json#/$defs/nonEmptyString",
+              "description": "Quote the value so YAML keeps it a string rather than an integer."
+            },
+            "serviceAccountEmail": {
+              "$ref": "common.schema.json#/$defs/nonEmptyString"
+            },
+            "workloadIdentityFederationPoolId": {
+              "$ref": "common.schema.json#/$defs/nonEmptyString"
+            },
+            "workloadIdentityFederationProviderId": {
+              "$ref": "common.schema.json#/$defs/nonEmptyString"
+            }
+          }
+        },
+        "aws": {
+          "type": "object",
+          "required": [
+            "roleArn"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "roleArn": {
+              "$ref": "common.schema.json#/$defs/nonEmptyString"
+            }
+          }
+        }
+      }
+    }
+  }
+}

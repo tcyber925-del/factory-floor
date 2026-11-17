@@ -1,0 +1,7 @@
+type: prompt
+default: gpt-5-mini
+routing:
+  - description: A wording or link fix in one Markdown file
+    model: gpt-5-mini
+  - description: A new guide or a restructure across several pages
+    model: gpt-5

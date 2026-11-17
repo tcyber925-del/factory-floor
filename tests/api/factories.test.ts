@@ -183,13 +183,21 @@ describe('factories API', () => {
     const payload = detail.json() as { factory: Record<string, unknown> };
     expect(Object.keys(payload.factory).sort()).toEqual([
       'alias',
+      'analysisModel',
       'avatar',
+      'createdAt',
+      'credentialStrategy',
+      'definitionBranch',
       'definitionMode',
+      'definitionPath',
+      'definitionRepo',
       'description',
       'id',
       'name',
+      'settings',
       'teamId',
       'uid',
+      'updatedAt',
     ]);
   });
 });

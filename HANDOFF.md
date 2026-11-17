@@ -2,21 +2,25 @@
 
 > Auto-generated handoff for cloud agents continuing work on this repository.
 > Repository: https://github.com/tcyber925-del/warp-software-factory (private)
-> Default branch: `main` · HEAD: `38a1b6e` (AGENTS.md added)
+> Default branch: `main` · HEAD: `052f2f4` (handoff HEAD reference)
 
 ## 1. Project summary
 - **Name:** `warp-software-factory` v0.1.0 (private, `private: true`).
 - **Purpose:** Local-first reconstruction of "Warp Factories" (not affiliated with Warp; no copied assets). Fastify 5 + SQLite + React 19/Vite SPA.
 - **Runtime:** Node.js ≥ 24 (declared in `package.json` `engines`).
-- **Status:** Phase 1 foundation complete and accepted. Phase 2 (Domain + UI) planned but not yet implemented.
+- **Status:** Phase 1 (foundation) and Phase 2 (domain + UI) complete. Phase 2 is on branch
+  `feat/phase-2-domain` and open as PR #1 against `main`; it is not yet merged.
 
 ## 2. Repository layout
 ```
 .
 ├── src/                 # server, core, shared, web
+│   ├── db/migrations/    # 0001_foundation.sql, 0002_domain.sql
+│   └── web/             # React SPA (routes, components, lib)
 ├── tests/               # unit, api, e2e
 ├── docs/                # acceptance, specs, plans
-├── schemas/             # (Phase 2) v1alpha1 schemas (not yet present)
+├── schemas/             # vendored v1alpha1 factory-file JSON Schemas
+├── fixtures/            # definition fixtures (payments, docs, web)
 ├── .env.example         # placeholder env template
 ├── package.json / package-lock.json
 ├── README.md
@@ -24,14 +28,16 @@
 ```
 
 ## 3. Branches
-- `main` — current default; contains Phase 1 + Phase 2 plan doc + lockfile correction + cloud handoff. HEAD `9b26d62`.
-- `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9` (one commit behind `main`). Use as a clean reproducible Phase 1 reference; prefer branching new work from `main`.
+- `main` — default; contains Phase 1 + Phase 2 plan doc + lockfile correction + cloud handoff. HEAD `052f2f4`.
+- `feat/phase-2-domain` — Phase 2 (Domain + UI), 19 commits from `1bea17e` to `74b9a4b`. Pushed to
+  origin; **open as PR #1** against `main`. Phase 3 work should branch from `main` after the PR merges.
+- `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9`. Clean reproducible Phase 1 reference.
 
 ## 4. Migration status (GitHub)
 - Remote `origin` → `https://github.com/tcyber925-del/warp-software-factory.git` (HTTPS, auth via `gh`).
-- Both `main` and `feat/phase-1-foundation` pushed with upstream tracking.
+- Pushed: `main`, `feat/phase-1-foundation`, `feat/phase-2-domain`.
 - Visibility: private. No CI, devcontainer, or Docker configured.
-- No secrets, `.env`, `data/`, `node_modules/`, or `dist/` were published (all gitignored).
+- No secrets, `.env`, `data/`, `node_modules/`, or `dist/` are tracked (all gitignored).
 
 ## 5. Setup in a cloud workspace
 ```bash
@@ -54,7 +60,8 @@ npm run dev                   # Vite (5173) + API (3001)
 | `npm run build` | Build SPA + typecheck |
 | `npm run test:e2e` | Playwright E2E |
 
-Last verified locally (2026-11-14): typecheck ✅, lint ✅, tests 53/53 ✅, build ✅.
+Last verified locally (2026-11-14, branch `feat/phase-2-domain` @ `74b9a4b`): typecheck ✅, lint ✅,
+tests 117/117 ✅, build ✅, E2E 22/22 ✅, production smoke ✅.
 
 ## 7. Environment & secrets
 - `.env.example` lists all variables (APP_URL, PORT, HOST, DATABASE_URL, SESSION_SECRET, FACTORY_SECRET_KEY, DEMO_MODE, TRUST_PROXY, ALLOW_AGENT_COMMANDS, HARNESS_DEMO_SPEED, KEEP_WORKSPACES, OPENAI_*, ANTHROPIC_*, GITHUB_*, SLACK_*, LINEAR_*, JIRA_*, GITLAB_*, AZURE_DEVOPS_*, TEAMS_*).
@@ -77,13 +84,23 @@ Last verified locally (2026-11-14): typecheck ✅, lint ✅, tests 53/53 ✅, bu
 - Recorded in `docs/PHASE_1_ACCEPTANCE.md` (verified commit `5e782d2`).
 - Automated checks all PASS. Manual checklist items (role views, logout, API key revocation, 429 retry-after, CSRF origin, `npm start`) remain to be confirmed by a human.
 
-## 11. Next work — Phase 2 (Domain + UI)
-- Plan: `docs/superpowers/plans/2026-11-14-domain-ui.md` (6552 lines).
-- Scope: migration `0002`, domain tables (repositories, runners, environments, secrets, agents, mcp_servers, routers, skills, integrations, work_items, conversations, factory_files, config_checks), v1alpha1 schemas, internal app APIs, extended demo seed, full UI shell.
-- Recommended: `git checkout -b feat/phase-2-domain-ui origin/main`, then follow the plan.
-- Constraints: do not break Phase 1 tests; definitions are source of truth in WARP mode; secrets encrypted AES-256-GCM; RBAC enforced server-side.
+## 11. Phase 2 acceptance (complete, pending merge)
+- Recorded in `docs/PHASE_2_ACCEPTANCE.md`.
+- Automated checks all PASS (typecheck, lint, 117 unit/API, build, 22 E2E, production smoke).
+- Manual checklist items (9, listed in the acceptance doc) remain to be confirmed by a human.
+- Open as **PR #1**. Tasks 1–10 had independent reviewer subagents; Tasks 11–12 were reviewed
+  inline by the controller (subagent dispatches were killed by session restarts). A fresh
+  reviewer pass over `c3fb8c6..d66ddbb` is advised before merge.
 
-## 12. Recovery
+## 12. Next work — Phase 3 (Orchestrator)
+- Scope (spec §22): queue, lifecycle, foreman policy, demo harness, Git worktrees, PRs, approvals,
+  questions, attention, local verification, merge.
+- A plan is being written to `docs/superpowers/plans/2026-11-XX-orchestrator.md`.
+- Constraints: do not break Phase 1 or Phase 2 tests; one active run per work item; worktrees are
+  per-run and cleaned up; approvals and merges are human gates enforced server-side; the demo
+  harness must produce real Git branches, commits, diffs, tests, and PR records.
+
+## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).
 - Revert a bad published commit: `git revert <sha> && git push` (no force-push).
 - Recover local work: `git reflog` / `git fsck --unreachable`.

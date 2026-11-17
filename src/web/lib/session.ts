@@ -7,13 +7,17 @@ export const meQueryKey = ['me'];
 /**
  * Drops every trace of the signed-in identity.
  *
- * The session is gone at this point, so the cached user and the cached factory
- * lists belong to a session that no longer exists and must not stay on screen.
+ * The session is gone at this point, so every cached domain projection belongs
+ * to a session that no longer exists and must not stay on screen.
+ *
+ * Order matters: `me` is set to `null` first so the live `useSession` observer
+ * is notified and the app falls back to signed out. Clearing the cache first
+ * would destroy the `me` query under its observer and leave the shell rendering
+ * stale, signed-in state.
  */
 export function clearSession(queryClient: QueryClient): void {
   queryClient.setQueryData(meQueryKey, null);
-  queryClient.removeQueries({ queryKey: ['factories'] });
-  queryClient.removeQueries({ queryKey: ['factory'] });
+  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] });
 }
 
 /**

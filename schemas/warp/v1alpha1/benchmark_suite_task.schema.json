@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "benchmark_suite_task.schema.json",
+  "$comment": "Generated from the Factory file parser and the catalogues its apply path validates against. Edit logic/factoryfile/schema, then regenerate; a hand edit is reverted by the drift test.",
+  "title": "benchmarks/<suite-slug>/tasks/<task-slug>.yaml (v1alpha1)",
+  "description": "One benchmark suite task, referenced by its parent suite manifest's tasks list by slug. <task-slug> is the file name without the extension: a task's stable file identity, distinct from its title.",
+  "type": "object",
+  "required": [
+    "title",
+    "prompt",
+    "successCriteria"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "$ref": "common.schema.json#/$defs/nonEmptyString",
+      "description": "Task display name. Free-form in an authored file; does not need to match the file name or manifest entry. A caller that identifies a task by title alone (with no separate slug) still needs a value that is a safe file segment, since it doubles as one."
+    },
+    "prompt": {
+      "$ref": "common.schema.json#/$defs/nonEmptyString"
+    },
+    "successCriteria": {
+      "$ref": "common.schema.json#/$defs/nonEmptyString"
+    },
+    "referencePr": {
+      "type": "string",
+      "maxLength": 2048,
+      "description": "Dogfood-only reference pull request used as a guideline for previously human-accepted work by every scorer, never by the implementing agent."
+    },
+    "tags": {
+      "type": "array",
+      "description": "Ordered task tags. A missing value and an empty list both mean no tags.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sourceRunId": {
+      "type": "string",
+      "description": "Provenance only. May later point to a deleted run."
+    },
+    "linearSeed": {
+      "description": "Starting Linear workspace state for an isolated benchmark trial. Any JSON-compatible value is accepted and interpreted by the Linear sandbox."
+    },
+    "startingRepoRefs": {
+      "type": "array",
+      "description": "Repositories the task starts from, each pinned to an exact commit. A missing value and an empty list both mean none. Each entry is either the shorthand \"<host>:<owner>/<repo>@<commit-sha>\" (host is github.com or gitlab.com) or the equivalent object form; ref is always a full 40-character commit SHA, never a branch or tag, since a benchmark task must reproduce the same starting state on every launch. Not validated against this Factory's declared repositories; that check happens when a run launches.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^(github\\.com|gitlab\\.com):[^\t\n\u000b\f\r              \u2028\u2029  　/:@]+(/[^\t\n\u000b\f\r              \u2028\u2029  　/:@]+)+@[0-9a-fA-F]{40}$",
+            "description": "Shorthand form: \"<host>:<owner>/<repo>@<commit-sha>\", where host is github.com or gitlab.com and the commit sha is a full 40 hex characters."
+          },
+          {
+            "type": "object",
+            "required": [
+              "codeForge",
+              "owner",
+              "repo",
+              "ref"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "codeForge": {
+                "type": "string",
+                "enum": [
+                  "GITHUB",
+                  "GITLAB"
+                ]
+              },
+              "owner": {
+                "type": "string",
+                "pattern": "^[^\t\n\u000b\f\r              \u2028\u2029  　/:@]+(/[^\t\n\u000b\f\r              \u2028\u2029  　/:@]+)*$",
+                "description": "One or more '/'-joined segments. More than one covers a nested GitLab namespace."
+              },
+              "repo": {
+                "type": "string",
+                "pattern": "^[^\t\n\u000b\f\r              \u2028\u2029  　/:@]+$"
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{40}$",
+                "description": "Full 40-character commit SHA."
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

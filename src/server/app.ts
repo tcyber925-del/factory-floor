@@ -7,8 +7,15 @@ import { registerErrorHandling } from './plugins/errors';
 import { registerSecurity } from './plugins/security';
 import { createApiKeyRoutes } from './routes/api-keys';
 import { createAuthRoutes } from './routes/auth';
+import { createDefinitionRoutes } from './routes/definitions';
+import { createFactoryConfigRoutes } from './routes/factory-config';
 import { createFactoryRoutes } from './routes/factories';
 import { createHealthRoutes } from './routes/health';
+import { createMcpRoutes } from './routes/mcp';
+import { createSecretRoutes } from './routes/secrets';
+import { createWorkItemRoutes } from './routes/work-items';
+import { createEventRoutes } from './routes/events';
+import { EventBus } from './events';
 import { registerStatic } from './static';
 
 export interface AppDeps {
@@ -20,6 +27,13 @@ export interface AppDeps {
    * serves the app shell and falls back to it for unknown page routes.
    */
   webRoot?: string;
+  /**
+   * Root directory of the on-disk definition mirror. When it is set, an applied
+   * definition is mirrored to `<definitionsDir>/<factoryUid>/` after commit.
+   */
+  definitionsDir?: string;
+  /** Shared domain event bus; a fresh one is created when omitted. */
+  events?: EventBus;
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
@@ -30,6 +44,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     trustProxy: deps.config.trustProxy,
   });
 
+  const events = deps.events ?? new EventBus();
+  app.decorate('domainEvents', events);
+
   await app.register(cookie, { secret: deps.config.sessionSecret });
   registerErrorHandling(app);
   registerSecurity(app, deps.config.appUrl);
@@ -39,6 +56,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createAuthRoutes(deps));
   await app.register(createApiKeyRoutes(deps));
   await app.register(createFactoryRoutes(deps));
+  await app.register(createFactoryConfigRoutes({ db: deps.db, config: deps.config }));
+  await app.register(createSecretRoutes({ db: deps.db, config: deps.config }));
+  await app.register(createMcpRoutes({ db: deps.db }));
+  await app.register(createWorkItemRoutes({ db: deps.db, events }));
+  await app.register(createEventRoutes({ db: deps.db, events }));
+  await app.register(
+    createDefinitionRoutes({
+      db: deps.db,
+      config: deps.config,
+      definitionsDir: deps.definitionsDir,
+    }),
+  );
 
   if (deps.webRoot) await registerStatic(app, deps.webRoot);
 
