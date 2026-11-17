@@ -10,10 +10,8 @@ jobs:
     # same-repo PRs — and only once they are out of draft.
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    # Review rounds grew past the original 15-min cap once the battery and
-    # PR body expanded — two round-15 runs were killed at it (cancelled
-    # conclusion, no comment posted). 25 gives headroom over the ~12–14-min
-    # steady-state rounds.
+    # Advisory review only. Deterministic checks live in ci.yml and are the
+    # gate; this job may be slow or fail without blocking a merge.
     timeout-minutes: 25
     concurrency:
       group: opencode-review-${{ github.event.pull_request.number }}
@@ -29,8 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run OpenCode review
-        # SHA-pinned (ENG-87) — `latest` peels to the github-vX action line;
-        # Dependabot keeps this current.
+        # SHA-pinned; the `latest` tag tracks the github-vX action line.
         uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -39,9 +36,22 @@ jobs:
           prompt: |
             Review this pull request as an advisory reviewer: report findings only —
             do not edit code, push commits, or submit formal approvals.
-            - Read AGENTS.md first and check the change against it: one issue = one
-              PR, no invented claims or metrics, no unapproved dependencies or
-              backend/database/CMS/auth, accessibility and semantic HTML preserved.
-            - Check for code quality issues and potential bugs.
-            - Cite file paths for each finding, ordered by severity. If nothing
-              needs attention, say so briefly.
+            Read AGENTS.md first and check the change against this repository's rules:
+            - ESM with TypeScript strict (`noUncheckedIndexedAccess`, `noImplicitOverride`);
+              indexing returns `T | undefined`, so unchecked indexing is a finding.
+            - IDs are prefixed ULIDs; Warp-compatible `uid` values are UUID v4.
+            - Every mutation writes an `audit_log` row in the same transaction.
+            - RBAC is enforced server-side on every route (factory role beats team role;
+              no role means no access).
+            - Agents can never merge a pull request or approve a spec on a human's behalf.
+            - Secrets are AES-256-GCM encrypted; a secret value must never appear in a
+              list response, event payload, log, or audit row.
+            - API failures use the `AppError` envelope `{ error: { code, message, details } }`.
+            - Tests use `:memory:` or temp dirs and must not point at the real
+              `data/factory.db`.
+            - No Warp assets, fonts, icons, prompts, or copy; Lucide icons and original labels.
+            - Where the diff touches factory definitions, they must validate against the
+              vendored `v1alpha1` schemas (skip this rule if `schemas/` is absent).
+            Then check for code quality issues and potential bugs.
+            Cite file paths for each finding, ordered by severity. If nothing needs
+            attention, say so briefly.

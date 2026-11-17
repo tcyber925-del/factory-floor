@@ -6,3 +6,7 @@ data/
 playwright-report/
 test-results/
 *.log
+.openhands/
+
+# Session transcript archive kept for reference; not part of the build.
+Warp\ software\ factory\ rebuild.zip
