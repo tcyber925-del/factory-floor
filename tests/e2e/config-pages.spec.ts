@@ -89,8 +89,15 @@ test('a viewer cannot add or edit configuration', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('button', { name: /Vic Owen/ }).click();
   await page.waitForURL(/\/$/);
-  await page.goto('/factories/demo-payments/agents');
-  await expect(page.getByRole('button', { name: 'Add agent' })).toHaveCount(0);
-  await page.goto('/factories/demo-payments/runners');
-  await expect(page.getByRole('button', { name: 'Add runner' })).toHaveCount(0);
+  const surfaces: Array<[string, string]> = [
+    ['agents', 'Add agent'],
+    ['routers', 'Add router'],
+    ['runners', 'Add runner'],
+    ['environments', 'Add environment'],
+    ['skills', 'Add skill'],
+  ];
+  for (const [section, addButton] of surfaces) {
+    await page.goto(`/factories/demo-payments/${section}`);
+    await expect(page.getByRole('button', { name: addButton })).toHaveCount(0);
+  }
 });
