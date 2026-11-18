@@ -22,7 +22,7 @@ import { branchNameFor, repoPathFor, workspacePathFor } from '../workspaces';
 import { createAttention } from '../attention';
 import { transitionWorkItem, type EventPublisher } from '../work-items';
 import { createSpecReview } from './gates';
-import { nextDispatchFor } from './lifecycle';
+import { hasVerifyAgent, nextDispatchFor } from './lifecycle';
 
 export interface WorkerDeps {
   db: Db;
@@ -235,6 +235,7 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
     skills: skillRows.map((row) => ({ name: row.name, content: row.content })),
     secrets: loadSecrets(deps, agent),
     allowCommands: deps.allowCommands,
+    hasVerifyAgent: hasVerifyAgent(deps.db, run.factoryId),
     demoSpeed: deps.demoSpeed,
     signal: controller.signal,
     emit,

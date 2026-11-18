@@ -111,11 +111,22 @@ export function readFactoryConfig(root: string): {
   lintCommand?: string;
   buildCommand?: string;
   startCommand?: string;
+  appUrl?: string;
+  verifySelector?: string;
+  appStartTimeoutMs?: number;
 } {
   const path = join(root, 'factory.config.json');
   if (!existsSync(path)) return {};
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>;
+    return JSON.parse(readFileSync(path, 'utf8')) as {
+      testCommand?: string;
+      lintCommand?: string;
+      buildCommand?: string;
+      startCommand?: string;
+      appUrl?: string;
+      verifySelector?: string;
+      appStartTimeoutMs?: number;
+    };
   } catch {
     return {};
   }

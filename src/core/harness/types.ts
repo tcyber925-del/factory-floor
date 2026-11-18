@@ -52,6 +52,8 @@ export interface HarnessContext {
   secrets: Record<string, string>;
   /** Read-only when `ALLOW_AGENT_COMMANDS` is false. */
   allowCommands: boolean;
+  /** True when the factory defines an enabled VERIFY agent (§10.6). */
+  hasVerifyAgent: boolean;
   /** Multiplier applied to simulated step delays. */
   demoSpeed: number;
   signal: AbortSignal;

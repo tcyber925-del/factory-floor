@@ -12,16 +12,31 @@ function isTestFile(path: string): boolean {
   return TEST_PATTERN.test(path) || TEST_FILE_PATTERN.test(path);
 }
 
-function changedFiles(diff: string): { path: string; added: string[] }[] {
-  const files: { path: string; added: string[] }[] = [];
-  let current: { path: string; added: string[] } | null = null;
+interface AddedLine {
+  text: string;
+  /** 1-based line number in the new file (from the `@@ ... +c,d @@` header). */
+  line: number;
+}
+
+function changedFiles(diff: string): { path: string; added: AddedLine[] }[] {
+  const files: { path: string; added: AddedLine[] }[] = [];
+  let current: { path: string; added: AddedLine[] } | null = null;
+  // New-file line cursor, advanced by hunk headers and by context/added lines.
+  let newLine = 0;
   for (const line of diff.split('\n')) {
     if (line.startsWith('diff --git ')) {
       const match = line.match(/ b\/(.+)$/);
       current = { path: match ? match[1]! : 'unknown', added: [] };
       files.push(current);
+    } else if (line.startsWith('@@')) {
+      const match = line.match(/\+(\d+)/);
+      newLine = match ? Number(match[1]) : 0;
     } else if (current && line.startsWith('+') && !line.startsWith('+++')) {
-      current.added.push(line.slice(1));
+      current.added.push({ text: line.slice(1), line: newLine });
+      newLine += 1;
+    } else if (current && line.startsWith(' ')) {
+      // A context line advances the new-file cursor too.
+      newLine += 1;
     }
   }
   return files;
@@ -52,11 +67,12 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
   }
 
   for (const file of files) {
-    file.added.forEach((line, index) => {
+    for (const added of file.added) {
+      const line = added.text;
       if (line.includes('TODO') || line.includes('FIXME')) {
         findings.push({
           path: file.path,
-          line: index + 1,
+          line: added.line,
           severity: 'advisory',
           message: `Unresolved marker: ${line.trim()}`,
         });
@@ -64,7 +80,7 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
       if (SECRET_PATTERN.test(line)) {
         findings.push({
           path: file.path,
-          line: index + 1,
+          line: added.line,
           severity: 'blocking',
           message: 'Possible hardcoded secret.',
         });
@@ -72,12 +88,12 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
       if (UNSAFE_SHELL_PATTERN.test(line)) {
         findings.push({
           path: file.path,
-          line: index + 1,
+          line: added.line,
           severity: 'advisory',
           message: 'Shell execution in application code; confirm it is intended.',
         });
       }
-    });
+    }
   }
 
   const config = readFactoryConfig(ctx.workspace);

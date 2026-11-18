@@ -1,24 +1,48 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DemoHarness } from '../../src/core/harness/demo';
 import { decideForeman } from '../../src/core/harness/demo/foreman';
 import { implement } from '../../src/core/harness/demo/implement';
 import { review } from '../../src/core/harness/demo/review';
 import { triage } from '../../src/core/harness/demo/triage';
-import { verify } from '../../src/core/harness/demo/verify';
+import { chromiumAvailable, verify } from '../../src/core/harness/demo/verify';
 import { getHarness } from '../../src/core/harness/registry';
-import type { HarnessContext } from '../../src/core/harness/types';
+import type { Finding, HarnessContext, HarnessEvent } from '../../src/core/harness/types';
+import type { RunStage } from '../../src/shared/types';
 import { createWorktree } from '../../src/core/git';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' });
 }
 
-function baseContext(workspace: string, prompt: string): HarnessContext {
+async function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+interface ContextOptions {
+  stage?: RunStage;
+  events?: HarnessEvent[];
+  overrides?: Partial<HarnessContext>;
+}
+
+function baseContext(
+  workspace: string,
+  prompt: string,
+  options: ContextOptions = {},
+): HarnessContext {
   const now = new Date().toISOString();
-  return {
+  const base: HarnessContext = {
     run: {
       id: 'run_1',
       uid: 'run-1',
@@ -28,7 +52,7 @@ function baseContext(workspace: string, prompt: string): HarnessContext {
       agentId: 'agt_1',
       title: 't',
       prompt,
-      stage: 'IMPLEMENT',
+      stage: options.stage ?? 'IMPLEMENT',
       status: 'INPROGRESS',
       source: 'MANUAL',
       createdByUserId: null,
@@ -114,10 +138,14 @@ function baseContext(workspace: string, prompt: string): HarnessContext {
     skills: [],
     secrets: {},
     allowCommands: true,
+    hasVerifyAgent: false,
     demoSpeed: 0,
     signal: new AbortController().signal,
-    emit: async () => {},
+    emit: async (event) => {
+      options.events?.push(event);
+    },
   };
+  return { ...base, ...options.overrides };
 }
 
 describe('demo harness', () => {
@@ -185,6 +213,94 @@ describe('demo harness', () => {
     expect(docs.plan).toContain('review always runs');
   });
 
+  it('C1: labels every event from every stage as the demo harness', async () => {
+    const harness = new DemoHarness();
+
+    const triageEvents: HarnessEvent[] = [];
+    await harness.run(
+      baseContext(workspace, 'Fix the refunds rounding bug in src/refunds.ts', {
+        stage: 'TRIAGE',
+        events: triageEvents,
+      }),
+    );
+    expect(triageEvents.length).toBeGreaterThan(0);
+    for (const event of triageEvents) {
+      expect(event.payload?.harness).toBe('demo');
+    }
+
+    const implementEvents: HarnessEvent[] = [];
+    await harness.run(
+      baseContext(workspace, 'Fix the refunds rounding bug', {
+        stage: 'IMPLEMENT',
+        events: implementEvents,
+      }),
+    );
+    expect(implementEvents.length).toBeGreaterThan(0);
+    for (const event of implementEvents) {
+      expect(event.payload?.harness).toBe('demo');
+    }
+  });
+
+  it('C4: forces IMPLEMENT when specApproval is never', () => {
+    const longArchitecture =
+      'Refactor the architecture to support a multi-repo migration and redesign the platform schema across services in a phased rollout plan that spans many weeks of work';
+
+    const never = decideForeman({
+      prompt: longArchitecture,
+      specApproval: 'never',
+      hasVerifyAgent: false,
+    });
+    expect(never.stage).toBe('IMPLEMENT');
+
+    const auto = decideForeman({
+      prompt: 'Fix a typo in README',
+      specApproval: 'auto',
+      hasVerifyAgent: false,
+    });
+    expect(auto.stage).toBe('IMPLEMENT');
+    expect(auto.specSkipped).toBe(true);
+
+    const required = decideForeman({
+      prompt: longArchitecture,
+      specApproval: 'required',
+      hasVerifyAgent: false,
+    });
+    expect(required.stage).toBe('SPEC');
+  });
+
+  it('C7: routes high complexity to spec and UI changes with a verifier to verify', () => {
+    const complex = decideForeman({
+      prompt: 'Fix src/refunds.ts rounding',
+      specApproval: 'required',
+      hasVerifyAgent: false,
+      complexity: 'high',
+    });
+    expect(complex.stage).toBe('SPEC');
+
+    const verifyDecision = decideForeman({
+      prompt: 'Update the UI button layout on the screen',
+      specApproval: 'required',
+      hasVerifyAgent: true,
+      complexity: 'low',
+    });
+    expect(verifyDecision.stage).toBe('VERIFY');
+  });
+
+  it('C7: the demo harness threads verify-agent and complexity into the foreman plan', async () => {
+    const events: HarnessEvent[] = [];
+    await new DemoHarness().run(
+      baseContext(workspace, 'Update the UI button layout on the screen', {
+        stage: 'TRIAGE',
+        events,
+        overrides: { hasVerifyAgent: true },
+      }),
+    );
+    const plan = events.find((event) => event.type === 'plan');
+    expect(plan).toBeDefined();
+    expect(String(plan!.title)).toContain('verification child run');
+    expect(String(plan!.title)).toContain('complexity');
+  });
+
   it('triage writes a findings artifact with 2-4 files and a complexity estimate', async () => {
     const ctx = baseContext(workspace, 'Fix the refunds rounding bug in src/refunds.ts');
     const result = await triage(ctx);
@@ -205,6 +321,40 @@ describe('demo harness', () => {
     expect(result.status).toBe('SUCCEEDED');
     expect(result.commitSha).toMatch(/^[0-9a-f]{40}$/);
     expect(result.branch).toBeTruthy();
+  });
+
+  it('C3: implement is read-only and reports the limitation when commands are disabled', async () => {
+    const before = git(workspace, 'rev-parse', 'HEAD').trim();
+    const ctx = baseContext(workspace, 'Fix the refunds rounding bug', {
+      overrides: { allowCommands: false },
+    });
+    const result = await implement(ctx);
+    expect(result.status).toBe('BLOCKED');
+    expect(git(workspace, 'rev-parse', 'HEAD').trim()).toBe(before);
+    expect(git(workspace, 'status', '--porcelain').trim()).toBe('');
+    expect(`${result.summary} ${result.error ?? ''}`.toLowerCase()).toMatch(
+      /read-only|disabled|limitation/,
+    );
+  });
+
+  it('C6: the bug plan targets a code file and writes a non-tautological regression test', async () => {
+    const ctx = baseContext(workspace, 'Fix bug');
+    const result = await implement(ctx);
+    expect(result.status).toBe('SUCCEEDED');
+
+    const changed = git(workspace, 'diff', '--name-only', 'main')
+      .trim()
+      .split('\n')
+      .filter(Boolean);
+    const codePattern = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
+    expect(changed.some((path) => codePattern.test(path) && !path.startsWith('tests/'))).toBe(true);
+    expect(changed).not.toContain('README.md');
+
+    const testFile = changed.find((path) => path.startsWith('tests/') && path.endsWith('.test.ts'));
+    expect(testFile).toBeDefined();
+    const content = readFileSync(join(workspace, testFile!), 'utf8');
+    expect(content).not.toContain('expect(true).toBe(true)');
+    expect(content).toMatch(/expect\(.+\)\.toContain\(/);
   });
 
   it('review blocks a source change with no test change', async () => {
@@ -236,6 +386,30 @@ describe('demo harness', () => {
     expect(result.status).toBe('SUCCEEDED');
   });
 
+  it('C5: review reports the real new-file line number from the diff hunk', async () => {
+    writeFileSync(
+      join(workspace, 'src/refunds.ts'),
+      'export const refund = () => {};\n// TODO: fix rounding\n',
+    );
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    execFileSync('git', ['add', '-A'], { cwd: workspace });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-m', 'todo line'],
+      { cwd: workspace },
+    );
+    const events: HarnessEvent[] = [];
+    const ctx = baseContext(workspace, 'Fix the refunds rounding bug', { events });
+    await review(ctx);
+    const reviewEvent = events.find((event) => event.type === 'review');
+    expect(reviewEvent).toBeDefined();
+    const findings = (reviewEvent!.payload!.findings ?? []) as Finding[];
+    const todo = findings.find((finding) => finding.message.includes('Unresolved marker'));
+    expect(todo).toBeDefined();
+    expect(todo!.line).toBe(2);
+  });
+
   it('verify reports BLOCKED when no start command is documented, never a pass', async () => {
     const ctx = baseContext(workspace, 'Add visual acceptance criteria');
     const result = await verify(ctx);
@@ -243,4 +417,43 @@ describe('demo harness', () => {
     expect(result.status).toBe('BLOCKED');
     expect(result.error).toBe('verification unavailable');
   });
+
+  it('C2: verify reports BLOCKED when no real Playwright drive can run', async () => {
+    const port = await freePort();
+    writeFileSync(
+      join(workspace, 'factory.config.json'),
+      JSON.stringify({
+        testCommand: 'node -e "process.exit(0)"',
+        startCommand: 'true',
+        appUrl: `http://127.0.0.1:${port}/`,
+        appStartTimeoutMs: 500,
+      }),
+    );
+    const ctx = baseContext(workspace, 'Add visual acceptance criteria');
+    const result = await verify(ctx);
+    expect(result.status).toBe('BLOCKED');
+    expect(result.error).toBe('verification unavailable');
+  });
+
+  const browserReady = chromiumAvailable().available;
+  it.runIf(browserReady)(
+    'C2: verify reports SUCCEEDED only after a real Playwright drive',
+    async () => {
+      const port = await freePort();
+      writeFileSync(
+        join(workspace, 'factory.config.json'),
+        JSON.stringify({
+          testCommand: 'node -e "process.exit(0)"',
+          startCommand: `node -e "require('http').createServer((_q,s)=>{s.writeHead(200,{'content-type':'text/html'});s.end('<h1 id=ok>ok</h1>')}).listen(${port},'127.0.0.1')"`,
+          appUrl: `http://127.0.0.1:${port}/`,
+          verifySelector: '#ok',
+          appStartTimeoutMs: 15000,
+        }),
+      );
+      const ctx = baseContext(workspace, 'Add visual acceptance criteria');
+      const result = await verify(ctx);
+      expect(result.status).toBe('SUCCEEDED');
+      expect(result.artifacts.some((artifact) => artifact.kind === 'SCREENSHOT')).toBe(true);
+    },
+  );
 });

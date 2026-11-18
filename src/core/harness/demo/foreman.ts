@@ -1,9 +1,13 @@
 import type { ForemanDecision, SpecApproval } from '../types';
 
+export type Complexity = 'low' | 'medium' | 'high';
+
 export interface ForemanInput {
   prompt: string;
   specApproval: SpecApproval;
   hasVerifyAgent: boolean;
+  /** Triage complexity estimate (§8.5: medium/high forces spec). */
+  complexity?: Complexity;
 }
 
 const ARCHITECTURE_KEYWORDS = [
@@ -51,28 +55,48 @@ export function decideForeman(input: ForemanInput): ForemanDecision {
   const canSkipSpec =
     input.specApproval === 'auto' && (isDocs || (words <= SHORT_PROMPT_WORDS && hasFilePath));
 
-  // §8.5: run spec when the prompt is long, architecture-flavoured, or the
-  // change clearly spans more than one file.
+  // §8.5: triage complexity medium/high forces spec.
+  const complexityForcesSpec = input.complexity === 'medium' || input.complexity === 'high';
+
+  // §8.5: run spec when the prompt is long, architecture-flavoured, or triage
+  // marks the change as medium/high complexity.
   const needsSpec =
     input.specApproval !== 'never' &&
     !canSkipSpec &&
-    (isArchitecture || words > LONG_PROMPT_WORDS);
+    (isArchitecture || words > LONG_PROMPT_WORDS || complexityForcesSpec);
 
   // §8.5: a short, explicit request with a file path goes straight to implement.
   const explicitSmallChange = words <= SHORT_PROMPT_WORDS && hasFilePath && !isArchitecture;
 
-  const stage = needsSpec ? 'SPEC' : explicitSmallChange || canSkipSpec ? 'IMPLEMENT' : 'SPEC';
+  // §8.5/§10.6: dispatch a VERIFY child run when the factory defines a verifier
+  // and the request touches a web UI or names visual acceptance criteria.
+  const wantsVerify = input.hasVerifyAgent && touchesUi;
+
+  // §8.5: `specApproval: 'never'` forces IMPLEMENT; VERIFY only applies once
+  // implementation and review have produced a diff.
+  const stage =
+    input.specApproval === 'never'
+      ? 'IMPLEMENT'
+      : needsSpec
+        ? 'SPEC'
+        : wantsVerify && !explicitSmallChange
+          ? 'VERIFY'
+          : explicitSmallChange || canSkipSpec
+            ? 'IMPLEMENT'
+            : 'SPEC';
 
   const notes: string[] = [];
   notes.push(`prompt is ${words} words`);
   if (hasFilePath) notes.push('names a file path');
   if (isDocs) notes.push('docs-only');
   if (isArchitecture) notes.push('architecture-scale');
+  if (input.complexity) notes.push(`complexity ${input.complexity}`);
   if (touchesUi) notes.push('touches UI');
   if (canSkipSpec) notes.push('spec skipped (specApproval=auto)');
-  // §8.5: never skip review; §8.6: a verifier is dispatched as a child run.
+  if (input.specApproval === 'never') notes.push('spec disabled (specApproval=never)');
+  // §8.5: never skip review; §10.6: a verifier is dispatched as a child run.
   notes.push('review always runs');
-  if (input.hasVerifyAgent && touchesUi) notes.push('verification child run');
+  if (wantsVerify) notes.push('verification child run');
 
   return {
     stage,

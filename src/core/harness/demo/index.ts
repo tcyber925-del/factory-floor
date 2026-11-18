@@ -1,5 +1,6 @@
-import type { Harness, HarnessContext, HarnessResult } from '../types';
+import type { Harness, HarnessContext, HarnessEvent, HarnessResult } from '../types';
 import { decideForeman } from './foreman';
+import { estimateComplexity, listFiles, selectRelevantFiles } from './fixtures';
 import { implement } from './implement';
 import { review } from './review';
 import { spec } from './spec';
@@ -38,19 +39,31 @@ export class DemoHarness implements Harness {
   }
 
   async run(ctx: HarnessContext): Promise<HarnessResult> {
-    const emit = async (event: Parameters<HarnessContext['emit']>[0]) => {
+    // Every stage receives this context, so every event it emits is stamped as
+    // the demo harness (C1) — not just the foreman plan event.
+    const emit = async (event: HarnessEvent) => {
       await ctx.emit({ ...event, payload: { ...event.payload, harness: 'demo' } });
     };
+    const stageCtx: HarnessContext = { ...ctx, emit };
 
     if (ctx.run.stage === 'TRIAGE') {
       await delay(250 * ctx.demoSpeed);
+      // §8.5: the foreman needs triage's complexity estimate and whether the
+      // factory defines a verifier (§10.6) to route correctly (C7).
+      const hits = selectRelevantFiles(
+        ctx.workspace,
+        ctx.workItem.prompt,
+        listFiles(ctx.workspace),
+      );
+      const complexity = estimateComplexity(ctx.workItem.prompt, hits.length);
       const decision = decideForeman({
         prompt: ctx.workItem.prompt,
         specApproval: specApprovalOf(ctx),
-        hasVerifyAgent: false,
+        hasVerifyAgent: ctx.hasVerifyAgent,
+        complexity,
       });
       await emit({ type: 'plan', title: decision.plan, payload: { stage: decision.stage } });
-      const result = await STAGE_FUNCTIONS.TRIAGE(ctx);
+      const result = await STAGE_FUNCTIONS.TRIAGE(stageCtx);
       return {
         ...result,
         artifacts: [
@@ -75,6 +88,6 @@ export class DemoHarness implements Harness {
         error: `unsupported stage ${ctx.run.stage}`,
       };
     }
-    return fn(ctx);
+    return fn(stageCtx);
   }
 }

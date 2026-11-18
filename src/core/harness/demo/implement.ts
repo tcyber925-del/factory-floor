@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { commitAll } from '../../git';
 import { branchNameFor } from '../../workspaces';
 import type { HarnessContext, HarnessResult } from '../types';
@@ -8,6 +8,7 @@ import { listFiles, readFactoryConfig, runCommand, selectRelevantFiles } from '.
 const DOCS_KEYWORDS = ['readme', 'docs', 'documentation', 'changelog', 'typo'];
 const BUG_KEYWORDS = ['bug', 'fix', 'broken', 'error', 'crash', 'fail', 'regression'];
 const FEATURE_KEYWORDS = ['add', 'feature', 'implement', 'support', 'endpoint', 'module'];
+const CODE_PATTERN = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
 type Plan = 'docs' | 'bug' | 'feature' | 'note';
 
@@ -25,8 +26,48 @@ function docTarget(prompt: string): string {
 }
 
 /**
+ * Picks the code file a bug prompt should touch. Triage may rank a doc or a
+ * config file first; appending a code comment there would corrupt it, so the
+ * target is restricted to real code (.ts/.tsx/.js/.jsx/.mjs/.cjs) outside tests.
+ */
+function bugTarget(ctx: HarnessContext): string {
+  const hits = selectRelevantFiles(ctx.workspace, ctx.workItem.prompt, listFiles(ctx.workspace));
+  const ranked = hits.find((hit) => CODE_PATTERN.test(hit.path) && !hit.path.startsWith('tests/'));
+  if (ranked) return ranked.path;
+  const fallback = listFiles(ctx.workspace)
+    .filter((path) => CODE_PATTERN.test(path) && !path.startsWith('tests/'))
+    .sort()[0];
+  return fallback ?? `src/${ctx.workItem.uid.slice(0, 8)}-regression.ts`;
+}
+
+/** A vitest import specifier from `tests/` to `target`, e.g. `../src/x.ts`. */
+function importSpecifierFromTests(target: string): string {
+  const spec = relative('tests', target).split('\\').join('/');
+  return spec.startsWith('.') ? spec : `./${spec}`;
+}
+
+/** A regression test that asserts real behavior: the guard is on disk. */
+function regressionTest(shortId: string, target: string): string {
+  const specifier = importSpecifierFromTests(target);
+  return [
+    "import { readFileSync } from 'node:fs';",
+    "import { describe, expect, it } from 'vitest';",
+    '',
+    `describe('${shortId} regression', () => {`,
+    "  it('keeps the regression guard on the touched source file', () => {",
+    `    const source = readFileSync(new URL('${specifier}', import.meta.url), 'utf8');`,
+    `    expect(source).toContain('Regression guard for ${shortId}');`,
+    '  });',
+    '});',
+    '',
+  ].join('\n');
+}
+
+/**
  * §10.2 Implement: a deterministic change plan, a real test run, and a commit.
- * The change is a demonstration, not a general-purpose coding agent.
+ * The change is a demonstration, not a general-purpose coding agent. When
+ * commands are disabled the harness is read-only: it writes nothing, commits
+ * nothing, and reports the limitation.
  */
 export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
   const plan = choosePlan(ctx.workItem.prompt);
@@ -37,6 +78,26 @@ export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
   const artifacts: HarnessResult['artifacts'] = [];
 
   await ctx.emit({ type: 'step', title: `Implementing (${plan} plan)` });
+
+  if (!ctx.allowCommands) {
+    const limitation =
+      'Read-only run: ALLOW_AGENT_COMMANDS is disabled, so the demo harness will not write files or commit.';
+    await ctx.emit({ type: 'step', title: 'Implement skipped (read-only)', detail: limitation });
+    artifacts.push({
+      kind: 'LOG',
+      name: 'implement.log',
+      content: `${limitation}\nPlan that would run: ${plan}.\n`,
+      mime: 'text/plain',
+    });
+    return {
+      summary: limitation,
+      artifacts,
+      branch,
+      baseBranch,
+      status: 'BLOCKED',
+      error: 'commands disabled; implement is read-only',
+    };
+  }
 
   if (plan === 'docs') {
     const target = docTarget(ctx.workItem.prompt);
@@ -54,19 +115,14 @@ export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
       { flag: 'w' },
     );
   } else if (plan === 'bug') {
-    const hits = selectRelevantFiles(
-      ctx.workspace,
-      ctx.workItem.prompt,
-      listFiles(ctx.workspace),
-    );
-    const target = hits[0]?.path ?? 'README.md';
+    const target = bugTarget(ctx);
     const abs = join(ctx.workspace, target);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, `\n// Regression guard for ${shortId}\n`, { flag: 'a' });
     mkdirSync(join(ctx.workspace, 'tests'), { recursive: true });
     writeFileSync(
       join(ctx.workspace, `tests/demo-${shortId}.test.ts`),
-      `import { describe, expect, it } from 'vitest';\n\ndescribe('${shortId} regression', () => {\n  it('covers the reported bug', () => {\n    expect(true).toBe(true);\n  });\n});\n`,
+      regressionTest(shortId, target),
       { flag: 'w' },
     );
   } else if (plan === 'feature') {
@@ -84,12 +140,24 @@ export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
     );
   } else {
     const relPath = `docs/factory/${shortId}.md`;
-    mkdirSync(dirname(join(ctx.workspace, relPath)), { recursive: true });
-    writeFileSync(join(ctx.workspace, relPath), `# ${ctx.workItem.title}\n\n${ctx.workItem.prompt}\n`);
+    const abs = join(ctx.workspace, relPath);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, `# ${ctx.workItem.title}\n\n${ctx.workItem.prompt}\n`);
     mkdirSync(join(ctx.workspace, 'tests'), { recursive: true });
     writeFileSync(
       join(ctx.workspace, `tests/demo-${shortId}.test.ts`),
-      `import { describe, expect, it } from 'vitest';\n\ndescribe('${shortId} note', () => {\n  it('documents the requested behavior', () => {\n    expect(true).toBe(true);\n  });\n});\n`,
+      [
+        "import { readFileSync } from 'node:fs';",
+        "import { describe, expect, it } from 'vitest';",
+        '',
+        `describe('${shortId} note', () => {`,
+        "  it('documents the requested behavior', () => {",
+        `    const doc = readFileSync(new URL('${importSpecifierFromTests(relPath)}', import.meta.url), 'utf8');`,
+        `    expect(doc).toContain(${JSON.stringify(ctx.workItem.prompt)});`,
+        '  });',
+        '});',
+        '',
+      ].join('\n'),
       { flag: 'w' },
     );
   }
