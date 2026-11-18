@@ -169,15 +169,24 @@ export function updatePrStatus(
   const row = db.select().from(pullRequests).where(eq(pullRequests.id, id)).get();
   if (!row) throw new AppError('resource_not_found', 'Pull request not found', 404);
   const timestamp = new Date().toISOString();
-  db.update(pullRequests)
-    .set({
-      status,
-      firstReviewAt: row.firstReviewAt ?? (status === 'OPEN' ? timestamp : null),
-      mergedAt: status === 'MERGED' ? timestamp : row.mergedAt,
-      closedAt: status === 'CLOSED' ? timestamp : row.closedAt,
-    })
-    .where(eq(pullRequests.id, id))
-    .run();
+  db.transaction((tx) => {
+    tx.update(pullRequests)
+      .set({
+        status,
+        firstReviewAt: row.firstReviewAt ?? (status === 'OPEN' ? timestamp : null),
+        mergedAt: status === 'MERGED' ? timestamp : row.mergedAt,
+        closedAt: status === 'CLOSED' ? timestamp : row.closedAt,
+      })
+      .where(eq(pullRequests.id, id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'pull_request.status_changed',
+      subjectType: 'pull_request',
+      subjectId: id,
+      detail: { uid: row.uid, from: row.status, to: status },
+    });
+  });
   const factory = db.select().from(factories).where(eq(factories.id, row.factoryId)).get()!;
   const workItem = db.select().from(workItems).where(eq(workItems.id, row.workItemId)).get()!;
   const pr = getPr(db, id)!;
@@ -195,9 +204,18 @@ export function updatePrStatus(
 export function recordHumanPush(db: Db, id: string): PullRequestDto {
   const row = db.select().from(pullRequests).where(eq(pullRequests.id, id)).get();
   if (!row) throw new AppError('resource_not_found', 'Pull request not found', 404);
-  db.update(pullRequests)
-    .set({ humanPushCount: row.humanPushCount + 1, authorType: 'HUMAN' })
-    .where(eq(pullRequests.id, id))
-    .run();
+  db.transaction((tx) => {
+    tx.update(pullRequests)
+      .set({ humanPushCount: row.humanPushCount + 1, authorType: 'HUMAN' })
+      .where(eq(pullRequests.id, id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'pull_request.human_push',
+      subjectType: 'pull_request',
+      subjectId: id,
+      detail: { uid: row.uid, humanPushCount: row.humanPushCount + 1 },
+    });
+  });
   return getPr(db, id)!;
 }

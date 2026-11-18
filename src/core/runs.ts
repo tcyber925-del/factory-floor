@@ -7,7 +7,7 @@ import { writeAudit } from './audit';
 import { createAttention } from './attention';
 import { newId, uuid } from './ids';
 import { recordRunEvent } from './run-events';
-import { transitionWorkItem, type EventPublisher } from './work-items';
+import { isTerminalStage, transitionWorkItem, type EventPublisher } from './work-items';
 
 export { recordRunEvent, listRunEvents } from './run-events';
 
@@ -15,9 +15,42 @@ export const GLOBAL_RUN_CAP = 3;
 export const PER_FACTORY_RUN_CAP = 2;
 const ACTIVE_STATUSES: RunStatus[] = ['QUEUED', 'INPROGRESS'];
 
-/** A stage-advancing run moves the work item; a VERIFY child run does not. */
-export function isStageAdvancing(source: RunSource): boolean {
-  return source !== 'VERIFY';
+export interface StageAdvancingInput {
+  source: RunSource;
+  parentRunId?: string | null;
+  agentType?: string | null;
+}
+
+/**
+ * A stage-advancing run moves the work item. A VERIFY child run does not, and
+ * neither does a foreman parent run (a root run whose agent is the factory
+ * foreman), so either can run alongside the stage-advancing run.
+ */
+export function isStageAdvancing(run: StageAdvancingInput): boolean {
+  if (run.source === 'VERIFY' || run.source === 'FOREMAN') return false;
+  if (run.parentRunId == null && run.agentType === 'FOREMAN') return false;
+  return true;
+}
+
+/**
+ * True when a failed/blocked run should still move its work item: the item must
+ * be sitting in the run's own stage and not already terminal, so a run that has
+ * been overtaken by another run cannot reset an advanced item.
+ */
+function shouldFailWorkItem(db: Db, workItemId: string, runStage: WorkItemStage): boolean {
+  const item = db.select().from(workItems).where(eq(workItems.id, workItemId)).get();
+  if (!item) return false;
+  const stage = item.stage as WorkItemStage;
+  return stage === runStage && !isTerminalStage(stage);
+}
+
+function runIsStageAdvancing(db: Db, row: typeof runs.$inferSelect): boolean {
+  const agent = db.select().from(agents).where(eq(agents.id, row.agentId)).get();
+  return isStageAdvancing({
+    source: row.source as RunSource,
+    parentRunId: row.parentRunId,
+    agentType: agent?.agentType ?? null,
+  });
 }
 
 const AGENT_TYPE_FOR_STAGE: Record<RunStage, string> = {
@@ -119,13 +152,18 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
   }
 
   const source: RunSource = input.source ?? 'MANUAL';
-  if (isStageAdvancing(source)) {
+  const incomingAdvances = isStageAdvancing({
+    source,
+    parentRunId: input.parentRunId ?? null,
+    agentType: agent.agentType,
+  });
+  if (incomingAdvances) {
     const active = db
       .select()
       .from(runs)
       .where(and(eq(runs.workItemId, input.workItemId), inArray(runs.status, ACTIVE_STATUSES)))
       .all()
-      .some((row) => isStageAdvancing(row.source as RunSource));
+      .some((row) => runIsStageAdvancing(db, row));
     if (active) {
       throw new AppError('conflict', 'This work item already has an active run', 409);
     }
@@ -212,7 +250,7 @@ export function claimNextRun(db: Db): { id: string } | null {
         .sort((a, b) => a.queuedAt.localeCompare(b.queuedAt));
       for (const candidate of queued) {
         if (countActive(txDb, candidate.factoryId) >= PER_FACTORY_RUN_CAP) continue;
-        if (isStageAdvancing(candidate.source as RunSource)) {
+        if (runIsStageAdvancing(txDb, candidate)) {
           const sibling = txDb
             .select()
             .from(runs)
@@ -223,9 +261,7 @@ export function claimNextRun(db: Db): { id: string } | null {
               ),
             )
             .all()
-            .some(
-              (row) => row.id !== candidate.id && isStageAdvancing(row.source as RunSource),
-            );
+            .some((row) => row.id !== candidate.id && runIsStageAdvancing(txDb, row));
           if (sibling) continue;
         }
         const timestamp = new Date().toISOString();
@@ -234,7 +270,16 @@ export function claimNextRun(db: Db): { id: string } | null {
           .set({ status: 'INPROGRESS', startedAt: timestamp, updatedAt: timestamp })
           .where(and(eq(runs.id, candidate.id), eq(runs.status, 'QUEUED')))
           .run();
-        if (result.changes === 1) return { id: candidate.id };
+        if (result.changes === 1) {
+          writeAudit(tx, {
+            actorUserId: candidate.createdByUserId,
+            action: 'run.claimed',
+            subjectType: 'run',
+            subjectId: candidate.id,
+            detail: { uid: candidate.uid, stage: candidate.stage },
+          });
+          return { id: candidate.id };
+        }
       }
       return null;
     },
@@ -246,10 +291,19 @@ export function startRun(db: Db, runId: string): RunDto | null {
   const row = db.select().from(runs).where(eq(runs.id, runId)).get();
   if (!row) return null;
   const timestamp = new Date().toISOString();
-  db.update(runs)
-    .set({ status: 'INPROGRESS', startedAt: row.startedAt ?? timestamp, updatedAt: timestamp })
-    .where(eq(runs.id, runId))
-    .run();
+  db.transaction((tx) => {
+    tx.update(runs)
+      .set({ status: 'INPROGRESS', startedAt: row.startedAt ?? timestamp, updatedAt: timestamp })
+      .where(eq(runs.id, runId))
+      .run();
+    writeAudit(tx, {
+      actorUserId: row.createdByUserId,
+      action: 'run.started',
+      subjectType: 'run',
+      subjectId: runId,
+      detail: { uid: row.uid, stage: row.stage },
+    });
+  });
   return getRun(db, runId);
 }
 
@@ -279,22 +333,31 @@ export function finishRun(
   const row = db.select().from(runs).where(eq(runs.id, runId)).get();
   if (!row) throw new AppError('resource_not_found', 'Run not found', 404);
   const timestamp = new Date().toISOString();
-  db.update(runs)
-    .set({
-      status: input.status,
-      error: input.error ?? null,
-      branch: input.branch ?? row.branch,
-      baseBranch: input.baseBranch ?? row.baseBranch,
-      commitSha: input.commitSha ?? row.commitSha,
-      pullRequestId: input.pullRequestId ?? row.pullRequestId,
-      inputTokens: input.inputTokens ?? row.inputTokens,
-      outputTokens: input.outputTokens ?? row.outputTokens,
-      costCents: input.costCents ?? row.costCents,
-      finishedAt: timestamp,
-      updatedAt: timestamp,
-    })
-    .where(eq(runs.id, runId))
-    .run();
+  db.transaction((tx) => {
+    tx.update(runs)
+      .set({
+        status: input.status,
+        error: input.error ?? null,
+        branch: input.branch ?? row.branch,
+        baseBranch: input.baseBranch ?? row.baseBranch,
+        commitSha: input.commitSha ?? row.commitSha,
+        pullRequestId: input.pullRequestId ?? row.pullRequestId,
+        inputTokens: input.inputTokens ?? row.inputTokens,
+        outputTokens: input.outputTokens ?? row.outputTokens,
+        costCents: input.costCents ?? row.costCents,
+        finishedAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .where(eq(runs.id, runId))
+      .run();
+    writeAudit(tx, {
+      actorUserId: row.createdByUserId,
+      action: 'run.finished',
+      subjectType: 'run',
+      subjectId: runId,
+      detail: { uid: row.uid, stage: row.stage, status: input.status },
+    });
+  });
 
   const factory = db.select().from(factories).where(eq(factories.id, row.factoryId)).get()!;
   events.publish({
@@ -320,26 +383,21 @@ export function finishRun(
     });
   }
   // §8.6: a failed or blocked run moves the work item to a state a human can
-  // retry, unless the run itself advanced the item (the review → implement path).
-  if (input.status === 'FAILED') {
+  // retry, unless the run itself advanced the item (the review → implement path)
+  // or another run already moved it on. Guard against clobbering an item whose
+  // stage has left this run's stage or reached a terminal stage.
+  const movesWorkItem =
+    input.status === 'FAILED' || (input.status === 'BLOCKED' && !input.advanceTo);
+  if (movesWorkItem && shouldFailWorkItem(db, row.workItemId, row.stage as WorkItemStage)) {
     transitionWorkItem(db, events, {
       workItemId: row.workItemId,
       actorUserId: null,
-      toStatus: 'FAILED',
+      toStatus: input.status === 'FAILED' ? 'FAILED' : 'BLOCKED',
       toCheckpoint: 'NONE',
-      reason: `run ${row.uid} failed`,
+      reason: `run ${row.uid} ${input.status.toLowerCase()}`,
     });
   }
-  if (input.status === 'BLOCKED' && !input.advanceTo) {
-    transitionWorkItem(db, events, {
-      workItemId: row.workItemId,
-      actorUserId: null,
-      toStatus: 'BLOCKED',
-      toCheckpoint: 'NONE',
-      reason: `run ${row.uid} blocked`,
-    });
-  }
-  if (input.status === 'FAILED' || (input.status === 'BLOCKED' && !input.advanceTo)) {
+  if (movesWorkItem) {
     const workItem = db.select().from(workItems).where(eq(workItems.id, row.workItemId)).get();
     const userId = row.createdByUserId ?? workItem?.requesterUserId ?? null;
     if (userId) {
@@ -377,15 +435,24 @@ export function recoverStaleRuns(
   const recovered: RunDto[] = [];
   for (const row of stale) {
     const timestamp = now.toISOString();
-    db.update(runs)
-      .set({
-        status: 'FAILED',
-        error: 'run timed out and was recovered on startup',
-        finishedAt: timestamp,
-        updatedAt: timestamp,
-      })
-      .where(eq(runs.id, row.id))
-      .run();
+    db.transaction((tx) => {
+      tx.update(runs)
+        .set({
+          status: 'FAILED',
+          error: 'run timed out and was recovered on startup',
+          finishedAt: timestamp,
+          updatedAt: timestamp,
+        })
+        .where(eq(runs.id, row.id))
+        .run();
+      writeAudit(tx, {
+        actorUserId: row.createdByUserId,
+        action: 'run.recovered',
+        subjectType: 'run',
+        subjectId: row.id,
+        detail: { uid: row.uid, stage: row.stage, reason: 'stale_timeout' },
+      });
+    });
     recordRunEvent(db, row.id, {
       type: 'recovery',
       title: 'Run recovered after a timeout',

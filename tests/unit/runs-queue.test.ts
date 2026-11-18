@@ -2,14 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   claimNextRun,
   enqueueRun,
+  finishRun,
+  isStageAdvancing,
   recoverStaleRuns,
   recordRunEvent,
+  startRun,
 } from '../../src/core/runs';
+import { openLocalPr } from '../../src/core/pull-requests';
 import { createWorkItem } from '../../src/core/work-items';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
-import { attentionItems, runEvents } from '../../src/db/schema';
+import { attentionItems, auditLog, runEvents, runs as runsTable, workItems } from '../../src/db/schema';
 import { EventBus } from '../../src/server/events';
+import { eq } from 'drizzle-orm';
 
 function fixture() {
   const { sqlite, db } = createDb(':memory:');
@@ -36,10 +41,17 @@ function fixture() {
        values ('fac_2','factory-2','team_demo','Docs','docs','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`,
     )
     .run();
+  sqlite
+    .prepare(
+      `insert into repositories (id,factory_id,owner,name,code_forge,default_branch,is_primary,created_at)
+       values ('repo_1','fac_1','acme','payments','GITHUB','main',1,'2026-01-01T00:00:00.000Z')`,
+    )
+    .run();
   for (const [id, factory, type] of [
     ['agt_impl_1', 'fac_1', 'IMPLEMENT'],
     ['agt_impl_2', 'fac_2', 'IMPLEMENT'],
     ['agt_verify_1', 'fac_1', 'VERIFY'],
+    ['agt_foreman_1', 'fac_1', 'FOREMAN'],
   ] as const) {
     sqlite
       .prepare(
@@ -240,6 +252,205 @@ describe('run queue', () => {
     expect(row.some((e) => e.type === 'recovery')).toBe(true);
     const attention = db.select().from(attentionItems).all();
     expect(attention.some((a) => a.kind === 'FAILED')).toBe(true);
+    sqlite.close();
+  });
+
+  it('treats a VERIFY child run and a foreman parent run as non-stage-advancing', () => {
+    expect(isStageAdvancing({ source: 'VERIFY' })).toBe(false);
+    expect(isStageAdvancing({ source: 'FOREMAN' })).toBe(false);
+    expect(isStageAdvancing({ source: 'MANUAL', parentRunId: null, agentType: 'FOREMAN' })).toBe(
+      false,
+    );
+    expect(isStageAdvancing({ source: 'MANUAL', parentRunId: null, agentType: 'IMPLEMENT' })).toBe(
+      true,
+    );
+  });
+
+  it('allows a stage child run alongside a foreman parent run for one work item', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    // The foreman parent run is the initial decision dispatch.
+    db.insert(runsTable)
+      .values({
+        id: 'run_foreman',
+        uid: 'uid_run_foreman',
+        factoryId: 'fac_1',
+        workItemId: item.id,
+        parentRunId: null,
+        agentId: 'agt_foreman_1',
+        title: 'Foreman',
+        prompt: 'decide',
+        stage: 'TRIAGE',
+        status: 'INPROGRESS',
+        source: 'FOREMAN',
+        harness: 'demo',
+        queuedAt: '2026-01-01T00:00:00.000Z',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      })
+      .run();
+    const child = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: 'do it',
+    });
+    expect(child.status).toBe('QUEUED');
+    sqlite.close();
+  });
+
+  it('writes a run.claimed audit row in the same transaction as the claim', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    claimNextRun(db);
+    const claimed = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'run.claimed' && row.subjectId === run.id);
+    expect(claimed).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('writes a run.started audit row when a run starts', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    startRun(db, run.id);
+    const started = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'run.started' && row.subjectId === run.id);
+    expect(started).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('persists the harness result fields and audits run.finished', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    const pr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/abc-implement',
+      baseBranch: 'main',
+    });
+    const finished = finishRun(db, events, run.id, {
+      status: 'SUCCEEDED',
+      advanceTo: 'REVIEW',
+      branch: 'factory/abc-implement',
+      baseBranch: 'main',
+      commitSha: 'a'.repeat(40),
+      pullRequestId: pr.id,
+      inputTokens: 120,
+      outputTokens: 40,
+      costCents: 7,
+    });
+    expect(finished.branch).toBe('factory/abc-implement');
+    expect(finished.commitSha).toBe('a'.repeat(40));
+    expect(finished.pullRequestId).toBe(pr.id);
+    expect(finished.inputTokens).toBe(120);
+    expect(finished.outputTokens).toBe(40);
+    expect(finished.costCents).toBe(7);
+    const audited = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'run.finished' && row.subjectId === run.id);
+    expect(audited).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('moves the work item to FAILED when a run fails', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    finishRun(db, events, run.id, { status: 'FAILED', error: 'boom' });
+    const row = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(row.status).toBe('FAILED');
+    sqlite.close();
+  });
+
+  it('does not clobber a work item already advanced to a terminal stage on failure', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    sqlite
+      .prepare("update work_items set stage='COMPLETE', status='COMPLETE' where id=?")
+      .run(item.id);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    finishRun(db, events, run.id, { status: 'FAILED', error: 'late failure' });
+    const row = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(row.stage).toBe('COMPLETE');
+    expect(row.status).toBe('COMPLETE');
+    sqlite.close();
+  });
+
+  it('writes a run.recovered audit row when a stale run is recovered', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    claimNextRun(db);
+    sqlite
+      .prepare("update runs set started_at='2020-01-01T00:00:00.000Z' where id=?")
+      .run(run.id);
+    recoverStaleRuns(db, events, { timeoutMs: 15 * 60 * 1000 });
+    const recovered = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'run.recovered' && row.subjectId === run.id);
+    expect(recovered).toHaveLength(1);
     sqlite.close();
   });
 });
