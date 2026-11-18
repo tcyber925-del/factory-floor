@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { factories, pullRequests, workItems } from '../db/schema';
-import type { ActorType, PullRequestDto, PullRequestStatus } from '../shared/types';
+import type { PullRequestAuthor, PullRequestDto, PullRequestStatus } from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { newId, uuid } from './ids';
@@ -21,7 +21,7 @@ function toDto(row: typeof pullRequests.$inferSelect): PullRequestDto {
     branch: row.branch,
     baseBranch: row.baseBranch,
     status: row.status as PullRequestStatus,
-    authorType: row.authorType as ActorType,
+    authorType: row.authorType as PullRequestAuthor,
     url: row.url,
     diff: row.diff,
     additions: row.additions,
@@ -64,7 +64,7 @@ export interface OpenLocalPrInput {
   additions?: number;
   deletions?: number;
   filesChanged?: number;
-  authorType?: ActorType;
+  authorType?: PullRequestAuthor;
 }
 
 export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrInput): PullRequestDto {
@@ -196,7 +196,7 @@ export function recordHumanPush(db: Db, id: string): PullRequestDto {
   const row = db.select().from(pullRequests).where(eq(pullRequests.id, id)).get();
   if (!row) throw new AppError('resource_not_found', 'Pull request not found', 404);
   db.update(pullRequests)
-    .set({ humanPushCount: row.humanPushCount + 1, authorType: 'USER' })
+    .set({ humanPushCount: row.humanPushCount + 1, authorType: 'HUMAN' })
     .where(eq(pullRequests.id, id))
     .run();
   return getPr(db, id)!;

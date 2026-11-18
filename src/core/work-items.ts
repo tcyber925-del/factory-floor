@@ -161,8 +161,19 @@ export function updateWorkItem(
   actorUserId: string | null,
   patch: { title?: string; priority?: Priority; labels?: string[] },
 ): WorkItemSummary | null {
-  // `stage`, `status`, and `checkpoint` are intentionally absent from the patch
-  // body: they are written only by `transitionWorkItem`.
+  // `stage`, `status`, and `checkpoint` are written only by `transitionWorkItem`.
+  // Reject them at runtime so an untyped caller cannot bypass the invariant.
+  const forbidden = ['stage', 'status', 'checkpoint'].filter((key) =>
+    Object.prototype.hasOwnProperty.call(patch, key),
+  );
+  if (forbidden.length > 0) {
+    throw new AppError(
+      'invalid_request',
+      `updateWorkItem cannot write ${forbidden.join(', ')}; use transitionWorkItem`,
+      400,
+      { fields: forbidden },
+    );
+  }
   const row = db.select().from(workItems).where(eq(workItems.uid, uid)).get();
   if (!row) return null;
   const timestamp = new Date().toISOString();
@@ -251,22 +262,28 @@ export function transitionWorkItem(
   }
 
   const toCheckpoint = input.toCheckpoint ?? (row.checkpoint as Checkpoint);
-  const toStatus = deriveStatus(input.toStatus, input.toCheckpoint, toStage);
+  // Derive from the resolved checkpoint, not the raw input, so a stage-only hop
+  // cannot leave a non-NONE checkpoint paired with ACTIVE.
+  const toStatus = deriveStatus(input.toStatus, toCheckpoint, toStage);
+
+  // A repeat terminal transition that already matches the row is a true no-op:
+  // write nothing, audit nothing, publish nothing.
+  if (
+    isTerminalStage(fromStage) &&
+    toStage === fromStage &&
+    toStatus === (row.status as WorkItemStatus) &&
+    toCheckpoint === (row.checkpoint as Checkpoint)
+  ) {
+    return getWorkItem(db, row.uid)!.workItem;
+  }
+
   const timestamp = new Date().toISOString();
 
-  // A repeated terminal transition is a no-op: keep the original timestamps so
-  // the completion time is stable.
-  const alreadyTerminal = isTerminalStage(fromStage) && fromStage === toStage;
-  const completedAt = alreadyTerminal
-    ? row.completedAt
-    : toStage === 'COMPLETE'
-      ? timestamp
-      : row.completedAt;
-  const cancelledAt = alreadyTerminal
-    ? null
-    : toStage === 'CANCELLED'
-      ? timestamp
-      : null;
+  // Stamp the terminal timestamp on the first terminal transition and keep it
+  // stable afterwards. Derive from the effective status as well as the stage so
+  // an explicit terminal `toStatus` with no `toStage` still records it.
+  const completedAt = toStatus === 'COMPLETE' ? (row.completedAt ?? timestamp) : row.completedAt;
+  const cancelledAt = toStatus === 'CANCELLED' ? (row.cancelledAt ?? timestamp) : row.cancelledAt;
 
   db.transaction((tx) => {
     tx.update(workItems)

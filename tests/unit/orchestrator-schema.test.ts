@@ -1,6 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
+
+const migrationsDir = fileURLToPath(new URL('../../src/db/migrations', import.meta.url));
+const tempDirs: string[] = [];
+
+/** Copies only the named migrations into a temp dir so migrate can stop partway. */
+function partialMigrationsDir(names: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'mig-'));
+  tempDirs.push(dir);
+  for (const name of names) copyFileSync(join(migrationsDir, name), join(dir, name));
+  return dir;
+}
 
 function tableNames(sqlite: ReturnType<typeof createDb>['sqlite']): string[] {
   return sqlite
@@ -71,6 +86,46 @@ describe('orchestrator schema', () => {
     ).toThrow(/CHECK|constraint/i);
   });
 
+  it('preserves existing conversations rows across the 0003 rebuild', () => {
+    const { sqlite } = createDb(':memory:');
+    const early = partialMigrationsDir(['0001_foundation.sql', '0002_domain.sql']);
+    migrate(sqlite, early);
+    sqlite
+      .prepare("insert into teams (id,name,slug,created_at) values ('t1','T','t','now')")
+      .run();
+    sqlite
+      .prepare(
+        "insert into factories (id,uid,team_id,name,alias,created_at,updated_at) values ('f1','fu1','t1','F','f','now','now')",
+      )
+      .run();
+    sqlite
+      .prepare(
+        "insert into work_items (id,uid,factory_id,title,prompt,created_at,updated_at) values ('w1','wu1','f1','W','p','now','now')",
+      )
+      .run();
+    // A realistic Phase 2 conversation: no run yet, so run_id is NULL.
+    sqlite
+      .prepare(
+        "insert into conversations (id,work_item_id,run_id,agent_id,role,content,metadata,created_at) values ('c1','w1',NULL,NULL,'USER','hello','{\"k\":1}','2026-01-02T00:00:00.000Z')",
+      )
+      .run();
+
+    // Apply 0003 on top, as a real upgrade would.
+    migrate(sqlite);
+
+    const row = sqlite
+      .prepare('select * from conversations where id = ?')
+      .get('c1') as Record<string, unknown> | undefined;
+    expect(row).toBeDefined();
+    expect(row!.run_id).toBeNull();
+    expect(row!.work_item_id).toBe('w1');
+    expect(row!.role).toBe('USER');
+    expect(row!.content).toBe('hello');
+    expect(row!.metadata).toBe('{"k":1}');
+    expect(row!.created_at).toBe('2026-01-02T00:00:00.000Z');
+    sqlite.close();
+  });
+
   it('enforces the conversations.run_id foreign key', () => {
     const { sqlite } = createDb(':memory:');
     migrate(sqlite);
@@ -97,4 +152,8 @@ describe('orchestrator schema', () => {
         .run(),
     ).toThrow(/FOREIGN KEY/i);
   });
+});
+
+afterEach(() => {
+  while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });

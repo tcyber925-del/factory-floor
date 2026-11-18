@@ -1,5 +1,7 @@
 export type Role = 'ADMIN' | 'EDITOR' | 'FACTORY_USER' | 'VIEWER';
 export type ActorType = 'USER' | 'AGENT';
+/** PR authorship as stored in `pull_requests.author_type` (migration 0003). */
+export type PullRequestAuthor = 'AGENT' | 'HUMAN';
 
 export interface AuthUser {
   id: string;
@@ -241,7 +243,7 @@ export interface PullRequestDto {
   branch: string;
   baseBranch: string;
   status: PullRequestStatus;
-  authorType: ActorType;
+  authorType: PullRequestAuthor;
   url: string | null;
   diff: string;
   additions: number;

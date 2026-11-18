@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { bumpRevision, createWorkItem, transitionWorkItem } from '../../src/core/work-items';
+import {
+  bumpRevision,
+  createWorkItem,
+  transitionWorkItem,
+  updateWorkItem,
+} from '../../src/core/work-items';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { auditLog, workItems } from '../../src/db/schema';
@@ -149,6 +154,117 @@ describe('work-item transition core', () => {
     bumpRevision(db, item.id, 'usr_1');
     bumpRevision(db, item.id, 'usr_1');
     expect(() => bumpRevision(db, item.id, 'usr_1')).toThrowError(/Maximum revisions/);
+    sqlite.close();
+  });
+
+  it('keeps the original cancelled_at on a repeat CANCELLED transition', () => {
+    const { sqlite, db, item, events } = fixture();
+    transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'CANCELLED',
+      reason: 'no longer needed',
+    });
+    const first = db.select().from(workItems).all().find((r) => r.id === item.id)!;
+    expect(first.cancelledAt).not.toBeNull();
+    transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'CANCELLED',
+      reason: 'still cancelled',
+    });
+    const second = db.select().from(workItems).all().find((r) => r.id === item.id)!;
+    expect(second.cancelledAt).toBe(first.cancelledAt);
+    sqlite.close();
+  });
+
+  it('keeps a non-NONE checkpoint with WAITING_ON_HUMAN on a stage-only transition', () => {
+    const { sqlite, db, item, events } = fixture();
+    transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'SPEC',
+      toCheckpoint: 'SPEC_APPROVAL',
+      reason: 'await approval',
+    });
+    // No toCheckpoint on this hop: the resolved checkpoint must drive the status.
+    const moved = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'IMPLEMENT',
+      reason: 'approved',
+    });
+    expect(moved.checkpoint).toBe('SPEC_APPROVAL');
+    expect(moved.status).toBe('WAITING_ON_HUMAN');
+    sqlite.close();
+  });
+
+  it('does not audit or publish a repeat identical terminal transition', () => {
+    const { sqlite, db, item, events, seen } = fixture();
+    transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'COMPLETE',
+      reason: 'merged',
+    });
+    const auditsAfterFirst = db.select().from(auditLog).all().filter((r) => r.action === 'work_item.transitioned');
+    const eventsAfterFirst = seen.filter((t) => t === 'work_item.updated');
+    expect(auditsAfterFirst).toHaveLength(1);
+    expect(eventsAfterFirst).toHaveLength(1);
+
+    const again = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStage: 'COMPLETE',
+      reason: 'merged again',
+    });
+    expect(again.stage).toBe('COMPLETE');
+    const auditsAfterSecond = db.select().from(auditLog).all().filter((r) => r.action === 'work_item.transitioned');
+    expect(auditsAfterSecond).toHaveLength(1);
+    expect(seen.filter((t) => t === 'work_item.updated')).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('derives completed_at from an explicit terminal toStatus with no toStage', () => {
+    const { sqlite, db, item, events } = fixture();
+    const done = transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStatus: 'COMPLETE',
+      reason: 'done',
+    });
+    expect(done.status).toBe('COMPLETE');
+    const row = db.select().from(workItems).all().find((r) => r.id === item.id)!;
+    expect(row.completedAt).not.toBeNull();
+    expect(row.cancelledAt).toBeNull();
+    sqlite.close();
+  });
+
+  it('derives cancelled_at from an explicit terminal toStatus with no toStage', () => {
+    const { sqlite, db, item, events } = fixture();
+    transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: 'usr_1',
+      toStatus: 'CANCELLED',
+      reason: 'stop',
+    });
+    const row = db.select().from(workItems).all().find((r) => r.id === item.id)!;
+    expect(row.cancelledAt).not.toBeNull();
+    expect(row.completedAt).toBeNull();
+    sqlite.close();
+  });
+
+  it('rejects a patch that tries to write stage, status, or checkpoint', () => {
+    const { sqlite, db, item } = fixture();
+    expect(() =>
+      updateWorkItem(db, item.uid, 'usr_1', { stage: 'SPEC' } as never),
+    ).toThrowError(/stage|status|checkpoint/i);
+    expect(() =>
+      updateWorkItem(db, item.uid, 'usr_1', { status: 'ACTIVE' } as never),
+    ).toThrowError(/stage|status|checkpoint/i);
+    expect(() =>
+      updateWorkItem(db, item.uid, 'usr_1', { checkpoint: 'NONE' } as never),
+    ).toThrowError(/stage|status|checkpoint/i);
     sqlite.close();
   });
 });
