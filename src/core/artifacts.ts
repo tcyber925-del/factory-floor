@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { artifacts } from '../db/schema';
 import type { ArtifactDto, ArtifactKind } from '../shared/types';
+import { writeAudit } from './audit';
 import { newId, uuid } from './ids';
 
 /** Content at or above this size is written to disk instead of the database. */
@@ -51,21 +52,30 @@ export function createArtifact(db: Db, input: CreateArtifactInput): ArtifactDto 
     writeFileSync(path, input.content);
     content = null;
   }
-  db.insert(artifacts)
-    .values({
-      id,
-      uid,
-      runId: input.runId ?? null,
-      workItemId: input.workItemId ?? null,
-      kind: input.kind,
-      name: input.name,
-      path,
-      content,
-      mime,
-      sha256,
-      createdAt: new Date().toISOString(),
-    })
-    .run();
+  db.transaction((tx) => {
+    tx.insert(artifacts)
+      .values({
+        id,
+        uid,
+        runId: input.runId ?? null,
+        workItemId: input.workItemId ?? null,
+        kind: input.kind,
+        name: input.name,
+        path,
+        content,
+        mime,
+        sha256,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'artifact.created',
+      subjectType: 'artifact',
+      subjectId: id,
+      detail: { kind: input.kind, name: input.name, runId: input.runId ?? null },
+    });
+  });
   return toDto(db.select().from(artifacts).where(eq(artifacts.id, id)).get()!);
 }
 

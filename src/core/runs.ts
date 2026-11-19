@@ -373,13 +373,18 @@ export function finishRun(
     payload: { status: input.status },
   });
 
-  if (input.status === 'SUCCEEDED' && input.advanceTo) {
+  // §8.6: a successful run advances, and a blocked review advances too — a
+  // blocking review sends the item back to IMPLEMENT so a revision can run.
+  if ((input.status === 'SUCCEEDED' || input.status === 'BLOCKED') && input.advanceTo) {
     transitionWorkItem(db, events, {
       workItemId: row.workItemId,
       actorUserId: null,
       toStage: input.advanceTo,
       toCheckpoint: input.advanceToCheckpoint ?? 'NONE',
-      reason: `run ${row.uid} succeeded`,
+      reason:
+        input.status === 'SUCCEEDED'
+          ? `run ${row.uid} succeeded`
+          : `run ${row.uid} blocked and sent back for revision`,
     });
   }
   // §8.6: a failed or blocked run moves the work item to a state a human can

@@ -9,6 +9,7 @@ import type {
   RunStage,
   WorkItemDto,
 } from '../../shared/types';
+import { AppError } from '../../shared/errors';
 import { deriveKey } from '../crypto';
 import { parseJson } from '../json';
 import { createArtifact } from '../artifacts';
@@ -20,8 +21,8 @@ import { claimNextRun, enqueueRun, finishRun, getRun, recordRunEvent, startRun }
 import { revealSecret } from '../secrets';
 import { branchNameFor, repoPathFor, workspacePathFor } from '../workspaces';
 import { createAttention } from '../attention';
-import { transitionWorkItem, type EventPublisher } from '../work-items';
-import { createSpecReview } from './gates';
+import { bumpRevision, transitionWorkItem, type EventPublisher } from '../work-items';
+import { createSpecReview, requireSpecApproval } from './gates';
 import { hasVerifyAgent, nextDispatchFor } from './lifecycle';
 
 export interface WorkerDeps {
@@ -86,8 +87,12 @@ function branchForWorkItem(run: RunDto, workItem: WorkItemDto): string {
   return branchNameFor(workItem.uid, slug || 'work');
 }
 
+/**
+ * REVIEW reads the run branch, so it needs a worktree checked out at that
+ * branch; running it in the repo's main checkout would diff an unchanged tree.
+ */
 function usesWorktree(stage: RunStage): boolean {
-  return stage === 'SPEC' || stage === 'IMPLEMENT' || stage === 'VERIFY';
+  return stage === 'SPEC' || stage === 'IMPLEMENT' || stage === 'REVIEW' || stage === 'VERIFY';
 }
 
 const FOREMAN_POLICY = [
@@ -122,6 +127,27 @@ function cleanup(repoDir: string | null, workspace: string, created: boolean, ke
   } catch {
     // A leftover worktree is harmless; never fail a completed run on cleanup.
   }
+}
+
+function whenAborted(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+}
+
+type HarnessOutcome =
+  | { kind: 'result'; value: HarnessResult; error: null }
+  | { kind: 'error'; value: null; error: unknown }
+  | { kind: 'aborted'; value: null; error: null };
+
+/** Settles with whichever happens first: the harness result, its rejection, or the abort. */
+function raceHarness(promise: Promise<HarnessResult>, signal: AbortSignal): Promise<HarnessOutcome> {
+  return Promise.race<HarnessOutcome>([
+    promise.then(
+      (value) => ({ kind: 'result', value, error: null }),
+      (error: unknown) => ({ kind: 'error', value: null, error }),
+    ),
+    whenAborted(signal).then(() => ({ kind: 'aborted', value: null, error: null })),
+  ]);
 }
 
 /**
@@ -183,6 +209,7 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
   });
 
   const controller = new AbortController();
+  activeController = controller;
   const emit = async (event: HarnessEvent): Promise<void> => {
     const stored = recordRunEvent(deps.db, runId, event);
     deps.events.publish({
@@ -241,15 +268,37 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
     emit,
   };
 
-  let result: HarnessResult;
+  // §9.3: `stopWorker` aborts the in-flight run. The harness may not observe the
+  // signal itself, so race it against the abort and finish INTERRUPTED.
+  const harnessPromise = harness.run(context);
+  let outcome: HarnessOutcome;
   try {
-    result = await harness.run(context);
-  } catch (error) {
+    outcome = await raceHarness(harnessPromise, controller.signal);
+  } finally {
+    if (activeController === controller) activeController = null;
+  }
+
+  if (outcome.kind === 'aborted') {
+    // A harness that ignores the signal keeps running in the background; its
+    // result is discarded, so it must not reject unhandled.
+    harnessPromise.catch(() => undefined);
+    await emit({ type: 'error', title: 'Run interrupted', detail: 'The worker stopped mid-run.' });
+    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
+    return finishRun(deps.db, deps.events, runId, {
+      status: 'INTERRUPTED',
+      error: 'worker stopped',
+    });
+  }
+
+  if (outcome.kind === 'error') {
+    const error = outcome.error;
     const message = error instanceof Error ? error.message : String(error);
     await emit({ type: 'error', title: 'Harness threw', detail: message });
     cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   }
+
+  const result: HarnessResult = outcome.value;
 
   const artifactIds: string[] = [];
   for (const artifact of result.artifacts) {
@@ -357,17 +406,14 @@ function finalizeRun(deps: WorkerDeps, input: FinalizeInput): RunDto {
 
   if (result.status === 'BLOCKED') {
     if (run.stage === 'REVIEW') {
-      // §8.5: blocking findings send the work item back to implement and bump
-      // the revision count.
-      deps.db
-        .update(workItems)
-        .set({ revisionCount: workItem.revisionCount + 1, updatedAt: new Date().toISOString() })
-        .where(eq(workItems.id, workItem.id))
-        .run();
+      // §8.5: blocking findings send the item back to implement with a bumped
+      // revision. At the revision cap no further revision is allowed, so the
+      // item stays blocked for a human instead of looping forever.
+      const revised = tryBumpRevision(deps, workItem.id);
       return finishRun(deps.db, deps.events, run.id, {
         status: 'BLOCKED',
         error: result.error ?? 'blocking review findings',
-        advanceTo: 'IMPLEMENT',
+        ...(revised ? { advanceTo: 'IMPLEMENT' as const } : {}),
         ...common,
       });
     }
@@ -436,6 +482,20 @@ function finalizeRun(deps: WorkerDeps, input: FinalizeInput): RunDto {
   }
 }
 
+/**
+ * Bumps the revision, capped at `MAX_REVISIONS`. Returns false at the cap so the
+ * caller can keep the item at its gate instead of looping.
+ */
+function tryBumpRevision(deps: WorkerDeps, workItemId: string): boolean {
+  try {
+    bumpRevision(deps.db, workItemId, null);
+    return true;
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'conflict') return false;
+    throw error;
+  }
+}
+
 function notifyHuman(
   deps: WorkerDeps,
   workItem: WorkItemDto,
@@ -472,6 +532,11 @@ export interface DispatchAfterInput {
 export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): RunDto | null {
   const row = deps.db.select().from(workItems).where(eq(workItems.id, input.workItemId)).get();
   if (!row) return null;
+  // §8.4: the gate is the source of truth for IMPLEMENT, not the checkpoint
+  // alone. A cleared checkpoint with no approved spec still must not implement.
+  if (row.stage === 'IMPLEMENT' && requireSpecApproval(deps.db, input.workItemId)) {
+    return null;
+  }
   const dispatch = nextDispatchFor(deps.db, {
     factoryId: input.factoryId,
     stage: row.stage as WorkItemDto['stage'],
@@ -494,6 +559,7 @@ export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): Ru
 
 let interval: NodeJS.Timeout | null = null;
 let running = false;
+let activeController: AbortController | null = null;
 
 /** Starts the poll loop, guarded against overlapping ticks. */
 export function startWorker(deps: WorkerDeps, intervalMs = 500): void {
@@ -515,4 +581,6 @@ export function stopWorker(): void {
     clearInterval(interval);
     interval = null;
   }
+  activeController?.abort();
+  activeController = null;
 }

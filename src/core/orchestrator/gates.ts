@@ -3,6 +3,7 @@ import type { Db } from '../../db/client';
 import { pullRequests, questions, specReviews } from '../../db/schema';
 import type { SpecReviewStatus } from '../../shared/types';
 import { AppError } from '../../shared/errors';
+import { writeAudit } from '../audit';
 import { newId } from '../ids';
 
 export interface SpecReviewRow {
@@ -61,19 +62,38 @@ export interface CreateSpecReviewInput {
 export function createSpecReview(db: Db, input: CreateSpecReviewInput): SpecReviewRow {
   const id = newId.specReview();
   const timestamp = new Date().toISOString();
-  db.insert(specReviews)
-    .values({
-      id,
-      workItemId: input.workItemId,
-      runId: input.runId ?? null,
-      artifactId: input.artifactId ?? null,
-      status: input.status ?? 'PENDING',
-      requestedBy: input.requestedBy ?? null,
-      comment: input.comment ?? null,
-      createdAt: timestamp,
-      resolvedAt: input.status && input.status !== 'PENDING' ? timestamp : null,
-    })
-    .run();
+  const status = input.status ?? 'PENDING';
+  db.transaction((tx) => {
+    tx.insert(specReviews)
+      .values({
+        id,
+        workItemId: input.workItemId,
+        runId: input.runId ?? null,
+        artifactId: input.artifactId ?? null,
+        status,
+        requestedBy: input.requestedBy ?? null,
+        comment: input.comment ?? null,
+        createdAt: timestamp,
+        resolvedAt: status !== 'PENDING' ? timestamp : null,
+      })
+      .run();
+    writeAudit(tx, {
+      actorUserId: input.requestedBy ?? null,
+      action: 'spec_review.created',
+      subjectType: 'spec_review',
+      subjectId: id,
+      detail: { workItemId: input.workItemId, runId: input.runId ?? null, status },
+    });
+    if (status !== 'PENDING') {
+      writeAudit(tx, {
+        actorUserId: input.requestedBy ?? null,
+        action: 'spec_review.resolved',
+        subjectType: 'spec_review',
+        subjectId: id,
+        detail: { workItemId: input.workItemId, status },
+      });
+    }
+  });
   return toSpecReview(db.select().from(specReviews).where(eq(specReviews.id, id)).get()!);
 }
 
@@ -86,10 +106,19 @@ export function resolveSpecReview(
 ): SpecReviewRow {
   const row = db.select().from(specReviews).where(eq(specReviews.id, id)).get();
   if (!row) throw new AppError('resource_not_found', 'Spec review not found', 404);
-  db.update(specReviews)
-    .set({ status, resolvedBy, comment: comment ?? row.comment, resolvedAt: new Date().toISOString() })
-    .where(eq(specReviews.id, id))
-    .run();
+  db.transaction((tx) => {
+    tx.update(specReviews)
+      .set({ status, resolvedBy, comment: comment ?? row.comment, resolvedAt: new Date().toISOString() })
+      .where(eq(specReviews.id, id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: resolvedBy,
+      action: 'spec_review.resolved',
+      subjectType: 'spec_review',
+      subjectId: id,
+      detail: { workItemId: row.workItemId, status },
+    });
+  });
   return toSpecReview(db.select().from(specReviews).where(eq(specReviews.id, id)).get()!);
 }
 
@@ -126,17 +155,26 @@ export function createQuestion(db: Db, input: {
   question: string;
 }): QuestionRow {
   const id = newId.question();
-  db.insert(questions)
-    .values({
-      id,
-      workItemId: input.workItemId,
-      runId: input.runId ?? null,
-      agentId: input.agentId ?? null,
-      question: input.question,
-      status: 'PENDING',
-      createdAt: new Date().toISOString(),
-    })
-    .run();
+  db.transaction((tx) => {
+    tx.insert(questions)
+      .values({
+        id,
+        workItemId: input.workItemId,
+        runId: input.runId ?? null,
+        agentId: input.agentId ?? null,
+        question: input.question,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'question.created',
+      subjectType: 'question',
+      subjectId: id,
+      detail: { workItemId: input.workItemId, runId: input.runId ?? null },
+    });
+  });
   return toQuestion(db.select().from(questions).where(eq(questions.id, id)).get()!);
 }
 
@@ -158,10 +196,19 @@ export function answerQuestion(db: Db, id: string, answer: string, answeredBy: s
   if (row.status === 'ANSWERED') {
     throw new AppError('conflict', 'This question has already been answered', 409);
   }
-  db.update(questions)
-    .set({ status: 'ANSWERED', answer, answeredBy, answeredAt: new Date().toISOString() })
-    .where(eq(questions.id, id))
-    .run();
+  db.transaction((tx) => {
+    tx.update(questions)
+      .set({ status: 'ANSWERED', answer, answeredBy, answeredAt: new Date().toISOString() })
+      .where(eq(questions.id, id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: answeredBy,
+      action: 'question.answered',
+      subjectType: 'question',
+      subjectId: id,
+      detail: { workItemId: row.workItemId },
+    });
+  });
   return toQuestion(db.select().from(questions).where(eq(questions.id, id)).get()!);
 }
 

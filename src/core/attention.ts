@@ -3,6 +3,7 @@ import type { Db } from '../db/client';
 import { attentionItems, factories, workItems } from '../db/schema';
 import type { AttentionDto, AttentionKind } from '../shared/types';
 import { AppError } from '../shared/errors';
+import { writeAudit } from './audit';
 import { newId } from './ids';
 import type { EventPublisher } from './work-items';
 
@@ -34,18 +35,27 @@ export function createAttention(
   input: CreateAttentionInput,
 ): AttentionDto {
   const id = newId.attention();
-  db.insert(attentionItems)
-    .values({
-      id,
-      userId: input.userId,
-      workItemId: input.workItemId,
-      runId: input.runId ?? null,
-      kind: input.kind,
-      status: 'OPEN',
-      metadata: JSON.stringify(input.metadata ?? {}),
-      createdAt: new Date().toISOString(),
-    })
-    .run();
+  db.transaction((tx) => {
+    tx.insert(attentionItems)
+      .values({
+        id,
+        userId: input.userId,
+        workItemId: input.workItemId,
+        runId: input.runId ?? null,
+        kind: input.kind,
+        status: 'OPEN',
+        metadata: JSON.stringify(input.metadata ?? {}),
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'attention.created',
+      subjectType: 'attention',
+      subjectId: id,
+      detail: { kind: input.kind, workItemId: input.workItemId, runId: input.runId ?? null },
+    });
+  });
   const dto = toDto(db.select().from(attentionItems).where(eq(attentionItems.id, id)).get()!);
   publishAttention(db, events, dto, 'attention.created');
   return dto;
@@ -85,10 +95,19 @@ export function listAttention(db: Db, userId: string, status?: AttentionDto['sta
 export function resolveAttention(db: Db, events: EventPublisher, id: string): AttentionDto | null {
   const row = db.select().from(attentionItems).where(eq(attentionItems.id, id)).get();
   if (!row) return null;
-  db.update(attentionItems)
-    .set({ status: 'RESOLVED', resolvedAt: new Date().toISOString() })
-    .where(eq(attentionItems.id, id))
-    .run();
+  db.transaction((tx) => {
+    tx.update(attentionItems)
+      .set({ status: 'RESOLVED', resolvedAt: new Date().toISOString() })
+      .where(eq(attentionItems.id, id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'attention.resolved',
+      subjectType: 'attention',
+      subjectId: id,
+      detail: { workItemId: row.workItemId, kind: row.kind },
+    });
+  });
   const dto = toDto(db.select().from(attentionItems).where(eq(attentionItems.id, id)).get()!);
   publishAttention(db, events, dto, 'attention.resolved');
   return dto;
@@ -97,10 +116,19 @@ export function resolveAttention(db: Db, events: EventPublisher, id: string): At
 export function undoAttention(db: Db, events: EventPublisher, id: string): AttentionDto | null {
   const row = db.select().from(attentionItems).where(eq(attentionItems.id, id)).get();
   if (!row) return null;
-  db.update(attentionItems)
-    .set({ status: 'OPEN', resolvedAt: null })
-    .where(eq(attentionItems.id, id))
-    .run();
+  db.transaction((tx) => {
+    tx.update(attentionItems)
+      .set({ status: 'OPEN', resolvedAt: null })
+      .where(eq(attentionItems.id, id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'attention.reopened',
+      subjectType: 'attention',
+      subjectId: id,
+      detail: { workItemId: row.workItemId, kind: row.kind },
+    });
+  });
   const dto = toDto(db.select().from(attentionItems).where(eq(attentionItems.id, id)).get()!);
   publishAttention(db, events, dto, 'attention.created');
   return dto;

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,13 +9,30 @@ import { migrate } from '../../src/db/migrate';
 import {
   artifacts,
   attentionItems,
+  auditLog,
   pullRequests,
   runEvents,
   specReviews,
 } from '../../src/db/schema';
-import { createWorkItem } from '../../src/core/work-items';
+import { createWorkItem, transitionWorkItem } from '../../src/core/work-items';
 import { enqueueRun } from '../../src/core/runs';
-import { runOnce, type WorkerDeps } from '../../src/core/orchestrator/worker';
+import {
+  dispatchNextRun,
+  runOnce,
+  startWorker,
+  stopWorker,
+  type WorkerDeps,
+} from '../../src/core/orchestrator/worker';
+import { commitAll, createWorktree, removeWorktree } from '../../src/core/git';
+import { branchNameFor, workspacePathFor } from '../../src/core/workspaces';
+import { createArtifact } from '../../src/core/artifacts';
+import { createAttention, resolveAttention, undoAttention } from '../../src/core/attention';
+import {
+  answerQuestion,
+  createQuestion,
+  createSpecReview,
+  resolveSpecReview,
+} from '../../src/core/orchestrator/gates';
 import { EventBus } from '../../src/server/events';
 import type { Db } from '../../src/db/client';
 
@@ -311,5 +328,254 @@ describe('orchestrator worker', () => {
       .prepare('select stage from work_items where id=?')
       .get(item.id) as { stage: string };
     expect(row.stage).toBe('TRIAGE');
+  });
+
+  // --- Batch D fixes -------------------------------------------------------
+
+  function itemRow(id: string): { stage: string; status: string; revision_count: number } {
+    return f.sqlite
+      .prepare('select stage, status, revision_count from work_items where id=?')
+      .get(id) as { stage: string; status: string; revision_count: number };
+  }
+
+  function runRow(id: string): { status: string } {
+    return f.sqlite.prepare('select status from runs where id=?').get(id) as { status: string };
+  }
+
+  function audits(action: string, subjectId?: string): number {
+    return f.db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === action && (subjectId === undefined || row.subjectId === subjectId))
+      .length;
+  }
+
+  async function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
+    const start = Date.now();
+    while (!predicate()) {
+      if (Date.now() - start > timeoutMs) throw new Error('waitFor timed out');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  function branchOf(item: { uid: string; title: string }): string {
+    const slug = item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+    return branchNameFor(item.uid, slug || 'work');
+  }
+
+  /** Commits a source-only change on the work item's branch (no test change). */
+  function seedImplementCommit(item: { uid: string; title: string }): void {
+    const branch = branchOf(item);
+    const setup = join(f.dataDir, 'workspaces', 'seed-implement');
+    createWorktree(f.repoDir, setup, branch, 'main');
+    writeFileSync(join(setup, 'src/refunds.ts'), 'export const refund = () => 1;\n');
+    commitAll(setup, 'change without a test');
+    removeWorktree(f.repoDir, setup);
+  }
+
+  it('D1: stopWorker aborts an in-flight run as INTERRUPTED and cleans up its worktree', async () => {
+    const item = makeItem();
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: 'test setup',
+    });
+    const run = enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const slowDeps: WorkerDeps = { ...f.deps, demoSpeed: 40 };
+    startWorker(slowDeps, 10);
+    const workspace = workspacePathFor(f.dataDir, run.id);
+    await waitFor(() => runRow(run.id).status === 'INPROGRESS');
+    await waitFor(() => existsSync(workspace));
+    stopWorker();
+    await waitFor(() => runRow(run.id).status === 'INTERRUPTED');
+    expect(runRow(run.id).status).toBe('INTERRUPTED');
+    expect(existsSync(workspace)).toBe(false);
+    // The poll loop is stopped: a newly queued run is not claimed.
+    const second = enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(runRow(second.id).status).toBe('QUEUED');
+  });
+
+  it('D2: a blocking REVIEW run returns the item to IMPLEMENT and bumps the revision', async () => {
+    const item = makeItem();
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: 'test setup',
+    });
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'REVIEW',
+      reason: 'test setup',
+    });
+    seedImplementCommit(item);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_review_1',
+      stage: 'REVIEW',
+      title: 'Review',
+      prompt: item.prompt,
+    });
+    const run = await runOnce(f.deps);
+    expect(run!.status).toBe('BLOCKED');
+    const row = itemRow(item.id);
+    expect(row.stage).toBe('IMPLEMENT');
+    expect(row.revision_count).toBe(1);
+    expect(audits('work_item.revised', item.id)).toBe(1);
+  });
+
+  it('D3: dispatchNextRun refuses IMPLEMENT without an approved spec row', () => {
+    const item = makeItem();
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: 'test setup',
+    });
+    // Stage IMPLEMENT, checkpoint NONE, and no approved spec review: the gate
+    // must refuse the dispatch even though the checkpoint does not block it.
+    expect(
+      dispatchNextRun(f.deps, {
+        factoryId: 'fac_1',
+        workItemId: item.id,
+        title: item.title,
+        prompt: item.prompt,
+        requesterUserId: 'usr_1',
+      }),
+    ).toBeNull();
+    createSpecReview(f.db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_1' });
+    const dispatched = dispatchNextRun(f.deps, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      title: item.title,
+      prompt: item.prompt,
+      requesterUserId: 'usr_1',
+    });
+    expect(dispatched?.stage).toBe('IMPLEMENT');
+  });
+
+  it('D4: a blocking review at the revision cap still finishes without a runaway bump', async () => {
+    const item = makeItem();
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: 'test setup',
+    });
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'REVIEW',
+      reason: 'test setup',
+    });
+    f.sqlite.prepare('update work_items set revision_count=3 where id=?').run(item.id);
+    seedImplementCommit(item);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_review_1',
+      stage: 'REVIEW',
+      title: 'Review',
+      prompt: item.prompt,
+    });
+    const run = await runOnce(f.deps);
+    expect(run!.status).toBe('BLOCKED');
+    expect(itemRow(item.id).revision_count).toBe(3);
+    expect(audits('work_item.revised', item.id)).toBe(0);
+  });
+
+  it('D5: artifacts, attention and gate mutations each write one audit row', () => {
+    const item = makeItem();
+    const artifact = createArtifact(f.db, {
+      workItemId: item.id,
+      kind: 'LOG',
+      name: 'note.txt',
+      content: 'hello',
+      dataDir: f.dataDir,
+    });
+    expect(audits('artifact.created', artifact.id)).toBe(1);
+
+    const attention = createAttention(f.db, f.events, {
+      userId: 'usr_1',
+      workItemId: item.id,
+      kind: 'QUESTION',
+    });
+    expect(audits('attention.created', attention.id)).toBe(1);
+    resolveAttention(f.db, f.events, attention.id);
+    expect(audits('attention.resolved', attention.id)).toBe(1);
+    undoAttention(f.db, f.events, attention.id);
+    expect(audits('attention.reopened', attention.id)).toBe(1);
+
+    const review = createSpecReview(f.db, { workItemId: item.id, requestedBy: 'usr_1' });
+    expect(audits('spec_review.created', review.id)).toBe(1);
+    resolveSpecReview(f.db, review.id, 'APPROVED', 'usr_1');
+    expect(audits('spec_review.resolved', review.id)).toBe(1);
+
+    const question = createQuestion(f.db, { workItemId: item.id, question: 'Why?' });
+    expect(audits('question.created', question.id)).toBe(1);
+    answerQuestion(f.db, question.id, 'Because', 'usr_1');
+    expect(audits('question.answered', question.id)).toBe(1);
+  });
+
+  it('D6: a REVIEW run sees the implement commit as a non-empty diff', async () => {
+    const item = makeItem();
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: 'test setup',
+    });
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const implementRun = await runOnce(f.deps);
+    expect(implementRun!.status).toBe('SUCCEEDED');
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'REVIEW',
+      reason: 'test setup',
+    });
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_review_1',
+      stage: 'REVIEW',
+      title: 'Review',
+      prompt: item.prompt,
+    });
+    const reviewRun = await runOnce(f.deps);
+    expect(reviewRun).not.toBeNull();
+    const diffArtifacts = f.db
+      .select()
+      .from(artifacts)
+      .all()
+      .filter((row) => row.runId === reviewRun!.id && row.kind === 'DIFF');
+    expect(diffArtifacts).toHaveLength(1);
+    expect((diffArtifacts[0]!.content ?? '').length).toBeGreaterThan(0);
   });
 });
