@@ -12,7 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     # Advisory review only. Deterministic checks live in ci.yml and are the
     # gate; this job may be slow or fail without blocking a merge.
-    timeout-minutes: 25
+    # A stacked branch reviews the union of both PRs' diffs and takes well past
+    # 25 minutes (a single-PR review already runs ~22), so leave real headroom.
+    timeout-minutes: 45
     concurrency:
       group: opencode-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
