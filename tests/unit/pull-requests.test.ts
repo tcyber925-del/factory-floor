@@ -151,3 +151,43 @@ describe('pull requests', () => {
     sqlite.close();
   });
 });
+
+describe('pull request update path', () => {
+  it('audits the spec-draft to implement-update path and leaves one open PR', () => {
+    const { sqlite, db, events, item } = fixture();
+    const draft = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/abc-implement',
+      baseBranch: 'main',
+    });
+    expect(draft.status).toBe('DRAFT');
+    const updated = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Ship it for real',
+      branch: 'factory/abc-implement',
+      baseBranch: 'main',
+      diff: 'diff --git a/x b/x',
+      additions: 3,
+      deletions: 1,
+      filesChanged: 1,
+    });
+    expect(updated.id).toBe(draft.id);
+    expect(updated.status).toBe('OPEN');
+    expect(updated.title).toBe('Ship it for real');
+    expect(updated.additions).toBe(3);
+    const audited = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'pull_request.updated' && row.subjectId === draft.id);
+    expect(audited).toHaveLength(1);
+    sqlite.close();
+  });
+});

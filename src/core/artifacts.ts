@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { artifacts } from '../db/schema';
@@ -38,6 +38,16 @@ export interface CreateArtifactInput {
   dataDir: string;
 }
 
+/**
+ * Artifact names come from the harness, which is the extension point for live
+ * providers, so a name is untrusted input: keep the on-disk file inside the
+ * run's artifact directory instead of letting `../` escape it.
+ */
+function safeArtifactFileName(name: string): string {
+  const base = basename(name).replace(/[^\w.-]+/g, '_');
+  return base === '' || base === '.' || base === '..' ? 'artifact' : base;
+}
+
 export function createArtifact(db: Db, input: CreateArtifactInput): ArtifactDto {
   const id = newId.artifact();
   const uid = uuid();
@@ -48,7 +58,7 @@ export function createArtifact(db: Db, input: CreateArtifactInput): ArtifactDto 
   if (Buffer.byteLength(input.content, 'utf8') >= INLINE_LIMIT) {
     const dir = join(input.dataDir, 'artifacts', input.runId ?? 'unscoped');
     mkdirSync(dir, { recursive: true });
-    path = join(dir, input.name);
+    path = join(dir, safeArtifactFileName(input.name));
     writeFileSync(path, input.content);
     content = null;
   }

@@ -6,6 +6,7 @@ import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { createAttention } from './attention';
 import { newId, uuid } from './ids';
+import { parseJson } from './json';
 import { recordRunEvent } from './run-events';
 import { isTerminalStage, transitionWorkItem, type EventPublisher } from './work-items';
 
@@ -14,6 +15,11 @@ export { recordRunEvent, listRunEvents } from './run-events';
 export const GLOBAL_RUN_CAP = 3;
 export const PER_FACTORY_RUN_CAP = 2;
 const ACTIVE_STATUSES: RunStatus[] = ['QUEUED', 'INPROGRESS'];
+const TERMINAL_STATUSES: RunStatus[] = ['SUCCEEDED', 'BLOCKED', 'FAILED', 'CANCELLED', 'INTERRUPTED'];
+
+function isTerminalRunStatus(status: string): boolean {
+  return TERMINAL_STATUSES.includes(status as RunStatus);
+}
 
 export interface StageAdvancingInput {
   source: RunSource;
@@ -51,6 +57,33 @@ function runIsStageAdvancing(db: Db, row: typeof runs.$inferSelect): boolean {
     parentRunId: row.parentRunId,
     agentType: agent?.agentType ?? null,
   });
+}
+
+/**
+ * True when the work item is still sitting in the stage this run reports on, so
+ * this run is the one entitled to move it. Exemption from the concurrency guard
+ * is a separate question: the foreman's intake run drives TRIAGE even though it
+ * is exempt, and a VERIFY child reports against REVIEW without owning it.
+ */
+function ownsWorkItemStage(db: Db, row: typeof runs.$inferSelect): boolean {
+  const item = db.select().from(workItems).where(eq(workItems.id, row.workItemId)).get();
+  if (!item) return false;
+  if (row.source === 'VERIFY') return false;
+  const stage = item.stage as WorkItemStage;
+  return stage === workItemStageForRunStage(row.stage) && !isTerminalStage(stage);
+}
+
+/** Work-item stage a run's stage maps to; a VERIFY run reports against REVIEW. */
+const STAGE_FOR_RUN_STAGE: Record<RunStage, WorkItemStage> = {
+  TRIAGE: 'TRIAGE',
+  SPEC: 'SPEC',
+  IMPLEMENT: 'IMPLEMENT',
+  REVIEW: 'REVIEW',
+  VERIFY: 'REVIEW',
+};
+
+function workItemStageForRunStage(stage: string): WorkItemStage {
+  return STAGE_FOR_RUN_STAGE[stage as RunStage] ?? (stage as WorkItemStage);
 }
 
 const AGENT_TYPE_FOR_STAGE: Record<RunStage, string> = {
@@ -91,7 +124,7 @@ function toDto(row: typeof runs.$inferSelect): RunDto {
     timeoutAt: row.timeoutAt,
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
-    metadata: JSON.parse(row.metadata) as Record<string, unknown>,
+    metadata: parseJson<Record<string, unknown>>(row.metadata, {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -137,13 +170,19 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
   if (!factory) throw new AppError('resource_not_found', 'Factory not found', 404);
   const workItem = db.select().from(workItems).where(eq(workItems.id, input.workItemId)).get();
   if (!workItem) throw new AppError('resource_not_found', 'Work item not found', 404);
+  if (workItem.factoryId !== input.factoryId) {
+    throw new AppError('invalid_request', 'Work item does not belong to this factory', 400);
+  }
   const agent = db.select().from(agents).where(eq(agents.id, input.agentId)).get();
   if (!agent) throw new AppError('resource_not_found', 'Agent not found', 404);
   if (agent.factoryId !== input.factoryId) {
     throw new AppError('invalid_request', 'Agent does not belong to this factory', 400);
   }
   const expectedType = AGENT_TYPE_FOR_STAGE[input.stage];
-  if (agent.agentType !== expectedType) {
+  // §8.5: the initial TRIAGE decision may be made by the factory foreman when
+  // the factory defines no separate TRIAGE agent.
+  const foremanTriage = input.stage === 'TRIAGE' && agent.agentType === 'FOREMAN';
+  if (agent.agentType !== expectedType && !foremanTriage) {
     throw new AppError(
       'invalid_request',
       `Agent type ${agent.agentType} cannot run a ${input.stage} stage`,
@@ -287,13 +326,24 @@ export function claimNextRun(db: Db): { id: string } | null {
   );
 }
 
-export function startRun(db: Db, runId: string): RunDto | null {
+export function startRun(db: Db, runId: string, options?: { timeoutMs?: number }): RunDto | null {
   const row = db.select().from(runs).where(eq(runs.id, runId)).get();
   if (!row) return null;
+  // A terminal run is finished for good; starting it again would resurrect it.
+  if (isTerminalRunStatus(row.status)) return toDto(row);
   const timestamp = new Date().toISOString();
+  const timeoutAt =
+    options?.timeoutMs != null
+      ? new Date(Date.now() + options.timeoutMs).toISOString()
+      : row.timeoutAt;
   db.transaction((tx) => {
     tx.update(runs)
-      .set({ status: 'INPROGRESS', startedAt: row.startedAt ?? timestamp, updatedAt: timestamp })
+      .set({
+        status: 'INPROGRESS',
+        startedAt: row.startedAt ?? timestamp,
+        timeoutAt,
+        updatedAt: timestamp,
+      })
       .where(eq(runs.id, runId))
       .run();
     writeAudit(tx, {
@@ -332,6 +382,10 @@ export function finishRun(
 ): RunDto {
   const row = db.select().from(runs).where(eq(runs.id, runId)).get();
   if (!row) throw new AppError('resource_not_found', 'Run not found', 404);
+  // Finishing is the only writer of a terminal status, and it applies side
+  // effects (work-item transitions, attention items). A second finish — a stale
+  // recovery racing a completion, or any repeat call — must not re-apply them.
+  if (isTerminalRunStatus(row.status)) return toDto(row);
   const timestamp = new Date().toISOString();
   db.transaction((tx) => {
     tx.update(runs)
@@ -375,7 +429,13 @@ export function finishRun(
 
   // §8.6: a successful run advances, and a blocked review advances too — a
   // blocking review sends the item back to IMPLEMENT so a revision can run.
-  if ((input.status === 'SUCCEEDED' || input.status === 'BLOCKED') && input.advanceTo) {
+  // Only the run that owns the item's current stage may move it, so a late or
+  // overtaken run cannot double-move an item another run is driving.
+  if (
+    (input.status === 'SUCCEEDED' || input.status === 'BLOCKED') &&
+    input.advanceTo &&
+    ownsWorkItemStage(db, row)
+  ) {
     transitionWorkItem(db, events, {
       workItemId: row.workItemId,
       actorUserId: null,
@@ -393,7 +453,7 @@ export function finishRun(
   // stage has left this run's stage or reached a terminal stage.
   const movesWorkItem =
     input.status === 'FAILED' || (input.status === 'BLOCKED' && !input.advanceTo);
-  if (movesWorkItem && shouldFailWorkItem(db, row.workItemId, row.stage as WorkItemStage)) {
+  if (movesWorkItem && shouldFailWorkItem(db, row.workItemId, workItemStageForRunStage(row.stage))) {
     transitionWorkItem(db, events, {
       workItemId: row.workItemId,
       actorUserId: null,
@@ -463,6 +523,17 @@ export function recoverStaleRuns(
       title: 'Run recovered after a timeout',
       detail: 'The run was still INPROGRESS past its timeout and has been failed.',
     });
+    // A recovered run is dead: the work item must not stay ACTIVE in its stage
+    // with nothing runnable, or it silently looks healthy forever.
+    if (shouldFailWorkItem(db, row.workItemId, workItemStageForRunStage(row.stage))) {
+      transitionWorkItem(db, events, {
+        workItemId: row.workItemId,
+        actorUserId: null,
+        toStatus: 'FAILED',
+        toCheckpoint: 'NONE',
+        reason: `run ${row.uid} timed out and was recovered`,
+      });
+    }
     const workItem = db.select().from(workItems).where(eq(workItems.id, row.workItemId)).get();
     const userId = row.createdByUserId ?? workItem?.requesterUserId ?? null;
     if (userId) {

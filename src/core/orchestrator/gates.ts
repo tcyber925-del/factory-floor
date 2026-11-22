@@ -41,13 +41,13 @@ export function latestSpecReview(db: Db, workItemId: string): SpecReviewRow | nu
   return rows[0] ?? null;
 }
 
+/**
+ * The spec is approved only when the *latest* review says so: a later
+ * CHANGES_REQUESTED supersedes an earlier APPROVED, so an old approval must not
+ * keep the IMPLEMENT gate open.
+ */
 export function hasApprovedSpec(db: Db, workItemId: string): boolean {
-  return db
-    .select()
-    .from(specReviews)
-    .where(eq(specReviews.workItemId, workItemId))
-    .all()
-    .some((row) => row.status === 'APPROVED');
+  return latestSpecReview(db, workItemId)?.status === 'APPROVED';
 }
 
 export interface CreateSpecReviewInput {

@@ -72,6 +72,11 @@ export interface HarnessResult {
   costCents?: number;
   status: 'SUCCEEDED' | 'BLOCKED' | 'FAILED';
   error?: string;
+  /**
+   * Stage a TRIAGE/foreman run routes the work item to (§8.5). When absent the
+   * orchestrator uses its default TRIAGE → SPEC transition.
+   */
+  nextStage?: RunStage;
 }
 
 export interface Harness {

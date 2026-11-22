@@ -1,3 +1,4 @@
+import type { RunStage } from '../../../shared/types';
 import type { Harness, HarnessContext, HarnessEvent, HarnessResult } from '../types';
 import { decideForeman } from './foreman';
 import { estimateComplexity, listFiles, selectRelevantFiles } from './fixtures';
@@ -64,8 +65,13 @@ export class DemoHarness implements Harness {
       });
       await emit({ type: 'plan', title: decision.plan, payload: { stage: decision.stage } });
       const result = await STAGE_FUNCTIONS.TRIAGE(stageCtx);
+      // §8.5: the decision is the routing signal, not just an artifact, so the
+      // orchestrator can skip spec or go straight to implement.
+      const nextStage: RunStage =
+        decision.stage === 'SPEC' ? 'SPEC' : decision.stage === 'IMPLEMENT' ? 'IMPLEMENT' : 'SPEC';
       return {
         ...result,
+        nextStage,
         artifacts: [
           ...result.artifacts,
           {

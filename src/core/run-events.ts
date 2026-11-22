@@ -3,6 +3,7 @@ import type { Db } from '../db/client';
 import { runEvents } from '../db/schema';
 import type { RunEventDto } from '../shared/types';
 import { newId } from './ids';
+import { parseJson } from './json';
 
 function toDto(row: typeof runEvents.$inferSelect): RunEventDto {
   return {
@@ -12,7 +13,7 @@ function toDto(row: typeof runEvents.$inferSelect): RunEventDto {
     type: row.type,
     title: row.title,
     detail: row.detail,
-    payload: JSON.parse(row.payload) as Record<string, unknown>,
+    payload: parseJson<Record<string, unknown>>(row.payload, {}),
     createdAt: row.createdAt,
   };
 }

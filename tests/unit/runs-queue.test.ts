@@ -454,3 +454,214 @@ describe('run queue', () => {
     sqlite.close();
   });
 });
+
+describe('run queue review regressions', () => {
+  it('rejects a work item that belongs to another factory', () => {
+    const { sqlite, db, events } = fixture();
+    const otherItem = makeItem(db, 'fac_2');
+    expect(() =>
+      enqueueRun(db, events, {
+        factoryId: 'fac_1',
+        workItemId: otherItem.id,
+        agentId: 'agt_impl_1',
+        stage: 'IMPLEMENT',
+        title: 'cross factory',
+        prompt: 'p',
+      }),
+    ).toThrowError(/does not belong to this factory/i);
+    sqlite.close();
+  });
+
+  it('lets the foreman make the initial TRIAGE decision', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_foreman_1',
+      stage: 'TRIAGE',
+      title: 'Foreman decision',
+      prompt: 'p',
+      source: 'FOREMAN',
+    });
+    expect(run.status).toBe('QUEUED');
+    expect(run.source).toBe('FOREMAN');
+    sqlite.close();
+  });
+
+  it('still rejects a foreman run for a stage other than TRIAGE', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    expect(() =>
+      enqueueRun(db, events, {
+        factoryId: 'fac_1',
+        workItemId: item.id,
+        agentId: 'agt_foreman_1',
+        stage: 'IMPLEMENT',
+        title: 'foreman implements',
+        prompt: 'p',
+      }),
+    ).toThrowError(/cannot run a IMPLEMENT stage/i);
+    sqlite.close();
+  });
+
+  it('lets the foreman intake run advance the item out of TRIAGE', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_foreman_1',
+      stage: 'TRIAGE',
+      title: 'Foreman decision',
+      prompt: 'p',
+      source: 'FOREMAN',
+    });
+    claimNextRun(db);
+    finishRun(db, events, run.id, { status: 'SUCCEEDED', advanceTo: 'SPEC' });
+    const row = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(row.stage).toBe('SPEC');
+    sqlite.close();
+  });
+
+  it('does not let a VERIFY child run advance the work item', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    sqlite.prepare("update work_items set stage='REVIEW' where id=?").run(item.id);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_verify_1',
+      stage: 'VERIFY',
+      title: 'verify',
+      prompt: 'p',
+      source: 'VERIFY',
+    });
+    finishRun(db, events, run.id, { status: 'SUCCEEDED', advanceTo: 'COMPLETE' });
+    const row = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(row.stage).toBe('REVIEW');
+    sqlite.close();
+  });
+
+  it('does not advance an item another run already moved on', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    sqlite.prepare("update work_items set stage='SPEC' where id=?").run(item.id);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'stale implement',
+      prompt: 'p',
+    });
+    // The item is in SPEC, not the run's IMPLEMENT stage: a late completion must
+    // not drag it backwards or forwards.
+    finishRun(db, events, run.id, { status: 'SUCCEEDED', advanceTo: 'REVIEW' });
+    const row = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(row.stage).toBe('SPEC');
+    sqlite.close();
+  });
+
+  it('ignores a second finish so side effects are applied once', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    finishRun(db, events, run.id, { status: 'FAILED', error: 'first' });
+    finishRun(db, events, run.id, { status: 'FAILED', error: 'second' });
+    const attention = db.select().from(attentionItems).all();
+    expect(attention).toHaveLength(1);
+    const audited = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'run.finished' && row.subjectId === run.id);
+    expect(audited).toHaveLength(1);
+    const row = db.select().from(runsTable).where(eq(runsTable.id, run.id)).get()!;
+    expect(row.error).toBe('first');
+    sqlite.close();
+  });
+
+  it('does not resurrect a terminal run when started again', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    finishRun(db, events, run.id, { status: 'CANCELLED' });
+    const restarted = startRun(db, run.id);
+    expect(restarted!.status).toBe('CANCELLED');
+    sqlite.close();
+  });
+
+  it('fails the work item when stale-run recovery reclaims its run', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    claimNextRun(db);
+    sqlite
+      .prepare("update runs set started_at='2020-01-01T00:00:00.000Z' where id=?")
+      .run(run.id);
+    recoverStaleRuns(db, events, { timeoutMs: 15 * 60 * 1000 });
+    const row = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(row.status).toBe('FAILED');
+    sqlite.close();
+  });
+
+  it('marks the work item failed for a failed VERIFY run', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    sqlite.prepare("update work_items set stage='REVIEW' where id=?").run(item.id);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_verify_1',
+      stage: 'VERIFY',
+      title: 'verify',
+      prompt: 'p',
+      source: 'VERIFY',
+    });
+    finishRun(db, events, run.id, { status: 'FAILED', error: 'tests failed' });
+    const row = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(row.status).toBe('FAILED');
+    sqlite.close();
+  });
+
+  it('stamps a timeout on the run when it starts', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'r',
+      prompt: 'p',
+    });
+    const started = startRun(db, run.id, { timeoutMs: 60_000 });
+    expect(started!.timeoutAt).toBeTruthy();
+    expect(new Date(started!.timeoutAt!).getTime()).toBeGreaterThan(Date.now() - 1000);
+    sqlite.close();
+  });
+});

@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
-import { agents, factories, repositories, skills, workItems } from '../../db/schema';
+import { agents, factories, repositories, runs, skills, workItems } from '../../db/schema';
 import type {
   AgentDto,
   FactorySummary,
@@ -33,6 +33,10 @@ export interface WorkerDeps {
   allowCommands: boolean;
   demoSpeed: number;
   keepWorkspaces: boolean;
+  /** Wall-clock budget for one run; mirrors the stale-run recovery timeout. */
+  runTimeoutMs: number;
+  /** How often to re-read the run row while the harness executes. */
+  cancelPollMs?: number;
 }
 
 function toAgentDto(row: typeof agents.$inferSelect): AgentDto {
@@ -57,6 +61,17 @@ function toFactorySummary(row: typeof factories.$inferSelect): FactorySummary {
     avatar: row.avatar,
     definitionMode: row.definitionMode,
   };
+}
+
+/**
+ * One primary repository per factory drives the workspace, base branch and the
+ * PR's repository. `isPrimary` is the declared choice; fall back to creation
+ * order so multi-repository factories are still deterministic.
+ */
+function primaryRepository<T extends { isPrimary: boolean; createdAt: string }>(rows: T[]): T | null {
+  const primary = rows.find((row) => row.isPrimary);
+  if (primary) return primary;
+  return [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null;
 }
 
 function toWorkItemDto(row: typeof workItems.$inferSelect, factory: FactorySummary): WorkItemDto {
@@ -171,6 +186,7 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
     .from(repositories)
     .all()
     .filter((row) => row.factoryId === run.factoryId);
+  const primaryRepo = primaryRepository(repoRows);
   const repoDtos: RepositoryDto[] = repoRows.map((row) => ({
     ...row,
     codeForge: row.codeForge as RepositoryDto['codeForge'],
@@ -183,8 +199,8 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
       (row) => row.factoryId === run.factoryId && (row.agentId === null || row.agentId === run.agentId),
     );
 
-  const baseBranch = run.baseBranch ?? repoDtos[0]?.defaultBranch ?? 'main';
-  const repoDir = repoRows[0] ? repoPathFor(repoRows[0], deps.dataDir) : null;
+  const baseBranch = run.baseBranch ?? primaryRepo?.defaultBranch ?? 'main';
+  const repoDir = primaryRepo ? repoPathFor(primaryRepo, deps.dataDir) : null;
   const workspace = workspacePathFor(deps.dataDir, runId);
   const branch = branchForWorkItem(run, workItem);
   const usesWs = usesWorktree(run.stage);
@@ -194,7 +210,7 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
     return finishRun(deps.db, deps.events, runId, { status: 'CANCELLED' });
   }
 
-  startRun(deps.db, runId);
+  startRun(deps.db, runId, { timeoutMs: deps.runTimeoutMs });
   const started = recordRunEvent(deps.db, runId, {
     type: 'run.started',
     title: `Run started (${run.stage})`,
@@ -220,6 +236,74 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
       data: { runUid: run.uid, seq: stored.seq, eventType: event.type, title: event.title },
     });
   };
+  // Every exit path clears the controller, so `stopWorker` never aborts a run
+  // that already returned.
+  const releaseController = (): void => {
+    if (activeController === controller) activeController = null;
+  };
+
+  try {
+    return await executeRun(deps, {
+      run,
+      runId,
+      factory,
+      factoryRow,
+      workItem,
+      agent,
+      repoDtos,
+      skillRows,
+      repoDir,
+      workspace,
+      branch,
+      baseBranch,
+      usesWs,
+      primaryRepo,
+      controller,
+      emit,
+    });
+  } finally {
+    releaseController();
+  }
+}
+
+interface ExecuteRunInput {
+  run: RunDto;
+  runId: string;
+  factory: FactorySummary;
+  factoryRow: typeof factories.$inferSelect;
+  workItem: WorkItemDto;
+  agent: AgentDto;
+  repoDtos: RepositoryDto[];
+  skillRows: { name: string; content: string }[];
+  repoDir: string | null;
+  workspace: string;
+  branch: string;
+  baseBranch: string;
+  usesWs: boolean;
+  primaryRepo: { id: string } | null;
+  controller: AbortController;
+  emit(event: HarnessEvent): Promise<void>;
+}
+
+async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<RunDto> {
+  const {
+    run,
+    runId,
+    factory,
+    factoryRow,
+    workItem,
+    agent,
+    repoDtos,
+    skillRows,
+    repoDir,
+    workspace,
+    branch,
+    baseBranch,
+    usesWs,
+    primaryRepo,
+    controller,
+    emit,
+  } = input;
 
   const harness = getHarness(run.harness ?? agent.harness);
   const availability = await harness.isAvailable();
@@ -270,20 +354,68 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
 
   // §9.3: `stopWorker` aborts the in-flight run. The harness may not observe the
   // signal itself, so race it against the abort and finish INTERRUPTED.
-  const harnessPromise = harness.run(context);
+  // A run cancelled or timed out while executing must also stop: nothing else
+  // re-reads the row once the run has started.
+  let stopReason: 'cancelled' | 'timeout' | null = null;
+  const requestStop = (reason: 'cancelled' | 'timeout'): void => {
+    stopReason ??= reason;
+    controller.abort();
+  };
+  const pollMs = deps.cancelPollMs ?? 1000;
+  const watcher = setInterval(() => {
+    if (stopReason) return;
+    const current = deps.db.select().from(runs).where(eq(runs.id, runId)).get();
+    if (!current) return;
+    if (current.cancelRequested) {
+      requestStop('cancelled');
+      return;
+    }
+    if (current.timeoutAt && current.timeoutAt <= new Date().toISOString()) {
+      requestStop('timeout');
+    }
+  }, pollMs);
+  watcher.unref?.();
+
+  let harnessPromise: Promise<HarnessResult>;
   let outcome: HarnessOutcome;
   try {
+    harnessPromise = harness.run(context);
     outcome = await raceHarness(harnessPromise, controller.signal);
-  } finally {
-    if (activeController === controller) activeController = null;
+  } catch (error) {
+    clearInterval(watcher);
+    // `harness.run` may throw before it returns a promise; that must still
+    // finish the run rather than leave it INPROGRESS holding a global slot.
+    const message = error instanceof Error ? error.message : String(error);
+    await emit({ type: 'error', title: 'Harness threw', detail: message });
+    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
+    return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   }
+  clearInterval(watcher);
 
   if (outcome.kind === 'aborted') {
     // A harness that ignores the signal keeps running in the background; its
     // result is discarded, so it must not reject unhandled.
     harnessPromise.catch(() => undefined);
-    await emit({ type: 'error', title: 'Run interrupted', detail: 'The worker stopped mid-run.' });
     cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
+    if (stopReason === 'timeout') {
+      await emit({
+        type: 'error',
+        title: 'Run timed out',
+        detail: 'The run exceeded its wall-clock budget and was stopped.',
+      });
+      return finishRun(deps.db, deps.events, runId, {
+        status: 'FAILED',
+        error: 'run exceeded its timeout',
+      });
+    }
+    if (stopReason === 'cancelled') {
+      await emit({ type: 'cancelled', title: 'Run cancelled', detail: 'Cancellation was requested.' });
+      return finishRun(deps.db, deps.events, runId, {
+        status: 'CANCELLED',
+        error: 'cancelled by request',
+      });
+    }
+    await emit({ type: 'error', title: 'Run interrupted', detail: 'The worker stopped mid-run.' });
     return finishRun(deps.db, deps.events, runId, {
       status: 'INTERRUPTED',
       error: 'worker stopped',
@@ -298,8 +430,54 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   }
 
-  const result: HarnessResult = outcome.value;
+  try {
+    return await finalizeSuccessfulRun(deps, {
+      run,
+      runId,
+      workItem,
+      outcome: outcome.value,
+      repoDir,
+      workspace,
+      branch,
+      baseBranch,
+      usesWs,
+      worktreeCreated,
+      primaryRepo,
+      emit,
+    });
+  } catch (error) {
+    // An exception between a successful harness run and `finishRun` (artifact
+    // write, PR open) must still finish the run: leaving it INPROGRESS would
+    // hold a global slot until the next restart.
+    const message = error instanceof Error ? error.message : String(error);
+    await emit({ type: 'error', title: 'Run finalization failed', detail: message });
+    return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
+  } finally {
+    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
+  }
+}
 
+interface FinalizeSuccessfulInput {
+  run: RunDto;
+  runId: string;
+  workItem: WorkItemDto;
+  outcome: HarnessResult;
+  repoDir: string | null;
+  workspace: string;
+  branch: string;
+  baseBranch: string;
+  usesWs: boolean;
+  worktreeCreated: boolean;
+  primaryRepo: { id: string } | null;
+  emit(event: HarnessEvent): Promise<void>;
+}
+
+async function finalizeSuccessfulRun(
+  deps: WorkerDeps,
+  input: FinalizeSuccessfulInput,
+): Promise<RunDto> {
+  const { run, runId, workItem, workspace, branch, baseBranch, primaryRepo, emit } = input;
+  const result: HarnessResult = input.outcome;
   const artifactIds: string[] = [];
   for (const artifact of result.artifacts) {
     const stored = createArtifact(deps.db, {
@@ -312,11 +490,15 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
       dataDir: deps.dataDir,
     });
     artifactIds.push(stored.id);
-    await emit({ type: 'artifact', title: `Artifact ${artifact.name}`, payload: { kind: artifact.kind } });
+    await emit({
+      type: 'artifact',
+      title: `Artifact ${artifact.name}`,
+      payload: { kind: artifact.kind },
+    });
   }
 
   let diff: { diff: string; additions: number; deletions: number; filesChanged: number } | null = null;
-  if (repoDir && usesWs && worktreeCreated) {
+  if (input.repoDir && input.usesWs && input.worktreeCreated) {
     try {
       diff = diffAgainstBase(workspace, baseBranch);
     } catch {
@@ -337,12 +519,12 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
   }
 
   let pullRequestId: string | null = null;
-  if (result.pullRequest && repoDtos[0]) {
+  if (result.pullRequest && primaryRepo) {
     const pr = openLocalPr(deps.db, deps.events, {
       factoryId: run.factoryId,
       workItemId: workItem.id,
       runId,
-      repositoryId: repoDtos[0].id,
+      repositoryId: primaryRepo.id,
       title: result.pullRequest.title,
       body: result.pullRequest.body,
       branch: result.pullRequest.branch,
@@ -356,7 +538,7 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
     pullRequestId = pr.id;
   }
 
-  const finalized = finalizeRun(deps, {
+  return finalizeRun(deps, {
     run,
     workItem,
     result,
@@ -365,9 +547,6 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
     baseBranch: result.baseBranch ?? baseBranch,
     pullRequestId,
   });
-
-  cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
-  return finalized;
 }
 
 interface FinalizeInput {
@@ -426,9 +605,24 @@ function finalizeRun(deps: WorkerDeps, input: FinalizeInput): RunDto {
 
   switch (run.stage) {
     case 'TRIAGE':
+      // §8.5: the foreman decision routes the item — SPEC, or straight to
+      // IMPLEMENT for a small explicit change. Default to SPEC when the harness
+      // gave no decision.
+      if (result.nextStage === 'IMPLEMENT') {
+        // Skipping spec is legitimate, but the IMPLEMENT gate reads the latest
+        // spec review, so record the skip as an approved review instead of
+        // leaving the item stranded behind a gate it never met.
+        createSpecReview(deps.db, {
+          workItemId: workItem.id,
+          runId: run.id,
+          status: 'APPROVED',
+          requestedBy: workItem.requesterUserId,
+          comment: 'Spec skipped by foreman decision (§8.5).',
+        });
+      }
       return finishRun(deps.db, deps.events, run.id, {
         status: 'SUCCEEDED',
-        advanceTo: 'SPEC',
+        advanceTo: result.nextStage === 'IMPLEMENT' ? 'IMPLEMENT' : 'SPEC',
         ...common,
       });
     case 'SPEC': {
@@ -568,7 +762,11 @@ export function startWorker(deps: WorkerDeps, intervalMs = 500): void {
     if (running) return;
     running = true;
     void runOnce(deps)
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        // runOnce finishes its own run on every path it can observe; anything
+        // reaching here is unexpected, so log it instead of failing silently.
+        console.error('[worker] runOnce failed:', error);
+      })
       .finally(() => {
         running = false;
       });

@@ -31,6 +31,7 @@ import {
   answerQuestion,
   createQuestion,
   createSpecReview,
+  hasApprovedSpec,
   resolveSpecReview,
 } from '../../src/core/orchestrator/gates';
 import { EventBus } from '../../src/server/events';
@@ -113,6 +114,7 @@ function fixture(): Fixture {
     allowCommands: true,
     demoSpeed: 0,
     keepWorkspaces: false,
+    runTimeoutMs: 15 * 60_000,
   };
   return { sqlite, db, events, deps, dataDir, repoDir };
 }
@@ -577,5 +579,107 @@ describe('orchestrator worker', () => {
       .filter((row) => row.runId === reviewRun!.id && row.kind === 'DIFF');
     expect(diffArtifacts).toHaveLength(1);
     expect((diffArtifacts[0]!.content ?? '').length).toBeGreaterThan(0);
+  });
+});
+
+describe('worker review regressions', () => {
+  let f: Fixture;
+  beforeEach(() => {
+    f = fixture();
+  });
+  afterEach(() => {
+    f.sqlite.close();
+    rmSync(f.dataDir, { recursive: true, force: true });
+  });
+
+  function makeItem(prompt = 'Fix the refunds rounding bug in src/refunds.ts') {
+    return createWorkItem(f.db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Refund rounding',
+      prompt,
+    });
+  }
+
+  it('honours a cancellation requested while the run is executing', async () => {
+    const item = makeItem();
+    const run = enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    f.sqlite.prepare('update runs set cancel_requested=1 where id=?').run(run.id);
+    const finished = await runOnce({ ...f.deps, demoSpeed: 3, cancelPollMs: 5 });
+    expect(finished!.status).toBe('CANCELLED');
+    const events = f.db.select().from(runEvents).all().filter((row) => row.runId === run.id);
+    expect(events.some((row) => row.type === 'cancelled')).toBe(true);
+  });
+
+  it('routes a TRIAGE run straight to IMPLEMENT when the foreman skips spec', async () => {
+    f.sqlite.prepare("update factories set settings='{\"specApproval\":\"auto\"}' where id='fac_1'").run();
+    const item = makeItem('Fix the typo in README.md');
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    const finished = await runOnce(f.deps);
+    expect(finished!.status).toBe('SUCCEEDED');
+    const row = f.sqlite
+      .prepare('select stage from work_items where id=?')
+      .get(item.id) as { stage: string };
+    expect(row.stage).toBe('IMPLEMENT');
+    // The skip is recorded as an approval so the IMPLEMENT gate is not stranded.
+    const reviews = f.db.select().from(specReviews).all();
+    expect(reviews.some((r) => r.status === 'APPROVED')).toBe(true);
+  });
+
+  it('treats a later CHANGES_REQUESTED as superseding an earlier approval', () => {
+    const item = makeItem();
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: 'test setup',
+    });
+    createSpecReview(f.db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_1' });
+    expect(hasApprovedSpec(f.db, item.id)).toBe(true);
+    // A newer review that requests changes must close the IMPLEMENT gate again.
+    f.sqlite
+      .prepare("update spec_reviews set created_at='2020-01-01T00:00:00.000Z' where work_item_id=?")
+      .run(item.id);
+    createSpecReview(f.db, { workItemId: item.id, status: 'CHANGES_REQUESTED', requestedBy: 'usr_1' });
+    expect(hasApprovedSpec(f.db, item.id)).toBe(false);
+    expect(
+      dispatchNextRun(f.deps, {
+        factoryId: 'fac_1',
+        workItemId: item.id,
+        title: item.title,
+        prompt: item.prompt,
+        requesterUserId: 'usr_1',
+      }),
+    ).toBeNull();
+  });
+
+  it('keeps the on-disk artifact inside the run directory for a traversal name', () => {
+    const item = makeItem();
+    const stored = createArtifact(f.db, {
+      runId: null,
+      workItemId: item.id,
+      kind: 'LOG',
+      name: '../../escaped.txt',
+      content: 'x'.repeat(300 * 1024),
+      dataDir: f.dataDir,
+    });
+    expect(stored.path).toBeTruthy();
+    expect(stored.path!).toContain(join(f.dataDir, 'artifacts', 'unscoped'));
+    expect(stored.path!.endsWith(join('unscoped', 'escaped.txt'))).toBe(true);
+    expect(existsSync(join(f.dataDir, 'escaped.txt'))).toBe(false);
   });
 });

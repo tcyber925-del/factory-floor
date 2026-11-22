@@ -5,6 +5,7 @@ import type { AttentionDto, AttentionKind } from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { newId } from './ids';
+import { parseJson } from './json';
 import type { EventPublisher } from './work-items';
 
 function toDto(row: typeof attentionItems.$inferSelect): AttentionDto {
@@ -15,7 +16,7 @@ function toDto(row: typeof attentionItems.$inferSelect): AttentionDto {
     runId: row.runId,
     kind: row.kind as AttentionKind,
     status: row.status as AttentionDto['status'],
-    metadata: JSON.parse(row.metadata) as Record<string, unknown>,
+    metadata: parseJson<Record<string, unknown>>(row.metadata, {}),
     createdAt: row.createdAt,
     resolvedAt: row.resolvedAt,
   };

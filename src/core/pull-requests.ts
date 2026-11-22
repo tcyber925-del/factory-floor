@@ -5,6 +5,7 @@ import type { PullRequestAuthor, PullRequestDto, PullRequestStatus } from '../sh
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { newId, uuid } from './ids';
+import { parseJson } from './json';
 import type { EventPublisher } from './work-items';
 
 function toDto(row: typeof pullRequests.$inferSelect): PullRequestDto {
@@ -27,7 +28,7 @@ function toDto(row: typeof pullRequests.$inferSelect): PullRequestDto {
     additions: row.additions,
     deletions: row.deletions,
     filesChanged: row.filesChanged,
-    checks: JSON.parse(row.checks) as unknown[],
+    checks: parseJson<unknown[]>(row.checks, []),
     humanPushCount: row.humanPushCount,
     createdAt: row.createdAt,
     firstReviewAt: row.firstReviewAt,
@@ -88,19 +89,34 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
 
   // Spec creates the draft PR; implement updates it. One open PR per branch.
   if (existing) {
-    db.update(pullRequests)
-      .set({
-        title: input.title,
-        body: input.body ?? existing.body,
-        status: existing.status === 'DRAFT' ? 'OPEN' : existing.status,
-        runId: input.runId ?? existing.runId,
-        diff: input.diff ?? existing.diff,
-        additions: input.additions ?? existing.additions,
-        deletions: input.deletions ?? existing.deletions,
-        filesChanged: input.filesChanged ?? existing.filesChanged,
-      })
-      .where(eq(pullRequests.id, existing.id))
-      .run();
+    db.transaction((tx) => {
+      tx.update(pullRequests)
+        .set({
+          title: input.title,
+          body: input.body ?? existing.body,
+          status: existing.status === 'DRAFT' ? 'OPEN' : existing.status,
+          runId: input.runId ?? existing.runId,
+          diff: input.diff ?? existing.diff,
+          additions: input.additions ?? existing.additions,
+          deletions: input.deletions ?? existing.deletions,
+          filesChanged: input.filesChanged ?? existing.filesChanged,
+        })
+        .where(eq(pullRequests.id, existing.id))
+        .run();
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'pull_request.updated',
+        subjectType: 'pull_request',
+        subjectId: existing.id,
+        detail: {
+          uid: existing.uid,
+          number: existing.number,
+          from: existing.status,
+          to: existing.status === 'DRAFT' ? 'OPEN' : existing.status,
+          runId: input.runId ?? existing.runId,
+        },
+      });
+    });
     const updated = getPr(db, existing.id)!;
     events.publish({
       type: 'pr.updated',
