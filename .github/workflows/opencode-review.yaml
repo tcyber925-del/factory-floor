@@ -32,7 +32,7 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
-          model: opencode/mimo-v2.6-flash-free
+          model: deepseek-v4.1-flash-free
           prompt: |
             Review this pull request as an advisory reviewer: report findings only —
             do not edit code, push commits, or submit formal approvals.
