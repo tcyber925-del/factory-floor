@@ -455,5 +455,8 @@ describe('demo harness', () => {
       expect(result.status).toBe('SUCCEEDED');
       expect(result.artifacts.some((artifact) => artifact.kind === 'SCREENSHOT')).toBe(true);
     },
+    // A real browser launch plus app boot outlasts the 5s default on a cold CI
+    // runner; the app itself is allowed up to appStartTimeoutMs.
+    30_000,
   );
 });
