@@ -33,4 +33,9 @@ export const newId = {
   conversation: prefixed('conv_'),
   factoryFile: prefixed('ff_'),
   configCheck: prefixed('chk_'),
+  runEvent: prefixed('rev_'),
+  artifact: prefixed('art_'),
+  question: prefixed('q_'),
+  attention: prefixed('att_'),
+  specReview: prefixed('srev_'),
 };

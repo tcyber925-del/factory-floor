@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const teams = sqliteTable(
   'teams',
@@ -325,7 +325,7 @@ export const workItems = sqliteTable(
 export const conversations = sqliteTable('conversations', {
   id: text('id').primaryKey(),
   workItemId: text('work_item_id').notNull().references(() => workItems.id, { onDelete: 'cascade' }),
-  runId: text('run_id'),
+  runId: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
   agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
   role: text('role').notNull(),
   content: text('content').notNull(),
@@ -354,3 +354,177 @@ export const configChecks = sqliteTable('config_checks', {
   errors: text('errors').notNull().default('[]'),
   createdAt: text('created_at').notNull(),
 });
+
+export const runs = sqliteTable(
+  'runs',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    workItemId: text('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    parentRunId: text('parent_run_id'),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'restrict' }),
+    title: text('title').notNull(),
+    prompt: text('prompt').notNull(),
+    stage: text('stage').notNull(),
+    status: text('status').notNull().default('QUEUED'),
+    source: text('source').notNull().default('MANUAL'),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    harness: text('harness').notNull(),
+    model: text('model'),
+    workerHost: text('worker_host'),
+    branch: text('branch'),
+    baseBranch: text('base_branch'),
+    commitSha: text('commit_sha'),
+    pullRequestId: text('pull_request_id'),
+    inputTokens: integer('input_tokens'),
+    outputTokens: integer('output_tokens'),
+    costCents: integer('cost_cents'),
+    error: text('error'),
+    queuedAt: text('queued_at').notNull(),
+    cancelRequested: integer('cancel_requested', { mode: 'boolean' }).notNull().default(false),
+    timeoutAt: text('timeout_at'),
+    startedAt: text('started_at'),
+    finishedAt: text('finished_at'),
+    metadata: text('metadata').notNull().default('{}'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('runs_uid_idx').on(table.uid),
+    index('runs_work_item_idx').on(table.workItemId, table.createdAt),
+    index('runs_queue_idx').on(table.status, table.queuedAt),
+    index('runs_factory_active_idx').on(table.factoryId, table.status),
+  ],
+);
+
+export const runEvents = sqliteTable(
+  'run_events',
+  {
+    id: text('id').primaryKey(),
+    runId: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    type: text('type').notNull(),
+    title: text('title').notNull(),
+    detail: text('detail').notNull().default(''),
+    payload: text('payload').notNull().default('{}'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [uniqueIndex('run_events_run_seq_idx').on(table.runId, table.seq)],
+);
+
+export const artifacts = sqliteTable(
+  'artifacts',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    runId: text('run_id').references(() => runs.id, { onDelete: 'cascade' }),
+    workItemId: text('work_item_id').references(() => workItems.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    path: text('path'),
+    content: text('content'),
+    mime: text('mime').notNull().default('text/plain'),
+    sha256: text('sha256').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('artifacts_uid_idx').on(table.uid),
+    index('artifacts_run_idx').on(table.runId),
+    index('artifacts_work_item_idx').on(table.workItemId),
+  ],
+);
+
+export const pullRequests = sqliteTable(
+  'pull_requests',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    workItemId: text('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    runId: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    repositoryId: text('repository_id')
+      .notNull()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull().default(''),
+    branch: text('branch').notNull(),
+    baseBranch: text('base_branch').notNull(),
+    status: text('status').notNull().default('DRAFT'),
+    authorType: text('author_type').notNull().default('AGENT'),
+    url: text('url'),
+    diff: text('diff').notNull().default(''),
+    additions: integer('additions').notNull().default(0),
+    deletions: integer('deletions').notNull().default(0),
+    filesChanged: integer('files_changed').notNull().default(0),
+    checks: text('checks').notNull().default('[]'),
+    humanPushCount: integer('human_push_count').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    firstReviewAt: text('first_review_at'),
+    mergedAt: text('merged_at'),
+    closedAt: text('closed_at'),
+  },
+  (table) => [
+    uniqueIndex('pull_requests_uid_idx').on(table.uid),
+    uniqueIndex('pull_requests_repo_number_idx').on(table.repositoryId, table.number),
+  ],
+);
+
+export const specReviews = sqliteTable('spec_reviews', {
+  id: text('id').primaryKey(),
+  workItemId: text('work_item_id')
+    .notNull()
+    .references(() => workItems.id, { onDelete: 'cascade' }),
+  runId: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+  artifactId: text('artifact_id').references(() => artifacts.id, { onDelete: 'set null' }),
+  status: text('status').notNull().default('PENDING'),
+  requestedBy: text('requested_by').references(() => users.id, { onDelete: 'set null' }),
+  resolvedBy: text('resolved_by').references(() => users.id, { onDelete: 'set null' }),
+  comment: text('comment'),
+  createdAt: text('created_at').notNull(),
+  resolvedAt: text('resolved_at'),
+});
+
+export const questions = sqliteTable('questions', {
+  id: text('id').primaryKey(),
+  workItemId: text('work_item_id')
+    .notNull()
+    .references(() => workItems.id, { onDelete: 'cascade' }),
+  runId: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+  agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
+  question: text('question').notNull(),
+  status: text('status').notNull().default('PENDING'),
+  answer: text('answer'),
+  answeredBy: text('answered_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull(),
+  answeredAt: text('answered_at'),
+});
+
+export const attentionItems = sqliteTable(
+  'attention_items',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    workItemId: text('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    runId: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull(),
+    status: text('status').notNull().default('OPEN'),
+    metadata: text('metadata').notNull().default('{}'),
+    createdAt: text('created_at').notNull(),
+    resolvedAt: text('resolved_at'),
+  },
+  (table) => [index('attention_user_status_idx').on(table.userId, table.status)],
+);

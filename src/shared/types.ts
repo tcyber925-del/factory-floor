@@ -1,5 +1,7 @@
 export type Role = 'ADMIN' | 'EDITOR' | 'FACTORY_USER' | 'VIEWER';
 export type ActorType = 'USER' | 'AGENT';
+/** PR authorship as stored in `pull_requests.author_type` (migration 0003). */
+export type PullRequestAuthor = 'AGENT' | 'HUMAN';
 
 export interface AuthUser {
   id: string;
@@ -122,12 +124,161 @@ export interface MessageDto {
   role: ConversationRole; content: string; metadata: Record<string, unknown>;
   createdAt: string;
 }
+export const RUN_STATUSES = [
+  'QUEUED',
+  'INPROGRESS',
+  'SUCCEEDED',
+  'BLOCKED',
+  'FAILED',
+  'CANCELLED',
+  'INTERRUPTED',
+] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+export const RUN_STAGES = ['TRIAGE', 'SPEC', 'IMPLEMENT', 'REVIEW', 'VERIFY'] as const;
+export type RunStage = (typeof RUN_STAGES)[number];
+export const RUN_SOURCES = ['MANUAL', 'FOREMAN', 'FOLLOWUP', 'RETRY', 'VERIFY'] as const;
+export type RunSource = (typeof RUN_SOURCES)[number];
+export const ARTIFACT_KINDS = [
+  'DIFF',
+  'TEST_OUTPUT',
+  'SCREENSHOT',
+  'SPEC',
+  'PR',
+  'LOG',
+  'REVIEW',
+  'FINDINGS',
+] as const;
+export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
+export const PULL_REQUEST_STATUSES = [
+  'DRAFT',
+  'OPEN',
+  'CHANGES_REQUESTED',
+  'APPROVED',
+  'MERGED',
+  'CLOSED',
+] as const;
+export type PullRequestStatus = (typeof PULL_REQUEST_STATUSES)[number];
+export const ATTENTION_KINDS = [
+  'QUESTION',
+  'ANSWER',
+  'SPEC_REVIEW',
+  'PR_REVIEW',
+  'BLOCKED',
+  'FAILED',
+] as const;
+export type AttentionKind = (typeof ATTENTION_KINDS)[number];
+export const ATTENTION_STATUSES = ['OPEN', 'RESOLVED'] as const;
+export type AttentionStatus = (typeof ATTENTION_STATUSES)[number];
+export const SPEC_REVIEW_STATUSES = ['PENDING', 'APPROVED', 'CHANGES_REQUESTED'] as const;
+export type SpecReviewStatus = (typeof SPEC_REVIEW_STATUSES)[number];
+export const QUESTION_STATUSES = ['PENDING', 'ANSWERED'] as const;
+export type QuestionStatus = (typeof QUESTION_STATUSES)[number];
+
+export interface RunDto {
+  id: string;
+  uid: string;
+  factoryId: string;
+  workItemId: string;
+  parentRunId: string | null;
+  agentId: string;
+  title: string;
+  prompt: string;
+  stage: RunStage;
+  status: RunStatus;
+  source: RunSource;
+  createdByUserId: string | null;
+  harness: string;
+  model: string | null;
+  workerHost: string | null;
+  branch: string | null;
+  baseBranch: string | null;
+  commitSha: string | null;
+  pullRequestId: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costCents: number | null;
+  error: string | null;
+  queuedAt: string;
+  cancelRequested: boolean;
+  timeoutAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface RunEventDto {
+  id: string;
+  runId: string;
+  seq: number;
+  type: string;
+  title: string;
+  detail: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+export interface ArtifactDto {
+  id: string;
+  uid: string;
+  runId: string | null;
+  workItemId: string | null;
+  kind: ArtifactKind;
+  name: string;
+  path: string | null;
+  content: string | null;
+  mime: string;
+  sha256: string;
+  createdAt: string;
+}
+export interface PullRequestDto {
+  id: string;
+  uid: string;
+  factoryId: string;
+  workItemId: string;
+  runId: string | null;
+  repositoryId: string;
+  number: number;
+  title: string;
+  body: string;
+  branch: string;
+  baseBranch: string;
+  status: PullRequestStatus;
+  authorType: PullRequestAuthor;
+  url: string | null;
+  diff: string;
+  additions: number;
+  deletions: number;
+  filesChanged: number;
+  checks: unknown[];
+  humanPushCount: number;
+  createdAt: string;
+  firstReviewAt: string | null;
+  mergedAt: string | null;
+  closedAt: string | null;
+}
+export interface AttentionDto {
+  id: string;
+  userId: string;
+  workItemId: string;
+  runId: string | null;
+  kind: AttentionKind;
+  status: AttentionStatus;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  resolvedAt: string | null;
+}
 export type DomainEventType =
   | 'work_item.created'
   | 'work_item.updated'
   | 'conversation.message'
   | 'factory.updated'
-  | 'config.changed';
+  | 'config.changed'
+  | 'run.created'
+  | 'run.updated'
+  | 'run.event'
+  | 'attention.created'
+  | 'attention.resolved'
+  | 'pr.updated';
 export interface DomainEvent {
   seq: number; type: DomainEventType; factoryId: string; factoryUid: string;
   at: string; workItemUid?: string; data?: Record<string, unknown>;

@@ -3,15 +3,31 @@ import type { Db } from '../db/client';
 import { conversations, factories, workItems } from '../db/schema';
 import type {
   Checkpoint,
+  DomainEventType,
   Priority,
   WorkItemDto,
   WorkItemStage,
   WorkItemStatus,
 } from '../shared/types';
+import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { newId, uuid } from './ids';
 
 export type WorkItemSummary = WorkItemDto;
+
+/**
+ * Structural subset of the server's `EventBus`. Declared here so the core does
+ * not depend on the server layer; the real `EventBus` satisfies it.
+ */
+export interface EventPublisher {
+  publish(input: {
+    type: DomainEventType;
+    factoryId: string;
+    factoryUid: string;
+    workItemUid?: string;
+    data?: Record<string, unknown>;
+  }): unknown;
+}
 
 function toSummary(
   row: typeof workItems.$inferSelect,
@@ -145,6 +161,19 @@ export function updateWorkItem(
   actorUserId: string | null,
   patch: { title?: string; priority?: Priority; labels?: string[] },
 ): WorkItemSummary | null {
+  // `stage`, `status`, and `checkpoint` are written only by `transitionWorkItem`.
+  // Reject them at runtime so an untyped caller cannot bypass the invariant.
+  const forbidden = ['stage', 'status', 'checkpoint'].filter((key) =>
+    Object.prototype.hasOwnProperty.call(patch, key),
+  );
+  if (forbidden.length > 0) {
+    throw new AppError(
+      'invalid_request',
+      `updateWorkItem cannot write ${forbidden.join(', ')}; use transitionWorkItem`,
+      400,
+      { fields: forbidden },
+    );
+  }
   const row = db.select().from(workItems).where(eq(workItems.uid, uid)).get();
   if (!row) return null;
   const timestamp = new Date().toISOString();
@@ -167,6 +196,150 @@ export function updateWorkItem(
     });
   });
   return getWorkItem(db, uid)?.workItem ?? null;
+}
+
+export interface TransitionInput {
+  workItemId: string;
+  actorUserId: string | null;
+  toStage?: WorkItemStage;
+  toStatus?: WorkItemStatus;
+  toCheckpoint?: Checkpoint;
+  /** Audit detail; never contains secret plaintext. */
+  reason: string;
+}
+
+const TERMINAL_STAGES: WorkItemStage[] = ['COMPLETE', 'CANCELLED'];
+const LEGAL_STAGE_EDGES: Record<WorkItemStage, WorkItemStage[]> = {
+  TRIAGE: ['SPEC', 'IMPLEMENT', 'COMPLETE', 'CANCELLED'],
+  SPEC: ['IMPLEMENT', 'COMPLETE', 'CANCELLED'],
+  IMPLEMENT: ['REVIEW', 'SPEC', 'CANCELLED'],
+  REVIEW: ['IMPLEMENT', 'COMPLETE', 'CANCELLED'],
+  COMPLETE: [],
+  CANCELLED: [],
+};
+
+export function isTerminalStage(stage: WorkItemStage): boolean {
+  return TERMINAL_STAGES.includes(stage);
+}
+
+function deriveStatus(
+  explicit: WorkItemStatus | undefined,
+  checkpoint: Checkpoint | undefined,
+  stage: WorkItemStage,
+): WorkItemStatus {
+  if (explicit) return explicit;
+  if (checkpoint && checkpoint !== 'NONE') return 'WAITING_ON_HUMAN';
+  if (stage === 'COMPLETE') return 'COMPLETE';
+  if (stage === 'CANCELLED') return 'CANCELLED';
+  return 'ACTIVE';
+}
+
+/**
+ * The single writer of `work_items.stage`, `status`, and `checkpoint`. Every
+ * lifecycle change goes through here so the audit trail and the emitted event
+ * are complete; no route, harness, or seed path may update those columns
+ * directly.
+ */
+export function transitionWorkItem(
+  db: Db,
+  events: EventPublisher,
+  input: TransitionInput,
+): WorkItemSummary {
+  const row = db.select().from(workItems).where(eq(workItems.id, input.workItemId)).get();
+  if (!row) throw new AppError('resource_not_found', 'Work item not found', 404);
+
+  const fromStage = row.stage as WorkItemStage;
+  const toStage = input.toStage ?? fromStage;
+
+  if (input.toStage && input.toStage !== fromStage) {
+    const allowed = LEGAL_STAGE_EDGES[fromStage];
+    if (!allowed.includes(input.toStage)) {
+      throw new AppError('conflict', 'Illegal stage transition', 409, {
+        from: fromStage,
+        to: input.toStage,
+      });
+    }
+  }
+
+  const toCheckpoint = input.toCheckpoint ?? (row.checkpoint as Checkpoint);
+  // Derive from the resolved checkpoint, not the raw input, so a stage-only hop
+  // cannot leave a non-NONE checkpoint paired with ACTIVE.
+  const toStatus = deriveStatus(input.toStatus, toCheckpoint, toStage);
+
+  // A repeat terminal transition that already matches the row is a true no-op:
+  // write nothing, audit nothing, publish nothing.
+  if (
+    isTerminalStage(fromStage) &&
+    toStage === fromStage &&
+    toStatus === (row.status as WorkItemStatus) &&
+    toCheckpoint === (row.checkpoint as Checkpoint)
+  ) {
+    return getWorkItem(db, row.uid)!.workItem;
+  }
+
+  const timestamp = new Date().toISOString();
+
+  // Stamp the terminal timestamp on the first terminal transition and keep it
+  // stable afterwards. Derive from the effective status as well as the stage so
+  // an explicit terminal `toStatus` with no `toStage` still records it.
+  const completedAt = toStatus === 'COMPLETE' ? (row.completedAt ?? timestamp) : row.completedAt;
+  const cancelledAt = toStatus === 'CANCELLED' ? (row.cancelledAt ?? timestamp) : row.cancelledAt;
+
+  db.transaction((tx) => {
+    tx.update(workItems)
+      .set({
+        stage: toStage,
+        status: toStatus,
+        checkpoint: toCheckpoint,
+        completedAt,
+        cancelledAt,
+        updatedAt: timestamp,
+      })
+      .where(eq(workItems.id, row.id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: input.actorUserId,
+      action: 'work_item.transitioned',
+      subjectType: 'work_item',
+      subjectId: row.id,
+      detail: { from: fromStage, to: toStage, reason: input.reason },
+    });
+  });
+
+  const factory = db.select().from(factories).where(eq(factories.id, row.factoryId)).get()!;
+  const summary = getWorkItem(db, row.uid)!.workItem;
+  events.publish({
+    type: 'work_item.updated',
+    factoryId: row.factoryId,
+    factoryUid: factory.uid,
+    workItemUid: row.uid,
+    data: { stage: toStage, status: toStatus, checkpoint: toCheckpoint },
+  });
+  return summary;
+}
+
+const MAX_REVISIONS = 3;
+
+export function bumpRevision(db: Db, workItemId: string, actorUserId: string | null): WorkItemSummary {
+  const row = db.select().from(workItems).where(eq(workItems.id, workItemId)).get();
+  if (!row) throw new AppError('resource_not_found', 'Work item not found', 404);
+  if (row.revisionCount >= MAX_REVISIONS) {
+    throw new AppError('conflict', 'Maximum revisions reached', 409);
+  }
+  db.transaction((tx) => {
+    tx.update(workItems)
+      .set({ revisionCount: row.revisionCount + 1, updatedAt: new Date().toISOString() })
+      .where(eq(workItems.id, workItemId))
+      .run();
+    writeAudit(tx, {
+      actorUserId,
+      action: 'work_item.revised',
+      subjectType: 'work_item',
+      subjectId: workItemId,
+      detail: { revisionCount: row.revisionCount + 1 },
+    });
+  });
+  return getWorkItem(db, row.uid)!.workItem;
 }
 
 export type WorkItemGroup = 'waiting' | 'active' | 'blocked' | 'failed' | 'complete';

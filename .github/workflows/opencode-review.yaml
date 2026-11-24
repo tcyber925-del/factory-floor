@@ -12,7 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     # Advisory review only. Deterministic checks live in ci.yml and are the
     # gate; this job may be slow or fail without blocking a merge.
-    timeout-minutes: 25
+    # A stacked branch reviews the union of both PRs' diffs and takes well past
+    # 25 minutes (a single-PR review already runs ~22), so leave real headroom.
+    # The free-tier models spend most of a review waiting on inference: a
+    # 69-file diff used ~53s per tool call and covered 7 files in 45 minutes.
+    timeout-minutes: 90
     concurrency:
       group: opencode-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -55,3 +59,8 @@ jobs:
             Then check for code quality issues and potential bugs.
             Cite file paths for each finding, ordered by severity. If nothing needs
             attention, say so briefly.
+
+            Work from the diff and targeted file reads only. Do not install
+            dependencies or run the test suite, typecheck, or lint: CI already
+            gates those, and they consume the whole review budget. Prefer a few
+            wide reads over many narrow greps.

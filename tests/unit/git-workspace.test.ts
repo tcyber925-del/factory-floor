@@ -1,0 +1,105 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  commitAll,
+  createWorktree,
+  currentSha,
+  diffAgainstBase,
+  mergeBranch,
+  removeWorktree,
+  worktreeList,
+} from '../../src/core/git';
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' });
+}
+
+function makeTempRepo(dir: string): void {
+  git(dir, 'init', '-b', 'main');
+  git(dir, 'config', 'user.email', 'test@example.com');
+  git(dir, 'config', 'user.name', 'Test');
+  writeFileSync(join(dir, 'factory.config.json'), JSON.stringify({ testCommand: 'true' }));
+  writeFileSync(join(dir, 'README.md'), '# Demo\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-m', 'init');
+}
+
+describe('git workspace layer', () => {
+  let root: string;
+  let repo: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'gitws-'));
+    repo = join(root, 'repo');
+    mkdirSync(repo, { recursive: true });
+    makeTempRepo(repo);
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('creates a worktree on a new branch and reuses it on a second call', () => {
+    const workspace = join(root, 'workspaces', 'run_1');
+    const first = createWorktree(repo, workspace, 'factory/abc-slug', 'main');
+    expect(first.path).toBe(workspace);
+    const second = createWorktree(repo, workspace, 'factory/abc-slug', 'main');
+    expect(second.path).toBe(workspace);
+    const list = worktreeList(repo);
+    expect(list.filter((entry) => entry.includes('run_1'))).toHaveLength(1);
+  });
+
+  it('commits changes and produces a live, changing diff', () => {
+    const workspace = join(root, 'workspaces', 'run_2');
+    createWorktree(repo, workspace, 'factory/def-slug', 'main');
+    writeFileSync(join(workspace, 'note.md'), 'hello\n');
+    const sha = commitAll(workspace, 'feat: add a note');
+    expect(sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(currentSha(workspace)).toBe(sha);
+    const firstDiff = diffAgainstBase(workspace, 'main');
+    expect(firstDiff.diff).toContain('note.md');
+    expect(firstDiff.filesChanged).toBeGreaterThan(0);
+    writeFileSync(join(workspace, 'note.md'), 'hello world\n');
+    commitAll(workspace, 'fix: tweak the note');
+    const secondDiff = diffAgainstBase(workspace, 'main');
+    expect(secondDiff.diff).not.toBe(firstDiff.diff);
+    expect(secondDiff.diff).toContain('hello world');
+  });
+
+  it('removes a worktree and leaves git worktree list clean', () => {
+    const workspace = join(root, 'workspaces', 'run_3');
+    createWorktree(repo, workspace, 'factory/ghi-slug', 'main');
+    removeWorktree(repo, workspace);
+    expect(worktreeList(repo).some((entry) => entry.includes('run_3'))).toBe(false);
+  });
+
+  it('fast-forwards a merge when the base has not moved', () => {
+    const workspace = join(root, 'workspaces', 'run_4');
+    createWorktree(repo, workspace, 'factory/jkl-slug', 'main');
+    writeFileSync(join(workspace, 'a.txt'), 'a\n');
+    commitAll(workspace, 'feat: add a');
+    const result = mergeBranch(repo, 'main', 'factory/jkl-slug');
+    expect(result.merged).toBe(true);
+    expect(git(repo, 'log', '--oneline').includes('feat: add a')).toBe(true);
+  });
+
+  it('aborts a conflicting merge and reports it without a half-merged tree', () => {
+    const workspace = join(root, 'workspaces', 'run_5');
+    createWorktree(repo, workspace, 'factory/mno-slug', 'main');
+    writeFileSync(join(workspace, 'README.md'), '# Branch change\n');
+    commitAll(workspace, 'feat: branch edit');
+    // Advance main so the two touch the same file differently.
+    writeFileSync(join(repo, 'README.md'), '# Main change\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'main edit');
+    const result = mergeBranch(repo, 'main', 'factory/mno-slug');
+    expect(result.merged).toBe(false);
+    expect(result.conflict).toBe(true);
+    // No merge in progress and no conflict markers committed.
+    expect(git(repo, 'status', '--porcelain').trim()).toBe('');
+    expect(() => git(repo, 'rev-parse', '--verify', 'MERGE_HEAD')).toThrow();
+  });
+});
