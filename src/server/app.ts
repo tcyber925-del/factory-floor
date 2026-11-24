@@ -13,6 +13,8 @@ import { createFactoryRoutes } from './routes/factories';
 import { createHealthRoutes } from './routes/health';
 import { createMcpRoutes } from './routes/mcp';
 import { createSecretRoutes } from './routes/secrets';
+import { createAttentionRoutes } from './routes/attention';
+import { createRunRoutes } from './routes/runs';
 import { createWorkItemRoutes } from './routes/work-items';
 import { createEventRoutes } from './routes/events';
 import { EventBus } from './events';
@@ -59,7 +61,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createFactoryConfigRoutes({ db: deps.db, config: deps.config }));
   await app.register(createSecretRoutes({ db: deps.db, config: deps.config }));
   await app.register(createMcpRoutes({ db: deps.db }));
-  await app.register(createWorkItemRoutes({ db: deps.db, events }));
+  await app.register(createWorkItemRoutes({ db: deps.db, events, config: deps.config }));
+  await app.register(createRunRoutes({ db: deps.db, events }));
+  await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createEventRoutes({ db: deps.db, events }));
   await app.register(
     createDefinitionRoutes({

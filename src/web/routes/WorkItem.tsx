@@ -5,6 +5,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import AppShell from '../components/AppShell';
 import Markdown from '../components/Markdown';
 import StageTimeline from '../components/StageTimeline';
+import WorkItemActions from '../components/WorkItemActions';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import EmptyState from '../components/ui/EmptyState';
@@ -17,7 +18,7 @@ import { useFactoryEvents } from '../lib/events';
 import { formatDateTime, titleCase } from '../lib/format';
 import { atLeast } from '../lib/permissions';
 import { qk, useFactoryResource } from '../lib/queries';
-import type { Agent, Message, WorkItem } from '../lib/types';
+import type { Agent, Message, PullRequest, Run, WorkItem } from '../lib/types';
 
 const ROLE_LABELS: Record<string, string> = {
   USER: 'You',
@@ -35,10 +36,9 @@ const CHECKPOINT_LABELS: Record<string, string> = {
 };
 
 const CHECKPOINT_CALLOUTS: Record<string, string> = {
-  SPEC_APPROVAL:
-    'This item is waiting for a human to approve the spec. Approvals arrive with the orchestrator in Phase 3.',
+  SPEC_APPROVAL: 'This item is waiting for a human to approve the spec.',
   PR_REVIEW: 'This item is waiting for a human to review the pull request.',
-  QUESTION: 'An agent asked a question. Answer it below to unblock the work.',
+  QUESTION: 'An agent asked a question. Answer it to unblock the work.',
   MERGE: 'This item is waiting for a human to merge.',
 };
 
@@ -142,7 +142,14 @@ export default function WorkItemPage() {
   const item = useQuery({
     queryKey: qk.workItem(uid ?? ''),
     queryFn: () =>
-      api<{ workItem: WorkItem; factory: Factory; role: string }>(`/api/app/work-items/${uid}`),
+      api<{
+        workItem: WorkItem;
+        factory: Factory;
+        role: string;
+        runs: Run[];
+        pullRequests: PullRequest[];
+        question: { question: string } | null;
+      }>(`/api/app/work-items/${uid}`),
     enabled: Boolean(uid),
   });
 
@@ -197,6 +204,8 @@ export default function WorkItemPage() {
   const role = item.data?.role ?? 'VIEWER';
   const canReply = atLeast(role, 'FACTORY_USER');
   const callout = item.data ? CHECKPOINT_CALLOUTS[item.data.workItem.checkpoint] : undefined;
+  // The item page links to the newest run; the API returns runs newest-first.
+  const latestRun = item.data?.runs.at(0);
 
   const submit = () => {
     if (!reply.trim() || send.isPending) return;
@@ -277,13 +286,28 @@ export default function WorkItemPage() {
             </header>
 
             <section className="mt-6 rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
-              <h2 className="text-sm font-semibold tracking-tight">Progress</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold tracking-tight">Progress</h2>
+                {latestRun && (
+                  <Link
+                    to={`/runs/${latestRun.uid}`}
+                    className="inline-flex items-center gap-1 text-sm text-[var(--accent)]"
+                  >
+                    View run
+                  </Link>
+                )}
+              </div>
               <div className="mt-3">
                 <StageTimeline
                   stage={item.data.workItem.stage}
                   checkpoint={item.data.workItem.checkpoint}
                 />
               </div>
+              {latestRun && (
+                <p className="mono mt-3 text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
+                  Latest run: {latestRun.stage} · {latestRun.status} · {latestRun.harness}
+                </p>
+              )}
             </section>
 
             {callout && (
@@ -294,6 +318,13 @@ export default function WorkItemPage() {
                 <p className="text-sm text-[var(--amber)]">{callout}</p>
               </div>
             )}
+
+            <WorkItemActions
+              workItem={item.data.workItem}
+              pullRequests={item.data.pullRequests}
+              question={item.data.question?.question ?? null}
+              role={role}
+            />
 
             <section className="mt-8">
               <h2 className="text-lg font-semibold tracking-tight">Conversation</h2>

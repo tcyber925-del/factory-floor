@@ -235,6 +235,25 @@ function deriveStatus(
 }
 
 /**
+ * Throws 409 unless `toStage` is reachable from the item's current stage.
+ * Exposed so a caller that must not mutate anything (a route about to run an
+ * irreversible side effect such as `git merge`) can reject the request before
+ * acting, instead of failing after the side effect has already happened.
+ */
+export function assertStageTransition(db: Db, workItemId: string, toStage: WorkItemStage): void {
+  const row = db.select().from(workItems).where(eq(workItems.id, workItemId)).get();
+  if (!row) throw new AppError('resource_not_found', 'Work item not found', 404);
+  const fromStage = row.stage as WorkItemStage;
+  if (toStage === fromStage) return;
+  if (!LEGAL_STAGE_EDGES[fromStage].includes(toStage)) {
+    throw new AppError('conflict', 'Illegal stage transition', 409, {
+      from: fromStage,
+      to: toStage,
+    });
+  }
+}
+
+/**
  * The single writer of `work_items.stage`, `status`, and `checkpoint`. Every
  * lifecycle change goes through here so the audit trail and the emitted event
  * are complete; no route, harness, or seed path may update those columns

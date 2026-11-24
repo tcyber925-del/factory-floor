@@ -5,6 +5,7 @@ data/
 .DS_Store
 playwright-report/
 test-results/
+.playwright-mcp/
 *.log
 .openhands/
 .tmp/

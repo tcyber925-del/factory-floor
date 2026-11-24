@@ -12,7 +12,12 @@ import { loadConfig, type RuntimeConfig } from '../../src/shared/config';
 
 const testKey = Buffer.alloc(32, 7).toString('base64');
 
-export function testConfig(): RuntimeConfig {
+/**
+ * Config for API tests. `dataDir` must be passed in: `file::memory:` maps to the
+ * repository's real `./data`, so leaving it unset would let a route that reads
+ * `config.dataDir` write into the developer's data tree.
+ */
+export function testConfig(dataDir?: string): RuntimeConfig {
   const config = loadConfig({
     NODE_ENV: 'test',
     DEMO_MODE: 'true',
@@ -21,7 +26,12 @@ export function testConfig(): RuntimeConfig {
     FACTORY_SECRET_KEY: testKey,
   });
   if (!config.sessionSecret || !config.secretKey) throw new Error('test secrets missing');
-  return { ...config, sessionSecret: config.sessionSecret, secretKey: config.secretKey };
+  return {
+    ...config,
+    dataDir: dataDir ?? config.dataDir,
+    sessionSecret: config.sessionSecret,
+    secretKey: config.secretKey,
+  };
 }
 
 export interface TestContext {
@@ -35,10 +45,11 @@ export interface TestContext {
 export async function makeApp(options: { webRoot?: string; definitionsDir?: string } = {}): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
   migrate(sqlite);
-  const config = testConfig();
-  // A per-app temp directory keeps the seed's repositories and definition
-  // mirror out of the shared working tree.
+  // A per-app temp directory keeps the seed's repositories, the definition
+  // mirror, and anything a route writes under `config.dataDir` out of the
+  // shared working tree.
   const dataDir = mkdtempSync(join(tmpdir(), 'wf-api-'));
+  const config = testConfig(dataDir);
   seed(db, { secretKey: deriveKey(config.secretKey), dataDir });
   const events = new EventBus();
   const app = await buildApp({

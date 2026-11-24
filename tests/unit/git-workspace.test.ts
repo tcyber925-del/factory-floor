@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  assertRepoRoot,
   commitAll,
   createWorktree,
   currentSha,
@@ -101,5 +102,26 @@ describe('git workspace layer', () => {
     // No merge in progress and no conflict markers committed.
     expect(git(repo, 'status', '--porcelain').trim()).toBe('');
     expect(() => git(repo, 'rev-parse', '--verify', 'MERGE_HEAD')).toThrow();
+  });
+
+  /**
+   * A workspace that is not its own repo root used to make `git add -A` walk
+   * up and commit into an unrelated parent repository — the factory's own
+   * checkout. The guard has to refuse instead of silently polluting it.
+   */
+  it('refuses to commit a directory that is not a repository root', () => {
+    const notARepo = join(root, 'loose', 'dir');
+    mkdirSync(notARepo, { recursive: true });
+    writeFileSync(join(notARepo, 'a.txt'), 'a\n');
+
+    expect(() => commitAll(notARepo, 'feat: nope')).toThrow(/not a Git repository root/);
+    // The parent repo's history is untouched by the refused commit.
+    expect(git(repo, 'log', '--oneline').includes('feat: nope')).toBe(false);
+  });
+
+  it('reports the resolved root so a mispointed workspace is diagnosable', () => {
+    const nested = join(repo, 'nested', 'workspace');
+    mkdirSync(nested, { recursive: true });
+    expect(() => assertRepoRoot(nested)).toThrow(new RegExp(`resolved to ${repo}`));
   });
 });

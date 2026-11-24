@@ -357,6 +357,41 @@ describe('demo harness', () => {
     expect(content).toMatch(/expect\(.+\)\.toContain\(/);
   });
 
+  /**
+   * The fixture repos run `node --test`, so a generated vitest test fails on an
+   * unresolvable import. The generated test must use the runner the repo's own
+   * test command uses.
+   */
+  it('writes a node:test regression when the repo test command is node --test', async () => {
+    writeFileSync(
+      join(workspace, 'factory.config.json'),
+      JSON.stringify({ testCommand: 'node --test' }),
+    );
+    execFileSync('git', ['add', '-A'], { cwd: workspace });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-m', 'use node --test'],
+      { cwd: workspace },
+    );
+
+    const ctx = baseContext(workspace, 'Fix the refunds rounding bug');
+    const result = await implement(ctx);
+    expect(result.status).toBe('SUCCEEDED');
+
+    const testFile = git(workspace, 'diff', '--name-only', 'main')
+      .trim()
+      .split('\n')
+      .find((path) => path.startsWith('tests/') && path.endsWith('.test.ts'));
+    expect(testFile).toBeDefined();
+    const content = readFileSync(join(workspace, testFile!), 'utf8');
+    expect(content).toContain("from 'node:test'");
+    expect(content).not.toContain('vitest');
+
+    // The generated test actually passes under the repo's runner.
+    const run = execFileSync('node', ['--test'], { cwd: workspace, encoding: 'utf8' });
+    expect(run).toContain('fail 0');
+  });
+
   it('review blocks a source change with no test change', async () => {
     // A source-only change with no test file is blocking.
     writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
@@ -455,8 +490,10 @@ describe('demo harness', () => {
       expect(result.status).toBe('SUCCEEDED');
       expect(result.artifacts.some((artifact) => artifact.kind === 'SCREENSHOT')).toBe(true);
     },
-    // A real browser launch plus app boot outlasts the 5s default on a cold CI
-    // runner; the app itself is allowed up to appStartTimeoutMs.
-    30_000,
+    // The harness applies appStartTimeoutMs to the app boot, the navigation, and
+    // the selector wait in turn, so the worst case is roughly three times that
+    // plus a cold browser launch. The test budget has to cover the sum, or a
+    // slow runner fails on the budget instead of on the behaviour.
+    60_000,
   );
 });

@@ -590,6 +590,41 @@ describe('run queue review regressions', () => {
     sqlite.close();
   });
 
+  it('hands the work item back to a human when its run is cancelled or interrupted', () => {
+    // Nothing claims a run that is not QUEUED, so an item left ACTIVE with a
+    // stopped run can never progress. §9.4 reserves CANCELLED for a human
+    // cancelling the work item itself, so a stopped run parks the item at
+    // WAITING_ON_HUMAN/QUESTION with a QUESTION attention for the human to
+    // steer it, and never invents a CANCELLED item or a BLOCKED defect.
+    for (const status of ['CANCELLED', 'INTERRUPTED'] as const) {
+      const { sqlite, db, events } = fixture();
+      const item = makeItem(db);
+      sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+      const run = enqueueRun(db, events, {
+        factoryId: 'fac_1',
+        workItemId: item.id,
+        agentId: 'agt_impl_1',
+        stage: 'IMPLEMENT',
+        title: 'r',
+        prompt: 'p',
+      });
+      claimNextRun(db);
+      finishRun(db, events, run.id, { status });
+      const row = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+      expect(row.status).toBe('WAITING_ON_HUMAN');
+      expect(row.checkpoint).toBe('QUESTION');
+      expect(row.stage).toBe('IMPLEMENT');
+      const kinds = db
+        .select()
+        .from(attentionItems)
+        .where(eq(attentionItems.workItemId, item.id))
+        .all()
+        .map((attention) => attention.kind);
+      expect(kinds).toEqual(['QUESTION']);
+      sqlite.close();
+    }
+  });
+
   it('does not resurrect a terminal run when started again', () => {
     const { sqlite, db, events } = fixture();
     const item = makeItem(db);

@@ -36,8 +36,7 @@ async function main() {
   });
 
   // §9.1: fail runs left INPROGRESS by a previous crash before claiming new work.
-  const runTimeoutMs = config.demoMode ? 15 * 60_000 : 60 * 60_000;
-  recoverStaleRuns(db, app.domainEvents, { timeoutMs: runTimeoutMs });
+  recoverStaleRuns(db, app.domainEvents, { timeoutMs: config.runTimeoutMs });
   startWorker({
     db,
     events: app.domainEvents,
@@ -46,7 +45,7 @@ async function main() {
     allowCommands: config.allowAgentCommands,
     demoSpeed: config.demoSpeed,
     keepWorkspaces: config.keepWorkspaces,
-    runTimeoutMs,
+    runTimeoutMs: config.runTimeoutMs,
   });
 
   const shutdown = async () => {

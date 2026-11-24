@@ -15,12 +15,18 @@ export default defineConfig({
   // before the API has finished booting, and the proxy would reject the calls.
   webServer: [
     {
-      command: 'npm run dev:api',
+      // The suite asserts that seeded items appear in "Recent work", which is
+      // the top five by `updatedAt`. Every spec that creates a work item stamps
+      // it with `now`, so rows left behind by an earlier run outrank the seeded
+      // ones. A dedicated database, wiped before the API boots, keeps runs
+      // independent and leaves the developer's `data/factory.db` alone.
+      command: 'rm -rf data/e2e && npm run dev:api',
       url: 'http://127.0.0.1:3001/api/health',
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
       stdout: 'pipe',
       stderr: 'pipe',
+      env: { DATABASE_URL: 'file:./data/e2e/factory.db' },
     },
     {
       command: 'npm run dev:web',

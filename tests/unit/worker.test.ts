@@ -12,11 +12,13 @@ import {
   auditLog,
   pullRequests,
   runEvents,
+  runs,
   specReviews,
 } from '../../src/db/schema';
 import { createWorkItem, transitionWorkItem } from '../../src/core/work-items';
 import { enqueueRun } from '../../src/core/runs';
 import {
+  abortRun,
   dispatchNextRun,
   runOnce,
   startWorker,
@@ -26,6 +28,8 @@ import {
 import { commitAll, createWorktree, removeWorktree } from '../../src/core/git';
 import { branchNameFor, workspacePathFor } from '../../src/core/workspaces';
 import { createArtifact } from '../../src/core/artifacts';
+import { createSecret, revealSecret } from '../../src/core/secrets';
+import { deriveKey } from '../../src/core/crypto';
 import { createAttention, resolveAttention, undoAttention } from '../../src/core/attention';
 import {
   answerQuestion,
@@ -172,14 +176,7 @@ describe('orchestrator worker', () => {
       prompt: item.prompt,
     });
     await runOnce(f.deps);
-    enqueueRun(f.db, f.events, {
-      factoryId: 'fac_1',
-      workItemId: item.id,
-      agentId: 'agt_spec_1',
-      stage: 'SPEC',
-      title: 'Spec',
-      prompt: item.prompt,
-    });
+    // The worker chains the SPEC run; the next tick executes it.
     const specRun = await runOnce(f.deps);
     expect(specRun!.status).toBe('SUCCEEDED');
     const row = f.sqlite
@@ -206,14 +203,6 @@ describe('orchestrator worker', () => {
       prompt: item.prompt,
     });
     await runOnce(f.deps);
-    enqueueRun(f.db, f.events, {
-      factoryId: 'fac_1',
-      workItemId: item.id,
-      agentId: 'agt_spec_1',
-      stage: 'SPEC',
-      title: 'Spec',
-      prompt: item.prompt,
-    });
     await runOnce(f.deps);
     const { dispatchNextRun } = await import('../../src/core/orchestrator/worker');
     const dispatched = dispatchNextRun(f.deps, {
@@ -237,14 +226,7 @@ describe('orchestrator worker', () => {
       prompt: item.prompt,
     });
     await runOnce(f.deps);
-    enqueueRun(f.db, f.events, {
-      factoryId: 'fac_1',
-      workItemId: item.id,
-      agentId: 'agt_spec_1',
-      stage: 'SPEC',
-      title: 'Spec',
-      prompt: item.prompt,
-    });
+    // The worker chains the SPEC run; the next tick executes it.
     await runOnce(f.deps);
     const review = f.db.select().from(specReviews).all()[0]!;
     f.db
@@ -334,14 +316,22 @@ describe('orchestrator worker', () => {
 
   // --- Batch D fixes -------------------------------------------------------
 
-  function itemRow(id: string): { stage: string; status: string; revision_count: number } {
+  function itemRow(id: string): {
+    stage: string;
+    status: string;
+    checkpoint: string;
+    revision_count: number;
+  } {
     return f.sqlite
-      .prepare('select stage, status, revision_count from work_items where id=?')
-      .get(id) as { stage: string; status: string; revision_count: number };
+      .prepare('select stage, status, checkpoint, revision_count from work_items where id=?')
+      .get(id) as { stage: string; status: string; checkpoint: string; revision_count: number };
   }
 
-  function runRow(id: string): { status: string } {
-    return f.sqlite.prepare('select status from runs where id=?').get(id) as { status: string };
+  function runRow(id: string): { status: string; error: string | null } {
+    return f.sqlite.prepare('select status, error from runs where id=?').get(id) as {
+      status: string;
+      error: string | null;
+    };
   }
 
   function audits(action: string, subjectId?: string): number {
@@ -414,6 +404,39 @@ describe('orchestrator worker', () => {
     expect(runRow(second.id).status).toBe('QUEUED');
   });
 
+  it('finishes INTERRUPTED when the abort was requested as an interrupt', async () => {
+    // The interrupt route aborts with reason `interrupted`. Without the reason
+    // the abort branch falls through to its generic INTERRUPTED path, so this
+    // pins that the run is not reported as CANCELLED and the item is parked.
+    const item = makeItem();
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: 'test setup',
+    });
+    const run = enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    startWorker({ ...f.deps, demoSpeed: 40 }, 10);
+    await waitFor(() => runRow(run.id).status === 'INPROGRESS');
+    expect(abortRun(run.id, 'interrupted')).toBe(true);
+    await waitFor(() => runRow(run.id).status === 'INTERRUPTED');
+    expect(runRow(run.id).error).toBe('interrupted by request');
+    // §9.4: a stopped run hands the item to a human instead of cancelling it.
+    expect(itemRow(item.id).status).toBe('WAITING_ON_HUMAN');
+    expect(itemRow(item.id).checkpoint).toBe('QUESTION');
+    expect(
+      f.db.select().from(attentionItems).all().filter((row) => row.workItemId === item.id),
+    ).toHaveLength(1);
+    stopWorker();
+  });
+
   it('D2: a blocking REVIEW run returns the item to IMPLEMENT and bumps the revision', async () => {
     const item = makeItem();
     transitionWorkItem(f.db, f.events, {
@@ -429,6 +452,7 @@ describe('orchestrator worker', () => {
       reason: 'test setup',
     });
     seedImplementCommit(item);
+    createSpecReview(f.db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_1' });
     enqueueRun(f.db, f.events, {
       factoryId: 'fac_1',
       workItemId: item.id,
@@ -443,6 +467,15 @@ describe('orchestrator worker', () => {
     expect(row.stage).toBe('IMPLEMENT');
     expect(row.revision_count).toBe(1);
     expect(audits('work_item.revised', item.id)).toBe(1);
+    // The item moved back to IMPLEMENT, so the revision run must be queued or
+    // the item strands with nothing left to pick it up.
+    const revision = f.db
+      .select()
+      .from(runs)
+      .all()
+      .filter((candidate) => candidate.stage === 'IMPLEMENT');
+    expect(revision).toHaveLength(1);
+    expect(revision[0]!.status).toBe('QUEUED');
   });
 
   it('D3: dispatchNextRun refuses IMPLEMENT without an approved spec row', () => {
@@ -503,6 +536,45 @@ describe('orchestrator worker', () => {
     expect(run!.status).toBe('BLOCKED');
     expect(itemRow(item.id).revision_count).toBe(3);
     expect(audits('work_item.revised', item.id)).toBe(0);
+    // At the cap the item stays BLOCKED at REVIEW for a human, so nothing may be
+    // re-queued; doing so would review the same unchanged branch forever.
+    const queued = f.db.select().from(runs).all().filter((candidate) => candidate.status === 'QUEUED');
+    expect(queued).toHaveLength(0);
+  });
+
+  it('D6: an oversized artifact cannot be written outside its artifact directory', () => {
+    const item = makeItem();
+    // Over INLINE_LIMIT so the artifact is spilled to disk rather than stored.
+    const content = 'x'.repeat(300_000);
+    const stored = createArtifact(f.db, {
+      workItemId: item.id,
+      kind: 'LOG',
+      name: '../../escaped.txt',
+      content,
+      dataDir: f.dataDir,
+    });
+    // The traversal segment is dropped, so the file lands inside the artifact
+    // directory and never beside it.
+    expect(existsSync(join(f.dataDir, 'escaped.txt'))).toBe(false);
+    expect(stored.path).not.toBeNull();
+    const artifactsDir = join(f.dataDir, 'artifacts');
+    expect(stored.path!.startsWith(artifactsDir)).toBe(true);
+    expect(existsSync(stored.path!)).toBe(true);
+  });
+
+  it('names an artifact with no usable filename instead of failing the run', () => {
+    const item = makeItem();
+    const content = 'x'.repeat(300_000);
+    const stored = createArtifact(f.db, {
+      workItemId: item.id,
+      kind: 'LOG',
+      name: '',
+      content,
+      dataDir: f.dataDir,
+    });
+    expect(stored.name).toBe('artifact');
+    expect(stored.path).not.toBeNull();
+    expect(existsSync(stored.path!)).toBe(true);
   });
 
   it('D5: artifacts, attention and gate mutations each write one audit row', () => {
@@ -538,6 +610,63 @@ describe('orchestrator worker', () => {
     expect(audits('question.answered', question.id)).toBe(1);
   });
 
+  it('never leaks secret plaintext into run events, artifacts, audit rows, or SSE', async () => {
+    const plaintext = 'sk-live-DO-NOT-LEAK-0123456789';
+    const key = 'a'.repeat(64);
+    // The fixture's placeholder key does not decode, so `loadSecrets` would
+    // swallow the failure and hand the harness `{}` — a vacuous test.
+    f.deps.secretKey = key;
+    const secret = createSecret(f.db, {
+      teamId: 'team_demo',
+      factoryId: 'fac_1',
+      name: 'OPENAI_API_KEY',
+      value: plaintext,
+      key: deriveKey(key),
+      actorUserId: 'usr_1',
+    });
+    f.sqlite
+      .prepare("update agents set auth_secret_id=? where id='agt_impl_1'")
+      .run(secret.id);
+    // Same call the worker makes, so the harness really receives the plaintext.
+    expect(revealSecret(f.db, secret.id, deriveKey(key), null)).toBe(plaintext);
+
+    const sse: string[] = [];
+    f.events.subscribe((event) => {
+      sse.push(JSON.stringify(event));
+    });
+
+    const item = makeItem();
+    transitionWorkItem(f.db, f.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: 'test setup',
+    });
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const run = await runOnce(f.deps);
+    expect(run!.status).toBe('SUCCEEDED');
+
+    // The harness receives the decrypted value, so this proves the plumbing
+    // works and the assertions below are not vacuous.
+    const eventText = JSON.stringify(f.db.select().from(runEvents).all());
+    const artifactText = JSON.stringify(f.db.select().from(artifacts).all());
+    const auditText = JSON.stringify(f.db.select().from(auditLog).all());
+    expect(`${eventText}${artifactText}${auditText}${sse.join('')}`).not.toContain(plaintext);
+    // The ciphertext must not surface either.
+    const row = f.sqlite
+      .prepare('select ciphertext from secrets where id=?')
+      .get(secret.id) as { ciphertext: string };
+    expect(eventText).not.toContain(row.ciphertext);
+    expect(artifactText).not.toContain(row.ciphertext);
+  });
+
   it('D6: a REVIEW run sees the implement commit as a non-empty diff', async () => {
     const item = makeItem();
     transitionWorkItem(f.db, f.events, {
@@ -556,21 +685,9 @@ describe('orchestrator worker', () => {
     });
     const implementRun = await runOnce(f.deps);
     expect(implementRun!.status).toBe('SUCCEEDED');
-    transitionWorkItem(f.db, f.events, {
-      workItemId: item.id,
-      actorUserId: null,
-      toStage: 'REVIEW',
-      reason: 'test setup',
-    });
-    enqueueRun(f.db, f.events, {
-      factoryId: 'fac_1',
-      workItemId: item.id,
-      agentId: 'agt_review_1',
-      stage: 'REVIEW',
-      title: 'Review',
-      prompt: item.prompt,
-    });
+    // The implement run advanced the item to REVIEW and chained the review run.
     const reviewRun = await runOnce(f.deps);
+    expect(reviewRun!.stage).toBe('REVIEW');
     expect(reviewRun).not.toBeNull();
     const diffArtifacts = f.db
       .select()
@@ -579,6 +696,59 @@ describe('orchestrator worker', () => {
       .filter((row) => row.runId === reviewRun!.id && row.kind === 'DIFF');
     expect(diffArtifacts).toHaveLength(1);
     expect((diffArtifacts[0]!.content ?? '').length).toBeGreaterThan(0);
+  });
+
+  it('chains the next stage run after a TRIAGE run advances the item', async () => {
+    // A created work item starts at TRIAGE; the initial run is queued by the
+    // create route. Once triage advances to SPEC, the worker must queue the SPEC
+    // run itself, or the item stalls at SPEC forever with no gate to release it.
+    const item = makeItem('Refactor the architecture across multiple services in a large migration');
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    await runOnce(f.deps);
+
+    const queued = f.db
+      .select()
+      .from(runs)
+      .all()
+      .filter((row) => row.workItemId === item.id && row.status === 'QUEUED');
+    expect(queued.map((row) => row.stage)).toEqual(['SPEC']);
+
+    // The chained run is real work: executing it reaches the human gate.
+    const specRun = await runOnce(f.deps);
+    expect(specRun!.stage).toBe('SPEC');
+    const row = f.sqlite
+      .prepare('select stage, checkpoint from work_items where id=?')
+      .get(item.id) as { stage: string; checkpoint: string };
+    expect(row.stage).toBe('SPEC');
+    expect(row.checkpoint).toBe('SPEC_APPROVAL');
+  });
+
+  it('does not chain a run while the item sits at a human gate', async () => {
+    const item = makeItem('Refactor the architecture across multiple services in a large migration');
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    await runOnce(f.deps);
+    await runOnce(f.deps); // SPEC run → SPEC_APPROVAL
+
+    const queued = f.db
+      .select()
+      .from(runs)
+      .all()
+      .filter((row) => row.workItemId === item.id && row.status === 'QUEUED');
+    expect(queued).toHaveLength(0);
   });
 });
 

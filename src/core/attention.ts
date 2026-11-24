@@ -3,6 +3,7 @@ import type { Db } from '../db/client';
 import { attentionItems, factories, workItems } from '../db/schema';
 import type { AttentionDto, AttentionKind } from '../shared/types';
 import { AppError } from '../shared/errors';
+import { listFactoryAccess, resolveFactoryAccess } from './access';
 import { writeAudit } from './audit';
 import { newId } from './ids';
 import { parseJson } from './json';
@@ -84,16 +85,30 @@ function publishAttention(
 export function listAttention(db: Db, userId: string, status?: AttentionDto['status']): AttentionDto[] {
   const conditions = [eq(attentionItems.userId, userId)];
   if (status) conditions.push(eq(attentionItems.status, status));
+  // Match `assertAttentionVisible`: an item whose work item sits in a factory
+  // the user can no longer open must not appear in their inbox either.
+  const visibleFactoryIds = new Set(
+    listFactoryAccess(db, userId).map((access) => access.factory.id),
+  );
+  const itemFactory = new Map(
+    db.select().from(workItems).all().map((item) => [item.id, item.factoryId]),
+  );
   return db
     .select()
     .from(attentionItems)
     .where(and(...conditions))
     .all()
+    .filter((row) => visibleFactoryIds.has(itemFactory.get(row.workItemId) ?? ''))
     .map(toDto)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export function resolveAttention(db: Db, events: EventPublisher, id: string): AttentionDto | null {
+export function resolveAttention(
+  db: Db,
+  events: EventPublisher,
+  id: string,
+  actorUserId: string | null = null,
+): AttentionDto | null {
   const row = db.select().from(attentionItems).where(eq(attentionItems.id, id)).get();
   if (!row) return null;
   db.transaction((tx) => {
@@ -102,7 +117,7 @@ export function resolveAttention(db: Db, events: EventPublisher, id: string): At
       .where(eq(attentionItems.id, id))
       .run();
     writeAudit(tx, {
-      actorUserId: null,
+      actorUserId,
       action: 'attention.resolved',
       subjectType: 'attention',
       subjectId: id,
@@ -114,7 +129,12 @@ export function resolveAttention(db: Db, events: EventPublisher, id: string): At
   return dto;
 }
 
-export function undoAttention(db: Db, events: EventPublisher, id: string): AttentionDto | null {
+export function undoAttention(
+  db: Db,
+  events: EventPublisher,
+  id: string,
+  actorUserId: string | null = null,
+): AttentionDto | null {
   const row = db.select().from(attentionItems).where(eq(attentionItems.id, id)).get();
   if (!row) return null;
   db.transaction((tx) => {
@@ -123,7 +143,7 @@ export function undoAttention(db: Db, events: EventPublisher, id: string): Atten
       .where(eq(attentionItems.id, id))
       .run();
     writeAudit(tx, {
-      actorUserId: null,
+      actorUserId,
       action: 'attention.reopened',
       subjectType: 'attention',
       subjectId: id,
@@ -144,6 +164,16 @@ export function assertAttentionVisible(db: Db, id: string, userId: string): Atte
   const dto = getAttention(db, id);
   if (!dto) throw new AppError('resource_not_found', 'Attention item not found', 404);
   if (dto.userId !== userId) {
+    throw new AppError('resource_not_found', 'Attention item not found', 404);
+  }
+  // Ownership alone is not enough: an inbox entry points at a work item, so a
+  // user who has lost access to that item's factory must lose the entry too,
+  // or the inbox leaks titles and ids from a factory they can no longer open.
+  const item = db.select().from(workItems).where(eq(workItems.id, dto.workItemId)).get();
+  const factoryUid = item
+    ? db.select().from(factories).where(eq(factories.id, item.factoryId)).get()?.uid
+    : null;
+  if (!factoryUid || !resolveFactoryAccess(db, userId, factoryUid)) {
     throw new AppError('resource_not_found', 'Attention item not found', 404);
   }
   return dto;

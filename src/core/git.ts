@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 export interface WorktreeHandle {
   path: string;
@@ -8,6 +8,9 @@ export interface WorktreeHandle {
   base: string;
   created: boolean;
 }
+
+/** Committer identity for operations that write history; CI has no global one. */
+const IDENTITY = ['-c', 'user.name=Warp Factory', '-c', 'user.email=factory@localhost'];
 
 function run(cwd: string, args: string[]): string {
   return execFileSync('git', args, {
@@ -31,6 +34,25 @@ export function branchExists(repoDir: string, branch: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Creates `branch` at `base` with one empty commit, so a seeded PR has a real
+ * ref to merge. A no-op when the branch already exists, and a missing `base`
+ * throws rather than silently inventing history.
+ */
+export function createSeededBranch(
+  repoDir: string,
+  branch: string,
+  base: string,
+  message: string,
+): boolean {
+  if (branchExists(repoDir, branch)) return false;
+  run(repoDir, ['checkout', base]);
+  run(repoDir, ['checkout', '-b', branch]);
+  run(repoDir, [...IDENTITY, 'commit', '--allow-empty', '--message', message]);
+  run(repoDir, ['checkout', base]);
+  return true;
 }
 
 /**
@@ -62,19 +84,33 @@ export function removeWorktree(repoDir: string, workspacePath: string): void {
   run(repoDir, ['worktree', 'remove', '--force', workspacePath]);
 }
 
-/** Stages everything and commits with `message`; returns the new HEAD sha. */
+/**
+ * Stages everything and commits with `message`; returns the new HEAD sha.
+ *
+ * The workspace must be the root of its own repository. Without this check a
+ * workspace path that is not a repo root makes git walk up to an unrelated
+ * parent repository and commit the factory's work into it.
+ */
 export function commitAll(workspace: string, message: string): string {
+  assertRepoRoot(workspace);
   run(workspace, ['add', '-A']);
-  run(workspace, [
-    '-c',
-    'user.name=Warp Factory',
-    '-c',
-    'user.email=factory@localhost',
-    'commit',
-    '-m',
-    message,
-  ]);
+  run(workspace, [...IDENTITY, 'commit', '-m', message]);
   return currentSha(workspace);
+}
+
+/** Throws unless `workspace` is itself the top level of a Git repository. */
+export function assertRepoRoot(workspace: string): void {
+  let top: string;
+  try {
+    top = run(workspace, ['rev-parse', '--show-toplevel']).trim();
+  } catch {
+    // Not inside any repository: rev-parse itself fails. Report the same
+    // diagnosable error as the nested case instead of leaking the raw exit.
+    throw new Error(`workspace ${workspace} is not a Git repository root`);
+  }
+  if (realpathSync(top) !== realpathSync(workspace)) {
+    throw new Error(`workspace ${workspace} is not a Git repository root (resolved to ${top})`);
+  }
 }
 
 export function currentSha(workspace: string): string {
@@ -113,20 +149,26 @@ export interface MergeResult {
 }
 
 /**
- * Merges `branch` into `base` in the repo, fast-forwarding when possible. On
- * conflict it aborts so the tree is never left half-merged; the human resolves
- * it, not the agent.
+ * Merges `branch` into `base` in the repo, fast-forwarding when possible and
+ * creating a merge commit when the base has moved ahead. Only a real content
+ * conflict aborts the merge, so the tree is never left half-merged; any other
+ * git failure is rethrown, because reporting it as a conflict would blame the
+ * branch for an environment problem.
  */
 export function mergeBranch(repoDir: string, base: string, branch: string): MergeResult {
   run(repoDir, ['checkout', base]);
   try {
-    run(repoDir, ['merge', '--ff', branch]);
+    // A merge commit needs a committer, and a server has no global git config.
+    run(repoDir, [...IDENTITY, 'merge', '--no-edit', branch]);
     return { merged: true, conflict: false };
-  } catch {
+  } catch (error) {
+    // A conflicted merge leaves MERGE_HEAD behind; a failure before the merge
+    // starts (missing base, broken repo) does not.
+    if (!existsSync(join(repoDir, '.git', 'MERGE_HEAD'))) throw error;
     try {
       run(repoDir, ['merge', '--abort']);
     } catch {
-      // Nothing to abort; the merge never started.
+      // The abort is best-effort; the tree is reported as conflicted either way.
     }
     return { merged: false, conflict: true };
   }

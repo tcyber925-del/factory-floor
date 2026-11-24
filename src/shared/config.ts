@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { decodeKey } from './keys';
 
@@ -76,6 +76,11 @@ export interface Config {
   allowAgentCommands: boolean;
   demoSpeed: number;
   keepWorkspaces: boolean;
+  /**
+   * Wall-clock budget for one run. Also the stale-run recovery threshold, so a
+   * run killed by a crash is reclaimed on the same schedule.
+   */
+  runTimeoutMs: number;
   sessionSecret?: string;
   secretKey?: string;
   openaiBaseUrl?: string;
@@ -102,9 +107,9 @@ export interface Config {
 export type RuntimeConfig = Config & { sessionSecret: string; secretKey: string };
 
 function resolveDataDir(dbPath: string): string {
-  if (dbPath === ':memory:') return './data';
+  if (dbPath === ':memory:') return resolve('./data');
   const dir = dirname(dbPath);
-  return dir === '.' ? './data' : dir;
+  return dir === '.' ? resolve('./data') : resolve(dir);
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -139,6 +144,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowAgentCommands: parsed.ALLOW_AGENT_COMMANDS,
     demoSpeed: parsed.HARNESS_DEMO_SPEED,
     keepWorkspaces: parsed.KEEP_WORKSPACES,
+    runTimeoutMs: parsed.DEMO_MODE ? 15 * 60_000 : 60 * 60_000,
     sessionSecret: parsed.SESSION_SECRET,
     secretKey: parsed.FACTORY_SECRET_KEY,
     openaiBaseUrl: parsed.OPENAI_BASE_URL,

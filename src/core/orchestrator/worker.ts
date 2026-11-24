@@ -211,35 +211,29 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
   }
 
   startRun(deps.db, runId, { timeoutMs: deps.runTimeoutMs });
-  const started = recordRunEvent(deps.db, runId, {
-    type: 'run.started',
-    title: `Run started (${run.stage})`,
-    payload: { harness: run.harness, stage: run.stage },
-  });
-  deps.events.publish({
-    type: 'run.event',
-    factoryId: run.factoryId,
-    factoryUid: factory.uid,
-    workItemUid: workItem.uid,
-    data: { runUid: run.uid, seq: started.seq, eventType: 'run.started' },
-  });
+  // `recordRunEvent` publishes the `run.event` itself, so the worker never
+  // hand-builds a payload: one shape for every producer.
+  recordRunEvent(
+    deps.db,
+    runId,
+    {
+      type: 'run.started',
+      title: `Run started (${run.stage})`,
+      payload: { harness: run.harness, stage: run.stage },
+    },
+    deps.events,
+  );
 
   const controller = new AbortController();
-  activeController = controller;
+  activeControllers.set(runId, controller);
   const emit = async (event: HarnessEvent): Promise<void> => {
-    const stored = recordRunEvent(deps.db, runId, event);
-    deps.events.publish({
-      type: 'run.event',
-      factoryId: run.factoryId,
-      factoryUid: factory.uid,
-      workItemUid: workItem.uid,
-      data: { runUid: run.uid, seq: stored.seq, eventType: event.type, title: event.title },
-    });
+    recordRunEvent(deps.db, runId, event, deps.events);
   };
-  // Every exit path clears the controller, so `stopWorker` never aborts a run
-  // that already returned.
+  // Every exit path clears the controller, so a later interrupt never aborts a
+  // run that already returned.
   const releaseController = (): void => {
-    if (activeController === controller) activeController = null;
+    if (activeControllers.get(runId) === controller) activeControllers.delete(runId);
+    abortReasons.delete(runId);
   };
 
   try {
@@ -356,8 +350,8 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
   // signal itself, so race it against the abort and finish INTERRUPTED.
   // A run cancelled or timed out while executing must also stop: nothing else
   // re-reads the row once the run has started.
-  let stopReason: 'cancelled' | 'timeout' | null = null;
-  const requestStop = (reason: 'cancelled' | 'timeout'): void => {
+  let stopReason: 'cancelled' | 'timeout' | 'interrupted' | null = null;
+  const requestStop = (reason: 'cancelled' | 'timeout' | 'interrupted'): void => {
     stopReason ??= reason;
     controller.abort();
   };
@@ -393,6 +387,10 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
   clearInterval(watcher);
 
   if (outcome.kind === 'aborted') {
+    // A caller that aborted the run directly records why; the poll watcher may
+    // not have ticked yet, and without this the run would report INTERRUPTED.
+    stopReason ??= abortReasons.get(runId) ?? null;
+    abortReasons.delete(runId);
     // A harness that ignores the signal keeps running in the background; its
     // result is discarded, so it must not reject unhandled.
     harnessPromise.catch(() => undefined);
@@ -415,6 +413,13 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
         error: 'cancelled by request',
       });
     }
+    if (stopReason === 'interrupted') {
+      await emit({ type: 'error', title: 'Run interrupted', detail: 'An interrupt was requested.' });
+      return finishRun(deps.db, deps.events, runId, {
+        status: 'INTERRUPTED',
+        error: 'interrupted by request',
+      });
+    }
     await emit({ type: 'error', title: 'Run interrupted', detail: 'The worker stopped mid-run.' });
     return finishRun(deps.db, deps.events, runId, {
       status: 'INTERRUPTED',
@@ -430,8 +435,9 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   }
 
+  let finalized: RunDto;
   try {
-    return await finalizeSuccessfulRun(deps, {
+    finalized = await finalizeSuccessfulRun(deps, {
       run,
       runId,
       workItem,
@@ -455,6 +461,26 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
   } finally {
     cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
   }
+
+  // §9.1/§8.5: nothing else queues the next stage, so a run that advanced the
+  // item hands off here. Decide from the item's resulting state, not the run's
+  // status: a BLOCKED review that bumped the revision advances the item to
+  // IMPLEMENT and must hand off, while a BLOCKED review at the revision cap
+  // leaves it BLOCKED at REVIEW and must not re-queue itself forever.
+  // `dispatchNextRun` refuses at a human gate, on a terminal stage, and when no
+  // agent of the required type exists.
+  const settled = deps.db.select().from(workItems).where(eq(workItems.id, workItem.id)).get();
+  if (settled && settled.status === 'ACTIVE') {
+    dispatchNextRun(deps, {
+      factoryId: run.factoryId,
+      workItemId: workItem.id,
+      title: workItem.title,
+      prompt: run.prompt,
+      requesterUserId: run.createdByUserId ?? workItem.requesterUserId,
+      baseBranch,
+    });
+  }
+  return finalized;
 }
 
 interface FinalizeSuccessfulInput {
@@ -547,6 +573,7 @@ async function finalizeSuccessfulRun(
     baseBranch: result.baseBranch ?? baseBranch,
     pullRequestId,
   });
+
 }
 
 interface FinalizeInput {
@@ -753,7 +780,28 @@ export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): Ru
 
 let interval: NodeJS.Timeout | null = null;
 let running = false;
-let activeController: AbortController | null = null;
+/**
+ * Controllers of the runs executing right now, keyed by run id. A run is
+ * interruptible only while its harness is in flight, so this is the handle the
+ * interrupt route needs; the worker owns it and clears it on every exit path.
+ */
+const activeControllers = new Map<string, AbortController>();
+// The reason an abort was requested, so the run finishes CANCELLED rather than
+// INTERRUPTED when a caller aborts before the poll watcher observes the flag.
+const abortReasons = new Map<string, 'cancelled' | 'timeout' | 'interrupted'>();
+
+/** Stops the harness of an executing run. Returns false if it is not running. */
+export function abortRun(
+  runId: string,
+  reason: 'cancelled' | 'timeout' | 'interrupted' = 'cancelled',
+): boolean {
+  const controller = activeControllers.get(runId);
+  if (!controller) return false;
+  abortReasons.set(runId, reason);
+  controller.abort();
+  activeControllers.delete(runId);
+  return true;
+}
 
 /** Starts the poll loop, guarded against overlapping ticks. */
 export function startWorker(deps: WorkerDeps, intervalMs = 500): void {
@@ -779,6 +827,6 @@ export function stopWorker(): void {
     clearInterval(interval);
     interval = null;
   }
-  activeController?.abort();
-  activeController = null;
+  for (const controller of activeControllers.values()) controller.abort();
+  activeControllers.clear();
 }

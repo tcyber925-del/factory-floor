@@ -1,15 +1,41 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { artifacts } from '../db/schema';
 import type { ArtifactDto, ArtifactKind } from '../shared/types';
+import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { newId, uuid } from './ids';
 
 /** Content at or above this size is written to disk instead of the database. */
 const INLINE_LIMIT = 256 * 1024;
+
+/**
+ * Resolves an artifact's on-disk path inside `dir`. `name` comes from a harness,
+ * so it is reduced to a basename and the result is checked for containment: a
+ * traversal segment must never write outside the artifact directory.
+ */
+function artifactPath(dir: string, name: string): string {
+  const safe = basename(name);
+  const root = resolve(dir);
+  const full = resolve(root, safe);
+  if (safe === '' || safe === '.' || safe === '..' || !full.startsWith(root + sep)) {
+    throw new AppError('invalid_request', `Invalid artifact name: ${name}`, 400);
+  }
+  return full;
+}
+
+/**
+ * A harness may name an artifact anything, including a bare `.` or nothing at
+ * all. Such a name cannot be a file, but failing the whole run over it would
+ * discard otherwise-good work, so it falls back to a generic name instead.
+ */
+function safeArtifactName(name: string): string {
+  const safe = basename(name);
+  return safe === '' || safe === '.' || safe === '..' ? 'artifact' : safe;
+}
 
 function toDto(row: typeof artifacts.$inferSelect): ArtifactDto {
   return {
@@ -38,19 +64,10 @@ export interface CreateArtifactInput {
   dataDir: string;
 }
 
-/**
- * Artifact names come from the harness, which is the extension point for live
- * providers, so a name is untrusted input: keep the on-disk file inside the
- * run's artifact directory instead of letting `../` escape it.
- */
-function safeArtifactFileName(name: string): string {
-  const base = basename(name).replace(/[^\w.-]+/g, '_');
-  return base === '' || base === '.' || base === '..' ? 'artifact' : base;
-}
-
 export function createArtifact(db: Db, input: CreateArtifactInput): ArtifactDto {
   const id = newId.artifact();
   const uid = uuid();
+  const name = safeArtifactName(input.name);
   const sha256 = createHash('sha256').update(input.content).digest('hex');
   const mime = input.mime ?? 'text/plain';
   let path: string | null = null;
@@ -58,7 +75,7 @@ export function createArtifact(db: Db, input: CreateArtifactInput): ArtifactDto 
   if (Buffer.byteLength(input.content, 'utf8') >= INLINE_LIMIT) {
     const dir = join(input.dataDir, 'artifacts', input.runId ?? 'unscoped');
     mkdirSync(dir, { recursive: true });
-    path = join(dir, safeArtifactFileName(input.name));
+    path = artifactPath(dir, name);
     writeFileSync(path, input.content);
     content = null;
   }
@@ -70,7 +87,7 @@ export function createArtifact(db: Db, input: CreateArtifactInput): ArtifactDto 
         runId: input.runId ?? null,
         workItemId: input.workItemId ?? null,
         kind: input.kind,
-        name: input.name,
+        name,
         path,
         content,
         mime,

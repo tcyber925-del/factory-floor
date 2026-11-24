@@ -46,9 +46,34 @@ function importSpecifierFromTests(target: string): string {
   return spec.startsWith('.') ? spec : `./${spec}`;
 }
 
+/**
+ * The generated regression test has to match the repository's own test runner:
+ * a `node --test` repo cannot resolve `vitest`, and a vitest repo cannot run
+ * `node:test` through its own config. The configured test command decides.
+ */
+type TestFlavor = 'node' | 'vitest';
+
+function testFlavor(testCommand: string | null | undefined): TestFlavor {
+  return /\bnode\s+--test\b/.test(testCommand ?? '') ? 'node' : 'vitest';
+}
+
 /** A regression test that asserts real behavior: the guard is on disk. */
-function regressionTest(shortId: string, target: string): string {
+function regressionTest(shortId: string, target: string, flavor: TestFlavor): string {
   const specifier = importSpecifierFromTests(target);
+  const guard = `Regression guard for ${shortId}`;
+  if (flavor === 'node') {
+    return [
+      "import { readFileSync } from 'node:fs';",
+      "import assert from 'node:assert/strict';",
+      "import { test } from 'node:test';",
+      '',
+      `test('${shortId} keeps the regression guard on the touched source file', () => {`,
+      `  const source = readFileSync(new URL('${specifier}', import.meta.url), 'utf8');`,
+      `  assert.ok(source.includes(${JSON.stringify(guard)}), ${JSON.stringify(`missing ${guard}`)});`,
+      '});',
+      '',
+    ].join('\n');
+  }
   return [
     "import { readFileSync } from 'node:fs';",
     "import { describe, expect, it } from 'vitest';",
@@ -56,7 +81,70 @@ function regressionTest(shortId: string, target: string): string {
     `describe('${shortId} regression', () => {`,
     "  it('keeps the regression guard on the touched source file', () => {",
     `    const source = readFileSync(new URL('${specifier}', import.meta.url), 'utf8');`,
-    `    expect(source).toContain('Regression guard for ${shortId}');`,
+    `    expect(source).toContain(${JSON.stringify(guard)});`,
+    '  });',
+    '});',
+    '',
+  ].join('\n');
+}
+
+/** Feature-plan test, in the repository's own runner flavor. */
+function featureTest(shortId: string, title: string, flavor: TestFlavor): string {
+  const fn = `feature${shortId.replace(/[^a-z0-9]/gi, '')}`;
+  if (flavor === 'node') {
+    return [
+      "import assert from 'node:assert/strict';",
+      "import { test } from 'node:test';",
+      `import { ${fn} } from '../src/demo/${shortId}.ts';`,
+      '',
+      `test('${shortId} feature returns the work item title', () => {`,
+      `  assert.equal(${fn}(), ${JSON.stringify(title)});`,
+      '});',
+      '',
+    ].join('\n');
+  }
+  return [
+    "import { describe, expect, it } from 'vitest';",
+    `import { ${fn} } from '../src/demo/${shortId}';`,
+    '',
+    `describe('${shortId} feature', () => {`,
+    "  it('returns the work item title', () => {",
+    `    expect(${fn}()).toBe(${JSON.stringify(title)});`,
+    '  });',
+    '});',
+    '',
+  ].join('\n');
+}
+
+/** Note-plan test, in the repository's own runner flavor. */
+function noteTest(
+  shortId: string,
+  relPath: string,
+  prompt: string,
+  flavor: TestFlavor,
+): string {
+  const specifier = importSpecifierFromTests(relPath);
+  if (flavor === 'node') {
+    return [
+      "import { readFileSync } from 'node:fs';",
+      "import assert from 'node:assert/strict';",
+      "import { test } from 'node:test';",
+      '',
+      `test('${shortId} documents the requested behavior', () => {`,
+      `  const doc = readFileSync(new URL('${specifier}', import.meta.url), 'utf8');`,
+      `  assert.ok(doc.includes(${JSON.stringify(prompt)}));`,
+      '});',
+      '',
+    ].join('\n');
+  }
+  return [
+    "import { readFileSync } from 'node:fs';",
+    "import { describe, expect, it } from 'vitest';",
+    '',
+    `describe('${shortId} note', () => {`,
+    "  it('documents the requested behavior', () => {",
+    `    const doc = readFileSync(new URL('${specifier}', import.meta.url), 'utf8');`,
+    `    expect(doc).toContain(${JSON.stringify(prompt)});`,
     '  });',
     '});',
     '',
@@ -76,6 +164,9 @@ export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
   const baseBranch = ctx.repositories[0]?.defaultBranch ?? 'main';
   const shortId = ctx.workItem.uid.slice(0, 8);
   const artifacts: HarnessResult['artifacts'] = [];
+  const config = readFactoryConfig(ctx.workspace);
+  const testCommand = config.testCommand;
+  const flavor = testFlavor(testCommand);
 
   await ctx.emit({ type: 'step', title: `Implementing (${plan} plan)` });
 
@@ -122,7 +213,7 @@ export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
     mkdirSync(join(ctx.workspace, 'tests'), { recursive: true });
     writeFileSync(
       join(ctx.workspace, `tests/demo-${shortId}.test.ts`),
-      regressionTest(shortId, target),
+      regressionTest(shortId, target, flavor),
       { flag: 'w' },
     );
   } else if (plan === 'feature') {
@@ -135,7 +226,7 @@ export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
     mkdirSync(join(ctx.workspace, 'tests'), { recursive: true });
     writeFileSync(
       join(ctx.workspace, `tests/demo-${shortId}.test.ts`),
-      `import { describe, expect, it } from 'vitest';\nimport { feature${shortId.replace(/[^a-z0-9]/gi, '')} } from '../src/demo/${shortId}';\n\ndescribe('${shortId} feature', () => {\n  it('returns the work item title', () => {\n    expect(feature${shortId.replace(/[^a-z0-9]/gi, '')}()).toBe('${ctx.workItem.title}');\n  });\n});\n`,
+      featureTest(shortId, ctx.workItem.title, flavor),
       { flag: 'w' },
     );
   } else {
@@ -146,24 +237,11 @@ export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
     mkdirSync(join(ctx.workspace, 'tests'), { recursive: true });
     writeFileSync(
       join(ctx.workspace, `tests/demo-${shortId}.test.ts`),
-      [
-        "import { readFileSync } from 'node:fs';",
-        "import { describe, expect, it } from 'vitest';",
-        '',
-        `describe('${shortId} note', () => {`,
-        "  it('documents the requested behavior', () => {",
-        `    const doc = readFileSync(new URL('${importSpecifierFromTests(relPath)}', import.meta.url), 'utf8');`,
-        `    expect(doc).toContain(${JSON.stringify(ctx.workItem.prompt)});`,
-        '  });',
-        '});',
-        '',
-      ].join('\n'),
+      noteTest(shortId, relPath, ctx.workItem.prompt, flavor),
       { flag: 'w' },
     );
   }
 
-  const config = readFactoryConfig(ctx.workspace);
-  const testCommand = config.testCommand;
   let testOutput = 'No test command configured.';
   if (testCommand && ctx.allowCommands) {
     await ctx.emit({ type: 'step', title: `Running: ${testCommand}` });
