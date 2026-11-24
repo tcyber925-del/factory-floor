@@ -2,6 +2,8 @@ import { and, eq } from 'drizzle-orm';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Db } from '../db/client';
+import { createSeededBranch } from './git';
+import { materializeRepo } from './repo-materialize';
 import {
   agentMcpServers,
   agents,
@@ -12,6 +14,7 @@ import {
   factoryMembers,
   integrations,
   mcpServers,
+  pullRequests,
   repositories,
   secrets,
   teamMemberships,
@@ -30,6 +33,7 @@ import {
   writeDefinitionMirror,
 } from './definitions';
 import { newId } from './ids';
+import { seedRuns } from './seed-runs';
 
 export const demoTeamId = 'team_demo';
 export const demoFactoryIds = {
@@ -48,6 +52,7 @@ export interface SeedOptions {
 }
 
 const fixturesDir = fileURLToPath(new URL('../../fixtures/definitions/', import.meta.url));
+const repoFixturesDir = fileURLToPath(new URL('../../fixtures/repos/', import.meta.url));
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -698,7 +703,13 @@ function ensureIntegration(
     .run();
 }
 
-function seedWorkItems(tx: SeedTx, now: Date, userIdByCanonical: Map<string, string>): void {
+/** Seeds the demo work items and returns each item's resolved requester id. */
+function seedWorkItems(
+  tx: SeedTx,
+  now: Date,
+  userIdByCanonical: Map<string, string>,
+): Map<string, string | null> {
+  const requesterByWorkItem = new Map<string, string | null>();
   demoWorkItems.forEach((item, index) => {
     if (tx.select().from(workItems).where(eq(workItems.uid, item.uid)).get()) return;
 
@@ -706,6 +717,7 @@ function seedWorkItems(tx: SeedTx, now: Date, userIdByCanonical: Map<string, str
     // The requester is stored as the canonical demo id; a pre-existing user row
     // under a different id is reused, so resolve through the actual id map.
     const requesterUserId = item.requester ? userIdByCanonical.get(item.requester) ?? null : null;
+    requesterByWorkItem.set(item.id, requesterUserId);
     const createdAt = new Date(now.getTime() - (20 - index) * DAY_MS).toISOString();
     const updatedAt = new Date(now.getTime() - index * HOUR_MS).toISOString();
 
@@ -767,17 +779,67 @@ function seedWorkItems(tx: SeedTx, now: Date, userIdByCanonical: Map<string, str
       });
     });
   });
+  return requesterByWorkItem;
+}
+
+/**
+ * Turns every seeded `repositories` row into a real Git repo under
+ * `data/repos/<name>` (spec §10.4). Runs create a worktree from these, so a row
+ * without a repo behind it fails every SPEC/IMPLEMENT/REVIEW run at workspace
+ * setup. Best-effort like the definition mirror: a read-only data dir must not
+ * fail an already-committed seed.
+ */
+function materializeSeededRepos(db: Db, dataDir: string): void {
+  // One unusable repository must not stop the others from being materialised.
+  for (const repo of db.select().from(repositories).all()) {
+    const repoPath = repo.localPath ?? join(dataDir, 'repos', repo.name);
+    try {
+      materializeRepo({
+        templateDir: join(repoFixturesDir, repo.name),
+        repoPath,
+        defaultBranch: repo.defaultBranch || 'main',
+      });
+      materializeSeededPrBranches(db, repo.id, repoPath, repo.defaultBranch || 'main');
+    } catch (error) {
+      console.warn(`seed: could not materialise repository ${repo.name}: ${(error as Error).message}`);
+    }
+  }
+}
+
+/**
+ * Gives every still-open seeded PR a real branch, because the merge route runs
+ * `git merge` against it. A seeded PR with no branch behind it is offered in
+ * the UI but fails with a 500 the moment a human clicks merge.
+ */
+function materializeSeededPrBranches(
+  db: Db,
+  repositoryId: string,
+  repoPath: string,
+  defaultBranch: string,
+): void {
+  const open = db
+    .select()
+    .from(pullRequests)
+    .where(and(eq(pullRequests.repositoryId, repositoryId), eq(pullRequests.status, 'OPEN')))
+    .all();
+  for (const pr of open) {
+    createSeededBranch(repoPath, pr.branch, pr.baseBranch || defaultBranch, `feat: ${pr.title}`);
+  }
 }
 
 /**
  * Seeds the demo team, users, factories, memberships, definition trees, and the
  * demo work-item history.
  *
- * The seed is idempotent: running it against a database that is already seeded
- * leaves it unchanged. Every row it creates is audited, and the audit rows are
- * written inside the same transaction as the rows they describe. The definition
- * mirror on disk is written after the transaction commits so a read-only
- * filesystem can never roll back a committed seed.
+ * The seed is idempotent for the rows it creates: a second run adds nothing and
+ * re-audits nothing. The one exception is a demo run that is still in flight —
+ * its timestamps are re-anchored to the new seed time so startup recovery never
+ * fails it, and its run events are rebuilt, which is a mutation rather than a
+ * create and therefore writes no audit row. Every row it *creates* is audited,
+ * and the audit rows are written inside the same transaction as the rows they
+ * describe. The definition mirror and the demo repositories on disk are written
+ * after the transaction commits so a read-only filesystem can never roll back a
+ * committed seed.
  */
 export function seed(db: Db, options: SeedOptions): void {
   const now = options.now ?? new Date();
@@ -852,13 +914,20 @@ export function seed(db: Db, options: SeedOptions): void {
     }
 
     for (const repo of tx.select().from(repositories).all()) {
+      const localPath = join(options.dataDir, 'repos', repo.name);
+      const cloneUrl = `https://github.com/${repo.owner}/${repo.name}.git`;
+      if (repo.localPath === localPath && repo.cloneUrl === cloneUrl) continue;
       tx.update(repositories)
-        .set({
-          localPath: join(options.dataDir, 'repos', repo.name),
-          cloneUrl: `https://github.com/${repo.owner}/${repo.name}.git`,
-        })
+        .set({ localPath, cloneUrl })
         .where(eq(repositories.id, repo.id))
         .run();
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'repository.paths_set',
+        subjectType: 'repository',
+        subjectId: repo.id,
+        detail: { name: repo.name, localPath, cloneUrl },
+      });
     }
 
     for (const factory of demoFactories) {
@@ -885,8 +954,11 @@ export function seed(db: Db, options: SeedOptions): void {
       ensureIntegration(tx, factoryId, entry, timestamp);
     }
 
-    seedWorkItems(tx, now, canonicalUserIds);
+    const requesterByWorkItem = seedWorkItems(tx, now, canonicalUserIds);
+    seedRuns(tx, now, requesterByWorkItem);
   });
+
+  materializeSeededRepos(db, options.dataDir);
 
   // The database is authoritative. A read-only or full disk must not turn a
   // committed seed into an error, so the mirror only warns on failure.

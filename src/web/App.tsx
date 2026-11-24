@@ -15,6 +15,7 @@ import FactorySettings from './routes/FactorySettings';
 import FactorySkills from './routes/FactorySkills';
 import Home from './routes/Home';
 import Login from './routes/Login';
+import RunPage from './routes/Run';
 import WorkItemPage from './routes/WorkItem';
 
 export default function App() {
@@ -90,6 +91,10 @@ export default function App() {
       <Route
         path="/work-items/:uid"
         element={me.signedIn ? <WorkItemPage /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/runs/:uid"
+        element={me.signedIn ? <RunPage /> : <Navigate to="/login" replace />}
       />
       <Route path="*" element={<Navigate to={me.signedIn ? '/' : '/login'} replace />} />
     </Routes>

@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { agentMcpServers, agents, configChecks, factoryFiles, mcpServers, routers } from '../../src/db/schema';
+import {
+  agentMcpServers, agents, configChecks, factoryFiles, mcpServers, routers, runs,
+} from '../../src/db/schema';
 import { closeApp, loginAs, makeApp } from './helpers';
 
 const dirs: string[] = [];
@@ -163,7 +165,12 @@ describe('definition endpoints', () => {
     // The demo seed populates every factory, so scope the counts to the factory
     // under test rather than the whole database.
     expect(
-      ctx.db.select().from(agents).where(eq(agents.factoryId, 'fac_demo_payments')).all(),
+      ctx.db
+        .select()
+        .from(agents)
+        .where(eq(agents.factoryId, 'fac_demo_payments'))
+        .all()
+        .filter((row) => row.enabled),
     ).toHaveLength(2);
     expect(
       ctx.db.select().from(routers).where(eq(routers.factoryId, 'fac_demo_payments')).all(),
@@ -294,6 +301,37 @@ mcpServers:
 
     expect(ctx.db.select().from(mcpServers).where(eq(mcpServers.id, serverId)).all()).toHaveLength(0);
     expect(ctx.db.select().from(agentMcpServers).where(eq(agentMcpServers.mcpServerId, serverId)).all()).toHaveLength(0);
+    await closeApp(ctx);
+  });
+
+  it('retires an agent that has run history instead of deleting it', async () => {
+    // `runs.agent_id` is NOT NULL with ON DELETE RESTRICT: hard-deleting an
+    // agent that owns runs fails the FK. Applying a tree that omits such an
+    // agent must retire it and keep the run readable.
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const reviewer = ctx.db
+      .select()
+      .from(agents)
+      .where(eq(agents.factoryId, 'fac_demo_payments'))
+      .all()
+      .find((row) => row.name === 'reviewer');
+    expect(reviewer).toBeTruthy();
+    const ownedRuns = ctx.db.select().from(runs).where(eq(runs.agentId, reviewer!.id)).all();
+    expect(ownedRuns.length, 'the demo seed backs wi_demo_1 with a reviewer run').toBeGreaterThan(0);
+
+    const response = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/app/factories/demo-payments/definition',
+      headers: { cookie },
+      payload: { files: files() },
+    });
+    expect(response.statusCode).toBe(200);
+
+    const retired = ctx.db.select().from(agents).where(eq(agents.id, reviewer!.id)).get();
+    expect(retired, 'the agent row survives so its runs stay readable').toBeTruthy();
+    expect(retired!.enabled).toBe(false);
+    expect(ctx.db.select().from(runs).where(eq(runs.agentId, reviewer!.id)).all()).toHaveLength(ownedRuns.length);
     await closeApp(ctx);
   });
 });

@@ -1,0 +1,6 @@
+{
+  "name": "docs",
+  "testCommand": "node --test",
+  "lintCommand": "node --test",
+  "buildCommand": "node -e \"process.exit(0)\""
+}

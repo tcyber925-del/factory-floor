@@ -8,8 +8,8 @@
 - **Name:** `warp-software-factory` v0.1.0 (private, `private: true`).
 - **Purpose:** Local-first reconstruction of "Warp Factories" (not affiliated with Warp; no copied assets). Fastify 5 + SQLite + React 19/Vite SPA.
 - **Runtime:** Node.js ≥ 24 (declared in `package.json` `engines`).
-- **Status:** Phase 1 (foundation) and Phase 2 (domain + UI) complete. Phase 2 is on branch
-  `feat/phase-2-domain` and open as PR #1 against `main`; it is not yet merged.
+- **Status:** Phases 1, 2, and 3 complete. Phase 3 (Orchestrator) is on branch
+  `feat/phase-3-orchestrator` from `main` @ `58fc7fc`; no pull request yet.
 
 ## 2. Repository layout
 ```
@@ -63,6 +63,14 @@ npm run dev                   # Vite (5173) + API (3001)
 Last verified locally (2026-11-14, branch `feat/phase-2-domain` @ `74b9a4b`): typecheck ✅, lint ✅,
 tests 117/117 ✅, build ✅, E2E 22/22 ✅, production smoke ✅.
 
+Last verified for Phase 3 (branch `feat/phase-3-orchestrator` @ `5d9ed5f` plus the Task 11 doc
+commit): typecheck ✅, lint ✅, tests 223/223 across 33 files ✅, build ✅, E2E 27/27 ✅,
+production smoke ✅ (`/api/health` returns `worker: idle`, demo harness available, live
+harnesses unavailable), and a manual end-to-end run reached `COMPLETE` with a merged PR.
+
+E2E on a host without Playwright's bundled Chromium but with a system Chromium: pass
+`launchOptions.executablePath` (`/usr/bin/chromium`) rather than skipping the suite.
+
 ## 7. Environment & secrets
 - `.env.example` lists all variables (APP_URL, PORT, HOST, DATABASE_URL, SESSION_SECRET, FACTORY_SECRET_KEY, DEMO_MODE, TRUST_PROXY, ALLOW_AGENT_COMMANDS, HARNESS_DEMO_SPEED, KEEP_WORKSPACES, OPENAI_*, ANTHROPIC_*, GITHUB_*, SLACK_*, LINEAR_*, JIRA_*, GITLAB_*, AZURE_DEVOPS_*, TEAMS_*).
 - Demo mode generates `data/demo-session-secret` and `data/demo-factory-secret` on first start; no external credentials required.
@@ -92,13 +100,28 @@ tests 117/117 ✅, build ✅, E2E 22/22 ✅, production smoke ✅.
   inline by the controller (subagent dispatches were killed by session restarts). A fresh
   reviewer pass over `c3fb8c6..d66ddbb` is advised before merge.
 
-## 12. Next work — Phase 3 (Orchestrator)
-- Scope (spec §22): queue, lifecycle, foreman policy, demo harness, Git worktrees, PRs, approvals,
-  questions, attention, local verification, merge.
-- A plan is being written to `docs/superpowers/plans/2026-11-XX-orchestrator.md`.
-- Constraints: do not break Phase 1 or Phase 2 tests; one active run per work item; worktrees are
-  per-run and cleaned up; approvals and merges are human gates enforced server-side; the demo
-  harness must produce real Git branches, commits, diffs, tests, and PR records.
+## 11a. Phase 3 acceptance (complete, no PR yet)
+- Recorded in `docs/PHASE_3_ACCEPTANCE.md`.
+- Automated checks all PASS (typecheck, lint, 223 unit/API, build, 27 E2E, production smoke).
+- Manual checklist (8 items, listed in the acceptance doc) is recorded with the observed
+  end-to-end result; items 3–8 remain for a human to reconfirm in the UI.
+- Process note: Tasks 1–6 were implemented inline before the SDD workflow was applied; retrofit
+  per-task reviews and four fix batches (A–D) followed, then Tasks 7–11 ran inline under
+  `executing-plans` after three subagent dispatches were killed by environment restarts. A fresh
+  whole-branch review over `58fc7fc..HEAD` is advised before opening the PR.
+
+## 12. Next work — Phase 4 (Intake)
+- Scope (spec §22): intake from Slack, Linear, Jira, GitHub, and email; normalization into work
+  items; source links and requester identity; the intake surface.
+- Phase 3 delivered: the run queue and lifecycle, the demo harness, local Git worktrees and
+  branches, pull request records, human gates (spec approval, PR review, merge), attention items,
+  and the run and attention API/UI. Recorded in `docs/PHASE_3_ACCEPTANCE.md`.
+- Constraints carried forward: do not break Phase 1–3 tests; one active stage-advancing run per
+  work item; worktrees are per-run and cleaned up; approvals and merges are human gates enforced
+  server-side; the demo harness must produce real Git branches, commits, diffs, tests, and PR
+  records; live harnesses stay unavailable until Phase 6.
+- Phase 3 known limits: live harnesses, Computer Use, remote runners, and multi-repo PR fan-out
+  are not implemented.
 
 ## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).

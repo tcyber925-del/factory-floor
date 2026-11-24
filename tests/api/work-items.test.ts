@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { auditLog, conversations } from '../../src/db/schema';
+import { attentionItems, auditLog, conversations, runs } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp } from './helpers';
 
 describe('work item API', () => {
@@ -28,6 +28,22 @@ describe('work item API', () => {
         .all()
         .some((row) => row.action === 'work_item.created'),
     ).toBe(true);
+    await closeApp(ctx);
+  });
+
+  it('queues the intake run in a factory whose only router is a foreman', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    // §8.3: intake creates a foreman run, and the docs factory has no
+    // TRIAGE-typed agent, so creation must still succeed and queue that run.
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-docs/work-items',
+      headers: { cookie },
+      payload: { title: 'Explain rate limits', prompt: 'Document the rate limits.', priority: 'LOW', labels: ['docs'] },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().run).toMatchObject({ stage: 'TRIAGE', status: 'QUEUED' });
     await closeApp(ctx);
   });
 
@@ -113,6 +129,37 @@ describe('work item API', () => {
     expect(messages.json().messages.map((row: { content: string }) => row.content)).toEqual([
       'First message', 'Second message',
     ]);
+    await closeApp(ctx);
+  });
+
+  it('cancels the item and its active runs together', async () => {
+    const ctx = await makeApp();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie: sam },
+      payload: { title: 'Stop me', prompt: 'Stop me' },
+    });
+    const item = created.json().workItem;
+    // Creating the item already dispatched its triage run; that is the run the
+    // cancel must stop.
+    const queued = ctx.db.select().from(runs).where(eq(runs.workItemId, item.id)).get();
+    expect(queued?.status).toBe('QUEUED');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/cancel`,
+      headers: { cookie: sam },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().workItem.status).toBe('CANCELLED');
+    const runRow = ctx.db.select().from(runs).where(eq(runs.id, queued!.id)).get()!;
+    expect(runRow.status).toBe('CANCELLED');
+    expect(runRow.cancelRequested).toBe(true);
+    // The human already knows: they cancelled it. A FAILED/BLOCKED attention
+    // row pointing at a CANCELLED item would be noise they cannot act on.
+    const attention = ctx.db.select().from(attentionItems).all();
+    expect(attention.filter((row) => row.workItemId === item.id)).toHaveLength(0);
     await closeApp(ctx);
   });
 

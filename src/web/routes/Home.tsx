@@ -6,6 +6,7 @@ import AppShell from '../components/AppShell';
 import NewWorkItemButton from '../components/NewWorkItemButton';
 import WorkItemRow from '../components/WorkItemRow';
 import Button from '../components/ui/Button';
+import AttentionList from '../components/AttentionList';
 import EmptyState from '../components/ui/EmptyState';
 import { inputClass } from '../components/ui/Field';
 import Skeleton from '../components/ui/Skeleton';
@@ -159,6 +160,13 @@ export default function Home() {
               </section>
             );
           })}
+
+        <section className="mt-10">
+          <h2 className="text-lg font-semibold tracking-tight">Needs you</h2>
+          <div className="mt-3">
+            <AttentionList />
+          </div>
+        </section>
 
         {factories.data && factories.data.factories.length > 0 && (
           <section className="mt-10">

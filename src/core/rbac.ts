@@ -63,3 +63,14 @@ export function assertCanApproveSpec(actor: Actor, role: Role | null): void {
     throw new AppError('not_authorized', 'This identity cannot approve specs', 403);
   }
 }
+
+/**
+ * Answering a gate question and cancelling an item are human decisions about the
+ * work, not agent actions: an agent API key inherits its owner's roles, so the
+ * role check alone would let an agent answer on a human's behalf.
+ */
+export function assertHumanActor(actor: Actor, action: string): void {
+  if (actor.isAgent || actor.actorType === 'AGENT') {
+    throw new AppError('not_authorized', `An agent identity cannot ${action}`, 403);
+  }
+}

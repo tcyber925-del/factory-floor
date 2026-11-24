@@ -10,6 +10,8 @@ export const qk = {
   workItems: (factory?: string) => ['work-items', factory ?? 'all'] as const,
   workItem: (uid: string) => ['work-item', uid] as const,
   messages: (uid: string) => ['work-item', uid, 'messages'] as const,
+  run: (uid: string) => ['run', uid] as const,
+  attention: (status?: string) => ['attention', status ?? 'all'] as const,
 };
 
 export function useFactories() {

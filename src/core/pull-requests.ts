@@ -181,6 +181,7 @@ export function updatePrStatus(
   events: EventPublisher,
   id: string,
   status: PullRequestStatus,
+  actorUserId: string | null = null,
 ): PullRequestDto {
   const row = db.select().from(pullRequests).where(eq(pullRequests.id, id)).get();
   if (!row) throw new AppError('resource_not_found', 'Pull request not found', 404);
@@ -196,7 +197,7 @@ export function updatePrStatus(
       .where(eq(pullRequests.id, id))
       .run();
     writeAudit(tx, {
-      actorUserId: null,
+      actorUserId,
       action: 'pull_request.status_changed',
       subjectType: 'pull_request',
       subjectId: id,

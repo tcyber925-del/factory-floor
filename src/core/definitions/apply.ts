@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import {
   agentMcpServers, agents, configChecks, factoryFiles, factories, mcpServers,
-  repositories, routers, runners, secrets, skills, agentSecrets,
+  repositories, routers, runners, runs, secrets, skills, agentSecrets,
 } from '../../db/schema';
 import { newId } from '../ids';
 import { writeAudit } from '../audit';
@@ -180,7 +180,19 @@ function upsertAgents(
     if (current) tx.update(agents).set(values).where(eq(agents.id, current.id)).run();
     else tx.insert(agents).values({ id, uid: newId.agent(), ...values, isDefault: false, createdAt: timestamp }).run();
   }
-  for (const row of existing) if (!keep.has(row.id)) tx.delete(agents).where(eq(agents.id, row.id)).run();
+  // `runs.agent_id` is NOT NULL with ON DELETE RESTRICT, so an agent that has
+  // run history cannot be deleted without destroying or orphaning that history.
+  // Retire it instead: disabling removes it from routing (see enabledAgents)
+  // while keeping the runs it owns readable.
+  for (const row of existing) {
+    if (keep.has(row.id)) continue;
+    const hasRuns = tx.select().from(runs).where(eq(runs.agentId, row.id)).get();
+    if (hasRuns) {
+      tx.update(agents).set({ enabled: false, updatedAt: timestamp }).where(eq(agents.id, row.id)).run();
+    } else {
+      tx.delete(agents).where(eq(agents.id, row.id)).run();
+    }
+  }
   return ids;
 }
 

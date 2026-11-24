@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { removeWorktree } from './git';
 
 export interface RepoLike {
@@ -7,12 +7,18 @@ export interface RepoLike {
   name: string;
 }
 
+/**
+ * Absolute paths only. Git resolves a worktree path relative to the repository
+ * being run in, so a relative `dataDir` silently creates the worktree *inside*
+ * the repo while the harness writes to a different directory — and a later
+ * `git add -A` then walks up into an unrelated parent repository.
+ */
 export function repoPathFor(repository: RepoLike, dataDir: string): string {
-  return repository.localPath ?? join(dataDir, 'repos', repository.name);
+  return resolve(repository.localPath ?? join(dataDir, 'repos', repository.name));
 }
 
 export function workspacePathFor(dataDir: string, runId: string): string {
-  return join(dataDir, 'workspaces', runId);
+  return resolve(join(dataDir, 'workspaces', runId));
 }
 
 /** `factory/<work-item-short-id>-<slug>`; spec and implementation share it. */

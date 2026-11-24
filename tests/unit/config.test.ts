@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ensureRuntimeSecrets, loadConfig } from '../../src/shared/config';
 
@@ -48,17 +48,25 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ PORT: '0' })).toThrow();
   });
 
-  it('keeps the data directory under data for blank and in-memory database paths', () => {
+  /**
+   * `dataDir` must be absolute: git resolves worktree paths relative to the
+   * repository, so a relative data dir puts the workspace inside the repo and a
+   * later `git add -A` commits into an unrelated parent repository.
+   */
+  it('resolves the data directory to an absolute path', () => {
     const defaults = loadConfig({});
     expect(defaults.dbPath).toBe('./data/factory.db');
-    expect(defaults.dataDir).toBe('./data');
+    expect(defaults.dataDir).toBe(resolve('./data'));
 
     const blank = loadConfig({ DATABASE_URL: '   ' });
     expect(blank.dbPath).toBe('./data/factory.db');
-    expect(blank.dataDir).toBe('./data');
+    expect(blank.dataDir).toBe(resolve('./data'));
 
     const memory = loadConfig({ DATABASE_URL: 'file::memory:' });
-    expect(memory.dataDir).toBe('./data');
+    expect(memory.dataDir).toBe(resolve('./data'));
+
+    const custom = loadConfig({ DATABASE_URL: 'file:/tmp/factory-test/db.sqlite' });
+    expect(custom.dataDir).toBe('/tmp/factory-test');
   });
 
   it('requires secrets outside demo mode', () => {
