@@ -1,0 +1,151 @@
+---
+name: parallel-issue-fleet
+description: This skill should be used when the user asks to "run multiple agents in parallel", "spin up workers for several issues", "orchestrate a coordinator and workers", "dispatch one conversation per issue", "run issues in parallel in OpenHands Cloud", "fan out GitHub issues to agents", or wants several coding tasks worked at the same time with separate branches and sandboxes. Also use when a coordinator conversation must launch, monitor, review, or clean up worker conversations.
+---
+
+# Parallel Issue Fleet
+
+Run one coordinator conversation that dispatches several worker conversations, each working a
+different issue in parallel with its own sandbox and its own branch.
+
+## What Cloud actually provides
+
+Verified on `app.all-hands.dev` (agent-server 1.62.0):
+
+| Capability | Status |
+|---|---|
+| Separate sandbox per conversation | Yes, by default (`NO_GROUPING`) |
+| Genuinely parallel conversations | Yes, no serialization gate |
+| Coordinator launches workers | Yes, **only through the Cloud REST API** |
+| Coordinator reviews a worker's diff | Yes, `GET .../{id}/git/diff` |
+| Built-in child-conversation tool | **No** — not in the tool list |
+| `GET /api/conversations/{id}/children` | **405** — does not exist on Cloud |
+| `isolation: "worktree"` children | Agent Canvas only, not direct Cloud |
+
+Do not reach for `task_tool_set` as a substitute. Sub-agents run in the **same** sandbox and the
+**same** workspace as their parent, so they give neither a separate branch nor a separate
+filesystem.
+
+## Prerequisites
+
+Check these before dispatching anything. Each one has silently broken a run.
+
+1. `OPENHANDS_API_KEY` is set. The coordinator sandbox already holds it as a secret.
+2. **Quota headroom.** A launch with no quota returns HTTP 200 with
+   `status: "ERROR"`, `detail: "Usage limit reached..."`, and `app_conversation_id: null`.
+   No worker is created. Verify with `--dry-run` plus one real launch before planning for three.
+3. The repository has commits on the base branch. A repo with no `HEAD` produces a broken
+   workspace.
+4. Every issue has a distinct file scope. Sandboxes stop filesystem collisions, not semantic ones.
+
+## The workflow
+
+### 1. Plan
+
+Build a dependency graph over the issues. Keep only issues whose file scope does not overlap.
+Order dependent issues in separate waves; parallel work is for independent issues only.
+
+Record the plan in a ledger file, not in conversation memory. The script keeps
+`.fleet/ledger.json`.
+
+### 2. Dispatch
+
+One worker per issue. `dispatch` builds a self-contained brief, because a worker cannot see the
+coordinator's history:
+
+```bash
+python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug document-parsing --base main
+```
+
+`selected_branch` is the **base the worker clones onto**. It does not create the issue branch.
+The prompt instructs the worker to create `issue/101-document-parsing` and to verify
+`git rev-parse --abbrev-ref HEAD` before editing.
+
+Preview the exact payload without launching:
+
+```bash
+python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --dry-run
+```
+
+`dispatch` polls the start task for up to `--wait` seconds (default 45) and exits non-zero with
+`ok: false` when the worker never provisions. A launch returns `status: WORKING` *before* it is
+provisioned; quota failures arrive seconds later as `ERROR`. Never treat `WORKING` as success.
+
+### 3. Verify isolation
+
+Never trust that the request produced isolation. Read it back:
+
+```bash
+python3 scripts/fleet.py status
+```
+
+`status` reports `sandbox_collisions`. Any non-empty value means two workers share a filesystem:
+stop and fix the placement before continuing. This is not hypothetical. One conversation was
+observed sharing a sandbox created eight days earlier while `sandbox_grouping_strategy` read
+`NO_GROUPING`. The setting expresses intent, not enforcement.
+
+Poll until workers reach a terminal state:
+
+```bash
+python3 scripts/fleet.py status --wait --timeout 1800
+```
+
+`status --wait` exits 0 even when the timeout expires with workers still running; read `workers[].status` rather than trusting the exit code. Exit 0 means the poll completed, not that the fleet finished.
+
+### 4. Review
+
+Read each worker's changes over HTTP. Never enter a worker's sandbox to review it:
+
+```bash
+python3 scripts/fleet.py diff --conv <conversation_id>            # whole changeset
+python3 scripts/fleet.py diff --conv <id> --path src/parse.ts     # one file
+```
+
+`diff` reads `git/changes`, which needs no parameters and returns `[{status, path}, ...]`.
+`git/diff` requires a `path`; the script only calls it when one is given. A `404`
+(`Conversation ... is not reachable`) means the sandbox is stopped — wait or relaunch, and do not
+read it as "no changes".
+
+Send corrections without blocking on a busy worker:
+
+```bash
+python3 scripts/fleet.py followup --conv <id> --message "Add a test for the empty-input case."
+```
+
+### 5. Integrate
+
+Merge one pull request at a time, in dependency order, re-running tests after each merge. Merge
+is a human action. The script deliberately has no merge command.
+
+### 6. Clean up
+
+```bash
+python3 scripts/fleet.py delete --conv <id>   # one worker
+python3 scripts/fleet.py delete --all         # every worker in the ledger
+```
+
+Deletion removes the sandbox and the worktree but **leaves remote branches** behind. Delete
+`issue/<n>-*` branches yourself once a PR is merged or abandoned.
+
+## Rules that prevent real damage
+
+- **Assert `sandbox_id` differs** between every pair of workers before handing out issues.
+- **Never give two workers the same branch.** Branch collisions produce force-push races.
+- **Never merge automatically.** Require passing verification and explicit approval.
+- **Scope the coordinator's key.** The coordinator holds `OPENHANDS_API_KEY`, which can delete
+  and patch any conversation in the account. Treat a prompt-injected issue body as able to
+  reach that key.
+- **Verify, do not assume.** A launch that returns `WORKING` can still become `ERROR`. Always
+  re-read status.
+
+## Additional Resources
+
+### Reference files
+
+- **`references/cloud-api.md`** — endpoints, payloads, status codes, and observed quirks.
+- **`references/prompts.md`** — coordinator and worker prompts, ready to adapt.
+
+### Scripts
+
+- **`scripts/fleet.py`** — `dispatch`, `status`, `diff`, `followup`, `delete`, `list`.
+  Stdlib only; prints JSON.
