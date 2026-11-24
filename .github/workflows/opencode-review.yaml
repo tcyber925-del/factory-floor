@@ -58,10 +58,11 @@ jobs:
           fi
 
           # Token match, case-insensitive to match the action's own MENTIONS
-          # handling. Sentence punctuation may follow (`/opencode.`), but not
-          # `/` or `-`: otherwise a prose mention of `opencode-review.yaml`
-          # would start a run. `/oc` is deliberately unsupported.
-          grep -qiE '(^|[[:space:]])/opencode([[:space:]]|[.,!?;:]|$)' <<< "$BODY" \
+          # handling. Sentence punctuation or a closing backtick/quote may
+          # follow (`/opencode.`, `` `/opencode` ``), but not `/` or `-`:
+          # otherwise a prose mention of `opencode-review.yaml` would start a
+          # run. `/oc` is deliberately unsupported.
+          grep -qiE '(^|[[:space:]"`])/opencode([[:space:]"`]|[.,!?;:]|$)' <<< "$BODY" \
             || deny "no /opencode command"
 
           # A 404 means "not a collaborator"; anything else is a real failure and
