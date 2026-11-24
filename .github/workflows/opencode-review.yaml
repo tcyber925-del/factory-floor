@@ -3,39 +3,149 @@ name: opencode-review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # On-demand re-review: comment `/opencode` on any PR, including a merged one.
+  # This is the only way to review a push that was cancelled, since a
+  # `pull_request` run cannot be replayed once the branch is merged. It relies on
+  # the PR's head branch still existing; a branch deleted on merge is unfetchable.
+  issue_comment:
+    types: [created]
 
 jobs:
-  review:
-    # Fork PRs get no secrets (and OIDC claims would not match), so only run
-    # same-repo PRs — and only once they are out of draft.
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
+  # Decides whether the review may run, so the review job needs no status-check
+  # function (which would defeat `cancel-in-progress`).
+  #
+  # On `issue_comment` the payload carries no head-repo info and that event runs
+  # with the default branch's secrets, so a fork PR must be excluded by an API
+  # lookup rather than an expression. The same lookup checks write access, which
+  # also stops a read-only collaborator from allocating a 90-minute runner only
+  # to be rejected by the action's own permission check.
+  guard:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.sender.type != 'Bot' &&
+       contains(toJSON(github.event.comment.body), '/opencode'))
     runs-on: ubuntu-latest
-    # Advisory review only. Deterministic checks live in ci.yml and are the
-    # gate; this job may be slow or fail without blocking a merge.
-    # A stacked branch reviews the union of both PRs' diffs and takes well past
-    # 25 minutes (a single-PR review already runs ~22), so leave real headroom.
+    outputs:
+      allowed: ${{ steps.resolve.outputs.allowed }}
+    permissions:
+      pull-requests: read
+    steps:
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTOR_TYPE: ${{ github.event.sender.type }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          ACTOR: ${{ github.event.comment.user.login }}
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          set -u
+          deny() { echo "allowed=false" >> "$GITHUB_OUTPUT"; echo "$1"; exit 0; }
+          allow() { echo "allowed=true" >> "$GITHUB_OUTPUT"; }
+
+          if [ "$EVENT" = "pull_request" ]; then
+            # The action's assertPermissions() runs for `pull_request` too, so a
+            # bot push would error out instead of reviewing.
+            [ "$ACTOR_TYPE" != "Bot" ] || deny "bot actor"
+            [ "$HEAD_REPO" = "${{ github.repository }}" ] || deny "fork PR"
+            [ "$DRAFT" = "true" ] && deny "draft PR"
+            allow
+            exit 0
+          fi
+
+          # Token match, case-insensitive to match the action's own MENTIONS
+          # handling. Sentence punctuation or a closing backtick/quote may
+          # follow (`/opencode.`, `` `/opencode` ``), but not `/` or `-`:
+          # otherwise a prose mention of `opencode-review.yaml` would start a
+          # run. `/oc` is deliberately unsupported.
+          grep -qiE '(^|[[:space:]"`])/opencode([[:space:]"`]|[.,!?;:]|$)' <<< "$BODY" \
+            || deny "no /opencode command"
+
+          # A 404 means "not a collaborator"; anything else is a real failure and
+          # must not silently disable on-demand review.
+          if ! perm_json=$(gh api "repos/${{ github.repository }}/collaborators/$ACTOR/permission" 2>&1); then
+            case "$perm_json" in
+              *"Not Found"*|*404*) deny "not a collaborator" ;;
+              *) echo "permission lookup failed: $perm_json" >&2; exit 1 ;;
+            esac
+          fi
+          perm=$(printf '%s' "$perm_json" | jq -r '.permission // "none"')
+          case "$perm" in admin|write) ;; *) deny "permission $perm" ;; esac
+
+          head=$(gh api "repos/${{ github.repository }}/pulls/$PR_NUMBER" --jq '.head.repo.full_name') \
+            || { echo "PR lookup failed for #$PR_NUMBER" >&2; exit 1; }
+          [ "$head" = "${{ github.repository }}" ] || deny "fork PR"
+          # No draft check: an explicit `/opencode` on a draft is a human
+          # asking for the review, unlike the automatic `pull_request` path.
+          allow
+
+  review:
+    needs: guard
+    if: needs.guard.outputs.allowed == 'true'
+    runs-on: ubuntu-latest
+    # Advisory in intent, enforced by denying the `edit` permission in
+    # OPENCODE_CONFIG_CONTENT below. The action pushes a dirty tree *before*
+    # posting the review, so a failed push would replace the findings with an
+    # error; removing the edit tools makes that unlikely, but `bash` can still
+    # create files, so it is a strong mitigation rather than an invariant.
+    # `contents: read` is what makes the failure mode safe: no push can land.
+    # Deterministic checks live in ci.yml and are the gate; this job may be slow
+    # or fail without blocking a merge.
     # The free-tier models spend most of a review waiting on inference: a
-    # 69-file diff used ~53s per tool call and covered 7 files in 45 minutes.
+    # 69-file diff used ~53s per tool call and covered 7 files in 45 minutes,
+    # so 25 is not enough headroom for a large or stacked diff.
     timeout-minutes: 90
     concurrency:
-      group: opencode-review-${{ github.event.pull_request.number }}
+      # `pull_request` is absent on the `issue_comment` path, so key off the
+      # issue number there instead.
+      group: opencode-review-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: true
+    # No `id-token: write`: the action must not mint an App token, whose scope
+    # is set by the App installation and ignores this block.
+    # `contents: read` blocks merging. `pull-requests: write` is required even
+    # though the action posts via `issues.createComment`: commenting on a *PR*
+    # thread needs it, and `pull-requests: read` fails that POST with
+    # "Resource not accessible by integration" (verified, run 45177744949).
+    # So the token can also submit a review, and "agents never approve" depends
+    # on the repo setting "Allow GitHub Actions to create and approve pull
+    # requests" staying off. Do not narrow this without re-running the job.
     permissions:
-      id-token: write
       contents: read
-      pull-requests: read
-      issues: read
+      pull-requests: write
+      issues: write
     steps:
+      # Credentials must persist: with `use_github_token` the action skips its
+      # own `configureGit`, so its `git fetch origin <branch>` would otherwise
+      # fail with "could not read Username for 'https://github.com'".
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          persist-credentials: false
+          persist-credentials: true
       - name: Run OpenCode review
-        # SHA-pinned; the `latest` tag tracks the github-vX action line.
+        # SHA-pinned; the `latest` tag tracks the github-vX action line. Note this
+        # pins the wrapper only — the composite installs the current opencode
+        # release, so event support and model behaviour are not pinned.
         uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # Not auto-exported by Actions; the action reads it from the env when
+          # `use_github_token` is set.
+          GITHUB_TOKEN: ${{ github.token }}
+          # `edit` covers edit/write/apply_patch/multiedit (see the action's
+          # EDIT_TOOLS). `bash` stays allowed: the review needs `git diff`, and
+          # denying it took a 6-minute run past 36. A bash-written file could
+          # still trigger the dirty-tree push, but `contents: read` makes that
+          # push fail harmlessly instead of landing on the branch.
+          OPENCODE_CONFIG_CONTENT: |
+            {"permission": {"edit": "deny"}}
         with:
+          # Use the workflow's own token so `permissions` above is a real
+          # boundary; the OIDC/App path would grant whatever the App has.
+          use_github_token: true
           model: opencode/deepseek-v4.1-flash-free
           prompt: |
             Review this pull request as an advisory reviewer: report findings only —
