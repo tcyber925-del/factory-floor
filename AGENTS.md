@@ -44,14 +44,24 @@ Local-first reconstruction of Warp Factories (not affiliated with Warp; no copie
 - Every mutation writes an `audit_log` row in the same transaction
 - RBAC enforced server-side on every route; factory role beats team role; no role means no access
 - No Warp assets, fonts, icons, prompts, or copy; Lucide icons + original labels; fonts fall back to system fonts
-- Phase 2 (planned): definitions are source of truth in WARP mode; secrets encrypted AES-256-GCM; import is all-or-nothing
+- Definitions are the source of truth in WARP mode; secrets encrypted AES-256-GCM; import is all-or-nothing
+- `transitionWorkItem` is the only writer of `work_items.stage`/`status`/`checkpoint` — no route, harness, or seed path updates those columns directly
+- Agents can never merge or approve a spec: `assertCanMerge` / `assertCanApproveSpec` reject agent actors server-side
+
+## Status
+
+Phases 1–3 are merged to `main` and CI-green. Phase 4 (intake) is planned, not started.
 
 ## References
 
 - Full setup and commands: `README.md`
 - Phase 1 acceptance: `docs/PHASE_1_ACCEPTANCE.md`
+- Phase 2 acceptance: `docs/PHASE_2_ACCEPTANCE.md`
+- Phase 3 acceptance: `docs/PHASE_3_ACCEPTANCE.md`
 - Phase 1 plan: `docs/superpowers/plans/2026-11-11-foundation.md`
 - Phase 2 plan: `docs/superpowers/plans/2026-11-14-domain-ui.md`
+- Phase 3 plan: `docs/superpowers/plans/2026-11-15-orchestrator.md`
+- Phase 4 plan: `docs/superpowers/plans/2026-11-24-intake.md`
 - Design spec: `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md`
 - Cloud handoff: `HANDOFF.md`
 

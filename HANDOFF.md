@@ -28,16 +28,24 @@
 ```
 
 ## 3. Branches
-- `main` — default; contains Phase 1 + Phase 2 plan doc + lockfile correction + cloud handoff. HEAD `052f2f4`.
-- `feat/phase-2-domain` — Phase 2 (Domain + UI), 19 commits from `1bea17e` to `74b9a4b`. Pushed to
-  origin; **open as PR #1** against `main`. Phase 3 work should branch from `main` after the PR merges.
+- `main` — default; contains Phase 1, Phase 2, and Phase 3. HEAD `c7f864a`. Green CI.
 - `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9`. Clean reproducible Phase 1 reference.
+- `feat/phase-2-domain`, `feat/phase-3-orchestrator-core`, `feat/phase-3-orchestrator` — merged
+  (PR #1, #3, #4 respectively). Kept on origin as history; do not branch from them.
+- Phase 4 work branches from `main`.
 
 ## 4. Migration status (GitHub)
 - Remote `origin` → `https://github.com/tcyber925-del/warp-software-factory.git` (HTTPS, auth via `gh`).
-- Pushed: `main`, `feat/phase-1-foundation`, `feat/phase-2-domain`.
-- Visibility: private. No CI, devcontainer, or Docker configured.
+- Visibility: private.
+- **CI is configured** (`.github/workflows/ci.yml`): deterministic checks (typecheck, lint, 268
+  unit/API tests, build) plus a Playwright E2E job, on every `push` to `main` and every PR.
+- **An advisory AI review is configured** (`.github/workflows/opencode-review.yaml`): runs on PRs,
+  posts findings as a comment. It is advisory only — CI is the gate. It can time out (25 min) or
+  fail on infrastructure; neither blocks a merge.
 - No secrets, `.env`, `data/`, `node_modules/`, or `dist/` are tracked (all gitignored).
+- **PR #7 (`ci/on-demand-review`) is still open and unmerged.** It adds a `/opencode` comment
+  trigger to re-review any PR, including a merged one. Until it merges, a review that was
+  cancelled or died on infrastructure cannot be re-run for that commit.
 
 ## 5. Setup in a cloud workspace
 ```bash
@@ -92,27 +100,41 @@ E2E on a host without Playwright's bundled Chromium but with a system Chromium: 
 - Recorded in `docs/PHASE_1_ACCEPTANCE.md` (verified commit `5e782d2`).
 - Automated checks all PASS. Manual checklist items (role views, logout, API key revocation, 429 retry-after, CSRF origin, `npm start`) remain to be confirmed by a human.
 
-## 11. Phase 2 acceptance (complete, pending merge)
+## 11. Phase 2 acceptance (complete, merged)
 - Recorded in `docs/PHASE_2_ACCEPTANCE.md`.
-- Automated checks all PASS (typecheck, lint, 117 unit/API, build, 22 E2E, production smoke).
+- Merged as PR #1 (squash, `58fc7fc`). Automated checks all PASS.
 - Manual checklist items (9, listed in the acceptance doc) remain to be confirmed by a human.
-- Open as **PR #1**. Tasks 1–10 had independent reviewer subagents; Tasks 11–12 were reviewed
-  inline by the controller (subagent dispatches were killed by session restarts). A fresh
-  reviewer pass over `c3fb8c6..d66ddbb` is advised before merge.
 
-## 11a. Phase 3 acceptance (complete, no PR yet)
+## 11a. Phase 3 acceptance (complete, merged)
 - Recorded in `docs/PHASE_3_ACCEPTANCE.md`.
-- Automated checks all PASS (typecheck, lint, 223 unit/API, build, 27 E2E, production smoke).
-- Manual checklist (8 items, listed in the acceptance doc) is recorded with the observed
-  end-to-end result; items 3–8 remain for a human to reconfirm in the UI.
-- Process note: Tasks 1–6 were implemented inline before the SDD workflow was applied; retrofit
-  per-task reviews and four fix batches (A–D) followed, then Tasks 7–11 ran inline under
-  `executing-plans` after three subagent dispatches were killed by environment restarts. A fresh
-  whole-branch review over `58fc7fc..HEAD` is advised before opening the PR.
+- Merged as **PR #3** (core, squash `b02c520`) then **PR #4** (surface, squash `c7f864a`).
+- Automated checks all PASS: typecheck, lint, 268 unit/API tests, build, 27 E2E, production smoke.
+- The eight findings from the `7157b82` advisory review are closed.
+- Manual checklist (8 items, listed in the acceptance doc): items 1–2 were observed end to end;
+  **items 3–8 remain for a human to confirm in the UI.**
+- Note for future merges: PR #3 and #4 were stacked. Squash-merging the base rewrites history, so
+  the stacked PR cannot simply be retargeted — its own commits must be replayed onto the new
+  `main`. That was done here as a single commit with the identical final tree, verified by
+  comparing `git rev-parse HEAD^{tree}`.
+- Note on `main`'s CI: the squash of PR #3 alone left `main` red once, because core's
+  `demo-harness.test.ts` gave the C2 verify test a 30s budget while the code's worst case is
+  15s app boot + 15s navigation + 15s selector = 45s. PR #4 raises it to 60s and fixes it.
+  Treat a red `main` after a stacked merge as a signal to check the *base* PR, not just the tip.
 
 ## 12. Next work — Phase 4 (Intake)
-- Scope (spec §22): intake from Slack, Linear, Jira, GitHub, and email; normalization into work
-  items; source links and requester identity; the intake surface.
+- Scope (spec §22): **automations, the matcher, the scheduler, webhooks, provider adapters,
+  outbox, home.** Detail lives in spec §11.
+- **Nothing for Phase 4 exists yet.** No `automations`, `automation_schedules`,
+  `webhook_endpoints`, `webhook_deliveries`, or `outbox_messages` tables; no routes; no
+  `cron-parser` dependency; no plan doc. Two things were built to receive it: `work_items.
+  source_type` already allows `SCHEDULE|WEBHOOK|INTEGRATION`, and `integrations` already has a
+  `SIMULATED` status for demo mode.
+- **Start with a plan doc**, following the convention of the three existing ones in
+  `docs/superpowers/plans/`. Phase 4 is large enough to want the same two-PR split: core (schema +
+  matcher + scheduler + webhook ingress) and surface (adapters + outbox + intake UI).
+- Highest-risk piece is the **§11.3 automation matcher**: ten ANDed filter operators with explicit
+  edge cases ("missing keys fail `in`, pass `not_in`", depth/leaf/value limits, rejecting a value
+  in both `in` and `not_in`). Write those tests first.
 - Phase 3 delivered: the run queue and lifecycle, the demo harness, local Git worktrees and
   branches, pull request records, human gates (spec approval, PR review, merge), attention items,
   and the run and attention API/UI. Recorded in `docs/PHASE_3_ACCEPTANCE.md`.
@@ -121,7 +143,8 @@ E2E on a host without Playwright's bundled Chromium but with a system Chromium: 
   server-side; the demo harness must produce real Git branches, commits, diffs, tests, and PR
   records; live harnesses stay unavailable until Phase 6.
 - Phase 3 known limits: live harnesses, Computer Use, remote runners, and multi-repo PR fan-out
-  are not implemented.
+  are not implemented. Phase 4 webhooks will therefore start runs that only the demo harness can
+  execute — state this in the Phase 4 acceptance doc so it is not mistaken for a regression.
 
 ## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).
