@@ -40,12 +40,16 @@
 - **CI is configured** (`.github/workflows/ci.yml`): deterministic checks (typecheck, lint, 268
   unit/API tests, build) plus a Playwright E2E job, on every `push` to `main` and every PR.
 - **An advisory AI review is configured** (`.github/workflows/opencode-review.yaml`): runs on PRs,
-  posts findings as a comment. It is advisory only — CI is the gate. It can time out (25 min) or
+  posts findings as a comment. It is advisory only — CI is the gate. It can time out (90 min) or
   fail on infrastructure; neither blocks a merge.
+- **Re-run a review on demand by commenting `/opencode`** on the PR. This also works for a merged
+  PR while its branch still exists, which is the only way to review a push whose original run was
+  cancelled. A `guard` job checks that the commenter has write access and that the PR is not from
+  a fork before allocating a runner.
+  - Residual risk to verify in Settings → Actions → General: the review token holds
+    `pull-requests: write`, so "agents never approve" depends on **"Allow GitHub Actions to create
+    and approve pull requests"** staying **off**.
 - No secrets, `.env`, `data/`, `node_modules/`, or `dist/` are tracked (all gitignored).
-- **PR #7 (`ci/on-demand-review`) is still open and unmerged.** It adds a `/opencode` comment
-  trigger to re-review any PR, including a merged one. Until it merges, a review that was
-  cancelled or died on infrastructure cannot be re-run for that commit.
 
 ## 5. Setup in a cloud workspace
 ```bash
