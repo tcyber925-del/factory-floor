@@ -3,7 +3,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Db } from '../../db/client';
-import { webhookDeliveries, webhookEndpoints } from '../../db/schema';
+import { webhookDeliveries, webhookEndpoints, workItems } from '../../db/schema';
 import { writeAudit } from '../../core/audit';
 import { newId } from '../../core/ids';
 import { AppError } from '../../shared/errors';
@@ -67,6 +67,32 @@ function isUniqueViolation(error: unknown): boolean {
 export function createWebhookEndpointRoutes(deps: { db: Db }) {
   const { db } = deps;
 
+  /**
+   * Maps delivery id to the work item uid it created. Intake records the delivery
+   * id in `source_ref` rather than a column, so the link lives in the JSON and is
+   * resolved here for the delivery log.
+   */
+  function workItemsStartedByDeliveries(factoryId: string): Map<string, string> {
+    const rows = db
+      .select({ uid: workItems.uid, sourceRef: workItems.sourceRef })
+      .from(workItems)
+      .where(eq(workItems.factoryId, factoryId))
+      .all();
+    const started = new Map<string, string>();
+    for (const row of rows) {
+      let ref: unknown;
+      try {
+        ref = JSON.parse(row.sourceRef);
+      } catch {
+        continue;
+      }
+      if (typeof ref !== 'object' || ref === null) continue;
+      const deliveryId = (ref as { deliveryId?: unknown }).deliveryId;
+      if (typeof deliveryId === 'string') started.set(deliveryId, row.uid);
+    }
+    return started;
+  }
+
   function findEndpoint(factoryId: string, uid: string): EndpointRow {
     const row = db
       .select()
@@ -117,6 +143,7 @@ export function createWebhookEndpointRoutes(deps: { db: Db }) {
           .orderBy(desc(webhookDeliveries.receivedAt))
           .limit(limit)
           .all();
+        const startedBy = workItemsStartedByDeliveries(factory.id);
         return {
           deliveries: rows.map((delivery) => ({
             id: delivery.id,
@@ -125,6 +152,7 @@ export function createWebhookEndpointRoutes(deps: { db: Db }) {
             deliveryId: delivery.deliveryId,
             outcome: delivery.outcome,
             receivedAt: delivery.receivedAt,
+            workItemUid: startedBy.get(delivery.deliveryId) ?? null,
           })),
         };
       },
