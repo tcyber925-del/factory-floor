@@ -49,6 +49,12 @@ function configOf(row: EndpointRow): EndpointConfig {
   };
 }
 
+/** First value of a header, which may arrive repeated as an array. */
+function one(headers: Headers, name: string): string | undefined {
+  const value = headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+
 function headersOf(request: { headers: Record<string, unknown> }): Headers {
   const out: Headers = {};
   for (const [key, value] of Object.entries(request.headers)) {
@@ -216,6 +222,92 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
     // The URL-token variant: the token is in the path and compared as a hash.
     app.post('/webhooks/w/:uid/:token', handle);
 
+    // Provider webhooks arrive at a fixed path. The factory is resolved from
+    // the provider endpoint configured for that provider, and each verifies its
+    // own signature scheme before anything is normalized.
+    for (const route of PROVIDER_ROUTES) {
+      app.post(route.path, async (request, reply) => {
+        const headers = headersOf(request);
+        const rawBody = ((request as unknown as RawRequest).rawBody ?? Buffer.from('')).toString(
+          'utf8',
+        );
+        const body =
+          typeof request.body === 'object' && request.body !== null
+            ? (request.body as Record<string, unknown>)
+            : {};
+
+        const endpoint = db
+          .select()
+          .from(webhookEndpoints)
+          .where(
+            and(
+              eq(webhookEndpoints.name, route.provider),
+              eq(webhookEndpoints.enabled, true),
+            ),
+          )
+          .get();
+
+        // Slack's one-time URL verification carries no signature and creates
+        // no work; it must be answered before any auth check.
+        if (route.provider === 'slack' && body.type === 'url_verification') {
+          reply.code(200);
+          return { challenge: body.challenge };
+        }
+
+        if (endpoint === undefined) {
+          reply.code(404);
+          return { error: { code: 'not_found', message: 'No endpoint for this provider' } };
+        }
+
+        const config = configOf(endpoint);
+        if (config.authMode === 'signature') {
+          const verified = verifyWebhook(
+            config,
+            headers,
+            rawBody,
+            resolveSecret(db, endpoint, secretKey),
+            undefined,
+            Date.parse(now()),
+          );
+          if (!verified.ok) {
+            reply.code(401);
+            return { error: { code: 'unauthorized', message: 'Webhook authentication failed' } };
+          }
+        }
+
+        const event = providerEventName(route.provider, headers, body);
+
+        if (event === undefined) {
+          // An event type the factory cannot act on is acknowledged, not failed:
+          // a provider retries a non-2xx, and the retry would never succeed.
+          reply.code(202);
+          return { accepted: false, reason: 'unsupported event' };
+        }
+
+        const deliveryId =
+          one(headers, 'x-github-delivery') ??
+          one(headers, 'x-warp-delivery-id') ??
+          deliveryIdFor({ endpoint: config, headers, rawBody });
+
+        const result = enqueueFromEvent(db, {
+          factoryId: endpoint.factoryId,
+          provider: route.provider,
+          event,
+          payload: body,
+          deliveryId,
+          dataDir,
+          now,
+        });
+
+        reply.code(202);
+        return {
+          delivery_id: deliveryId,
+          enqueued: result.enqueued,
+          continued: result.continued ?? false,
+        };
+      });
+    }
+
     app.get('/api/app/webhooks/:uid/deliveries', { preHandler: app.authenticate }, async (request) => {
       const { uid } = request.params as { uid: string };
       const endpoint = db
@@ -234,3 +326,74 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
     });
   };
 }
+
+/** GitHub sends `X-GitHub-Event` plus an `action`; the schema keys on both. */
+function githubEventName(headers: Headers, body: Record<string, unknown>): string | undefined {
+  const kind = one(headers, 'x-github-event');
+  const action = typeof body.action === 'string' ? body.action : undefined;
+  const table: Record<string, Record<string, string>> = {
+    issues: {
+      opened: 'issue_created',
+      labeled: 'issue_labeled',
+      assigned: 'issue_assigned',
+      opened_mentioned: 'issue_mentioned',
+    },
+    issue_comment: { created: 'issue_commented' },
+    pull_request: {
+      opened: 'pull_request_opened',
+      closed: 'pull_request_closed',
+      reopened: 'pull_request_reopened',
+      labeled: 'pull_request_labeled',
+      synchronize: 'pull_request_synchronized',
+      ready_for_review: 'pull_request_ready',
+      assigned: 'pull_request_assigned',
+    },
+    pull_request_review: { submitted: 'pull_request_review_submitted' },
+    pull_request_review_comment: { created: 'pull_request_commented' },
+    push: { '': 'push' },
+    workflow_run: { completed: 'workflow_run_completed' },
+    check_suite: { completed: 'check_suite_completed' },
+    status: { '': 'commit_status' },
+  };
+  const events = kind === undefined ? undefined : table[kind];
+  if (events === undefined) return undefined;
+  return events[action ?? ''] ?? events[''];
+}
+
+/**
+ * The schema names an event; a provider names it its own way. Slack nests the
+ * type under `event.type` and wraps reactions in `event.type` too, so the shape
+ * differs per provider rather than being one string field.
+ */
+function providerEventName(
+  provider: 'github' | 'slack' | 'linear' | 'jira' | 'gitlab' | 'azure_devops' | 'teams',
+  headers: Headers,
+  body: Record<string, unknown>,
+): string | undefined {
+  if (provider === 'github') return githubEventName(headers, body);
+
+  const event = body.event;
+  if (typeof event === 'object' && event !== null) {
+    const type = (event as Record<string, unknown>).type;
+    if (typeof type === 'string') return type;
+  }
+
+  if (typeof body.type === 'string') return body.type;
+  if (typeof body.event === 'string') return body.event;
+  if (typeof body.action === 'string') return body.action;
+  if (typeof body.webhookEvent === 'string') return body.webhookEvent;
+  return undefined;
+}
+
+const PROVIDER_ROUTES: Array<{
+  path: string;
+  provider: 'github' | 'slack' | 'linear' | 'jira' | 'gitlab' | 'azure_devops' | 'teams';
+}> = [
+  { path: '/webhooks/github', provider: 'github' },
+  { path: '/webhooks/slack', provider: 'slack' },
+  { path: '/webhooks/linear', provider: 'linear' },
+  { path: '/webhooks/jira', provider: 'jira' },
+  { path: '/webhooks/gitlab', provider: 'gitlab' },
+  { path: '/webhooks/azure-devops', provider: 'azure_devops' },
+  { path: '/webhooks/teams', provider: 'teams' },
+];
