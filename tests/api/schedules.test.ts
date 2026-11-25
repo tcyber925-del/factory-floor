@@ -136,6 +136,30 @@ describe('schedule routes', () => {
     expect(updated.json().schedule.nextRunAt).not.toBe(before);
   });
 
+  it('refuses to schedule an automation declared in the definition tree', async () => {
+    const factoryId = (
+      ctx.sqlite.prepare('select id from factories where uid = ?').get(FACTORY_UID) as {
+        id: string;
+      }
+    ).id;
+    ctx.sqlite
+      .prepare(
+        `insert into automations (id,uid,factory_id,name,provider,event,filters,prompt,enabled,source,created_at,updated_at)
+         values ('auto_sched_def','auto-sched-def-uid',?,'From file','schedule','scheduled','{}','Do it.',1,'DEFINITION',?,?)`,
+      )
+      .run(factoryId, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/automations/auto-sched-def-uid/schedule`,
+      headers: { cookie: admin },
+      payload: { cron: '0 9 * * *' },
+    });
+    // The definition owns the automation, so a UI-made schedule would be undone
+    // by the next apply. Refuse rather than accept a write that cannot last.
+    expect(created.statusCode).toBe(409);
+  });
+
   it('forbids a viewer from creating a schedule', async () => {
     const automationUid = await createScheduledAutomation(ctx, admin);
     const response = await ctx.app.inject({

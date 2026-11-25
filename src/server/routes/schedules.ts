@@ -44,13 +44,27 @@ function nextRunFor(cron: string): string {
 export function createScheduleRoutes(deps: { db: Db }) {
   const { db } = deps;
 
-  function findAutomationId(factoryId: string, automationUid: string): string {
+  /**
+   * Resolves the automation a schedule belongs to, for a mutating route. A
+   * file-declared automation owns its schedule in the definition tree, so a
+   * UI-made one would be undone by the next apply: refuse the write. Every
+   * schedule mutation goes through here, so the guard covers create, update,
+   * and delete.
+   */
+  function findMutableAutomationId(factoryId: string, automationUid: string): string {
     const row = db
-      .select({ id: automations.id })
+      .select({ id: automations.id, source: automations.source })
       .from(automations)
       .where(and(eq(automations.factoryId, factoryId), eq(automations.uid, automationUid)))
       .get();
     if (row === undefined) throw new AppError('resource_not_found', 'Automation not found', 404);
+    if (row.source === 'DEFINITION') {
+      throw new AppError(
+        'invalid_request',
+        'This automation is declared in the definition tree; change its schedule there',
+        409,
+      );
+    }
     return row.id;
   }
 
@@ -72,7 +86,7 @@ export function createScheduleRoutes(deps: { db: Db }) {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'EDITOR');
         const user = request.auth;
         if (user === null) throw new AppError('not_authorized', 'Sign in required', 401);
-        const automationId = findAutomationId(factory.id, request.params.automationUid);
+        const automationId = findMutableAutomationId(factory.id, request.params.automationUid);
         const body = CreateBody.parse(request.body);
         const nextRunAt = nextRunFor(body.cron);
 
@@ -122,7 +136,7 @@ export function createScheduleRoutes(deps: { db: Db }) {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'EDITOR');
         const user = request.auth;
         if (user === null) throw new AppError('not_authorized', 'Sign in required', 401);
-        const automationId = findAutomationId(factory.id, request.params.automationUid);
+        const automationId = findMutableAutomationId(factory.id, request.params.automationUid);
         const existing = findSchedule(automationId);
         const body = UpdateBody.parse(request.body);
 
@@ -169,7 +183,7 @@ export function createScheduleRoutes(deps: { db: Db }) {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'EDITOR');
         const user = request.auth;
         if (user === null) throw new AppError('not_authorized', 'Sign in required', 401);
-        const automationId = findAutomationId(factory.id, request.params.automationUid);
+        const automationId = findMutableAutomationId(factory.id, request.params.automationUid);
         const existing = findSchedule(automationId);
 
         db.transaction(() => {

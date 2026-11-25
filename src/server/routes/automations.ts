@@ -197,6 +197,13 @@ export function createAutomationRoutes(deps: { db: Db }) {
         const user = request.auth;
         if (user === null) throw new AppError('not_authorized', 'Sign in required', 401);
         const existing = findAutomation(factory.id, request.params.automationUid);
+        if (existing.source === 'DEFINITION') {
+          throw new AppError(
+            'invalid_request',
+            'This automation is declared in the definition tree; change it there',
+            409,
+          );
+        }
         const body = UpdateBody.parse(request.body);
         assertAgentExists(body.agentId);
 

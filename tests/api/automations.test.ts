@@ -163,6 +163,41 @@ describe('automation routes', () => {
     expect(names).not.toContain('Delete me');
   });
 
+  it('refuses to patch or delete an automation declared in the definition tree', async () => {
+    const factoryId = (
+      ctx.sqlite.prepare('select id from factories where uid = ?').get(FACTORY_UID) as {
+        id: string;
+      }
+    ).id;
+    ctx.sqlite
+      .prepare(
+        `insert into automations (id,uid,factory_id,name,provider,event,filters,prompt,enabled,source,created_at,updated_at)
+         values ('auto_def','auto-def-uid',?,'From file','github','issue_created','{}','Do it.',1,'DEFINITION',?,?)`,
+      )
+      .run(factoryId, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+
+    const patched = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/${FACTORY_UID}/automations/auto-def-uid`,
+      headers: { cookie: admin },
+      payload: { prompt: 'Changed by hand.' },
+    });
+    expect(patched.statusCode).toBe(409);
+
+    const removed = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/app/factories/${FACTORY_UID}/automations/auto-def-uid`,
+      headers: { cookie: admin },
+    });
+    expect(removed.statusCode).toBe(409);
+
+    // A rejected write must not have mutated the row.
+    const row = ctx.sqlite
+      .prepare('select prompt from automations where uid = ?')
+      .get('auto-def-uid') as { prompt: string };
+    expect(row.prompt).toBe('Do it.');
+  });
+
   it('forbids a viewer from mutating', async () => {
     const create = await ctx.app.inject({
       method: 'POST',
