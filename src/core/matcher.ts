@@ -5,19 +5,20 @@
  * run starts, never what it may read.
  */
 
-export type FilterScalar = string | number | boolean;
+export type FilterScalar = string | number | boolean | null;
 export type FilterValue =
   | FilterScalar[]
   | {
       in?: FilterScalar[];
       not_in?: FilterScalar[];
       exists?: boolean;
+      contains?: string[];
     };
 export interface FilterTree {
   [field: string]: FilterValue | FilterTree;
 }
 
-const OPERATOR_KEYS = new Set(['in', 'not_in', 'exists']);
+const OPERATOR_KEYS = new Set(['in', 'not_in', 'exists', 'contains']);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -47,6 +48,13 @@ function matchesNotIn(payload: unknown, values: FilterScalar[]): boolean {
   return !values.some((v) => equals(payload, v));
 }
 
+/** `contains` matches a string holding ANY keyword as a case-sensitive substring. */
+function matchesContains(payload: unknown, keywords: string[]): boolean {
+  if (keywords.length === 0) return true;
+  if (typeof payload !== 'string') return false;
+  return keywords.some((keyword) => payload.includes(keyword));
+}
+
 function evaluateOperators(operators: Record<string, unknown>, payload: unknown): boolean {
   if (operators.exists !== undefined) {
     const present = payload !== undefined;
@@ -64,6 +72,13 @@ function evaluateOperators(operators: Record<string, unknown>, payload: unknown)
   }
   if (operators.not_in !== undefined) {
     if (!matchesNotIn(payload, operators.not_in as FilterScalar[])) return false;
+  }
+  if (operators.contains !== undefined) {
+    const keywords = operators.contains as string[];
+    if (keywords.length > 0) {
+      if (payload === undefined) return false;
+      if (!matchesContains(payload, keywords)) return false;
+    }
   }
 
   return true;

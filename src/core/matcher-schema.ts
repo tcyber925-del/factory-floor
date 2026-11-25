@@ -9,7 +9,7 @@ export const MAX_DEPTH = 10;
 export const MAX_LEAF_FIELDS = 64;
 export const MAX_VALUES_PER_SET = 32;
 
-const OPERATOR_KEYS = new Set(['in', 'not_in', 'exists']);
+const OPERATOR_KEYS = new Set(['in', 'not_in', 'exists', 'contains']);
 
 export type ValidationResult = { ok: true } | { ok: false; issues: string[] };
 
@@ -22,8 +22,14 @@ function isOperatorObject(value: Record<string, unknown>): boolean {
   return keys.length > 0 && keys.every((key) => OPERATOR_KEYS.has(key));
 }
 
-function isScalar(value: unknown): value is string | number | boolean {
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+function isScalar(value: unknown): value is string | number | boolean | null {
+  // The authoritative automation schema allows null inside in/not_in sets.
+  return (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  );
 }
 
 interface WalkState {
@@ -58,6 +64,17 @@ function checkOperators(operators: Record<string, unknown>, path: string, state:
 
   if (operators.in !== undefined) checkSet(operators.in, `${path}.in`, state);
   if (operators.not_in !== undefined) checkSet(operators.not_in, `${path}.not_in`, state);
+  if (operators.contains !== undefined) {
+    checkSet(operators.contains, `${path}.contains`, state);
+    if (Array.isArray(operators.contains)) {
+      for (const keyword of operators.contains) {
+        if (typeof keyword !== 'string' || keyword.length === 0) {
+          state.issues.push(`${path}.contains must hold non-empty strings`);
+          break;
+        }
+      }
+    }
+  }
   if (operators.exists !== undefined && typeof operators.exists !== 'boolean') {
     state.issues.push(`${path}.exists must be a boolean`);
   }
