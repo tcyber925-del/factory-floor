@@ -109,3 +109,51 @@ describe('matcher: counter-intuitive rules', () => {
     expect(matchesFilters({ repo: { not_in: ['a'] } }, { repo: null })).toBe(true);
   });
 });
+
+describe('matcher: contains operator (payload patterns)', () => {
+  it('matches when the string holds any keyword as a substring', () => {
+    expect(matchesFilters({ body: { contains: ['fatal'] } }, { body: 'FATAL: boom' })).toBe(
+      false,
+    );
+    expect(matchesFilters({ body: { contains: ['fatal'] } }, { body: 'a fatal error' })).toBe(
+      true,
+    );
+    expect(matchesFilters({ body: { contains: ['oops', 'boom'] } }, { body: 'boom' })).toBe(true);
+  });
+
+  it('is case-sensitive', () => {
+    expect(matchesFilters({ body: { contains: ['Fatal'] } }, { body: 'fatal' })).toBe(false);
+  });
+
+  it('fails contains on a missing key and on a non-string', () => {
+    expect(matchesFilters({ body: { contains: ['x'] } }, {})).toBe(false);
+    expect(matchesFilters({ body: { contains: ['x'] } }, { body: 42 })).toBe(false);
+  });
+
+  it('does not restrict on an empty contains list', () => {
+    expect(matchesFilters({ body: { contains: [] } }, { body: 'anything' })).toBe(true);
+    expect(matchesFilters({ body: { contains: [] } }, {})).toBe(true);
+  });
+
+  it('ands contains with in on the same field', () => {
+    const filters = { body: { in: ['a fatal error'], contains: ['fatal'] } };
+    expect(matchesFilters(filters, { body: 'a fatal error' })).toBe(true);
+    expect(matchesFilters(filters, { body: 'a warning' })).toBe(false);
+  });
+
+  it('matches nested payload patterns with contains', () => {
+    const filters = { event: { message: { contains: ['timeout'] } } };
+    expect(matchesFilters(filters, { event: { message: 'read timeout' } })).toBe(true);
+    expect(matchesFilters(filters, { event: { message: 'ok' } })).toBe(false);
+  });
+});
+
+describe('matcher: null values in sets', () => {
+  it('matches an explicit null in the payload', () => {
+    expect(matchesFilters({ assignee: { in: [null] } }, { assignee: null })).toBe(true);
+  });
+
+  it('does not match a null against a string set', () => {
+    expect(matchesFilters({ assignee: { in: ['ada'] } }, { assignee: null })).toBe(false);
+  });
+});

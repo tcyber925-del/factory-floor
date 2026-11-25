@@ -304,6 +304,18 @@ export type DeliveryOutcome = (typeof DELIVERY_OUTCOMES)[number];
 export const OUTBOX_STATUSES = ['SIMULATED','SENT','FAILED'] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 
+/** §11.2. The envelope every intake path produces before matching. */
+export interface FactoryEvent {
+  id: string;
+  provider: AutomationProvider;
+  event: string;
+  payload: unknown;
+  deliveryId?: string;
+  receivedAt: string;
+  factoryId?: string;
+  headers?: Record<string, string>;
+}
+
 export interface AutomationDto {
   id: string; uid: string; factoryId: string; factoryUid: string; name: string;
   provider: AutomationProvider; event: string; filters: Record<string, unknown>;
