@@ -86,7 +86,7 @@ function fieldsFor(
     case 'factory':
       return normalizeFactory(event, payload);
     case 'schedule':
-      return normalizeSchedule(event, payload, options);
+      return normalizeSchedule(event, payload);
     default:
       return {};
   }
@@ -100,18 +100,14 @@ function normalizeFactory(event: string, payload: unknown): Fields {
   return typeof to === 'string' ? { stages: [to] } : {};
 }
 
-function normalizeSchedule(
-  event: string,
-  payload: unknown,
-  options: NormalizeOptions,
-): Fields {
+function normalizeSchedule(event: string, payload: unknown): Fields {
   if (event !== 'cron_fired') return {};
   const scheduleId =
     typeof payload === 'object' && payload !== null
       ? (payload as Record<string, unknown>).scheduleId
       : undefined;
   const ids = typeof scheduleId === 'string' ? [scheduleId] : [];
-  return options.deliveryId === undefined ? { schedule_ids: ids } : { schedule_ids: ids };
+  return { schedule_ids: ids };
 }
 
 /**

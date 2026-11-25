@@ -39,6 +39,14 @@ function subjectOf(payload: unknown): unknown {
   return at(payload, 'pull_request') ?? at(payload, 'issue');
 }
 
+/** Title and body text, which is what the schema's `keywords` filter matches. */
+function keywordsOf(payload: unknown): string[] {
+  const subject = subjectOf(payload);
+  const title = str(at(subject, 'title'));
+  const body = str(at(subject, 'body'));
+  return [title, body].filter((value): value is string => value !== undefined);
+}
+
 function pathsOf(payload: unknown): string[] {
   const paths: string[] = [];
   for (const commit of Array.isArray(at(payload, 'commits')) ? (at(payload, 'commits') as unknown[]) : []) {
@@ -51,11 +59,14 @@ function pathsOf(payload: unknown): string[] {
 }
 
 /** @openhands mentions, used for the `mentioned` field. */
-function mentionedOf(payload: unknown): string[] {
-  const body = str(at(subjectOf(payload), 'body'));
+function mentionedInText(body: string | undefined): string[] {
   if (body === undefined) return [];
-  const handles = body.match(/@([A-Za-z0-9-]+)/g) ?? [];
-  return handles.map((handle) => handle.slice(1));
+  return (body.match(/@([A-Za-z0-9-]+)/g) ?? []).map((handle) => handle.slice(1));
+}
+
+/** @openhands mentions, used for the `mentioned` field. */
+function mentionedOf(payload: unknown): string[] {
+  return mentionedInText(str(at(subjectOf(payload), 'body')));
 }
 
 function issueFields(payload: unknown): Fields {
@@ -68,8 +79,9 @@ function issueFields(payload: unknown): Fields {
     labels: labelsOf(issue),
     authors: authorOf(issue),
     assignees: assigneesOf(issue),
+    keywords: keywordsOf(payload),
     skip_bots: DEFAULT_SKIP_BOTS,
-    });
+  });
 }
 
 function pullRequestFields(payload: unknown): Fields {
@@ -81,10 +93,42 @@ function pullRequestFields(payload: unknown): Fields {
     labels: labelsOf(pr),
     authors: authorOf(pr),
     assignees: assigneesOf(pr),
+    keywords: keywordsOf(payload),
     pr_numbers: numberList(at(pr, 'number')),
     branches: strings(at(pr, 'head', 'ref')),
     base_branches: strings(at(pr, 'base', 'ref')),
-    });
+    paths: pathsOf(payload),
+  });
+}
+
+/** A review names its state and its reviewer, and mentions in its body. */
+function reviewFields(payload: unknown): Fields {
+  const review = at(payload, 'review');
+  if (!isRecord(review)) return {};
+  const pr = at(payload, 'pull_request');
+  return compact({
+    skip_bots: DEFAULT_SKIP_BOTS,
+    repos: reposOf(payload),
+    authors: authorOf(pr),
+    labels: labelsOf(pr),
+    review_states: strings(at(review, 'state')),
+    reviewers: strings(at(review, 'user', 'login')),
+    mentioned: mentionedInText(str(at(review, 'body'))),
+    keywords: [str(at(pr, 'title')), str(at(review, 'body'))].filter(
+      (value): value is string => value !== undefined,
+    ),
+  });
+}
+
+/** A review request names the reviewers and teams asked to look. */
+function reviewRequestedFields(payload: unknown): Fields {
+  return compact({
+    skip_bots: DEFAULT_SKIP_BOTS,
+    repos: reposOf(payload),
+    authors: authorOf(at(payload, 'pull_request')),
+    reviewers: pluck(at(payload, 'requested_reviewers'), 'login'),
+    reviewer_teams: pluck(at(payload, 'requested_teams'), 'slug'),
+  });
 }
 
 function numberList(value: unknown): number[] {
@@ -93,18 +137,33 @@ function numberList(value: unknown): number[] {
 }
 
 
+/** `mentioned` is declared only on the mention events, so add it only there. */
+function withMentioned(event: string, fields: Fields, payload: unknown): Fields {
+  if (event !== 'issue_mentioned' && event !== 'pull_request_mentioned') return fields;
+  return compact({ ...fields, mentioned: mentionedOf(payload) });
+}
+
 export function normalizeGithub(event: string, payload: unknown): Fields {
   if (event.startsWith('issue_')) {
-    return issueFields(payload);
+    return withMentioned(event, issueFields(payload), payload);
+  }
+
+  if (event === 'pull_request_review_submitted') {
+    return reviewFields(payload);
+  }
+
+  if (event === 'pull_request_review_requested') {
+    return reviewRequestedFields(payload);
   }
 
   if (event.startsWith('pull_request_')) {
-    return pullRequestFields(payload);
+    return withMentioned(event, pullRequestFields(payload), payload);
   }
 
   switch (event) {
     case 'push': {
       return compact({
+        skip_bots: DEFAULT_SKIP_BOTS,
         repos: reposOf(payload),
         branches: strings(branchFromRef(at(payload, 'ref'))),
         paths: pathsOf(payload),

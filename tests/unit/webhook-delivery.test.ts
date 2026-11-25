@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
-import { TokenBucket, recordDelivery, recentDeliveries } from '../../src/core/webhooks';
-import { webhookDeliveries } from '../../src/db/schema';
+import { TokenBucket, isDuplicateDelivery, recordDelivery, recentDeliveries } from '../../src/core/webhooks';
+import { auditLog, webhookDeliveries } from '../../src/db/schema';
 import { eq } from 'drizzle-orm';
 import { hashToken } from '../../src/core/crypto';
 import { mkdtempSync } from 'node:fs';
@@ -137,6 +137,52 @@ describe('recordDelivery: the delivery log', () => {
     });
     expect(second.inserted).toBe(false);
     expect(ctx.db.select().from(webhookDeliveries).all()).toHaveLength(1);
+  });
+
+  it('does not let a rejected delivery claim the id an authentic one needs', () => {
+    // An unauthenticated caller guesses a delivery id and sends a bad signature.
+    recordDelivery(ctx.db, {
+      endpointId: 'wh_1',
+      deliveryId: 'd1',
+      outcome: 'UNAUTHORIZED',
+      payload: '{"a":1}',
+      receivedAt: NOW,
+    });
+
+    // The authentic delivery with that id must still be accepted.
+    expect(isDuplicateDelivery(ctx.db, 'wh_1', 'd1')).toBe(false);
+    const accepted = recordDelivery(ctx.db, {
+      endpointId: 'wh_1',
+      deliveryId: 'd1',
+      outcome: 'ACCEPTED',
+      payload: '{"a":1}',
+      receivedAt: NOW,
+    });
+    expect(accepted.inserted).toBe(true);
+    expect(isDuplicateDelivery(ctx.db, 'wh_1', 'd1')).toBe(true);
+  });
+
+  it('writes an audit row for an accepted delivery only', () => {
+    recordDelivery(ctx.db, {
+      endpointId: 'wh_1',
+      deliveryId: 'bad',
+      outcome: 'UNAUTHORIZED',
+      payload: '{}',
+      receivedAt: NOW,
+    });
+    recordDelivery(ctx.db, {
+      endpointId: 'wh_1',
+      deliveryId: 'good',
+      outcome: 'ACCEPTED',
+      payload: '{}',
+      receivedAt: NOW,
+    });
+
+    const rows = ctx.db.select().from(auditLog).all();
+    // Rejected attempts stay in the trimmed delivery log; auditing them would
+    // let any unauthenticated caller grow audit_log without bound.
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.action).toBe('webhook.delivery');
   });
 
   it('retains at least 50 recent deliveries and trims older ones', () => {

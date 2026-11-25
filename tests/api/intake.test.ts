@@ -147,6 +147,30 @@ describe('POST /webhooks/github', () => {
     expect(response.statusCode).toBe(401);
   });
 
+  it('refuses a second factory claiming a provider name', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    // A *different* factory, so the (factory_id, name) index cannot be what
+    // rejects this: only the provider index makes a provider name single-owner.
+    ctx.sqlite
+      .prepare(
+        `insert into factories (id,uid,team_id,alias,name,created_at,updated_at)
+         values ('fac_other','other-factory',
+                 (select team_id from factories where uid='demo-payments'),
+                 'other','Other',?,?)`,
+      )
+      .run('2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+
+    expect(() =>
+      ctx.sqlite
+        .prepare(
+          `insert into webhook_endpoints
+            (id,uid,factory_id,name,token_hash,auth_mode,signature_scheme,secret_name,enabled,created_at,updated_at)
+           values ('wh_dup','whuid_dup','fac_other','github',?,'signature','github','GITHUB_WEBHOOK_SECRET',1,?,?)`,
+        )
+        .run(hashToken('unused'), '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+    ).toThrow(/UNIQUE constraint failed/);
+  });
+
   it('creates a work item for an issue event', async () => {
     seedProviderEndpoint(ctx, 'github');
     seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
@@ -211,6 +235,110 @@ describe('POST /webhooks/github', () => {
       .all();
     expect(after.length).toBeGreaterThan(before);
     expect(after.some((row) => row.content.includes('Any update on this?'))).toBe(true);
+  });
+
+  it.each(['WAITING_ON_HUMAN', 'BLOCKED', 'FAILED'] as const)(
+    'continues a thread whose work item is %s',
+    async (status) => {
+      seedProviderEndpoint(ctx, 'github');
+      seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+      seedProviderAutomation(ctx, { provider: 'github', event: 'issue_commented', filters: {} });
+
+      await ctx.app.inject({
+        method: 'POST',
+        url: '/webhooks/github',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'issues',
+          'x-hub-signature-256': sign(issuePayload(1, 'opened')).signature,
+        },
+        payload: sign(issuePayload(1, 'opened')).payload,
+      });
+      const workItemId = intakeWorkItems(ctx)[0]!.id;
+
+      // The item is still open, so a follow-up belongs to the same conversation.
+      ctx.db.update(workItems).set({ status }).where(eq(workItems.id, workItemId)).run();
+
+      const response = await ctx.app.inject({
+        method: 'POST',
+        url: '/webhooks/github',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'issue_comment',
+          'x-hub-signature-256': sign(commentPayload(1, 'Any update?')).signature,
+        },
+        payload: sign(commentPayload(1, 'Any update?')).payload,
+      });
+
+      expect(response.statusCode).toBe(202);
+      expect(intakeWorkItems(ctx)).toHaveLength(1);
+    },
+  );
+
+  it.each(['COMPLETE', 'CANCELLED'] as const)(
+    'opens a new work item when the previous one is %s',
+    async (status) => {
+      seedProviderEndpoint(ctx, 'github');
+      seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+      seedProviderAutomation(ctx, { provider: 'github', event: 'issue_commented', filters: {} });
+
+      await ctx.app.inject({
+        method: 'POST',
+        url: '/webhooks/github',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'issues',
+          'x-hub-signature-256': sign(issuePayload(1, 'opened')).signature,
+        },
+        payload: sign(issuePayload(1, 'opened')).payload,
+      });
+      const workItemId = intakeWorkItems(ctx)[0]!.id;
+      ctx.db.update(workItems).set({ status }).where(eq(workItems.id, workItemId)).run();
+
+      const response = await ctx.app.inject({
+        method: 'POST',
+        url: '/webhooks/github',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'issue_comment',
+          'x-hub-signature-256': sign(commentPayload(1, 'One more thing')).signature,
+        },
+        payload: sign(commentPayload(1, 'One more thing')).payload,
+      });
+
+      expect(response.statusCode).toBe(202);
+      expect(intakeWorkItems(ctx)).toHaveLength(2);
+    },
+  );
+
+  it('continues a Jira thread, which carries no repo', async () => {
+    seedProviderEndpoint(ctx, 'jira');
+    seedProviderAutomation(ctx, { provider: 'jira', event: 'issue_created', filters: {} });
+    seedProviderAutomation(ctx, { provider: 'jira', event: 'status_changed', filters: {} });
+
+    const payload = (key: string) => ({
+      webhookEvent: key === 'first' ? 'jira:issue_created' : 'jira:issue_updated',
+      issue: { key: 'ENG-7', fields: { project: { key: 'ENG' }, status: { id: '3' } } },
+      changelog: key === 'first' ? undefined : { items: [{ field: 'status' }] },
+    });
+
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/jira',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(payload('first')).signature },
+      payload: sign(payload('first')).payload,
+    });
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/jira',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(payload('second')).signature },
+      payload: sign(payload('second')).payload,
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
   });
 
   it('creates a new work item for a comment on an unlinked issue', async () => {

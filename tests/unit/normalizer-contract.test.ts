@@ -210,3 +210,208 @@ describe('normalizer contract: emitted keys are declared by the schema', () => {
     expect(undeclared).toEqual([]);
   });
 });
+
+/**
+ * The subset check above lets an omission pass: a normalizer that emits nothing
+ * at all satisfies "only declared keys". The review found real omissions this
+ * way, so a fully populated payload must reach every key the schema declares.
+ *
+ * Aliases are excluded because the schema declares both spellings of the same
+ * concept (`pr_numbers`/`prNumbers`) and a normalizer emits one of them.
+ */
+// Both spellings are declared for the same concept, and a normalizer emits the
+// one its payload actually carries: Slack sends ids, not channel/user names.
+const ALIASES = new Set([
+  'prNumbers',
+  'baseBranches',
+  'itemUsers',
+  'skip_bots',
+  'channels',
+  'users',
+]);
+
+const populated: Array<[AutomationProvider, string, unknown]> = [
+  [
+    'github',
+    'issue_created',
+    {
+      ...githubRepo,
+      issue: { ...githubIssue, body: 'ping @grace about this' },
+    },
+  ],
+  [
+    'github',
+    'issue_mentioned',
+    { ...githubRepo, issue: { ...githubIssue, body: 'ping @grace about this' } },
+  ],
+  [
+    'github',
+    'pull_request_opened',
+    {
+      ...githubRepo,
+      pull_request: { ...githubPr, body: 'see @grace' },
+      commits: [{ added: ['a.ts'], modified: [], removed: [] }],
+    },
+  ],
+  [
+    'github',
+    'pull_request_review_submitted',
+    {
+      ...githubRepo,
+      pull_request: githubPr,
+      review: { state: 'approved', user: { login: 'grace' }, body: 'lgtm @ada' },
+    },
+  ],
+  [
+    'github',
+    'pull_request_review_requested',
+    {
+      ...githubRepo,
+      pull_request: githubPr,
+      requested_reviewers: [{ login: 'grace' }],
+      requested_teams: [{ slug: 'platform' }],
+    },
+  ],
+  [
+    'gitlab',
+    'push',
+    { project: { path_with_namespace: 'acme/payments' }, ref: 'refs/heads/main' },
+  ],
+  [
+    'gitlab',
+    'bot_mentioned',
+    {
+      project: { path_with_namespace: 'acme/payments' },
+      object_attributes: { note: 'hey @openhands' },
+    },
+  ],
+  [
+    'azure_devops',
+    'work_item_created',
+    {
+      resource: {
+        fields: {
+          'System.AssignedTo': { uniqueName: 'grace@acme.test' },
+          'System.CreatedBy': { uniqueName: 'ada@acme.test' },
+          'System.Tags': 'bug; api',
+          'System.WorkItemType': 'Bug',
+          'System.Description': 'cc @openhands',
+        },
+      },
+    },
+  ],
+  [
+    'linear',
+    'comment_created',
+    {
+      data: {
+        id: 'cmt_1',
+        body: 'cc @ada',
+        userId: 'u_c',
+        issueId: 'iss_1',
+        issue: {
+          id: 'iss_1',
+          identifier: 'ENG-7',
+          projectId: 'p_1',
+          project: { name: 'Intake' },
+          stateId: 's_1',
+          state: { name: 'Todo' },
+          teamId: 't_1',
+          team: { name: 'ENG' },
+          labels: [{ name: 'bug' }],
+        },
+      },
+    },
+  ],
+  [
+    'github',
+    'push',
+    {
+      ...githubRepo,
+      ref: 'refs/heads/main',
+      commits: [{ added: ['a.ts'], modified: [], removed: [] }],
+    },
+  ],
+  [
+    'slack',
+    'app_mention',
+    { event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' } },
+  ],
+  [
+    'slack',
+    'reaction_added',
+    {
+      event: {
+        type: 'reaction_added',
+        user: 'U1',
+        reaction: 'eyes',
+        item: { channel: 'C1', text: 'deploy' },
+        item_user: 'U2',
+      },
+    },
+  ],
+  ['slack', 'member_joined_channel', { event: { channel: 'C1', user: 'U1' } }],
+  [
+    'teams',
+    'app_mention',
+    { channel: { id: '19:abc' }, team: { id: 'team-1' }, from: { id: 'user-1' }, text: 'hi' },
+  ],
+  [
+    'gitlab',
+    'merge_request',
+    {
+      project: { path_with_namespace: 'acme/payments' },
+      object_attributes: { action: 'open', source_branch: 'feature/x', target_branch: 'main' },
+    },
+  ],
+  [
+    'jira',
+    'app_mentioned',
+    { issue: { fields: { project: { key: 'ENG' }, labels: ['bug'], summary: 'help' } } },
+  ],
+  [
+    'linear',
+    'agent_session_created',
+    {
+      data: {
+        creatorId: 'u_c',
+        title: 'Nightly sweep',
+        projectId: 'p_1',
+        project: { name: 'Intake' },
+        teamId: 't_1',
+        team: { name: 'ENG' },
+        labels: [{ name: 'bug' }],
+      },
+    },
+  ],
+  [
+    'linear',
+    'issue_created',
+    {
+      data: {
+        id: 'iss_1',
+        title: 'Login fails',
+        description: 'cc @ada for triage',
+        assigneeId: 'u_a',
+        creatorId: 'u_c',
+        projectId: 'p_1',
+        project: { name: 'Intake' },
+        stateId: 's_1',
+        state: { name: 'Todo' },
+        teamId: 't_1',
+        team: { name: 'ENG' },
+        labels: [{ name: 'bug' }],
+      },
+    },
+  ],
+];
+
+describe('normalizer contract: a populated payload reaches every declared key', () => {
+  it.each(populated)('%s %s emits every declared key', (provider, event, payload) => {
+    const allowed = [...(declared.get(`${provider}|${event}`) ?? [])];
+    const { fields } = normalize(provider, event, payload);
+    const emitted = new Set(Object.keys(fields));
+    const missing = allowed.filter((key) => !ALIASES.has(key) && !emitted.has(key));
+    expect(missing).toEqual([]);
+  });
+});

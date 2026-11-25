@@ -1,6 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { webhookDeliveries } from '../db/schema';
+import { writeAudit } from './audit';
 import { newId, uuid } from './ids';
 
 const MICRO = 1_000_000;
@@ -28,6 +29,19 @@ export class TokenBucket {
   constructor(options: { capacity: number; refillPerMinute: number }) {
     this.#capacityMicro = options.capacity * MICRO;
     this.#refillPerMinute = options.refillPerMinute;
+  }
+
+  /**
+   * Drops buckets that have refilled to capacity. A full bucket behaves exactly
+   * like a bucket that was never seen, so forgetting it cannot change a later
+   * decision; without this the map keeps an entry per endpoint forever.
+   */
+  prune(nowMs: number): void {
+    for (const [key, bucket] of this.#buckets) {
+      const elapsed = Math.max(0, nowMs - bucket.updatedAt);
+      const refilledMicro = Math.floor((elapsed * this.#refillPerMinute * MICRO) / 60_000);
+      if (bucket.tokensMicro + refilledMicro >= this.#capacityMicro) this.#buckets.delete(key);
+    }
   }
 
   take(
@@ -106,19 +120,42 @@ export function recordDelivery(
     return { inserted: false, duplicate: true };
   }
 
-  db.insert(webhookDeliveries)
-    .values({
-      id: newId.webhookDelivery(),
-      uid: uuid(),
-      endpointId: input.endpointId,
-      deliveryId: input.deliveryId,
-      outcome: input.outcome,
-      payload: input.outcome === 'ACCEPTED' ? input.payload : null,
-      receivedAt: input.receivedAt,
-    })
-    .run();
+  // The delivery row and its audit row commit together, so an accepted delivery
+  // is never visible without a record of it. Only ACCEPTED is audited: rejected
+  // attempts are unauthenticated, and writing one row per bad request would let
+  // any caller grow audit_log, which has no retention trim. A rejected attempt
+  // is still recorded in webhook_deliveries, which does.
+  db.transaction(
+    (tx) => {
+      const txDb = tx as unknown as Db;
+      txDb
+        .insert(webhookDeliveries)
+        .values({
+          id: newId.webhookDelivery(),
+          uid: uuid(),
+          endpointId: input.endpointId,
+          deliveryId: input.deliveryId,
+          outcome: input.outcome,
+          payload: input.outcome === 'ACCEPTED' ? input.payload : null,
+          receivedAt: input.receivedAt,
+        })
+        .run();
 
-  trimDeliveries(db, input.endpointId);
+      if (input.outcome === 'ACCEPTED') {
+        writeAudit(txDb, {
+          actorUserId: null,
+          action: 'webhook.delivery',
+          subjectType: 'webhook_endpoint',
+          subjectId: input.endpointId,
+          detail: { deliveryId: input.deliveryId, outcome: input.outcome },
+        });
+      }
+
+      trimDeliveries(txDb, input.endpointId);
+    },
+    { behavior: 'immediate' },
+  );
+
   return { inserted: true, duplicate: false };
 }
 

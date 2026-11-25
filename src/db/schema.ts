@@ -547,6 +547,7 @@ export const automations = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
+    uniqueIndex('automations_uid_idx').on(table.uid),
     uniqueIndex('automations_factory_name_idx').on(table.factoryId, table.name),
   ],
 );
@@ -589,7 +590,13 @@ export const webhookEndpoints = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
+    uniqueIndex('webhook_endpoints_uid_idx').on(table.uid),
     uniqueIndex('webhook_endpoints_factory_name_idx').on(table.factoryId, table.name),
+    uniqueIndex('webhook_endpoints_provider_idx')
+      .on(table.name)
+      .where(
+        sql`name in ('github','slack','linear','jira','gitlab','azure_devops','teams')`,
+      ),
   ],
 );
 
@@ -607,11 +614,12 @@ export const webhookDeliveries = sqliteTable(
     receivedAt: text('received_at').notNull(),
   },
   (table) => [
-    uniqueIndex('webhook_deliveries_endpoint_delivery_idx').on(
-      table.endpointId,
-      table.deliveryId,
-    ),
-    index('webhook_deliveries_recent_idx').on(table.endpointId, table.receivedAt),
+    uniqueIndex('webhook_deliveries_uid_idx').on(table.uid),
+    // Only an accepted delivery claims its id; a rejected one must stay retryable.
+    uniqueIndex('webhook_deliveries_accepted_idx')
+      .on(table.endpointId, table.deliveryId)
+      .where(sql`outcome = 'ACCEPTED'`),
+    index('webhook_deliveries_recent_idx').on(table.endpointId, sql`received_at desc`),
   ],
 );
 

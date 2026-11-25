@@ -4,6 +4,7 @@ import type { Db } from '../../db/client';
 import { factories, secrets, webhookEndpoints } from '../../db/schema';
 import { decryptSecret } from '../../core/crypto';
 import { enqueueFromEvent } from '../../core/intake';
+import { providerEventName } from '../../core/provider-events';
 import { deliveryIdFor, verifyWebhook } from '../../core/webhook-auth';
 import type { AuthMode, Headers, SignatureScheme } from '../../core/webhook-auth';
 import {
@@ -15,9 +16,6 @@ import {
 
 /** §11.5: 256 KB body limit. */
 export const WEBHOOK_BODY_LIMIT = 256 * 1024;
-
-/** §11.5: at most 20 webhooks per factory. */
-export const MAX_WEBHOOKS_PER_FACTORY = 20;
 
 interface IngressDeps {
   db: Db;
@@ -157,6 +155,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
 
       // The bucket is consulted before any write, so an unauthenticated sender
       // can neither fill the delivery log nor trim an endpoint's retained rows.
+      bucket.prune(Date.parse(receivedAt));
       const limited = bucket.take(Date.parse(receivedAt), endpoint.id);
       if (!limited.allowed) {
         reply.header('retry-after', String(limited.retryAfterSeconds));
@@ -222,24 +221,35 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         return { delivery_id: deliveryId, duplicate: true };
       }
 
-      const result = enqueueFromEvent(db, {
-        factoryId: endpoint.factoryId,
-        provider: 'webhook',
-        event: 'delivery',
-        payload: parsed,
-        deliveryId,
-        webhookId: endpoint.id,
-        dataDir,
-        now,
-      });
+      // Enqueue and the ACCEPTED row commit together. Split across two
+      // transactions, a crash between them would leave the delivery unclaimed
+      // and a provider retry would start the work twice.
+      const result = db.transaction(
+        (tx) => {
+          const txDb = tx as unknown as Db;
+          const enqueued = enqueueFromEvent(txDb, {
+            factoryId: endpoint.factoryId,
+            provider: 'webhook',
+            event: 'delivery',
+            payload: parsed,
+            deliveryId,
+            webhookId: endpoint.id,
+            dataDir,
+            now,
+          });
 
-      recordDelivery(db, {
-        endpointId: endpoint.id,
-        deliveryId,
-        outcome: 'ACCEPTED',
-        payload: rawBody,
-        receivedAt,
-      });
+          recordDelivery(txDb, {
+            endpointId: endpoint.id,
+            deliveryId,
+            outcome: 'ACCEPTED',
+            payload: rawBody,
+            receivedAt,
+          });
+
+          return enqueued;
+        },
+        { behavior: 'immediate' },
+      );
 
       reply.code(202);
       return { delivery_id: deliveryId, enqueued: result.enqueued };
@@ -357,64 +367,6 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
       });
     }
   };
-}
-
-/** GitHub sends `X-GitHub-Event` plus an `action`; the schema keys on both. */
-function githubEventName(headers: Headers, body: Record<string, unknown>): string | undefined {
-  const kind = one(headers, 'x-github-event');
-  const action = typeof body.action === 'string' ? body.action : undefined;
-  const table: Record<string, Record<string, string>> = {
-    issues: {
-      opened: 'issue_created',
-      labeled: 'issue_labeled',
-      assigned: 'issue_assigned',
-      opened_mentioned: 'issue_mentioned',
-    },
-    issue_comment: { created: 'issue_commented' },
-    pull_request: {
-      opened: 'pull_request_opened',
-      closed: 'pull_request_closed',
-      reopened: 'pull_request_reopened',
-      labeled: 'pull_request_labeled',
-      synchronize: 'pull_request_synchronized',
-      ready_for_review: 'pull_request_ready',
-      assigned: 'pull_request_assigned',
-    },
-    pull_request_review: { submitted: 'pull_request_review_submitted' },
-    pull_request_review_comment: { created: 'pull_request_commented' },
-    push: { '': 'push' },
-    workflow_run: { completed: 'workflow_run_completed' },
-    check_suite: { completed: 'check_suite_completed' },
-    status: { '': 'commit_status' },
-  };
-  const events = kind === undefined ? undefined : table[kind];
-  if (events === undefined) return undefined;
-  return events[action ?? ''] ?? events[''];
-}
-
-/**
- * The schema names an event; a provider names it its own way. Slack nests the
- * type under `event.type` and wraps reactions in `event.type` too, so the shape
- * differs per provider rather than being one string field.
- */
-function providerEventName(
-  provider: 'github' | 'slack' | 'linear' | 'jira' | 'gitlab' | 'azure_devops' | 'teams',
-  headers: Headers,
-  body: Record<string, unknown>,
-): string | undefined {
-  if (provider === 'github') return githubEventName(headers, body);
-
-  const event = body.event;
-  if (typeof event === 'object' && event !== null) {
-    const type = (event as Record<string, unknown>).type;
-    if (typeof type === 'string') return type;
-  }
-
-  if (typeof body.type === 'string') return body.type;
-  if (typeof body.event === 'string') return body.event;
-  if (typeof body.action === 'string') return body.action;
-  if (typeof body.webhookEvent === 'string') return body.webhookEvent;
-  return undefined;
 }
 
 const PROVIDER_ROUTES: Array<{

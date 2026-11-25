@@ -1,7 +1,7 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, notInArray } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { automations } from '../db/schema';
-import type { AutomationProvider } from '../shared/types';
+import type { AutomationProvider, WorkItemStatus } from '../shared/types';
 import { createArtifact } from './artifacts';
 import { matchesFilters } from './matcher';
 import type { FilterTree } from './matcher';
@@ -105,9 +105,13 @@ function linkFor(provider: AutomationProvider, fields: Fields, payload: unknown)
 
 /**
  * A stable identity for the conversation an event belongs to: the issue or PR
- * number for GitHub, the channel for Slack, the issue key for Jira/Linear. A
- * follow-up event carrying the same thread continues the existing work item
- * instead of opening a second one.
+ * number for GitHub, the channel for Slack, the issue key for Jira, the issue
+ * id for Linear. A follow-up event carrying the same thread continues the
+ * existing work item instead of opening a second one.
+ *
+ * The repo prefix is used when the payload has one, but it is not required:
+ * Jira and Linear deliver no `repos`, and gating on it left every one of their
+ * threads without a key.
  */
 function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unknown): string | undefined {
   const record =
@@ -122,14 +126,16 @@ function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unk
           : undefined;
 
   const repo = Array.isArray(fields.repos) ? fields.repos[0] : undefined;
-  if (typeof repo === 'string') {
-    const number = typeof subject?.number === 'number' ? subject.number : undefined;
-    if (number !== undefined) return `${provider}:${repo}#${number}`;
-    const key = typeof subject?.key === 'string' ? subject.key : undefined;
-    if (key !== undefined) return `${provider}:${repo}#${key}`;
-    const id = typeof subject?.id === 'string' ? subject.id : undefined;
-    if (id !== undefined) return `${provider}:${repo}#${id}`;
-  }
+  const scope = typeof repo === 'string' ? `${repo}#` : '';
+
+  const number = typeof subject?.number === 'number' ? subject.number : undefined;
+  if (number !== undefined) return `${provider}:${scope}${number}`;
+
+  const key = typeof subject?.key === 'string' ? subject.key : undefined;
+  if (key !== undefined) return `${provider}:${scope}${key}`;
+
+  const id = typeof subject?.id === 'string' ? subject.id : undefined;
+  if (id !== undefined) return `${provider}:${scope}${id}`;
 
   const channels = Array.isArray(fields.channel_ids) ? fields.channel_ids[0] : undefined;
   if (typeof channels === 'string') return `${provider}:channel:${channels}`;
@@ -137,21 +143,33 @@ function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unk
   return undefined;
 }
 
+/**
+ * Only COMPLETE and CANCELLED are finished. A thread waiting on a human, blocked,
+ * or failed is still open, so a follow-up continues it instead of opening a
+ * second work item for the same conversation.
+ */
+const FINISHED_STATUSES: ReadonlySet<string> = new Set<WorkItemStatus>(['COMPLETE', 'CANCELLED']);
+
 /** Finds the live work item a thread already belongs to, if any. */
 function findWorkItemByThread(
   db: Db,
   factoryId: string,
   threadKey: string,
 ): { id: string } | undefined {
+  // Finished items are excluded in SQL, so a long-lived factory does not parse
+  // its whole history on every inbound event.
   const candidates = db
-    .select({ id: workItems.id, sourceRef: workItems.sourceRef, status: workItems.status })
+    .select({ id: workItems.id, sourceRef: workItems.sourceRef })
     .from(workItems)
-    .where(eq(workItems.factoryId, factoryId))
+    .where(
+      and(
+        eq(workItems.factoryId, factoryId),
+        notInArray(workItems.status, [...FINISHED_STATUSES]),
+      ),
+    )
     .all();
 
   for (const row of candidates) {
-    // A finished item is not continued: the thread's next message is new work.
-    if (row.status !== 'ACTIVE') continue;
     try {
       const ref: unknown = JSON.parse(row.sourceRef);
       if (typeof ref === 'object' && ref !== null && (ref as Record<string, unknown>).thread === threadKey) {
