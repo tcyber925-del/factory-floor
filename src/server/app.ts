@@ -7,6 +7,7 @@ import { registerErrorHandling } from './plugins/errors';
 import { registerSecurity } from './plugins/security';
 import { createApiKeyRoutes } from './routes/api-keys';
 import { createAuthRoutes } from './routes/auth';
+import { createAutomationRoutes } from './routes/automations';
 import { createDefinitionRoutes } from './routes/definitions';
 import { createFactoryConfigRoutes } from './routes/factory-config';
 import { createFactoryRoutes } from './routes/factories';
@@ -15,6 +16,8 @@ import { createMcpRoutes } from './routes/mcp';
 import { createSecretRoutes } from './routes/secrets';
 import { createAttentionRoutes } from './routes/attention';
 import { createRunRoutes } from './routes/runs';
+import { createScheduleRoutes } from './routes/schedules';
+import { createWebhookEndpointRoutes } from './routes/webhooks';
 import { createWorkItemRoutes } from './routes/work-items';
 import { createEventRoutes } from './routes/events';
 import { createWebhookIngressRoutes } from './routes/intake-webhooks';
@@ -66,6 +69,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createWorkItemRoutes({ db: deps.db, events, config: deps.config }));
   await app.register(createRunRoutes({ db: deps.db, events }));
   await app.register(createAttentionRoutes({ db: deps.db, events }));
+  await app.register(createAutomationRoutes({ db: deps.db }));
+  await app.register(createScheduleRoutes({ db: deps.db }));
+  await app.register(createWebhookEndpointRoutes({ db: deps.db }));
   await app.register(createEventRoutes({ db: deps.db, events }));
   await app.register(
     createWebhookIngressRoutes({
