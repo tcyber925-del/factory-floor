@@ -91,9 +91,10 @@ Preview the exact payload without launching:
 python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --dry-run
 ```
 
-`dispatch` polls the start task for up to `--wait` seconds (default 45) and exits non-zero with
-`ok: false` when the worker never provisions. A launch returns `status: WORKING` *before* it is
-provisioned; quota failures arrive seconds later as `ERROR`. Never treat `WORKING` as success.
+`dispatch` polls the start task for up to `--wait` seconds (default 45, or 120 in fallback mode)
+and exits non-zero with `ok: false` when the worker never provisions. A launch returns
+`status: WORKING` *before* it is provisioned; quota failures arrive seconds later as `ERROR`.
+Never treat `WORKING` as success.
 
 ### 2b. When quota is gone: share one sandbox
 

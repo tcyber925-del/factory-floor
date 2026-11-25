@@ -594,6 +594,10 @@ def cmd_dispatch(args) -> None:
         "launched_at": now(),
     }
 
+    # Attaching to a busy shared sandbox provisions slower than a fresh one.
+    if args.wait is None:
+        args.wait = 120 if fallback else 45
+
     # A launch is accepted before it is provisioned: quota and other failures
     # arrive as status ERROR with app_conversation_id null. Poll briefly so a
     # failed launch is never reported as a running worker.
@@ -853,7 +857,12 @@ def main() -> None:
         default=4,
         help="refuse to launch when this many provisioned workers are in flight (default 4)",
     )
-    dispatch.add_argument("--wait", type=int, default=45, help="seconds to wait for provisioning")
+    dispatch.add_argument(
+        "--wait",
+        type=int,
+        default=None,
+        help="seconds to wait for provisioning (default 45, or 120 in fallback mode)",
+    )
     dispatch.add_argument("--interval", type=int, default=5)
     dispatch.add_argument(
         "--fallback",
