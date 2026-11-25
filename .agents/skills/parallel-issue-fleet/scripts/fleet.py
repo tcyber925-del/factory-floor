@@ -184,10 +184,62 @@ Final report: summary, changed files, branch, commit SHA, test commands and resu
 PR link, and unresolved risks."""
 
 
+def in_flight(ledger: dict) -> list[dict]:
+    """Provisioned workers that still occupy a slot.
+
+    A launch that never provisioned has no sandbox to review or delete, so it
+    must not consume a slot: counting those would deadlock the ledger after a
+    few quota failures, with nothing addressable to clear. Failed launches are
+    guarded by the quota pre-check instead.
+    """
+    return [
+        w for w in ledger["workers"] if w.get("conversation_id") and not w.get("deleted")
+    ]
+
+
+def check_quota(need: int) -> dict:
+    """Refuse a dispatch the account cannot pay for.
+
+    The launch endpoint accepts a request it will later fail, so asking first
+    is the only way to fail cleanly instead of burning a start task.
+    """
+    try:
+        status = request("GET", "/api/quota/status")
+    except ApiError as exc:
+        return {"checked": False, "reason": f"quota status unreadable: {exc}"}
+    if not isinstance(status, dict) or "remaining" not in status:
+        return {"checked": False, "reason": "quota status did not report a remaining count"}
+    remaining = status.get("remaining")
+    return {
+        "checked": True,
+        "remaining": remaining,
+        "daily_limit": status.get("daily_limit"),
+        "used_today": status.get("used_today"),
+        "sufficient": isinstance(remaining, int) and remaining >= need,
+    }
+
+
 def cmd_dispatch(args) -> None:
     ledger = load_ledger()
     branch = args.branch or branch_for(str(args.issue), args.slug)
     prompt = worker_prompt(args.repo, str(args.issue), branch, args.base)
+
+    # Guards run before the payload is built so a refusal costs nothing.
+    active = in_flight(ledger)
+    if not args.dry_run and len(active) >= args.max_workers:
+        die(
+            f"worker cap reached: {len(active)} in flight, --max-workers {args.max_workers}. "
+            "Delete finished workers with `delete --conv <id>` to free slots.",
+            7,
+        )
+
+    quota = check_quota(1)
+    if not args.dry_run and quota.get("checked") and not quota.get("sufficient"):
+        die(
+            f"insufficient quota: {quota.get('remaining')} remaining of "
+            f"{quota.get('daily_limit')} daily. Nothing was launched.",
+            8,
+        )
 
     payload = {
         "initial_message": {
@@ -202,7 +254,23 @@ def cmd_dispatch(args) -> None:
     }
 
     if args.dry_run:
-        print(json.dumps({"ok": True, "dry_run": True, "branch": branch, "payload": payload}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "dry_run": True,
+                    "branch": branch,
+                    "guard": {
+                        "in_flight": len(active),
+                        "max_workers": args.max_workers,
+                        "would_refuse": len(active) >= args.max_workers,
+                        "quota": quota,
+                    },
+                    "payload": payload,
+                },
+                indent=2,
+            )
+        )
         return
 
     try:
@@ -392,15 +460,19 @@ def cmd_delete(args) -> None:
         try:
             request("DELETE", f"/api/v1/app-conversations/{conv}")
             results.append({"conversation_id": conv, "deleted": True})
+            for worker in ledger["workers"]:
+                if worker.get("conversation_id") == conv:
+                    worker["deleted"] = True
+                    worker["deleted_at"] = now()
         except ApiError as exc:
             results.append({"conversation_id": conv, "deleted": False, "error": str(exc)})
 
     if args.all:
         ledger["workers"] = [
-            w for w in ledger["workers"] if not w.get("conversation_id") in targets
+            w for w in ledger["workers"] if w.get("conversation_id") not in targets
         ]
-        save_ledger(ledger)
-    print(json.dumps({"ok": True, "results": results}, indent=2))
+    save_ledger(ledger)
+    print(json.dumps({"ok": True, "results": results, "in_flight": len(in_flight(ledger))}, indent=2))
 
 
 def cmd_list(args) -> None:
@@ -429,6 +501,12 @@ def main() -> None:
     dispatch.add_argument("--base", default="main")
     dispatch.add_argument("--branch", help="override the generated issue/<n>-<slug>")
     dispatch.add_argument("--dry-run", action="store_true", help="print payload, launch nothing")
+    dispatch.add_argument(
+        "--max-workers",
+        type=int,
+        default=4,
+        help="refuse to launch when this many provisioned workers are in flight (default 4)",
+    )
     dispatch.add_argument("--wait", type=int, default=45, help="seconds to wait for provisioning")
     dispatch.add_argument("--interval", type=int, default=5)
     dispatch.set_defaults(func=cmd_dispatch)

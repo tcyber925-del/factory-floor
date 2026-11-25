@@ -33,7 +33,8 @@ Check these before dispatching anything. Each one has silently broken a run.
 1. `OPENHANDS_API_KEY` is set. The coordinator sandbox already holds it as a secret.
 2. **Quota headroom.** A launch with no quota returns HTTP 200 with
    `status: "ERROR"`, `detail: "Usage limit reached..."`, and `app_conversation_id: null`.
-   No worker is created. Verify with `--dry-run` plus one real launch before planning for three.
+   No worker is created. `dispatch` checks `/api/quota/status` first and refuses with exit 8
+   when nothing remains. Verify with `--dry-run` before planning a fleet.
 3. The repository has commits on the base branch. A repo with no `HEAD` produces a broken
    workspace.
 4. Every issue has a distinct file scope. Sandboxes stop filesystem collisions, not semantic ones.
@@ -56,6 +57,21 @@ coordinator's history:
 ```bash
 python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug document-parsing --base main
 ```
+
+**The fleet is capped at 4 provisioned workers by default.** `dispatch` refuses with exit 7 once
+that many are in flight; override per run with `--max-workers N`.
+
+The cap counts provisioned workers that have not been deleted. It is a ceiling on *reviewable*
+work, not on quota: the coordinator must read every diff, and past four the review stops being
+real. Delete finished workers to free slots:
+
+```bash
+python3 scripts/fleet.py delete --conv <id>
+```
+
+A launch that never provisioned does not consume a slot — there is no sandbox to review or
+delete, so counting it would wedge the ledger after a few failures with nothing addressable to
+clear. Failed launches are caught by the quota pre-check instead.
 
 `selected_branch` is the **base the worker clones onto**. It does not create the issue branch.
 The prompt instructs the worker to create `issue/101-document-parsing` and to verify
@@ -130,6 +146,8 @@ Deletion removes the sandbox and the worktree but **leaves remote branches** beh
 ## Rules that prevent real damage
 
 - **Assert `sandbox_id` differs** between every pair of workers before handing out issues.
+- **Keep the fleet at 4 or fewer** unless there is a reason to raise it. The cap exists because
+  review, not provisioning, is the bottleneck.
 - **Never give two workers the same branch.** Branch collisions produce force-push races.
 - **Never merge automatically.** Require passing verification and explicit approval.
 - **Scope the coordinator's key.** The coordinator holds `OPENHANDS_API_KEY`, which can delete
@@ -148,4 +166,5 @@ Deletion removes the sandbox and the worktree but **leaves remote branches** beh
 ### Scripts
 
 - **`scripts/fleet.py`** — `dispatch`, `status`, `diff`, `followup`, `delete`, `list`.
-  Stdlib only; prints JSON.
+  Stdlib only; prints JSON. `dispatch` enforces `--max-workers` (default 4) and a quota
+  pre-check.
