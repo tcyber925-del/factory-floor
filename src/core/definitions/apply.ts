@@ -1,8 +1,9 @@
 import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import {
-  agentMcpServers, agents, configChecks, factoryFiles, factories, mcpServers,
-  repositories, routers, runners, runs, secrets, skills, agentSecrets,
+  agentMcpServers, agents, automations, automationSchedules, configChecks, factoryFiles,
+  factories, mcpServers, repositories, routers, runners, runs, secrets, skills, agentSecrets,
+  webhookEndpoints,
 } from '../../db/schema';
 import { newId } from '../ids';
 import { writeAudit } from '../audit';
@@ -11,6 +12,7 @@ import { parseDefinitionTree } from './parse';
 import { buildDefinitionFiles, isManagedPath, treeDigest } from './build';
 import type { DefinitionFile, ParsedDefinition, ValidationIssue } from './types';
 import { writeDefinitionMirror } from './mirror';
+import { parseCron } from '../scheduler';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -211,6 +213,152 @@ function replaceSkills(tx: Tx, factoryId: string, parsed: ParsedDefinition, agen
   }
 }
 
+/**
+ * A definition's automation is the source of truth: every definition-owned row
+ * is replaced on apply, and a row the tree no longer declares disappears. A
+ * UI-created automation (`source='UI'`) is never touched, because the tree does
+ * not own it.
+ *
+ * One automation may declare several triggers. Each becomes its own row — the
+ * matcher and the scheduler work on one (provider, event) pair at a time — and
+ * they share the definition's name, suffixed when there is more than one so the
+ * unique (factory, name) index still holds.
+ */
+function replaceDefinitionAutomations(
+  tx: Tx,
+  factoryId: string,
+  parsed: ParsedDefinition,
+  agentIds: Map<string, string>,
+  timestamp: string,
+): void {
+  const owned = tx
+    .select({ id: automations.id })
+    .from(automations)
+    .where(and(eq(automations.factoryId, factoryId), eq(automations.source, 'DEFINITION')))
+    .all();
+
+  for (const row of owned) {
+    tx.delete(automationSchedules).where(eq(automationSchedules.automationId, row.id)).run();
+  }
+  tx.delete(automations)
+    .where(and(eq(automations.factoryId, factoryId), eq(automations.source, 'DEFINITION')))
+    .run();
+
+  for (const document of parsed.preserved) {
+    if (document.document !== 'automation.schema.json') continue;
+    const data = document.data as Record<string, unknown>;
+    const triggers = Array.isArray(data.triggers) ? data.triggers : [];
+    if (triggers.length === 0) continue;
+
+    const directory = document.path.split('/')[1] ?? 'automation';
+    const agentName = typeof data.agent === 'string' ? data.agent : undefined;
+    const prompt = (document.body ?? '').trim();
+
+    triggers.forEach((trigger, index) => {
+      if (typeof trigger !== 'object' || trigger === null) return;
+      const entry = trigger as Record<string, unknown>;
+      const provider = typeof entry.provider === 'string' ? entry.provider : undefined;
+      const event = typeof entry.event === 'string' ? entry.event : undefined;
+      if (provider === undefined || event === undefined) return;
+
+      const automationId = newId.automation();
+      tx.insert(automations)
+        .values({
+          id: automationId,
+          uid: crypto.randomUUID(),
+          factoryId,
+          name: triggers.length === 1 ? directory : `${directory}-${index + 1}`,
+          provider,
+          event,
+          filters: JSON.stringify(entry.filter ?? {}),
+          prompt,
+          agentId: agentName ? agentIds.get(agentName) ?? null : null,
+          enabled: data.enabled !== false,
+          source: 'DEFINITION',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        })
+        .run();
+
+      const schedule = entry.schedule;
+      if (typeof schedule === 'object' && schedule !== null) {
+        const cron = (schedule as Record<string, unknown>).cron;
+        if (typeof cron === 'string' && cron.trim() !== '') {
+          // The first run is derived from the cron, not left empty: a schedule
+          // with no next run is one the scheduler never claims.
+          const nextRunAt = parseCron(cron.trim(), new Date(timestamp)).toISOString();
+          tx.insert(automationSchedules)
+            .values({
+              id: newId.schedule(),
+              uid: crypto.randomUUID(),
+              automationId,
+              cron: cron.trim(),
+              nextRunAt,
+              lastRunAt: null,
+              paused: false,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            })
+            .run();
+        }
+      }
+    });
+  }
+}
+
+/**
+ * A file-declared webhook source names its secret but never carries it: the
+ * schema requires `secretName`, and the value stays in the managed store. As
+ * with automations, the definition owns its rows and they are replaced on
+ * apply; a UI-created endpoint is left alone.
+ */
+function replaceDefinitionWebhooks(
+  tx: Tx,
+  factoryId: string,
+  parsed: ParsedDefinition,
+  timestamp: string,
+): void {
+  tx.delete(webhookEndpoints)
+    .where(and(eq(webhookEndpoints.factoryId, factoryId), eq(webhookEndpoints.source, 'DEFINITION')))
+    .run();
+
+  for (const document of parsed.preserved) {
+    if (document.document !== 'webhook.schema.json') continue;
+    const data = document.data as Record<string, unknown>;
+    // webhooks/<name>.yaml — the file name is the source's identity.
+    const fileName = document.path.split('/')[1] ?? 'webhook';
+    const name = fileName.replace(/\.yaml$/, '');
+    const secretName = typeof data.secretName === 'string' ? data.secretName : undefined;
+    if (secretName === undefined) continue;
+
+    const authMode = typeof data.authMode === 'string' ? data.authMode : 'token';
+    const signatureScheme =
+      authMode === 'signature' && typeof data.signatureScheme === 'string'
+        ? data.signatureScheme
+        : null;
+
+    tx.insert(webhookEndpoints)
+      .values({
+        id: newId.webhook(),
+        uid: crypto.randomUUID(),
+        factoryId,
+        name,
+        // A file-declared source has no URL token: its secret is the managed one.
+        tokenHash: '',
+        authMode,
+        signatureScheme,
+        secretName,
+        deliveryIdHeader:
+          typeof data.deliveryIdHeader === 'string' ? data.deliveryIdHeader : null,
+        enabled: data.enabled !== false,
+        source: 'DEFINITION',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+  }
+}
+
 function upsertDefinitionMcp(
   tx: Tx,
   factoryId: string,
@@ -340,6 +488,8 @@ export function applyDefinitionTx(
   replaceSkills(tx, factoryId, parsed, agentIds);
   upsertDefinitionMcp(tx, factoryId, parsed, agentIds);
   applySecretAttachments(tx, factoryId, parsed, agentIds);
+  replaceDefinitionAutomations(tx, factoryId, parsed, agentIds, timestamp);
+  replaceDefinitionWebhooks(tx, factoryId, parsed, timestamp);
 
   tx.delete(factoryFiles).where(eq(factoryFiles.factoryId, factoryId)).run();
   for (const file of [...parsed.files].sort((a, b) => a.path.localeCompare(b.path))) {
