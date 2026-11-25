@@ -71,6 +71,29 @@ delivery log), an intake summary on the factory overview, and nav links.
 one accepted with its payload, plus an unauthorized and an invalid-JSON rejection with metadata
 only — so the intake UI is not empty on first run.
 
+## Deviations from the plan
+
+Recorded because the plan's stated shape and the delivered behaviour differ. Each one is
+deliberate, and each is covered by a test.
+
+- **Auth verifies before parse (plan Task 5 Step 3 already specified this order).** The first
+  implementation let Fastify's JSON parser reject a malformed body before the handler checked the
+  credential, which made `INVALID_JSON` unreachable and gave an unauthenticated caller a parse
+  oracle. The parser now keeps bytes and the handler parses after `verifyWebhook`. Provider routes
+  do the same; Slack's unsigned `url_verification` handshake is the single pre-verification read.
+- **`SLACK_SIGNATURE` and `NONE` are declared but not settable.** `WebhookAuthMode` names five
+  modes; endpoint creation accepts `BEARER`, `URL_TOKEN`, and `GITHUB_SIGNATURE`, and the verifier
+  implements the provider signature schemes. Slack deliveries arrive on the provider route, which
+  verifies its own scheme. The two extra names are display-level only.
+- **Delivery log links the work item it started.** Plan Task 9 Step 3 asks for this. Intake stores
+  the delivery id in `source_ref`, so the endpoint log joins on it and returns `workItemUid`.
+- **`GET /api/app/webhooks/:uid/deliveries` was removed.** It predated the factory-scoped route,
+  skipped `authorizeFactory` (any signed-in user could read any endpoint's log), and returned a
+  second shape of the same data. The UI never called it.
+- **`DEFINITION` read-only covers every mutation, not just delete.** Patch on an automation or
+  webhook, and any schedule mutation on a `DEFINITION` automation, now return `409`. Before that,
+  those writes were accepted and then silently reverted by the next definition apply.
+
 ## Automated checks
 
 All commands run from the repository root. Record the observed result, not the expectation.
