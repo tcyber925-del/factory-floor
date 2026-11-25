@@ -112,6 +112,18 @@ function walk(node: unknown, path: string, depth: number, state: WalkState): voi
     return;
   }
 
+  // An object mixing an operator with another key is not a valid operator set
+  // and not a nested tree either: walking it as a tree would treat `in` as a
+  // field name and quietly never match. Reject it instead.
+  const mixed = Object.keys(node).filter((key) => OPERATOR_KEYS.has(key));
+  if (mixed.length > 0) {
+    const others = Object.keys(node).filter((key) => !OPERATOR_KEYS.has(key));
+    state.issues.push(
+      `${path} mixes the operator ${mixed.map((k) => `"${k}"`).join(', ')} with the non-operator key ${others.map((k) => `"${k}"`).join(', ')}`,
+    );
+    return;
+  }
+
   const entries = Object.entries(node);
   if (entries.length === 0) return;
 

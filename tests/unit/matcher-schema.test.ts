@@ -76,6 +76,14 @@ describe('filter validation: the two rejections', () => {
     expect(validateFilters({ repo: { owner: { in: ['ada'] } } }).ok).toBe(true);
   });
 
+  it('rejects an object mixing an operator with a non-operator key', () => {
+    // Left alone this walks as a nested tree, so `in` becomes a field name and
+    // the filter silently never matches. Rejecting it surfaces the mistake.
+    const mixed = validateFilters({ labels: { in: ['bug'], bogus: ['x'] } });
+    expect(mixed.ok).toBe(false);
+    expect(mixed.ok === false && mixed.issues.join(' ')).toMatch(/mixes the operator/i);
+  });
+
   it('rejects a non-object filter tree', () => {
     expect(validateFilters('nope').ok).toBe(false);
     expect(validateFilters(null).ok).toBe(false);
