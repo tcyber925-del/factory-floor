@@ -348,15 +348,42 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           one(headers, 'x-warp-delivery-id') ??
           deliveryIdFor({ endpoint: config, headers, rawBody });
 
-        const result = enqueueFromEvent(db, {
-          factoryId: endpoint.factoryId,
-          provider: route.provider,
-          event,
-          payload: body,
-          deliveryId,
-          dataDir,
-          now,
-        });
+        // A provider retries a delivery it did not see acknowledged, so the
+        // same delivery id must not start the work twice. The delivery log is
+        // shared with the custom-webhook route, and the check runs before the
+        // work so a retry costs one read.
+        if (isDuplicateDelivery(db, endpoint.id, deliveryId)) {
+          reply.code(202);
+          return { delivery_id: deliveryId, duplicate: true };
+        }
+
+        // Enqueue and the ACCEPTED row commit together: a crash between them
+        // would leave the delivery unclaimed and a retry would double-enqueue.
+        const result = db.transaction(
+          (tx) => {
+            const txDb = tx as unknown as Db;
+            const enqueued = enqueueFromEvent(txDb, {
+              factoryId: endpoint.factoryId,
+              provider: route.provider,
+              event,
+              payload: body,
+              deliveryId,
+              dataDir,
+              now,
+            });
+
+            recordDelivery(txDb, {
+              endpointId: endpoint.id,
+              deliveryId,
+              outcome: 'ACCEPTED',
+              payload: rawBody,
+              receivedAt: now(),
+            });
+
+            return enqueued;
+          },
+          { behavior: 'immediate' },
+        );
 
         reply.code(202);
         return {

@@ -311,6 +311,34 @@ describe('POST /webhooks/github', () => {
     },
   );
 
+  it('does not double-enqueue a provider retry of the same delivery', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    // `push` has no thread key, so thread continuation cannot absorb a retry.
+    seedProviderAutomation(ctx, { provider: 'github', event: 'push', filters: {} });
+
+    const body = {
+      ref: 'refs/heads/main',
+      repository: { full_name: 'acme/payments' },
+      commits: [{ added: [], modified: ['a.ts'], removed: [] }],
+    };
+    const { payload, signature } = sign(body);
+    // A provider retries the identical delivery with the same delivery id.
+    const headers = {
+      'content-type': 'application/json',
+      'x-github-event': 'push',
+      'x-github-delivery': 'delivery-fixed-1',
+      'x-hub-signature-256': signature,
+    };
+
+    const first = await ctx.app.inject({ method: 'POST', url: '/webhooks/github', headers, payload });
+    expect(first.statusCode).toBe(202);
+
+    const second = await ctx.app.inject({ method: 'POST', url: '/webhooks/github', headers, payload });
+    expect(second.statusCode).toBe(202);
+
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+  });
+
   it('continues a Jira thread, which carries no repo', async () => {
     seedProviderEndpoint(ctx, 'jira');
     seedProviderAutomation(ctx, { provider: 'jira', event: 'issue_created', filters: {} });
