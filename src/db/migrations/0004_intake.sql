@@ -39,9 +39,14 @@ create table webhook_endpoints (
   factory_id text not null references factories(id) on delete cascade,
   name text not null,
   token_hash text not null,
-  auth_mode text not null
-    check (auth_mode in ('BEARER','URL_TOKEN','GITHUB_SIGNATURE','SLACK_SIGNATURE','NONE')),
-  secret text,
+  -- Mirrors webhook.schema.json: authMode is token|url_token|signature, and a
+  -- signature source names its scheme. The secret itself is never stored here;
+  -- secret_name points at a managed secret (Phase 5 wires that up).
+  auth_mode text not null check (auth_mode in ('token','url_token','signature')),
+  signature_scheme text check (signature_scheme in
+    ('github','pagerduty','sentry','standard_webhooks','stripe','vercel')),
+  secret_name text,
+  delivery_id_header text,
   enabled integer not null default 1,
   created_at text not null,
   updated_at text not null,

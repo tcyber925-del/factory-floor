@@ -96,7 +96,7 @@ describe('intake schema', () => {
     sqlite
       .prepare(
         `insert into webhook_endpoints (id,uid,factory_id,name,token_hash,auth_mode,created_at,updated_at)
-         values ('wh1','whu1','f1','n','hash','BEARER','now','now')`,
+         values ('wh1','whu1','f1','n','hash','token','now','now')`,
       )
       .run();
     expect(() =>
@@ -123,6 +123,32 @@ describe('intake schema', () => {
         .prepare(
           `insert into outbox_messages (id,uid,work_item_id,provider,body,status,created_at)
            values ('obx1','obxu1','w1','slack','b','BOGUS','now')`,
+        )
+        .run(),
+    ).toThrow(/CHECK|constraint/i);
+  });
+
+  it('rejects an auth mode the webhook schema does not define', () => {
+    const sqlite = migrated();
+    seedFactory(sqlite);
+    expect(() =>
+      sqlite
+        .prepare(
+          `insert into webhook_endpoints (id,uid,factory_id,name,token_hash,auth_mode,created_at,updated_at)
+           values ('wh2','whu2','f1','n','hash','BEARER','now','now')`,
+        )
+        .run(),
+    ).toThrow(/CHECK|constraint/i);
+  });
+
+  it('rejects a signature scheme the webhook schema does not define', () => {
+    const sqlite = migrated();
+    seedFactory(sqlite);
+    expect(() =>
+      sqlite
+        .prepare(
+          `insert into webhook_endpoints (id,uid,factory_id,name,token_hash,auth_mode,signature_scheme,created_at,updated_at)
+           values ('wh3','whu3','f1','n','hash','signature','nonsense','now','now')`,
         )
         .run(),
     ).toThrow(/CHECK|constraint/i);
