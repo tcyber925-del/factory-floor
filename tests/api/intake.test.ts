@@ -1,0 +1,311 @@
+import { createHmac } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { closeApp, makeApp, type TestContext } from './helpers';
+import { conversations, workItems } from '../../src/db/schema';
+import { hashToken } from '../../src/core/crypto';
+import { createSecret } from '../../src/core/secrets';
+
+const SECRET = 'gh_webhook_secret';
+const SECRET_NAME = 'GITHUB_WEBHOOK';
+
+function seedProviderAutomation(
+  ctx: TestContext,
+  input: { provider: string; event: string; filters?: unknown },
+): void {
+  const factory = ctx.sqlite
+    .prepare("select id from factories where uid = 'demo-payments'")
+    .get() as { id: string };
+  ctx.sqlite
+    .prepare(
+      `insert into automations (id,uid,factory_id,name,provider,event,filters,prompt,enabled,source,created_at,updated_at)
+       values (?,?,?,?,?,?,?,?,1,'UI',?,?)`,
+    )
+    .run(
+      `auto_${input.provider}_${input.event}`,
+      `autouid_${input.provider}_${input.event}`,
+      factory.id,
+      `${input.provider}-${input.event}`,
+      input.provider,
+      input.event,
+      JSON.stringify(input.filters ?? {}),
+      'Handle it',
+      '2026-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z',
+    );
+}
+
+function seedProviderEndpoint(ctx: TestContext, provider: string): { uid: string } {
+  // The provider route resolves the endpoint's factory, so the endpoint and the
+  // automations must be seeded on the same one.
+  const factory = ctx.sqlite
+    .prepare("select id, team_id from factories where uid = 'demo-payments'")
+    .get() as { id: string; team_id: string };
+  createSecret(ctx.db, {
+    teamId: factory.team_id,
+    factoryId: factory.id,
+    name: SECRET_NAME,
+    value: SECRET,
+    actorUserId: null,
+    key: Buffer.alloc(32, 7),
+  });
+  ctx.sqlite
+    .prepare(
+      `insert into webhook_endpoints
+        (id,uid,factory_id,name,token_hash,auth_mode,signature_scheme,secret_name,enabled,created_at,updated_at)
+       values (?,?,?,?,?,'signature','github',?,1,?,?)`,
+    )
+    .run(
+      `wh_${provider}`,
+      `whuid_${provider}`,
+      factory.id,
+      provider,
+      hashToken('unused'),
+      SECRET_NAME,
+      '2026-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z',
+    );
+  return { uid: `whuid_${provider}` };
+}
+
+/** Signs a body the way GitHub does, so the route's signature check passes. */
+function sign(body: unknown): { payload: string; signature: string } {
+  const payload = JSON.stringify(body);
+  const signature = `sha256=${createHmac('sha256', SECRET).update(payload, 'utf8').digest('hex')}`;
+  return { payload, signature };
+}
+
+/** Work items this test created, ignoring the demo seed. */
+function intakeWorkItems(ctx: TestContext) {
+  return ctx.db
+    .select()
+    .from(workItems)
+    .where(eq(workItems.sourceType, 'WEBHOOK'))
+    .all();
+}
+
+const issuePayload = (number: number, action: string) => ({
+  action,
+  issue: {
+    number,
+    title: `Issue ${number}`,
+    body: 'Body text',
+    user: { login: 'ada', type: 'User' },
+    labels: [{ name: 'factory' }],
+    assignees: [],
+  },
+  repository: { full_name: 'acme/payments' },
+});
+
+const commentPayload = (number: number, body: string) => ({
+  action: 'created',
+  issue: {
+    number,
+    title: `Issue ${number}`,
+    body: 'Body text',
+    user: { login: 'ada', type: 'User' },
+    labels: [{ name: 'factory' }],
+    assignees: [],
+  },
+  comment: { body, user: { login: 'grace', type: 'User' } },
+  repository: { full_name: 'acme/payments' },
+});
+
+describe('POST /webhooks/github', () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    ctx = await makeApp();
+  });
+
+  afterEach(async () => {
+    await closeApp(ctx);
+  });
+
+  it('rejects a delivery with no signature header', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: { 'content-type': 'application/json', 'x-github-event': 'issues' },
+      payload: issuePayload(1, 'opened'),
+    });
+    expect(response.statusCode).toBe(401);
+  });
+
+  it('creates a work item for an issue event', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': sign(issuePayload(1, 'opened')).signature,
+      },
+      payload: sign(issuePayload(1, 'opened')).payload,
+    });
+    expect(response.statusCode).toBe(202);
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+  });
+
+  it('continues the existing work item for a follow-up comment on a linked issue', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_commented', filters: {} });
+
+    // First event opens the work item for issue #1.
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': sign(issuePayload(1, 'opened')).signature,
+      },
+      payload: sign(issuePayload(1, 'opened')).payload,
+    });
+    const created = intakeWorkItems(ctx);
+    expect(created).toHaveLength(1);
+    const workItemId = created[0]!.id;
+
+    const before = ctx.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.workItemId, workItemId))
+      .all().length;
+
+    // A comment on the same issue must append, not open a second item.
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issue_comment',
+        'x-hub-signature-256': sign(commentPayload(1, 'Any update on this?')).signature,
+      },
+      payload: sign(commentPayload(1, 'Any update on this?')).payload,
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+    const after = ctx.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.workItemId, workItemId))
+      .all();
+    expect(after.length).toBeGreaterThan(before);
+    expect(after.some((row) => row.content.includes('Any update on this?'))).toBe(true);
+  });
+
+  it('creates a new work item for a comment on an unlinked issue', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_commented', filters: {} });
+
+    // Open issue #1 so a thread exists...
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': sign(issuePayload(1, 'opened')).signature,
+      },
+      payload: sign(issuePayload(1, 'opened')).payload,
+    });
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+
+    // ...then comment on a different, unlinked issue.
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issue_comment',
+        'x-hub-signature-256': sign(commentPayload(2, 'Separate issue entirely')).signature,
+      },
+      payload: sign(commentPayload(2, 'Separate issue entirely')).payload,
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(intakeWorkItems(ctx)).toHaveLength(2);
+  });
+});
+
+describe('POST /webhooks/slack', () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    ctx = await makeApp();
+  });
+
+  afterEach(async () => {
+    await closeApp(ctx);
+  });
+
+  it('answers a Slack URL verification challenge without creating work', async () => {
+    seedProviderEndpoint(ctx, 'slack');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/slack',
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'url_verification', challenge: 'abc123' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect((response.json() as { challenge: string }).challenge).toBe('abc123');
+    expect(intakeWorkItems(ctx)).toHaveLength(0);
+  });
+
+  it('creates a work item for an app mention', async () => {
+    seedProviderEndpoint(ctx, 'slack');
+    seedProviderAutomation(ctx, { provider: 'slack', event: 'app_mention', filters: {} });
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/slack',
+      headers: {
+        'content-type': 'application/json',
+        'x-hub-signature-256': sign({
+          event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' },
+        }).signature,
+      },
+      payload: sign({
+        event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' },
+      }).payload,
+    });
+    expect(response.statusCode).toBe(202);
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+  });
+
+  it('ignores a bot message so it cannot loop', async () => {
+    seedProviderEndpoint(ctx, 'slack');
+    seedProviderAutomation(ctx, { provider: 'slack', event: 'app_mention', filters: {} });
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/slack',
+      headers: {
+        'content-type': 'application/json',
+        'x-hub-signature-256': sign({
+          event: {
+            type: 'app_mention',
+            channel: 'C1',
+            user: 'U1',
+            bot_id: 'B1',
+            text: 'deploy the api',
+          },
+        }).signature,
+      },
+      payload: sign({
+        event: {
+          type: 'app_mention',
+          channel: 'C1',
+          user: 'U1',
+          bot_id: 'B1',
+          text: 'deploy the api',
+        },
+      }).payload,
+    });
+    expect(intakeWorkItems(ctx)).toHaveLength(0);
+  });
+});

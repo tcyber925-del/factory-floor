@@ -8,6 +8,8 @@ import type { FilterTree } from './matcher';
 import { normalize } from './normalizers';
 import type { Fields } from './normalizers';
 import { createWorkItem } from './work-items';
+import { createMessage } from './conversations';
+import { workItems } from '../db/schema';
 
 export interface EnqueueFromEventInput {
   factoryId: string;
@@ -26,6 +28,8 @@ export interface EnqueueResult {
   workItemId?: string;
   automationId?: string;
   reason?: string;
+  /** A follow-up on a thread that already has a work item appended to it. */
+  continued?: boolean;
 }
 
 type AutomationRow = typeof automations.$inferSelect;
@@ -98,6 +102,67 @@ function linkFor(provider: AutomationProvider, fields: Fields, payload: unknown)
   }
 }
 
+/**
+ * A stable identity for the conversation an event belongs to: the issue or PR
+ * number for GitHub, the channel for Slack, the issue key for Jira/Linear. A
+ * follow-up event carrying the same thread continues the existing work item
+ * instead of opening a second one.
+ */
+function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unknown): string | undefined {
+  const record =
+    typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+  const subject =
+    typeof record.issue === 'object' && record.issue !== null
+      ? (record.issue as Record<string, unknown>)
+      : typeof record.pull_request === 'object' && record.pull_request !== null
+        ? (record.pull_request as Record<string, unknown>)
+        : typeof record.data === 'object' && record.data !== null
+          ? (record.data as Record<string, unknown>)
+          : undefined;
+
+  const repo = Array.isArray(fields.repos) ? fields.repos[0] : undefined;
+  if (typeof repo === 'string') {
+    const number = typeof subject?.number === 'number' ? subject.number : undefined;
+    if (number !== undefined) return `${provider}:${repo}#${number}`;
+    const key = typeof subject?.key === 'string' ? subject.key : undefined;
+    if (key !== undefined) return `${provider}:${repo}#${key}`;
+    const id = typeof subject?.id === 'string' ? subject.id : undefined;
+    if (id !== undefined) return `${provider}:${repo}#${id}`;
+  }
+
+  const channels = Array.isArray(fields.channel_ids) ? fields.channel_ids[0] : undefined;
+  if (typeof channels === 'string') return `${provider}:channel:${channels}`;
+
+  return undefined;
+}
+
+/** Finds the live work item a thread already belongs to, if any. */
+function findWorkItemByThread(
+  db: Db,
+  factoryId: string,
+  threadKey: string,
+): { id: string } | undefined {
+  const candidates = db
+    .select({ id: workItems.id, sourceRef: workItems.sourceRef, status: workItems.status })
+    .from(workItems)
+    .where(eq(workItems.factoryId, factoryId))
+    .all();
+
+  for (const row of candidates) {
+    // A finished item is not continued: the thread's next message is new work.
+    if (row.status !== 'ACTIVE') continue;
+    try {
+      const ref: unknown = JSON.parse(row.sourceRef);
+      if (typeof ref === 'object' && ref !== null && (ref as Record<string, unknown>).thread === threadKey) {
+        return { id: row.id };
+      }
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
 function titleFor(automation: AutomationRow): string {
   return `${automation.name} — ${automation.provider} ${automation.event}`.slice(0, 200);
 }
@@ -164,6 +229,30 @@ export function enqueueFromEvent(db: Db, input: EnqueueFromEventInput): EnqueueR
     if (input.webhookId !== undefined) sourceRef.webhookId = input.webhookId;
     const link = linkFor(input.provider, fields, input.payload);
     if (link !== undefined) sourceRef.link = link;
+    const threadKey = threadKeyFor(input.provider, fields, input.payload);
+    if (threadKey !== undefined) sourceRef.thread = threadKey;
+
+    // A follow-up on a thread that already owns a work item appends to that
+    // item instead of opening a second one for the same conversation.
+    if (threadKey !== undefined) {
+      const existing = findWorkItemByThread(db, input.factoryId, threadKey);
+      if (existing !== undefined) {
+        createMessage(db, {
+          workItemId: existing.id,
+          role: 'USER',
+          agentId: null,
+          content: buildPrompt(automation.prompt, input.event, input.payload),
+          metadata: { provider: input.provider, event: input.event, deliveryId: input.deliveryId },
+          createdAt: now(),
+        });
+        return {
+          enqueued: false,
+          continued: true,
+          workItemId: existing.id,
+          automationId: automation.id,
+        };
+      }
+    }
 
     const item = createWorkItem(db, {
       factoryId: input.factoryId,

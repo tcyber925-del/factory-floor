@@ -34,7 +34,17 @@ export interface NormalizedEvent {
 }
 
 function botSignal(provider: AutomationProvider, payload: unknown): NormalizedEvent['bot'] {
+  if (provider === 'slack') {
+    // A bot's own message would otherwise re-trigger the automation forever.
+    const event = isRecord(payload) && isRecord(payload.event) ? payload.event : undefined;
+    if (event === undefined) return undefined;
+    const isBot = event.bot_id !== undefined || event.subtype === 'bot_message';
+    const isSelf = event.bot_id !== undefined;
+    return { isBot, isSelf };
+  }
+
   if (provider !== 'github') return undefined;
+
   const subject =
     isRecord(payload) && isRecord(payload.pull_request)
       ? payload.pull_request
