@@ -122,4 +122,5 @@ export interface WebhookDeliverySummary {
   deliveryId: string;
   outcome: DeliveryOutcome;
   receivedAt: string;
+  workItemUid: string | null;
 }

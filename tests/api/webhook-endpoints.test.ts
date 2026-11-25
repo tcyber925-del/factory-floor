@@ -150,9 +150,59 @@ describe('webhook endpoint routes', () => {
       headers: { cookie: admin },
     });
     expect(log.statusCode).toBe(200);
-    const deliveries = log.json().deliveries as Array<{ outcome: string }>;
+    const deliveries = log.json().deliveries as Array<{
+      outcome: string;
+      workItemUid: string | null;
+    }>;
     expect(deliveries.length).toBeGreaterThan(0);
     expect(deliveries[0]?.outcome).toBe('ACCEPTED');
+    // No automation matched this delivery, so it started nothing.
+    expect(deliveries[0]?.workItemUid).toBeNull();
+  });
+
+  it('links an accepted delivery to the work item it started', async () => {
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Linked', authMode: 'url_token' },
+    });
+    const endpoint = created.json().endpoint;
+    const token = created.json().token as string;
+
+    const factoryId = (
+      ctx.sqlite.prepare('select id from factories where uid = ?').get(FACTORY_UID) as {
+        id: string;
+      }
+    ).id;
+    ctx.sqlite
+      .prepare(
+        `insert into automations (id,uid,factory_id,name,provider,event,filters,prompt,enabled,source,created_at,updated_at)
+         values ('auto_link','auto-link-uid',?,'linked','webhook','delivery','{}','Handle it',1,'UI',?,?)`,
+      )
+      .run(factoryId, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+
+    const posted = await ctx.app.inject({
+      method: 'POST',
+      url: `/webhooks/w/${endpoint.uid}/${token}`,
+      headers: { 'content-type': 'application/json' },
+      payload: { hello: 'world' },
+    });
+    expect([200, 202]).toContain(posted.statusCode);
+
+    const log = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/${endpoint.uid}/deliveries`,
+      headers: { cookie: admin },
+    });
+    const deliveries = log.json().deliveries as Array<{
+      outcome: string;
+      workItemUid: string | null;
+    }>;
+    // The operator sees which item a delivery started, not just that it landed.
+    // Work item uids are UUID v4 by the repo's Warp-compatibility convention.
+    expect(deliveries[0]?.outcome).toBe('ACCEPTED');
+    expect(deliveries[0]?.workItemUid).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it('records a rejected delivery so the operator can see it', async () => {

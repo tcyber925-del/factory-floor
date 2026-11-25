@@ -333,6 +333,8 @@ export interface WebhookEndpointDto {
 export interface WebhookDeliveryDto {
   id: string; uid: string; endpointId: string; deliveryId: string;
   outcome: DeliveryOutcome; receivedAt: string;
+  /** The work item this delivery started, when an automation matched it. */
+  workItemUid: string | null;
 }
 export interface OutboxMessageDto {
   id: string; uid: string; workItemId: string; conversationId: string | null;

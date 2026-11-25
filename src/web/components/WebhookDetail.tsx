@@ -1,4 +1,5 @@
 import { ArrowDownLeft, ArrowUpRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import EmptyState from './ui/EmptyState';
 import type { DeliveryOutcome, WebhookDeliverySummary } from '../lib/types';
 
@@ -47,6 +48,7 @@ export default function WebhookDetail({
             <th scope="col" className="px-4 py-2 font-medium">Received</th>
             <th scope="col" className="px-4 py-2 font-medium">Delivery</th>
             <th scope="col" className="px-4 py-2 font-medium">Outcome</th>
+            <th scope="col" className="px-4 py-2 font-medium">Work item</th>
           </tr>
         </thead>
         <tbody>
@@ -69,6 +71,18 @@ export default function WebhookDetail({
                   )}
                   {OUTCOME_LABEL[delivery.outcome] ?? delivery.outcome}
                 </span>
+              </td>
+              <td className="px-4 py-2">
+                {delivery.workItemUid === null ? (
+                  <span className="text-[var(--muted)]">Did not start work</span>
+                ) : (
+                  <Link
+                    to={`/work-items/${delivery.workItemUid}`}
+                    className="text-[var(--accent)] hover:underline"
+                  >
+                    Open
+                  </Link>
+                )}
               </td>
             </tr>
           ))}
