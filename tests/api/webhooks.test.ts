@@ -67,6 +67,16 @@ async function seedEndpoint(
   return { uid, endpointId };
 }
 
+/** Outcomes recorded for this test's endpoint, oldest first. */
+function deliveryOutcomes(ctx: TestContext, endpointId: string): string[] {
+  return ctx.db
+    .select({ outcome: webhookDeliveries.outcome })
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.endpointId, endpointId))
+    .all()
+    .map((row) => row.outcome);
+}
+
 /** Work items this test created, ignoring the demo seed. */
 function webhookWorkItems(ctx: TestContext) {
   return ctx.db
@@ -166,7 +176,7 @@ describe('POST /webhooks/w/:uid', () => {
     expect(webhookWorkItems(ctx)).toHaveLength(1);
   });
 
-  it('returns 400 for invalid JSON', async () => {
+  it('records INVALID_JSON and returns 400 when an authenticated body will not parse', async () => {
     const seeded = await seedEndpoint(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
@@ -175,6 +185,24 @@ describe('POST /webhooks/w/:uid', () => {
       payload: '{not json',
     });
     expect(response.statusCode).toBe(400);
+    expect(deliveryOutcomes(ctx, seeded.endpointId)).toEqual(['INVALID_JSON']);
+    expect(webhookWorkItems(ctx)).toHaveLength(0);
+  });
+
+  it('answers 401, not 400, when an unauthenticated body is also malformed', async () => {
+    const seeded = await seedEndpoint(ctx);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/webhooks/w/${seeded.uid}`,
+      headers: { authorization: 'Bearer wrong', 'content-type': 'application/json' },
+      payload: '{not json',
+    });
+
+    // Authentication is checked before parsing, so an unauthenticated caller
+    // learns nothing about the payload: a parse error would be an oracle.
+    expect(response.statusCode).toBe(401);
+    expect(deliveryOutcomes(ctx, seeded.endpointId)).toEqual(['UNAUTHORIZED']);
+    expect(webhookWorkItems(ctx)).toHaveLength(0);
   });
 
   it('returns 429 with Retry-After past the token bucket limit', async () => {
