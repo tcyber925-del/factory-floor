@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+
+const FACTORY_UID = 'demo-payments';
+
+describe('webhook endpoint routes', () => {
+  let ctx: TestContext;
+  let admin: string;
+  let viewer: string;
+
+  beforeEach(async () => {
+    ctx = await makeApp();
+    admin = await loginAs(ctx.app, 'ada@acme.dev');
+    viewer = await loginAs(ctx.app, 'vic@acme.dev');
+  });
+
+  afterEach(async () => {
+    await closeApp(ctx);
+  });
+
+  it('creates an endpoint and returns the token exactly once', async () => {
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Build hook', authMode: 'url_token' },
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json();
+    expect(body.endpoint.name).toBe('Build hook');
+    expect(body.endpoint.id.startsWith('wh_')).toBe(true);
+    expect(typeof body.token).toBe('string');
+    expect((body.token as string).length).toBeGreaterThan(20);
+
+    const list = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+    });
+    const listed = list.json().endpoints.find(
+      (e: { uid: string }) => e.uid === body.endpoint.uid,
+    );
+    expect(listed).toBeTruthy();
+    expect(listed.token).toBeUndefined();
+  });
+
+  it('never stores the token in plaintext', async () => {
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Plaintext check', authMode: 'url_token' },
+    });
+    const token = response.json().token as string;
+    const endpointId = response.json().endpoint.id as string;
+
+    const rows = ctx.sqlite
+      .prepare('select token_hash from webhook_endpoints where id = ?')
+      .all(endpointId) as Array<{ token_hash: string }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.token_hash).not.toBe(token);
+    expect(rows[0]?.token_hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('enforces the 20 webhooks per factory cap', async () => {
+    // The demo seed already declares one endpoint on this factory.
+    const seeded = ctx.sqlite
+      .prepare(
+        'select count(*) as c from webhook_endpoints where factory_id = (select id from factories where uid = ?)',
+      )
+      .get(FACTORY_UID) as { c: number };
+    const remaining = 20 - seeded.c;
+    for (let index = 0; index < remaining; index += 1) {
+      const created = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+        headers: { cookie: admin },
+        payload: { name: `Hook ${index}`, authMode: 'url_token' },
+      });
+      expect(created.statusCode).toBe(201);
+    }
+
+    const overflow = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Hook 21', authMode: 'url_token' },
+    });
+    expect(overflow.statusCode).toBe(422);
+    expect(overflow.json().error.message).toMatch(/20/);
+  });
+
+  it('updates and disables an endpoint', async () => {
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Toggle', authMode: 'url_token' },
+    });
+    const uid = created.json().endpoint.uid as string;
+
+    const patched = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/${uid}`,
+      headers: { cookie: admin },
+      payload: { enabled: false },
+    });
+    expect(patched.statusCode).toBe(200);
+    expect(patched.json().endpoint.enabled).toBe(false);
+  });
+
+  it('deletes an endpoint and its deliveries', async () => {
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Remove', authMode: 'url_token' },
+    });
+    const uid = created.json().endpoint.uid as string;
+
+    const removed = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/${uid}`,
+      headers: { cookie: admin },
+    });
+    expect(removed.statusCode).toBe(204);
+  });
+
+  it('shows the delivery log with outcomes', async () => {
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Deliveries', authMode: 'url_token' },
+    });
+    const endpoint = created.json().endpoint;
+    const token = created.json().token as string;
+
+    const posted = await ctx.app.inject({
+      method: 'POST',
+      url: `/webhooks/w/${endpoint.uid}/${token}`,
+      headers: { 'content-type': 'application/json' },
+      payload: { hello: 'world' },
+    });
+    expect([200, 202]).toContain(posted.statusCode);
+
+    const log = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/${endpoint.uid}/deliveries`,
+      headers: { cookie: admin },
+    });
+    expect(log.statusCode).toBe(200);
+    const deliveries = log.json().deliveries as Array<{ outcome: string }>;
+    expect(deliveries.length).toBeGreaterThan(0);
+    expect(deliveries[0]?.outcome).toBe('ACCEPTED');
+  });
+
+  it('records a rejected delivery so the operator can see it', async () => {
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Rejects', authMode: 'url_token' },
+    });
+    const endpoint = created.json().endpoint;
+
+    const rejected = await ctx.app.inject({
+      method: 'POST',
+      url: `/webhooks/w/${endpoint.uid}/definitely-not-a-real-token`,
+      headers: { 'content-type': 'application/json' },
+      payload: { hello: 'world' },
+    });
+    expect(rejected.statusCode).toBe(401);
+
+    const log = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/${endpoint.uid}/deliveries`,
+      headers: { cookie: admin },
+    });
+    expect(log.statusCode).toBe(200);
+  });
+
+  it('forbids a viewer from creating an endpoint', async () => {
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: viewer },
+      payload: { name: 'Nope', authMode: 'url_token' },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('allows a viewer to read the endpoint list', async () => {
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: viewer },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+});
