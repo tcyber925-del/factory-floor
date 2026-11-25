@@ -18,9 +18,16 @@ Verified on `app.all-hands.dev` (agent-server 1.62.0):
 | Genuinely parallel conversations | Yes, no serialization gate |
 | Coordinator launches workers | Yes, **only through the Cloud REST API** |
 | Coordinator reviews a worker's diff | Yes, `GET .../{id}/git/diff` |
+| Attach to an existing sandbox | Yes, `sandbox_id` — **costs no quota** |
+| Resume a paused sandbox | Yes, `POST /api/v1/sandboxes/{id}/resume` — **costs no quota** |
+| Worktree per conversation on Cloud | **No** — no `worktree` field in the Cloud schema |
+| Worktree per conversation on agent-server | Yes, `worktree: true` — but those conversations get no LLM credentials |
 | Built-in child-conversation tool | **No** — not in the tool list |
 | `GET /api/conversations/{id}/children` | **405** — does not exist on Cloud |
 | `isolation: "worktree"` children | Agent Canvas only, not direct Cloud |
+
+The daily quota counts **sandboxes created**, not conversations. Deleting a sandbox does not refund
+it; only the daily reset clears it. This is why fallback mode (one sandbox, many worktrees) exists.
 
 Do not reach for `task_tool_set` as a substitute. Sub-agents run in the **same** sandbox and the
 **same** workspace as their parent, so they give neither a separate branch nor a separate
@@ -33,8 +40,9 @@ Check these before dispatching anything. Each one has silently broken a run.
 1. `OPENHANDS_API_KEY` is set. The coordinator sandbox already holds it as a secret.
 2. **Quota headroom.** A launch with no quota returns HTTP 200 with
    `status: "ERROR"`, `detail: "Usage limit reached..."`, and `app_conversation_id: null`.
-   No worker is created. `dispatch` checks `/api/quota/status` first and refuses with exit 8
-   when nothing remains. Verify with `--dry-run` before planning a fleet.
+   No worker is created. `dispatch` checks `/api/quota/status` first and, when nothing remains,
+   automatically switches to shared-sandbox fallback (see 2b) instead of failing. Verify with
+   `--dry-run` before planning a fleet.
 3. The repository has commits on the base branch. A repo with no `HEAD` produces a broken
    workspace.
 4. Every issue has a distinct file scope. Sandboxes stop filesystem collisions, not semantic ones.
@@ -86,6 +94,60 @@ python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --dry-r
 `dispatch` polls the start task for up to `--wait` seconds (default 45) and exits non-zero with
 `ok: false` when the worker never provisions. A launch returns `status: WORKING` *before* it is
 provisioned; quota failures arrive seconds later as `ERROR`. Never treat `WORKING` as success.
+
+### 2b. When quota is gone: share one sandbox
+
+The daily cap counts **sandboxes**, not conversations. Attaching a conversation to an existing
+sandbox costs no quota, so the fleet can keep working after the cap is reached by sharing one
+sandbox and giving each worker its own git worktree.
+
+`dispatch` switches to this automatically when `/api/quota/status` reports nothing remaining. Force
+it, or pin a specific sandbox, with:
+
+```bash
+python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --fallback
+python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --sandbox-id <id>
+```
+
+`--sandbox-id` resumes the sandbox if it is paused. Resume does **not** consume quota, so this is
+the escape hatch when the cap is hit. Find candidates with:
+
+```bash
+python3 scripts/fleet.py sandboxes --status PAUSED
+```
+
+In fallback mode the script:
+
+1. picks a RUNNING sandbox, or resumes a PAUSED one;
+2. creates `<worktree-root>/<project>-<branch>` via `git worktree add -B <branch>`, cloning the
+   repo first when the sandbox does not already have it;
+3. sends a brief that names the worktree and requires `cd <worktree>` as the first action;
+4. records `mode: "shared-sandbox"`, `worktree_path`, and `base_repo` in the ledger.
+
+Override the worktree location with `FLEET_WORKTREE_ROOT` (default `/workspace/fleet-worktrees`).
+
+**`cd` is an instruction, not enforcement.** A worker that ignores it writes to the shared
+checkout and can corrupt another worker's work. Always verify after a run:
+
+```bash
+python3 scripts/fleet.py verify-isolation            # every shared-sandbox worker
+python3 scripts/fleet.py verify-isolation --conv <id>
+```
+
+`verify-isolation` checks both directions and exits **11** when the shared checkout was modified:
+
+| Field | Meaning |
+|---|---|
+| `isolated` | `true` when no base repo shows stray changes |
+| `base_repo_leaks` | base repos a worker polluted — the failure this check exists to catch |
+| `untouched_worktrees` | worktrees with no changes; usually a worker that wrote elsewhere |
+| `worktrees[].changed` | whether that worker actually modified its own worktree |
+
+A worker's own worktree being clean after a run is suspicious, not reassuring: it usually means
+the work landed somewhere else.
+
+Fallback trades container isolation for filesystem isolation. Prefer one sandbox per worker when
+quota allows it, because a shared sandbox also shares installed tooling, ports, and process state.
 
 ### 3. Verify isolation
 

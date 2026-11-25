@@ -11,11 +11,15 @@ Stdlib only. Every command prints JSON so a coordinator can parse results.
 Usage:
     fleet.py dispatch --repo owner/name --issue 101 --slug document-parsing \
         --base main [--dry-run]
+    fleet.py dispatch ... --fallback        # share one sandbox when quota is gone
+    fleet.py dispatch ... --sandbox-id <id> # pin workers to a specific sandbox
     fleet.py status  [--wait] [--timeout 1800]
     fleet.py diff    --conv <id>
     fleet.py followup --conv <id> --message "..." [--run]
     fleet.py delete  --conv <id> | --all
     fleet.py list
+    fleet.py sandboxes [--status PAUSED]
+    fleet.py verify-isolation [--conv <id>]
 
 Environment:
     OPENHANDS_API_KEY   Cloud API key (required)
@@ -28,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import sys
 import time
 import urllib.error
@@ -184,6 +189,43 @@ Final report: summary, changed files, branch, commit SHA, test commands and resu
 PR link, and unresolved risks."""
 
 
+def worktree_prompt(repo: str, issue: str, branch: str, base: str, worktree: str) -> str:
+    """Brief for a worker sharing a sandbox with other workers.
+
+    The worktree is already checked out on `branch`, so the worker must stay in
+    it. `cd` is only an instruction, so the brief repeats it and asks the worker
+    to prove it obeyed.
+    """
+    return f"""Implement GitHub issue #{issue} in {repo}.
+
+Your working directory for this entire task: `{worktree}`
+Your branch: `{branch}` (already checked out in that worktree)
+Base branch: `{base}`
+
+First action, always: `cd {worktree}`.
+This sandbox is shared with other workers. Any command you run outside
+`{worktree}` will corrupt another worker's work. Never run git commands against
+another directory.
+
+Workflow:
+1. `cd {worktree}` and confirm with `pwd` and `git rev-parse --abbrev-ref HEAD`.
+   It must print `{worktree}` and `{branch}`. If either differs, stop and report.
+2. Read AGENTS.md and any repository-specific instructions.
+3. Inspect the issue, the relevant implementation, the tests, and the current Git state.
+4. Implement only this issue's requirements. Do not touch unrelated code.
+5. Add or update tests and run the relevant verification commands.
+6. Review `git diff` for unrelated changes, regressions, and accidental secrets.
+7. Commit and push only `{branch}`. Open a pull request against `{base}`.
+
+Constraints:
+- Do not merge the pull request. Do not push to `{base}`. Do not force-push.
+- Do not work on any other issue. Do not run `git checkout` on `{base}`.
+- Do not touch any path outside `{worktree}`.
+
+Final report: summary, changed files, branch, commit SHA, test commands and results,
+PR link, and unresolved risks."""
+
+
 def in_flight(ledger: dict) -> list[dict]:
     """Provisioned workers that still occupy a slot.
 
@@ -215,14 +257,227 @@ def check_quota(need: int) -> dict:
         "remaining": remaining,
         "daily_limit": status.get("daily_limit"),
         "used_today": status.get("used_today"),
+        "reset_at": status.get("reset_at"),
         "sufficient": isinstance(remaining, int) and remaining >= need,
     }
+
+
+# ------------------------------------------------------------- shared sandbox
+#
+# The daily cap counts *sandboxes*, not conversations. Attaching a conversation
+# to an existing sandbox is free, so when quota is gone the fleet can still run
+# by sharing one sandbox. Isolation then comes from git worktrees instead of
+# from separate containers.
+
+
+def list_sandboxes(status: str | None = None) -> list[dict]:
+    try:
+        body = request("GET", "/api/v1/sandboxes/search?limit=100")
+    except ApiError as exc:
+        raise ApiError(exc.status, exc.path, exc.detail) from None
+    rows = items_of(body)
+    if status:
+        rows = [row for row in rows if row.get("status") == status]
+    return rows
+
+
+def sandbox_info(sandbox_id: str) -> dict:
+    body = request("GET", f"/api/v1/sandboxes?id={urllib.parse.quote(sandbox_id)}")
+    rows = items_of(body)
+    if not rows:
+        die(f"sandbox {sandbox_id} not found", 3)
+    return rows[0]
+
+
+def resume_sandbox(sandbox_id: str, timeout: int = 120, interval: int = 5) -> dict:
+    """Resume works even at zero quota — the escape hatch when the cap is hit."""
+    try:
+        request("POST", f"/api/v1/sandboxes/{urllib.parse.quote(sandbox_id)}/resume")
+    except ApiError as exc:
+        die(f"could not resume sandbox {sandbox_id}: {exc}", 9)
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        info = sandbox_info(sandbox_id)
+        if info.get("status") == "RUNNING":
+            return info
+        if info.get("status") in ("ERROR", "MISSING"):
+            die(f"sandbox {sandbox_id} entered {info['status']} while resuming", 9)
+        time.sleep(interval)
+    die(f"sandbox {sandbox_id} did not reach RUNNING within {timeout}s", 9)
+
+
+def usable_sandbox(preferred: str | None = None) -> dict:
+    """Return a RUNNING sandbox, resuming a paused one if nothing is live.
+
+    Costs no quota: `resume` does not create a sandbox.
+    """
+    if preferred:
+        info = sandbox_info(preferred)
+        if info.get("status") == "RUNNING":
+            return info
+        return resume_sandbox(preferred)
+
+    running = list_sandboxes("RUNNING")
+    if running:
+        return running[0]
+
+    paused = list_sandboxes("PAUSED")
+    if not paused:
+        die(
+            "no RUNNING or PAUSED sandbox to share and quota is exhausted. "
+            "Wait for the daily reset, or start one sandbox once quota returns.",
+            9,
+        )
+    return resume_sandbox(paused[0]["id"])
+
+
+def agent_endpoint(sandbox: dict) -> tuple[str, str]:
+    """Resolve the sandbox's agent-server URL and its session key."""
+    urls = sandbox.get("exposed_urls") or []
+    url = next((u.get("url") for u in urls if u.get("name") == "AGENT_SERVER"), None)
+    key = sandbox.get("session_api_key")
+    if not url or not key:
+        die(f"sandbox {sandbox.get('id')} has no AGENT_SERVER endpoint yet", 9)
+    return url.rstrip("/"), key
+
+
+def agent_bash(sandbox: dict, command: str, timeout: int = 120) -> dict:
+    """Run bash inside a sandbox through its agent-server."""
+    url, key = agent_endpoint(sandbox)
+    req = urllib.request.Request(
+        f"{url}/api/bash/execute_bash_command",
+        data=json.dumps({"command": command, "timeout": timeout}).encode(),
+        method="POST",
+    )
+    req.add_header("X-Session-API-Key", key)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout + 30) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        raise ApiError(exc.code, "/api/bash/execute_bash_command", exc.read().decode()[:300]) from None
+    except urllib.error.URLError as exc:
+        raise ApiError(0, "/api/bash/execute_bash_command", f"unreachable: {exc.reason}") from None
+
+
+def worktree_root() -> str:
+    return os.environ.get("FLEET_WORKTREE_ROOT", "/workspace/fleet-worktrees")
+
+
+def prepare_worktree(sandbox: dict, repo: str, branch: str, base: str) -> dict:
+    """Create an isolated checkout of `branch` inside the shared sandbox.
+
+    Falls back to a fresh clone when the repo is not already present, so the
+    fleet works for any repository rather than only the sandbox's default one.
+    """
+    root = worktree_root()
+    project = repo.split("/")[-1]
+    path = f"{root}/{project}-{branch.replace('/', '-')}"
+
+    script = f"""set -e
+BASE_REPO=""
+for candidate in /workspace/*/; do
+  if [ -d "$candidate/.git" ]; then
+    url=$(git -C "$candidate" config --get remote.origin.url 2>/dev/null || true)
+    case "$url" in *{shlex.quote(project)}*) BASE_REPO="$candidate"; break;; esac
+  fi
+done
+if [ -z "$BASE_REPO" ]; then
+  mkdir -p /workspace/_fleet_repos
+  BASE_REPO="/workspace/_fleet_repos/{project}"
+  if [ ! -d "$BASE_REPO/.git" ]; then
+    git clone --depth 50 "${{FLEET_REPO_URL:-https://github.com/{repo}.git}}" "$BASE_REPO" >/dev/null 2>&1
+  fi
+fi
+git -C "$BASE_REPO" fetch --all --quiet 2>/dev/null || true
+mkdir -p {shlex.quote(root)}
+if git -C "$BASE_REPO" worktree list --porcelain | grep -qx "worktree {path}"; then
+  echo "EXISTING"
+else
+  git -C "$BASE_REPO" worktree add -B {shlex.quote(branch)} {shlex.quote(path)} {shlex.quote(base)} >/dev/null 2>&1
+  echo "CREATED"
+fi
+echo "PATH={path}"
+echo "BASE_REPO=$BASE_REPO"
+echo "HEAD=$(git -C {shlex.quote(path)} rev-parse --abbrev-ref HEAD)"
+"""
+    result = agent_bash(sandbox, script)
+    if result.get("exit_code") not in (0, None):
+        raise ApiError(0, "worktree", (result.get("stderr") or "")[:300])
+    stdout = (result.get("stdout") or "").strip()
+    base_repo = ""
+    for line in stdout.splitlines():
+        if line.startswith("BASE_REPO="):
+            base_repo = line.split("=", 1)[1].strip()
+    return {"path": path, "base_repo": base_repo, "output": stdout}
+
+
+def check_isolation(sandbox: dict, worktrees: list[dict]) -> dict:
+    """Assert workers stayed in their worktrees and the shared checkout is untouched.
+
+    `cd` into a worktree is an instruction, not an enforcement mechanism, so a
+    worker that ignores it writes to the shared checkout. Both directions are
+    checked: each worktree's own changes, and any stray change in the base repo.
+    """
+    if not worktrees:
+        return {"checked": False, "reason": "no worktrees recorded"}
+
+    lines = []
+    for entry in worktrees:
+        path = entry.get("worktree_path") or entry.get("path")
+        if not path:
+            continue
+        lines.append(
+            f'echo "WT {path}"; git -C {shlex.quote(path)} status --porcelain 2>&1 | head -20; '
+            f'echo "HEAD $(git -C {shlex.quote(path)} rev-parse --abbrev-ref HEAD 2>/dev/null)"'
+        )
+    # The base repo is the shared checkout a careless worker would fall back to.
+    bases = {
+        (entry.get("base_repo") or "").rstrip("/")
+        for entry in worktrees
+        if entry.get("base_repo")
+    }
+    for base in sorted(b for b in bases if b):
+        lines.append(f'echo "BASE {base}"; git -C {shlex.quote(base)} status --porcelain 2>&1 | head -20')
+
+    result = agent_bash(sandbox, "\n".join(lines))
+    stdout = result.get("stdout") or ""
+
+    report = {"checked": True, "raw": stdout.strip(), "worktrees": [], "base_repos": []}
+    current: dict | None = None
+    kind = None
+    for line in stdout.splitlines():
+        if line.startswith("WT "):
+            kind = "wt"
+            current = {"path": line[3:].strip(), "dirty": [], "head": None}
+            report["worktrees"].append(current)
+        elif line.startswith("BASE "):
+            kind = "base"
+            current = {"path": line[5:].strip(), "dirty": []}
+            report["base_repos"].append(current)
+        elif line.startswith("HEAD ") and kind == "wt" and current:
+            current["head"] = line[5:].strip()
+        elif line.strip() and current is not None:
+            current["dirty"].append(line)
+
+    for entry in report["worktrees"]:
+        entry["changed"] = bool(entry["dirty"])
+    for entry in report["base_repos"]:
+        entry["polluted"] = bool(entry["dirty"])
+
+    leaks = [e["path"] for e in report["base_repos"] if e["polluted"]]
+    untouched = [e["path"] for e in report["worktrees"] if not e["changed"]]
+    report["base_repo_leaks"] = leaks
+    report["untouched_worktrees"] = untouched
+    report["isolated"] = not leaks
+    return report
+
 
 
 def cmd_dispatch(args) -> None:
     ledger = load_ledger()
     branch = args.branch or branch_for(str(args.issue), args.slug)
-    prompt = worker_prompt(args.repo, str(args.issue), branch, args.base)
 
     # Guards run before the payload is built so a refusal costs nothing.
     active = in_flight(ledger)
@@ -234,12 +489,50 @@ def cmd_dispatch(args) -> None:
         )
 
     quota = check_quota(1)
-    if not args.dry_run and quota.get("checked") and not quota.get("sufficient"):
-        die(
-            f"insufficient quota: {quota.get('remaining')} remaining of "
-            f"{quota.get('daily_limit')} daily. Nothing was launched.",
-            8,
+    quota_exhausted = bool(quota.get("checked") and not quota.get("sufficient"))
+
+    # Fallback: share a sandbox when the daily sandbox cap is reached. Attaching
+    # a conversation to an existing sandbox costs no quota; isolation then comes
+    # from a git worktree per worker.
+    fallback = args.fallback or quota_exhausted or bool(args.sandbox_id)
+    if quota_exhausted and not args.fallback and not args.sandbox_id and not args.dry_run:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "note": "quota exhausted; switching to shared-sandbox fallback",
+                    "quota": quota,
+                }
+            ),
+            file=sys.stderr,
         )
+
+    shared: dict | None = None
+    worktree: dict | None = None
+    if fallback:
+        if args.dry_run:
+            # Read-only preview: name a candidate without resuming anything.
+            candidate = args.sandbox_id
+            if not candidate:
+                rows = list_sandboxes("RUNNING") or list_sandboxes("PAUSED")
+                candidate = rows[0]["id"] if rows else None
+            shared = {"id": candidate} if candidate else None
+            worktree = {
+                "path": f"{worktree_root()}/{args.repo.split('/')[-1]}-{branch.replace('/', '-')}",
+                "output": "dry-run",
+            }
+        else:
+            shared = usable_sandbox(args.sandbox_id)
+            try:
+                worktree = prepare_worktree(shared, args.repo, branch, args.base)
+            except ApiError as exc:
+                die(f"could not prepare worktree in sandbox {shared.get('id')}: {exc}", 10)
+
+    prompt = (
+        worktree_prompt(args.repo, str(args.issue), branch, args.base, worktree["path"])
+        if fallback
+        else worker_prompt(args.repo, str(args.issue), branch, args.base)
+    )
 
     payload = {
         "initial_message": {
@@ -247,11 +540,14 @@ def cmd_dispatch(args) -> None:
             "content": [{"type": "text", "text": prompt}],
             "run": True,
         },
-        "selected_repository": args.repo,
-        "selected_branch": args.base,
         "title": f"issue #{args.issue}: {args.slug}",
         "trigger": "openhands_api",
     }
+    if fallback:
+        payload["sandbox_id"] = shared["id"]
+    else:
+        payload["selected_repository"] = args.repo
+        payload["selected_branch"] = args.base
 
     if args.dry_run:
         print(
@@ -259,7 +555,10 @@ def cmd_dispatch(args) -> None:
                 {
                     "ok": True,
                     "dry_run": True,
+                    "mode": "shared-sandbox" if fallback else "own-sandbox",
                     "branch": branch,
+                    "sandbox_id": shared["id"] if fallback else None,
+                    "worktree_path": worktree["path"] if fallback else None,
                     "guard": {
                         "in_flight": len(active),
                         "max_workers": args.max_workers,
@@ -285,9 +584,12 @@ def cmd_dispatch(args) -> None:
         "repo": args.repo,
         "branch": branch,
         "base": args.base,
+        "mode": "shared-sandbox" if fallback else "own-sandbox",
+        "worktree_path": worktree["path"] if fallback else None,
+        "base_repo": worktree.get("base_repo") if fallback else None,
         "start_task_id": task_id,
         "conversation_id": (body or {}).get("app_conversation_id"),
-        "sandbox_id": (body or {}).get("sandbox_id"),
+        "sandbox_id": (body or {}).get("sandbox_id") or (shared["id"] if fallback else None),
         "status": (body or {}).get("status", "UNKNOWN"),
         "launched_at": now(),
     }
@@ -490,6 +792,50 @@ def cmd_list(args) -> None:
     print(json.dumps({"ok": True, "count": len(rows), "conversations": rows}, indent=2))
 
 
+def cmd_sandboxes(args) -> None:
+    rows = list_sandboxes(args.status)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "count": len(rows),
+                "sandboxes": [
+                    {
+                        "sandbox_id": row.get("id"),
+                        "status": row.get("status"),
+                        "created_at": row.get("created_at"),
+                    }
+                    for row in rows
+                ],
+            },
+            indent=2,
+        )
+    )
+
+
+def cmd_verify_isolation(args) -> None:
+    """Check that workers stayed inside their worktrees."""
+    ledger = load_ledger()
+    workers = ledger["workers"]
+    if args.conv:
+        workers = [w for w in workers if w.get("conversation_id") == args.conv]
+        if not workers:
+            die(f"no worker matching {args.conv} in ledger", 3)
+
+    shared = [w for w in workers if w.get("mode") == "shared-sandbox"]
+    if not shared:
+        die("no shared-sandbox workers in the ledger; nothing to verify", 3)
+
+    sandbox_id = shared[0].get("sandbox_id")
+    sandbox = sandbox_info(sandbox_id)
+    report = check_isolation(sandbox, shared)
+    report["sandbox_id"] = sandbox_id
+    report["ok"] = report.get("isolated", False)
+    print(json.dumps(report, indent=2))
+    if not report["ok"]:
+        raise SystemExit(11)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -509,6 +855,15 @@ def main() -> None:
     )
     dispatch.add_argument("--wait", type=int, default=45, help="seconds to wait for provisioning")
     dispatch.add_argument("--interval", type=int, default=5)
+    dispatch.add_argument(
+        "--fallback",
+        action="store_true",
+        help="share one existing sandbox instead of creating one (costs no quota)",
+    )
+    dispatch.add_argument(
+        "--sandbox-id",
+        help="pin the worker to this sandbox; implies --fallback and resumes it if paused",
+    )
     dispatch.set_defaults(func=cmd_dispatch)
 
     status = sub.add_parser("status", help="refresh every worker in the ledger")
@@ -539,6 +894,14 @@ def main() -> None:
     listing = sub.add_parser("list", help="list recent conversations in the account")
     listing.add_argument("--limit", type=int, default=20)
     listing.set_defaults(func=cmd_list)
+
+    sandboxes = sub.add_parser("sandboxes", help="list sandboxes available to share")
+    sandboxes.add_argument("--status", help="filter by status, e.g. RUNNING or PAUSED")
+    sandboxes.set_defaults(func=cmd_sandboxes)
+
+    verify = sub.add_parser("verify-isolation", help="assert workers stayed in their worktrees")
+    verify.add_argument("--conv", help="check one worker instead of all shared-sandbox workers")
+    verify.set_defaults(func=cmd_verify_isolation)
 
     args = parser.parse_args()
     args.func(args)

@@ -163,5 +163,32 @@ Two traps:
 A parent whose workspace has no commit silently receives `isolation: "shared"` instead. Always
 read the returned `isolation` field.
 
-Use these only on Agent Canvas or when a worktree is genuinely needed. On direct Cloud, separate
-sandboxes already provide the isolation.
+**Direct `POST /api/conversations` with `worktree: true` also works** (verified 2026-11-22): two
+concurrent conversations in one sandbox produced two worktrees on two branches with independent
+writes, `main` untouched. But those conversations carry **no LLM credentials** —
+`GET /api/settings` reports `llm_api_key_is_set: false`, and
+`GET /api/keys/llm/managed/current` (authenticated with the *sandbox* session key) mints an `sk-…`
+token that 403s on every model. Cloud injects credentials at launch, and direct calls bypass it.
+So this path is only usable if you supply your own key via `agent_settings.llm`.
+
+Use agent-server worktrees only on Agent Canvas, or when you bring your own LLM key. On direct
+Cloud with Cloud-managed models, create the worktree yourself with `git worktree add` and attach a
+conversation to it — that keeps working credentials and costs no quota.
+
+## Sandbox reuse and the daily cap
+
+The daily limit counts **sandboxes created**, not conversations (`429` with
+`{"code":"daily_sandbox_limit_reached","limit":20}`). Deleting sandboxes does **not** refund it.
+
+Both of these work at a fully exhausted quota:
+
+```
+POST /api/v1/sandboxes/{id}/resume                       # 200, RUNNING in ~30s
+POST /api/v1/app-conversations {"sandbox_id": "<id>"}    # 200, no quota consumed
+```
+
+`resume` sits in `STARTING` for roughly 25 seconds, so poll for at least 30 before concluding it
+failed. An attached conversation is pinned to `working_dir: /workspace/project`; the Cloud schema
+has no `worktree` field and `PATCH /api/conversations/{id}` accepts only
+`title|tags|max_budget_per_run`. Isolation therefore has to come from `git worktree add` plus an
+explicit `cd` in the brief.
