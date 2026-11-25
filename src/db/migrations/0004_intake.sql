@@ -53,6 +53,13 @@ create table webhook_endpoints (
   unique (factory_id, name)
 );
 
+-- A provider name owns a fixed ingress path with no factory in the URL, so it
+-- must be single-owner deployment-wide; otherwise one factory's `github`
+-- endpoint would shadow another's and receive its traffic.
+create unique index webhook_endpoints_provider_idx
+  on webhook_endpoints (name)
+  where name in ('github','slack','linear','jira','gitlab','azure_devops','teams');
+
 create table webhook_deliveries (
   id text primary key,
   uid text not null unique,
@@ -61,9 +68,15 @@ create table webhook_deliveries (
   outcome text not null check (outcome in
     ('ACCEPTED','UNAUTHORIZED','INVALID_JSON','NOT_FOUND','TOO_LARGE','RATE_LIMITED','DUPLICATE')),
   payload text,
-  received_at text not null,
-  unique (endpoint_id, delivery_id)
+  received_at text not null
 );
+
+-- Only an accepted delivery claims its id, so a rejected one cannot block the
+-- authentic delivery that follows it. A plain unique would let any caller
+-- poison the dedupe space with unauthenticated requests.
+create unique index webhook_deliveries_accepted_idx
+  on webhook_deliveries (endpoint_id, delivery_id)
+  where outcome = 'ACCEPTED';
 
 create index webhook_deliveries_recent on webhook_deliveries (endpoint_id, received_at desc);
 

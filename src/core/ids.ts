@@ -20,6 +20,7 @@ export const newId = {
   schedule: prefixed('sched_'),
   webhook: prefixed('wh_'),
   webhookDelivery: prefixed('del_'),
+  factoryEvent: prefixed('evt_'),
   outboxMessage: prefixed('obx_'),
   pullRequest: prefixed('pr_'),
   scorer: prefixed('sc_'),

@@ -157,3 +157,23 @@ describe('matcher: null values in sets', () => {
     expect(matchesFilters({ assignee: { in: ['ada'] } }, { assignee: null })).toBe(false);
   });
 });
+
+describe('matcher: a null field imposes nothing', () => {
+  // The vendored automation schema allows a per-field null. Before this was
+  // handled, Object.keys(null) threw and the whole event failed to enqueue.
+  it('treats a null field as no constraint', () => {
+    expect(matchesFilters({ repo: null } as never, { repo: 'ada/warp' })).toBe(true);
+    expect(matchesFilters({ repo: null } as never, {})).toBe(true);
+  });
+
+  it('still applies the sibling fields of a null field', () => {
+    const filters = { repo: null, state: { in: ['open'] } } as never;
+    expect(matchesFilters(filters, { repo: 'ada/warp', state: 'open' })).toBe(true);
+    expect(matchesFilters(filters, { repo: 'ada/warp', state: 'closed' })).toBe(false);
+  });
+
+  it('does not throw on a null inside a nested tree', () => {
+    expect(() => matchesFilters({ a: { b: null } } as never, { a: { b: 1 } })).not.toThrow();
+    expect(matchesFilters({ a: { b: null } } as never, { a: { b: 1 } })).toBe(true);
+  });
+});

@@ -8,6 +8,7 @@ import { deliveryIdFor, verifyWebhook } from '../../core/webhook-auth';
 import type { AuthMode, Headers, SignatureScheme } from '../../core/webhook-auth';
 import {
   createWebhookRateLimiter,
+  isDuplicateDelivery,
   recordDelivery,
   type TokenBucket,
 } from '../../core/webhooks';
@@ -98,6 +99,20 @@ function resolveSecret(db: Db, row: EndpointRow, secretKey: Buffer): string | un
   return decryptSecret({ ciphertext: found.ciphertext, iv: found.iv, tag: found.tag }, secretKey);
 }
 
+/**
+ * A provider posts to a fixed path with no factory in it, so the endpoint that
+ * receives it is deployment-wide configuration. `webhook_endpoints_provider_idx`
+ * makes those names single-owner; without it a factory could register a
+ * `github` endpoint and shadow (or take) GitHub's traffic.
+ */
+function resolveProviderEndpoint(db: Db, provider: string): EndpointRow | undefined {
+  return db
+    .select()
+    .from(webhookEndpoints)
+    .where(and(eq(webhookEndpoints.name, provider), eq(webhookEndpoints.enabled, true)))
+    .get();
+}
+
 export function createWebhookIngressRoutes(deps: IngressDeps) {
   const { db, dataDir, secretKey } = deps;
   const now = deps.now ?? (() => new Date().toISOString());
@@ -108,9 +123,12 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
     // kept instead of being re-serialized from the parsed object. Parsing is
     // deferred to the handler: authentication must run first, or an
     // unauthenticated caller could distinguish a bad body from a bad token.
+    // The parser's own cap sits above the documented limit so that a body
+    // between the two is refused by the handler and logged as TOO_LARGE
+    // instead of vanishing in a parser-level 413.
     app.addContentTypeParser(
       'application/json',
-      { parseAs: 'buffer', bodyLimit: WEBHOOK_BODY_LIMIT },
+      { parseAs: 'buffer', bodyLimit: WEBHOOK_BODY_LIMIT * 4 },
       (request, body, done) => {
         (request as unknown as RawRequest).rawBody = body as Buffer;
         done(null, {});
@@ -136,6 +154,15 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
       );
       const headers = headersOf(request);
       const receivedAt = now();
+
+      // The bucket is consulted before any write, so an unauthenticated sender
+      // can neither fill the delivery log nor trim an endpoint's retained rows.
+      const limited = bucket.take(Date.parse(receivedAt), endpoint.id);
+      if (!limited.allowed) {
+        reply.header('retry-after', String(limited.retryAfterSeconds));
+        reply.code(429);
+        return { error: { code: 'rate_limited', message: 'Too many deliveries' } };
+      }
 
       if (Buffer.byteLength(rawBody, 'utf8') > WEBHOOK_BODY_LIMIT) {
         recordDelivery(db, {
@@ -186,29 +213,11 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         return { error: { code: 'invalid_request', message: 'Body is not valid JSON' } };
       }
 
-      const limited = bucket.take(Date.parse(receivedAt), endpoint.id);
-      if (!limited.allowed) {
-        recordDelivery(db, {
-          endpointId: endpoint.id,
-          deliveryId,
-          outcome: 'RATE_LIMITED',
-          payload: rawBody,
-          receivedAt,
-        });
-        reply.header('retry-after', String(limited.retryAfterSeconds));
-        reply.code(429);
-        return { error: { code: 'rate_limited', message: 'Too many deliveries' } };
-      }
-
-      const logged = recordDelivery(db, {
-        endpointId: endpoint.id,
-        deliveryId,
-        outcome: 'ACCEPTED',
-        payload: rawBody,
-        receivedAt,
-      });
-      if (!logged.inserted) {
-        // A retry of a delivery already accepted: acknowledge, start nothing.
+      // A retry of an already-accepted delivery starts nothing. The check is
+      // read-only and the ACCEPTED row is written only after enqueue succeeds,
+      // so a failure there leaves the delivery unclaimed and a retry can run
+      // instead of being swallowed as a duplicate.
+      if (isDuplicateDelivery(db, endpoint.id, deliveryId)) {
         reply.code(202);
         return { delivery_id: deliveryId, duplicate: true };
       }
@@ -222,6 +231,14 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         webhookId: endpoint.id,
         dataDir,
         now,
+      });
+
+      recordDelivery(db, {
+        endpointId: endpoint.id,
+        deliveryId,
+        outcome: 'ACCEPTED',
+        payload: rawBody,
+        receivedAt,
       });
 
       reply.code(202);
@@ -255,16 +272,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           }
         };
 
-        const endpoint = db
-          .select()
-          .from(webhookEndpoints)
-          .where(
-            and(
-              eq(webhookEndpoints.name, route.provider),
-              eq(webhookEndpoints.enabled, true),
-            ),
-          )
-          .get();
+        const endpoint = resolveProviderEndpoint(db, route.provider);
 
         // Slack's one-time URL verification carries no signature and creates
         // no work, so it must be answered before any auth check. This is the one
@@ -283,20 +291,31 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           return { error: { code: 'not_found', message: 'No endpoint for this provider' } };
         }
 
+        // A provider posts to a fixed path with no token, so only a signature
+        // can authenticate it. Any other mode would leave ingress open; reject
+        // it rather than silently accepting unauthenticated deliveries.
         const config = configOf(endpoint);
-        if (config.authMode === 'signature') {
-          const verified = verifyWebhook(
-            config,
-            headers,
-            rawBody,
-            resolveSecret(db, endpoint, secretKey),
-            undefined,
-            Date.parse(now()),
-          );
-          if (!verified.ok) {
-            reply.code(401);
-            return { error: { code: 'unauthorized', message: 'Webhook authentication failed' } };
-          }
+        if (config.authMode !== 'signature') {
+          reply.code(401);
+          return {
+            error: {
+              code: 'unauthorized',
+              message: 'Provider webhooks require signature authentication',
+            },
+          };
+        }
+
+        const verified = verifyWebhook(
+          config,
+          headers,
+          rawBody,
+          resolveSecret(db, endpoint, secretKey),
+          undefined,
+          Date.parse(now()),
+        );
+        if (!verified.ok) {
+          reply.code(401);
+          return { error: { code: 'unauthorized', message: 'Webhook authentication failed' } };
         }
 
         const body = parseBody();

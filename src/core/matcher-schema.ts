@@ -95,6 +95,9 @@ function checkOperators(operators: Record<string, unknown>, path: string, state:
 }
 
 function walk(node: unknown, path: string, depth: number, state: WalkState): void {
+  // A per-field `null` imposes nothing and contributes no leaves. The root is
+  // not a field, so a top-level null is still an invalid filter tree.
+  if (node === null && depth > 0) return;
   if (depth > MAX_DEPTH) {
     state.issues.push(`${path} exceeds the maximum filter depth of ${MAX_DEPTH}`);
     return;

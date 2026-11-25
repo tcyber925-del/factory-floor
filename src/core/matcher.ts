@@ -85,6 +85,8 @@ function evaluateOperators(operators: Record<string, unknown>, payload: unknown)
 }
 
 function evaluateField(filter: FilterValue | FilterTree, payload: unknown): boolean {
+  // The schema allows a per-field `null` to impose nothing.
+  if (filter === null) return true;
   if (Array.isArray(filter)) return matchesIn(payload, filter);
   if (isOperatorObject(filter)) return evaluateOperators(filter, payload);
 

@@ -1,4 +1,5 @@
 import type { AutomationProvider, FactoryEvent } from '../../shared/types';
+import { newId } from '../ids';
 import { isRecord } from './shared';
 import { normalizeAzureDevops } from './azure-devops';
 import { DECLARED_FILTER_KEYS } from './declared-keys';
@@ -149,7 +150,7 @@ export function normalize(
   }
 
   const envelope: FactoryEvent = {
-    id: options.id ?? options.deliveryId ?? `evt_${Date.now()}`,
+    id: options.id ?? options.deliveryId ?? newId.factoryEvent(),
     provider,
     event,
     payload,

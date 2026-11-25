@@ -77,22 +77,34 @@ export interface RecordDeliveryInput {
   receivedAt: string;
 }
 
+/** True when this delivery id was already accepted for the endpoint. */
+export function isDuplicateDelivery(db: Db, endpointId: string, deliveryId: string): boolean {
+  return (
+    db
+      .select({ id: webhookDeliveries.id })
+      .from(webhookDeliveries)
+      .where(
+        and(
+          eq(webhookDeliveries.endpointId, endpointId),
+          eq(webhookDeliveries.deliveryId, deliveryId),
+          eq(webhookDeliveries.outcome, 'ACCEPTED'),
+        ),
+      )
+      .get() !== undefined
+  );
+}
+
 /** §11.5: an accepted delivery keeps its payload; a rejected one keeps metadata only. */
 export function recordDelivery(
   db: Db,
   input: RecordDeliveryInput,
 ): { inserted: boolean; duplicate: boolean } {
-  const existing = db
-    .select({ id: webhookDeliveries.id })
-    .from(webhookDeliveries)
-    .where(
-      and(
-        eq(webhookDeliveries.endpointId, input.endpointId),
-        eq(webhookDeliveries.deliveryId, input.deliveryId),
-      ),
-    )
-    .get();
-  if (existing !== undefined) return { inserted: false, duplicate: true };
+  // Only an accepted delivery claims a delivery id. A rejected one must not,
+  // or an unauthenticated caller could pre-insert an id and have the later
+  // authentic delivery dropped as a duplicate.
+  if (input.outcome === 'ACCEPTED' && isDuplicateDelivery(db, input.endpointId, input.deliveryId)) {
+    return { inserted: false, duplicate: true };
+  }
 
   db.insert(webhookDeliveries)
     .values({

@@ -5,6 +5,7 @@ import type { AutomationProvider } from '../shared/types';
 import { createArtifact } from './artifacts';
 import { matchesFilters } from './matcher';
 import type { FilterTree } from './matcher';
+import { validateFilters } from './matcher-schema';
 import { normalize } from './normalizers';
 import type { Fields } from './normalizers';
 import { createWorkItem } from './work-items';
@@ -218,8 +219,12 @@ export function enqueueFromEvent(db: Db, input: EnqueueFromEventInput): EnqueueR
       botSkipped = true;
       continue;
     }
-    if (!matchesFilters(payloadFilters(parseFilters(automation.filters)), fields)) continue;
-
+    // A stored filter tree is validated before it is evaluated, and a tree that
+    // fails validation never matches. A throw here would fail the whole event,
+    // losing deliveries for every other automation, so it fails closed instead.
+    const filters = payloadFilters(parseFilters(automation.filters));
+    if (!validateFilters(filters).ok) continue;
+    if (!matchesFilters(filters, fields)) continue;
     const sourceRef: Record<string, unknown> = {
       provider: input.provider,
       event: input.event,

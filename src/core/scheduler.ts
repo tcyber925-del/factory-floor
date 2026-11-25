@@ -84,64 +84,60 @@ interface ClaimedSchedule {
 }
 
 /**
- * Claims one due schedule atomically: the conditional update matches only while
- * `next_run_at` still equals the value we read, so two ticks at the same instant
- * cannot both fire. Returns the claimed row, or null when the claim lost.
+ * Claims one due schedule inside the caller's transaction: the conditional
+ * update matches only while `next_run_at` still equals the value we read, so two
+ * ticks at the same instant cannot both fire. Returns the claimed row, or null
+ * when the claim lost.
  */
-function claimSchedule(db: Db, nowIso: string): ClaimedSchedule | null {
-  return db.transaction(
-    (tx) => {
-      const txDb = tx as unknown as Db;
-      const due = txDb
-        .select({
-          id: automationSchedules.id,
-          automationId: automationSchedules.automationId,
-          cron: automationSchedules.cron,
-          nextRunAt: automationSchedules.nextRunAt,
-          enabled: automations.enabled,
-        })
-        .from(automationSchedules)
-        .innerJoin(automations, eq(automations.id, automationSchedules.automationId))
-        .where(
-          and(
-            eq(automationSchedules.paused, false),
-            lte(automationSchedules.nextRunAt, nowIso),
-            eq(automations.enabled, true),
-          ),
-        )
-        .all()
-        .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt));
+function claimScheduleInTx(db: Db, nowIso: string): ClaimedSchedule | null {
+  const due = db
+    .select({
+      id: automationSchedules.id,
+      automationId: automationSchedules.automationId,
+      cron: automationSchedules.cron,
+      nextRunAt: automationSchedules.nextRunAt,
+      enabled: automations.enabled,
+    })
+    .from(automationSchedules)
+    .innerJoin(automations, eq(automations.id, automationSchedules.automationId))
+    .where(
+      and(
+        eq(automationSchedules.paused, false),
+        lte(automationSchedules.nextRunAt, nowIso),
+        eq(automations.enabled, true),
+      ),
+    )
+    .all()
+    .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt));
 
-      const candidate = due[0];
-      if (candidate === undefined) return null;
+  const candidate = due[0];
+  if (candidate === undefined) return null;
 
-      const nextRunAt = parseCron(candidate.cron, new Date(nowIso)).toISOString();
-      const claimed = tx
-        .update(automationSchedules)
-        .set({ nextRunAt, lastRunAt: nowIso, updatedAt: nowIso })
-        .where(
-          and(
-            eq(automationSchedules.id, candidate.id),
-            eq(automationSchedules.nextRunAt, candidate.nextRunAt),
-          ),
-        )
-        .run();
-      if (claimed.changes !== 1) return null;
+  const nextRunAt = parseCron(candidate.cron, new Date(nowIso)).toISOString();
+  const claimed = db
+    .update(automationSchedules)
+    .set({ nextRunAt, lastRunAt: nowIso, updatedAt: nowIso })
+    .where(
+      and(
+        eq(automationSchedules.id, candidate.id),
+        eq(automationSchedules.nextRunAt, candidate.nextRunAt),
+      ),
+    )
+    .run();
+  if (claimed.changes !== 1) return null;
 
-      return {
-        id: candidate.id,
-        automationId: candidate.automationId,
-        cron: candidate.cron,
-        nextRunAt: candidate.nextRunAt,
-      };
-    },
-    { behavior: 'immediate' },
-  );
+  return {
+    id: candidate.id,
+    automationId: candidate.automationId,
+    cron: candidate.cron,
+    nextRunAt: candidate.nextRunAt,
+  };
 }
 
 /**
- * Runs one scheduler pass: claims and fires every due schedule. Each claim is
- * its own immediate transaction, so a long pass never holds the write lock.
+ * Runs one scheduler pass: claims and fires every due schedule. Claim, work
+ * item, and audit commit together, so a failure anywhere rolls the claim back
+ * and the next tick retries instead of silently skipping the run.
  */
 export function tick(db: Db, options: TickOptions): { fired: number } {
   const now = options.now ?? (() => new Date().toISOString());
@@ -149,41 +145,50 @@ export function tick(db: Db, options: TickOptions): { fired: number } {
 
   for (;;) {
     const nowIso = now();
-    const claimed = claimSchedule(db, nowIso);
-    if (claimed === null) break;
+    const claimed = db.transaction(
+      (tx) => {
+        const txDb = tx as unknown as Db;
+        const claim = claimScheduleInTx(txDb, nowIso);
+        if (claim === null) return null;
 
-    const automation = db
-      .select()
-      .from(automations)
-      .where(eq(automations.id, claimed.automationId))
-      .get();
-    if (automation === undefined) break;
+        const automation = txDb
+          .select()
+          .from(automations)
+          .where(eq(automations.id, claim.automationId))
+          .get();
+        if (automation === undefined) return null;
 
-    createWorkItem(db, {
-      factoryId: automation.factoryId,
-      requesterUserId: null,
-      title: `${automation.name} — schedule ${claimed.cron}`,
-      prompt: automation.prompt,
-      sourceType: 'SCHEDULE',
-      sourceRef: {
-        provider: 'schedule',
-        event: 'cron_fired',
-        automationId: automation.id,
-        scheduleId: claimed.id,
-        cron: claimed.cron,
-        firedAt: nowIso,
+        createWorkItem(txDb, {
+          factoryId: automation.factoryId,
+          requesterUserId: null,
+          title: `${automation.name} — schedule ${claim.cron}`,
+          prompt: automation.prompt,
+          sourceType: 'SCHEDULE',
+          sourceRef: {
+            provider: 'schedule',
+            event: 'cron_fired',
+            automationId: automation.id,
+            scheduleId: claim.id,
+            cron: claim.cron,
+            firedAt: nowIso,
+          },
+          createdAt: nowIso,
+        });
+
+        writeAudit(txDb, {
+          actorUserId: null,
+          action: 'schedule.fired',
+          subjectType: 'automation_schedule',
+          subjectId: claim.id,
+          detail: { automationId: automation.id, cron: claim.cron },
+        });
+
+        return claim;
       },
-      createdAt: nowIso,
-    });
+      { behavior: 'immediate' },
+    );
 
-    writeAudit(db, {
-      actorUserId: null,
-      action: 'schedule.fired',
-      subjectType: 'automation_schedule',
-      subjectId: claimed.id,
-      detail: { automationId: automation.id, cron: claimed.cron },
-    });
-
+    if (claimed === null) break;
     fired += 1;
   }
 

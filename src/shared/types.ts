@@ -293,9 +293,7 @@ export const AUTOMATION_PROVIDERS = [
 export type AutomationProvider = (typeof AUTOMATION_PROVIDERS)[number];
 export const AUTOMATION_SOURCES = ['UI','DEFINITION','API'] as const;
 export type AutomationSource = (typeof AUTOMATION_SOURCES)[number];
-export const WEBHOOK_AUTH_MODES = [
-  'BEARER','URL_TOKEN','GITHUB_SIGNATURE','SLACK_SIGNATURE','NONE',
-] as const;
+export const WEBHOOK_AUTH_MODES = ['token', 'url_token', 'signature'] as const;
 export type WebhookAuthMode = (typeof WEBHOOK_AUTH_MODES)[number];
 export const DELIVERY_OUTCOMES = [
   'ACCEPTED','UNAUTHORIZED','INVALID_JSON','NOT_FOUND','TOO_LARGE','RATE_LIMITED','DUPLICATE',

@@ -323,3 +323,84 @@ describe('POST /webhooks/slack', () => {
     expect(intakeWorkItems(ctx)).toHaveLength(0);
   });
 });
+
+describe('provider ingress authentication', () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    ctx = await makeApp();
+  });
+
+  afterEach(async () => {
+    await closeApp(ctx);
+  });
+
+  it('rejects a provider endpoint whose auth mode is not signature', async () => {
+    // A provider posts to a fixed path with no token, so a token-mode endpoint
+    // there has no way to authenticate a caller. It must be refused, not served
+    // with ingress wide open.
+    const factory = ctx.sqlite
+      .prepare("select id from factories where uid = 'demo-payments'")
+      .get() as { id: string };
+    ctx.sqlite
+      .prepare(
+        `insert into webhook_endpoints
+          (id,uid,factory_id,name,token_hash,auth_mode,enabled,created_at,updated_at)
+         values (?,?,?,?,?,'token',1,?,?)`,
+      )
+      .run(
+        'wh_github_token',
+        'whuid_github_token',
+        factory.id,
+        'github',
+        hashToken('unused'),
+        '2026-01-01T00:00:00.000Z',
+        '2026-01-01T00:00:00.000Z',
+      );
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+
+    const body = issuePayload(1, 'opened');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': sign(body).signature,
+      },
+      payload: sign(body).payload,
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(intakeWorkItems(ctx)).toHaveLength(0);
+  });
+
+  it('refuses a second factory claiming a provider name', async () => {
+    // The provider path carries no factory, so ownership of the name must be
+    // single. A second row would make delivery routing depend on row order and
+    // let one factory receive another's traffic.
+    seedProviderEndpoint(ctx, 'github');
+    const other = ctx.sqlite
+      .prepare('select id from factories where uid != ? limit 1')
+      .get('demo-payments') as { id: string } | undefined;
+    expect(other).toBeDefined();
+
+    expect(() =>
+      ctx.sqlite
+        .prepare(
+          `insert into webhook_endpoints
+            (id,uid,factory_id,name,token_hash,auth_mode,enabled,created_at,updated_at)
+           values (?,?,?,?,?,'signature',1,?,?)`,
+        )
+        .run(
+          'wh_github_second',
+          'whuid_github_second',
+          other!.id,
+          'github',
+          hashToken('unused'),
+          '2026-01-01T00:00:00.000Z',
+          '2026-01-01T00:00:00.000Z',
+        ),
+    ).toThrow(/unique/i);
+  });
+});
