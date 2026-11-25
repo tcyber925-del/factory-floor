@@ -2,6 +2,10 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { useSession } from './lib/session';
 import FactoryPage from './routes/Factory';
 import FactoryAgent from './routes/FactoryAgent';
+import FactoryAutomation from './routes/FactoryAutomation';
+import FactoryAutomations from './routes/FactoryAutomations';
+import FactoryWebhook from './routes/FactoryWebhook';
+import FactoryWebhooks from './routes/FactoryWebhooks';
 import FactoryAgents from './routes/FactoryAgents';
 import FactoryDefinition from './routes/FactoryDefinition';
 import FactoryEnvironments from './routes/FactoryEnvironments';
@@ -63,6 +67,22 @@ export default function App() {
       <Route
         path="/factories/:uid/environments"
         element={me.signedIn ? <FactoryEnvironments /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/automations"
+        element={me.signedIn ? <FactoryAutomations /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/automations/:automationUid"
+        element={me.signedIn ? <FactoryAutomation /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/webhooks"
+        element={me.signedIn ? <FactoryWebhooks /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/webhooks/:webhookUid"
+        element={me.signedIn ? <FactoryWebhook /> : <Navigate to="/login" replace />}
       />
       <Route
         path="/factories/:uid/skills"
