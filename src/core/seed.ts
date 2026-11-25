@@ -20,6 +20,8 @@ import {
   teamMemberships,
   teams,
   users,
+  webhookDeliveries,
+  webhookEndpoints,
   workItems,
 } from '../db/schema';
 import type { ConversationRole, Role } from '../shared/types';
@@ -32,7 +34,7 @@ import {
   readDefinitionDir,
   writeDefinitionMirror,
 } from './definitions';
-import { newId } from './ids';
+import { newId, uuid } from './ids';
 import { seedRuns } from './seed-runs';
 
 export const demoTeamId = 'team_demo';
@@ -618,6 +620,50 @@ function applyFactoryDefinition(tx: SeedTx, factoryId: string, alias: string): v
   applyDefinitionTx(tx, factoryId, parsed.definition, null);
 }
 
+/**
+ * A small delivery history so the endpoint page is not empty on a fresh demo.
+ * The mix matters: a rejected delivery proves the log records failures too,
+ * and only an accepted one may keep its payload.
+ */
+function seedWebhookDeliveries(tx: SeedTx, factoryId: string, now: Date): void {
+  const endpoints = tx
+    .select()
+    .from(webhookEndpoints)
+    .where(eq(webhookEndpoints.factoryId, factoryId))
+    .all();
+  if (endpoints.length === 0) return;
+
+  const history: { outcome: 'ACCEPTED' | 'UNAUTHORIZED' | 'INVALID_JSON'; payload: string | null }[] =
+    [
+      { outcome: 'ACCEPTED', payload: JSON.stringify({ event: 'seeded.accepted', level: 'fatal' }) },
+      { outcome: 'UNAUTHORIZED', payload: null },
+      { outcome: 'INVALID_JSON', payload: null },
+    ];
+
+  for (const endpoint of endpoints) {
+    const existing = tx
+      .select({ id: webhookDeliveries.id })
+      .from(webhookDeliveries)
+      .where(eq(webhookDeliveries.endpointId, endpoint.id))
+      .all();
+    if (existing.length > 0) continue;
+
+    history.forEach((entry, index) => {
+      tx.insert(webhookDeliveries)
+        .values({
+          id: newId.webhookDelivery(),
+          uid: uuid(),
+          endpointId: endpoint.id,
+          deliveryId: `${endpoint.uid}-seed-${index + 1}`,
+          outcome: entry.outcome,
+          payload: entry.payload,
+          receivedAt: new Date(now.getTime() - (history.length - index) * 60_000).toISOString(),
+        })
+        .run();
+    });
+  }
+}
+
 function agentIdByName(tx: SeedTx, factoryId: string, name: string): string | null {
   return (
     tx
@@ -911,6 +957,7 @@ export function seed(db: Db, options: SeedOptions): void {
       const factoryId = factoryIds.get(factory.alias);
       if (!factoryId) throw new Error(`missing seeded factory ${factory.alias}`);
       applyFactoryDefinition(tx, factoryId, factory.alias);
+      seedWebhookDeliveries(tx, factoryId, now);
     }
 
     for (const repo of tx.select().from(repositories).all()) {
