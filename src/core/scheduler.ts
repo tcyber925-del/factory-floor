@@ -1,0 +1,214 @@
+import { CronExpressionParser } from 'cron-parser';
+import { and, eq, lte } from 'drizzle-orm';
+import type { Db } from '../db/client';
+import { automationSchedules, automations } from '../db/schema';
+import { writeAudit } from './audit';
+import { createWorkItem } from './work-items';
+
+/**
+ * §11.4. Cron is always UTC: a `CRON_TZ=` prefix or a six-field seconds form
+ * is rejected rather than silently reinterpreted.
+ */
+
+const DESCRIPTOR_ALIASES = new Set([
+  '@annually',
+  '@yearly',
+  '@monthly',
+  '@weekly',
+  '@daily',
+  '@midnight',
+  '@hourly',
+]);
+
+const EVERY_UNIT_MS: Record<string, number> = {
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+};
+
+/** `@every <n><s|m|h|d>` — cron-parser has no equivalent, so parse it here. */
+function parseEvery(descriptor: string, from: Date): Date | null {
+  const match = /^@every\s+(\d+)\s*([smhd])$/.exec(descriptor);
+  if (match === null) return null;
+  const amount = Number(match[1]);
+  const unit = EVERY_UNIT_MS[match[2]!];
+  if (amount <= 0 || unit === undefined) return null;
+  return new Date(from.getTime() + amount * unit);
+}
+
+export function parseCron(expression: string, from: Date): Date {
+  const trimmed = expression.trim();
+
+  if (/CRON_TZ=|(^|\s)TZ=/i.test(trimmed)) {
+    throw new Error('Cron expressions are always UTC; a CRON_TZ or TZ prefix is not allowed');
+  }
+
+  if (trimmed.startsWith('@every')) {
+    const next = parseEvery(trimmed, from);
+    if (next === null) {
+      throw new Error(`Malformed @every descriptor: ${trimmed} (expected e.g. "@every 1h")`);
+    }
+    return next;
+  }
+
+  if (trimmed.startsWith('@')) {
+    const alias = trimmed.toLowerCase();
+    if (!DESCRIPTOR_ALIASES.has(alias)) {
+      throw new Error(`Unknown cron descriptor: ${trimmed}`);
+    }
+    return CronExpressionParser.parse(alias, { currentDate: from }).next().toDate();
+  }
+
+  // cron-parser tolerates four- and six-field input; the schema does not.
+  const fields = trimmed.split(/\s+/);
+  if (fields.length !== 5) {
+    throw new Error(
+      `Cron expressions must have exactly five fields (found ${fields.length}): ${trimmed}`,
+    );
+  }
+
+  return CronExpressionParser.parse(trimmed, { currentDate: from }).next().toDate();
+}
+
+export interface TickOptions {
+  now?: () => string;
+  dataDir: string;
+}
+
+interface ClaimedSchedule {
+  id: string;
+  automationId: string;
+  cron: string;
+  nextRunAt: string;
+}
+
+/**
+ * Claims one due schedule atomically: the conditional update matches only while
+ * `next_run_at` still equals the value we read, so two ticks at the same instant
+ * cannot both fire. Returns the claimed row, or null when the claim lost.
+ */
+function claimSchedule(db: Db, nowIso: string): ClaimedSchedule | null {
+  return db.transaction(
+    (tx) => {
+      const txDb = tx as unknown as Db;
+      const due = txDb
+        .select({
+          id: automationSchedules.id,
+          automationId: automationSchedules.automationId,
+          cron: automationSchedules.cron,
+          nextRunAt: automationSchedules.nextRunAt,
+          enabled: automations.enabled,
+        })
+        .from(automationSchedules)
+        .innerJoin(automations, eq(automations.id, automationSchedules.automationId))
+        .where(
+          and(
+            eq(automationSchedules.paused, false),
+            lte(automationSchedules.nextRunAt, nowIso),
+            eq(automations.enabled, true),
+          ),
+        )
+        .all()
+        .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt));
+
+      const candidate = due[0];
+      if (candidate === undefined) return null;
+
+      const nextRunAt = parseCron(candidate.cron, new Date(nowIso)).toISOString();
+      const claimed = tx
+        .update(automationSchedules)
+        .set({ nextRunAt, lastRunAt: nowIso, updatedAt: nowIso })
+        .where(
+          and(
+            eq(automationSchedules.id, candidate.id),
+            eq(automationSchedules.nextRunAt, candidate.nextRunAt),
+          ),
+        )
+        .run();
+      if (claimed.changes !== 1) return null;
+
+      return {
+        id: candidate.id,
+        automationId: candidate.automationId,
+        cron: candidate.cron,
+        nextRunAt: candidate.nextRunAt,
+      };
+    },
+    { behavior: 'immediate' },
+  );
+}
+
+/**
+ * Runs one scheduler pass: claims and fires every due schedule. Each claim is
+ * its own immediate transaction, so a long pass never holds the write lock.
+ */
+export function tick(db: Db, options: TickOptions): { fired: number } {
+  const now = options.now ?? (() => new Date().toISOString());
+  let fired = 0;
+
+  for (;;) {
+    const nowIso = now();
+    const claimed = claimSchedule(db, nowIso);
+    if (claimed === null) break;
+
+    const automation = db
+      .select()
+      .from(automations)
+      .where(eq(automations.id, claimed.automationId))
+      .get();
+    if (automation === undefined) break;
+
+    createWorkItem(db, {
+      factoryId: automation.factoryId,
+      requesterUserId: null,
+      title: `${automation.name} — schedule ${claimed.cron}`,
+      prompt: automation.prompt,
+      sourceType: 'SCHEDULE',
+      sourceRef: {
+        provider: 'schedule',
+        event: 'cron_fired',
+        automationId: automation.id,
+        scheduleId: claimed.id,
+        cron: claimed.cron,
+        firedAt: nowIso,
+      },
+      createdAt: nowIso,
+    });
+
+    writeAudit(db, {
+      actorUserId: null,
+      action: 'schedule.fired',
+      subjectType: 'automation_schedule',
+      subjectId: claimed.id,
+      detail: { automationId: automation.id, cron: claimed.cron },
+    });
+
+    fired += 1;
+  }
+
+  return { fired };
+}
+
+export interface SchedulerHandle {
+  stop(): void;
+}
+
+const TICK_INTERVAL_MS = 15_000;
+
+/** The 15-second ticker. Returns a handle so shutdown (and tests) can stop it. */
+export function startScheduler(db: Db, options: TickOptions): SchedulerHandle {
+  const timer = setInterval(() => {
+    try {
+      tick(db, options);
+    } catch {
+      // A single bad schedule must not kill the ticker; the next tick retries.
+    }
+  }, TICK_INTERVAL_MS);
+  timer.unref();
+  return {
+    stop: () => {
+      clearInterval(timer);
+    },
+  };
+}

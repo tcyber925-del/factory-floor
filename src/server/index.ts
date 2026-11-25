@@ -8,6 +8,7 @@ import { deriveKey } from '../core/crypto';
 import { seed } from '../core/seed';
 import { recoverStaleRuns } from '../core/runs';
 import { startWorker, stopWorker } from '../core/orchestrator';
+import { startScheduler } from '../core/scheduler';
 import { buildApp } from './app';
 
 try {
@@ -48,7 +49,12 @@ async function main() {
     runTimeoutMs: config.runTimeoutMs,
   });
 
+  // §11.4: fires due cron schedules. Stopped on shutdown so a test that starts
+  // the app does not leave a timer behind.
+  const scheduler = startScheduler(db, { dataDir: config.dataDir });
+
   const shutdown = async () => {
+    scheduler.stop();
     stopWorker();
     await app.close();
     sqlite.close();
