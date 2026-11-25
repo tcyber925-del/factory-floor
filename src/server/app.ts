@@ -17,8 +17,10 @@ import { createAttentionRoutes } from './routes/attention';
 import { createRunRoutes } from './routes/runs';
 import { createWorkItemRoutes } from './routes/work-items';
 import { createEventRoutes } from './routes/events';
+import { createWebhookIngressRoutes } from './routes/intake-webhooks';
 import { EventBus } from './events';
 import { registerStatic } from './static';
+import { deriveKey } from '../core/crypto';
 
 export interface AppDeps {
   db: Db;
@@ -65,6 +67,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createRunRoutes({ db: deps.db, events }));
   await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createEventRoutes({ db: deps.db, events }));
+  await app.register(
+    createWebhookIngressRoutes({
+      db: deps.db,
+      dataDir: deps.config.dataDir,
+      secretKey: deriveKey(deps.config.secretKey),
+    }),
+  );
   await app.register(
     createDefinitionRoutes({
       db: deps.db,
