@@ -230,6 +230,40 @@ describe('webhook endpoint routes', () => {
     expect(log.statusCode).toBe(200);
   });
 
+  it('refuses to patch or delete a webhook declared in the definition tree', async () => {
+    const factoryId = (
+      ctx.sqlite.prepare('select id from factories where uid = ?').get(FACTORY_UID) as {
+        id: string;
+      }
+    ).id;
+    ctx.sqlite
+      .prepare(
+        `insert into webhook_endpoints (id,uid,factory_id,name,token_hash,auth_mode,enabled,source,created_at,updated_at)
+         values ('wh_def','wh-def-uid',?,'From file','hash','token',1,'DEFINITION',?,?)`,
+      )
+      .run(factoryId, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+
+    const patched = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/wh-def-uid`,
+      headers: { cookie: admin },
+      payload: { name: 'Renamed by hand' },
+    });
+    expect(patched.statusCode).toBe(409);
+
+    const removed = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/wh-def-uid`,
+      headers: { cookie: admin },
+    });
+    expect(removed.statusCode).toBe(409);
+
+    const row = ctx.sqlite
+      .prepare('select name from webhook_endpoints where uid = ?')
+      .get('wh-def-uid') as { name: string };
+    expect(row.name).toBe('From file');
+  });
+
   it('forbids a viewer from creating an endpoint', async () => {
     const response = await ctx.app.inject({
       method: 'POST',

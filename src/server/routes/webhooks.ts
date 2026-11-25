@@ -253,6 +253,13 @@ export function createWebhookEndpointRoutes(deps: { db: Db }) {
         const user = request.auth;
         if (user === null) throw new AppError('not_authorized', 'Sign in required', 401);
         const existing = findEndpoint(factory.id, request.params.webhookUid);
+        if (existing.source === 'DEFINITION') {
+          throw new AppError(
+            'invalid_request',
+            'This webhook is declared in the definition tree; change it there',
+            409,
+          );
+        }
         const body = UpdateBody.parse(request.body);
 
         const patch: Partial<typeof webhookEndpoints.$inferInsert> = {

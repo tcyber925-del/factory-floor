@@ -57,8 +57,10 @@ attempt records its failure rather than swallowing it.
 
 **Automations as definitions.** In WARP mode the definition tree is the source of truth:
 `applyDefinitionTx` writes automations and webhook sources from `automations/<name>/automation.md`
-and `webhooks/<name>.yaml`. A `DEFINITION`-sourced automation cannot be deleted through the UI
-or the API.
+and `webhooks/<name>.yaml`. A `DEFINITION`-sourced automation or webhook is read-only through the
+API: create is unaffected, but update and delete both return `409`, and so does creating, updating,
+or deleting a schedule on a `DEFINITION` automation. Without that, a UI edit would silently
+disappear on the next apply — the write would look accepted and then be reverted.
 
 **API and UI.** Automation, schedule, and webhook endpoint routes, all RBAC-enforced server-side
 with an `audit_log` row per mutation. The UI adds an automation list and detail page (with
@@ -77,7 +79,7 @@ All commands run from the repository root. Record the observed result, not the e
 |---|---|---|
 | Typecheck | `npm run typecheck` | exit 0 |
 | Lint | `npm run lint` | exit 0, 0 problems |
-| Unit + API tests | `npm test` | 50 files, 500 tests passing |
+| Unit + API tests | `npm test` | 50 files, 503 tests passing |
 | Production build | `npm run build` | exit 0 |
 | E2E | `npm run test:e2e` | 33 tests passing |
 | Production smoke | `PORT=3000 APP_URL=http://localhost:3000 npm start` then `curl -fsS http://localhost:3000/api/health` | `{"status":"ok","db":"ok","worker":"idle","scheduler":"idle",...}` |
@@ -92,9 +94,9 @@ Phase 4's own coverage:
 | Webhook auth, bucket, delivery log (§11.5) | `tests/unit/webhook-delivery.test.ts` | 12 |
 | Webhook auth schemes | `tests/unit/webhook-auth.test.ts` | 25 |
 | Webhook ingress routes | `tests/api/webhooks.test.ts` | 13 |
-| Automation routes | `tests/api/automations.test.ts` | 8 |
-| Schedule routes | `tests/api/schedules.test.ts` | 7 |
-| Webhook endpoint routes, delivery log | `tests/api/webhook-endpoints.test.ts` | 10 |
+| Automation routes | `tests/api/automations.test.ts` | 9 |
+| Schedule routes | `tests/api/schedules.test.ts` | 8 |
+| Webhook endpoint routes, delivery log | `tests/api/webhook-endpoints.test.ts` | 11 |
 | Provider webhook routes | `tests/api/intake.test.ts` | 8 |
 | Intake UI | `tests/e2e/intake.spec.ts` | 6 |
 
@@ -138,8 +140,8 @@ Run `npm run dev` and open `http://localhost:5173`. Log in as `ada@acme.dev` / `
 8. **Confirm a viewer is read-only.** As Vic, open Automations and Webhooks. The lists are
    visible; no create, delete, enable, or pause control is shown.
 9. **Confirm a definition-sourced automation is protected.** Open an automation that came from
-   the definition tree (marked `DEFINITION`). Delete is hidden, and a direct `DELETE` through the
-   API returns `403` or `409` with no mutation.
+   the definition tree (marked `DEFINITION`). Delete is hidden, and a direct `DELETE` or `PATCH`
+   through the API returns `409` with no mutation. Adding a schedule to it also returns `409`.
 
 ## Known limits
 
