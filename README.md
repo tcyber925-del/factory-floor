@@ -180,10 +180,70 @@ rm -rf data/workspaces data/artifacts
 The next run recreates its worktree. Seeded repositories under `data/repos` are real Git
 repositories and are recreated from `fixtures/repos` when missing.
 
+## Phase 4: Intake
+
+Phase 4 lets work arrive on its own. An automation declares a provider event and a filter tree;
+a matching event becomes a work item without a person typing anything.
+
+### Automations and the matcher
+
+An automation is a provider, an event, a filter tree, a prompt, and an agent. The matcher is a
+pure function — no database, clock, network, or randomness — so a filter tree can be evaluated
+against a captured payload and reasoned about in isolation.
+
+Four operators — `in`, `not_in`, `exists`, and `contains` — combine with AND, and a plain array is
+shorthand for `in`. Nested objects and arrays of objects are supported, with arrays matching if
+any element matches. The operator set is defined by
+`schemas/warp/v1alpha1/automation.schema.json`, which is generated from the Factory file parser
+and is authoritative; the design spec's §11.3 prose omits `contains`. Three behaviours surprise
+people:
+
+- A missing key **fails** `in` but **passes** `not_in`.
+- A value listed in both `in` and `not_in` is rejected at validation time, as is `exists: false`
+  combined with a non-empty `in`.
+- Patterns are capped at 10 levels, 64 leaf fields, and 32 values per set.
+
+### Schedules
+
+A `schedule` automation carries a cron expression parsed by `cron-parser`, with `@daily`,
+`@weekly`, and `@every`-style aliases accepted. A 15-second ticker claims due schedules
+atomically: two ticks at the same instant produce one work item, not two. The UI previews the
+next run before you save.
+
+### Webhooks
+
+An endpoint is reachable at `POST /webhooks/w/:uid`, and at `/webhooks/w/:uid/:token` when the
+credential travels in the path. It authenticates by bearer token, URL token, or a provider
+signature (GitHub, Slack, Stripe, Vercel, Sentry, PagerDuty, standard-webhooks). Credentials are
+verified over the **raw bytes before the body is parsed**, so a bad signature returns `401` and is
+logged as a delivery outcome instead of surfacing a parser error to an unauthenticated caller.
+
+Deliveries are rate-limited by an in-memory token bucket that refills continuously, deduplicated
+on `(endpoint, delivery)`, and retained to the most recent 100 per endpoint. An accepted delivery
+keeps its payload; a rejected one keeps metadata only. The delivery log links each accepted
+delivery to the work item it started.
+
+### Follow-ups and the outbox
+
+A comment on an item that already came from the same provider event attaches to the existing work
+item instead of opening a second one. Replies go through an outbox row that records the attempt,
+so a provider failure is visible rather than swallowed.
+
+### Definitions
+
+In WARP mode the definition tree owns automations and webhooks. A `DEFINITION`-sourced automation
+or webhook is read-only through the API — update, delete, and any schedule mutation return `409`
+— because a UI edit would be silently reverted by the next apply.
+
+Live harnesses still report unavailable, so intake starts runs that only the demo harness can
+execute. Real outbound provider calls are Phase 6.
+
 ## Phase Status
 
 Phase 1 provides the foundation: auth, RBAC, persistence, demo data, health, app shell, and
 factory list. Phase 2 adds the domain, definition pipeline, internal app API, and UI. Phase 3
 adds the orchestrator: runs, the run queue, the demo harness, local Git worktrees, human gates,
-and the run and attention surface. Later phases add intake, measurement, the developer surface,
-and proof artifacts.
+and the run and attention surface. Phase 4 adds intake: automations and the matcher, the cron
+scheduler, webhook ingress with a delivery log, follow-up continuation, the outbox, and the
+automation and webhook admin UI. Later phases add measurement, the developer surface, and proof
+artifacts.
