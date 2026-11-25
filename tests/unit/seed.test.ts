@@ -8,11 +8,14 @@ import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import {
   auditLog,
+  automations,
   factories,
   factoryMembers,
   teamMemberships,
   teams,
   users,
+  webhookDeliveries,
+  webhookEndpoints,
 } from '../../src/db/schema';
 
 const dir = mkdtempSync(join(tmpdir(), 'wf-seed-'));
@@ -39,6 +42,37 @@ describe('seed', () => {
     expect(
       db.select().from(factories).where(eq(factories.uid, 'demo-payments')).get()?.name,
     ).toBe('Payments');
+    sqlite.close();
+  });
+
+  it('seeds automations and a delivery history with mixed outcomes, once', () => {
+    const { sqlite, db } = createDb(':memory:');
+    migrate(sqlite);
+    seed(db, options);
+    seed(db, options);
+
+    const seededAutomations = db.select().from(automations).all();
+    expect(seededAutomations.length).toBeGreaterThan(0);
+    // Definitions own the provider set; the seed must not invent extra ones.
+    expect(new Set(seededAutomations.map((row) => row.provider))).toEqual(
+      new Set(['github', 'webhook']),
+    );
+
+    const endpoints = db.select().from(webhookEndpoints).all();
+    expect(endpoints.length).toBeGreaterThan(0);
+
+    const deliveries = db.select().from(webhookDeliveries).all();
+    expect(deliveries.length).toBeGreaterThan(0);
+    const outcomes = new Set(deliveries.map((row) => row.outcome));
+    expect(outcomes.has('ACCEPTED')).toBe(true);
+    // A rejected delivery is the interesting case: it must be recorded, and
+    // only an accepted one may keep its payload.
+    expect([...outcomes].some((outcome) => outcome !== 'ACCEPTED')).toBe(true);
+    for (const delivery of deliveries) {
+      if (delivery.outcome === 'ACCEPTED') expect(delivery.payload).not.toBeNull();
+      else expect(delivery.payload).toBeNull();
+    }
+
     sqlite.close();
   });
 
