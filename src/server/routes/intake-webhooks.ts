@@ -8,7 +8,6 @@ import { deliveryIdFor, verifyWebhook } from '../../core/webhook-auth';
 import type { AuthMode, Headers, SignatureScheme } from '../../core/webhook-auth';
 import {
   createWebhookRateLimiter,
-  recentDeliveries,
   recordDelivery,
   type TokenBucket,
 } from '../../core/webhooks';
@@ -338,23 +337,6 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         };
       });
     }
-
-    app.get('/api/app/webhooks/:uid/deliveries', { preHandler: app.authenticate }, async (request) => {
-      const { uid } = request.params as { uid: string };
-      const endpoint = db
-        .select()
-        .from(webhookEndpoints)
-        .where(eq(webhookEndpoints.uid, uid))
-        .get();
-      if (endpoint === undefined) return { deliveries: [] };
-      return {
-        deliveries: recentDeliveries(db, endpoint.id).map((row) => ({
-          deliveryId: row.deliveryId,
-          outcome: row.outcome,
-          receivedAt: row.receivedAt,
-        })),
-      };
-    });
   };
 }
 
