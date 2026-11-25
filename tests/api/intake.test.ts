@@ -122,6 +122,20 @@ describe('POST /webhooks/github', () => {
     await closeApp(ctx);
   });
 
+  it('rejects an unsigned malformed body with 401, not a parse error', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: { 'content-type': 'application/json', 'x-github-event': 'issues' },
+      payload: '{not json',
+    });
+
+    // Verification precedes parsing, so an unsigned caller cannot use a parse
+    // error to learn anything about the body it sent.
+    expect(response.statusCode).toBe(401);
+  });
+
   it('rejects a delivery with no signature header', async () => {
     seedProviderEndpoint(ctx, 'github');
     const response = await ctx.app.inject({

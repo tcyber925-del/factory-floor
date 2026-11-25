@@ -106,19 +106,15 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
 
   return async function webhookIngressRoutes(app: FastifyInstance): Promise<void> {
     // A signature is computed over the exact bytes received, so the raw body is
-    // kept instead of being re-serialized from the parsed object.
+    // kept instead of being re-serialized from the parsed object. Parsing is
+    // deferred to the handler: authentication must run first, or an
+    // unauthenticated caller could distinguish a bad body from a bad token.
     app.addContentTypeParser(
       'application/json',
       { parseAs: 'buffer', bodyLimit: WEBHOOK_BODY_LIMIT },
       (request, body, done) => {
-        const buffer = body as Buffer;
-        (request as unknown as RawRequest).rawBody = buffer;
-        try {
-          const text = buffer.toString('utf8');
-          done(null, text === '' ? {} : JSON.parse(text));
-        } catch {
-          done(Object.assign(new Error('invalid json'), { statusCode: 400 }), undefined);
-        }
+        (request as unknown as RawRequest).rawBody = body as Buffer;
+        done(null, {});
       },
     );
 
@@ -176,6 +172,21 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
 
       const deliveryId = deliveryIdFor({ endpoint: config, headers, rawBody });
 
+      let parsed: unknown;
+      try {
+        parsed = rawBody === '' ? {} : JSON.parse(rawBody);
+      } catch {
+        recordDelivery(db, {
+          endpointId: endpoint.id,
+          deliveryId,
+          outcome: 'INVALID_JSON',
+          payload: rawBody,
+          receivedAt,
+        });
+        reply.code(400);
+        return { error: { code: 'invalid_request', message: 'Body is not valid JSON' } };
+      }
+
       const limited = bucket.take(Date.parse(receivedAt), endpoint.id);
       if (!limited.allowed) {
         recordDelivery(db, {
@@ -207,7 +218,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         factoryId: endpoint.factoryId,
         provider: 'webhook',
         event: 'delivery',
-        payload: request.body,
+        payload: parsed,
         deliveryId,
         webhookId: endpoint.id,
         dataDir,
@@ -231,10 +242,19 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         const rawBody = ((request as unknown as RawRequest).rawBody ?? Buffer.from('')).toString(
           'utf8',
         );
-        const body =
-          typeof request.body === 'object' && request.body !== null
-            ? (request.body as Record<string, unknown>)
-            : {};
+        // The content-type parser keeps only the bytes, so a signature is
+        // checked over exactly what arrived. Parsing happens after verification,
+        // except for Slack's unsigned handshake, which must be detected first.
+        const parseBody = (): Record<string, unknown> | undefined => {
+          try {
+            const parsed: unknown = rawBody === '' ? {} : JSON.parse(rawBody);
+            return typeof parsed === 'object' && parsed !== null
+              ? (parsed as Record<string, unknown>)
+              : undefined;
+          } catch {
+            return undefined;
+          }
+        };
 
         const endpoint = db
           .select()
@@ -248,10 +268,15 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           .get();
 
         // Slack's one-time URL verification carries no signature and creates
-        // no work; it must be answered before any auth check.
-        if (route.provider === 'slack' && body.type === 'url_verification') {
-          reply.code(200);
-          return { challenge: body.challenge };
+        // no work, so it must be answered before any auth check. This is the one
+        // place the body is read before verification; Slack sends no signature
+        // for the handshake and the response reveals only the caller's own value.
+        if (route.provider === 'slack') {
+          const handshake = parseBody();
+          if (handshake?.type === 'url_verification') {
+            reply.code(200);
+            return { challenge: handshake.challenge };
+          }
         }
 
         if (endpoint === undefined) {
@@ -273,6 +298,12 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
             reply.code(401);
             return { error: { code: 'unauthorized', message: 'Webhook authentication failed' } };
           }
+        }
+
+        const body = parseBody();
+        if (body === undefined) {
+          reply.code(400);
+          return { error: { code: 'invalid_request', message: 'Body is not valid JSON' } };
         }
 
         const event = providerEventName(route.provider, headers, body);
