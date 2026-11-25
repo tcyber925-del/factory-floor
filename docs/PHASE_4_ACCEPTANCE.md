@@ -3,7 +3,8 @@
 Phase 4 makes work arrive from a source other than a human typing into the web chat. This
 record states what shipped, how it is verified, and what is deliberately absent.
 
-Branch: `feat/phase-4-intake`, from `main` @ `c7f864a`.
+Branch: `feat/phase-4-intake`. Started from `main` @ `c7f864a` and rebased onto the current
+`main` @ `cdda174`; the branch contains all of `main`, so the merge is fast-forwardable.
 Plan: `docs/superpowers/plans/2026-11-24-intake.md`.
 Spec: `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md` (§11, §12, §22).
 
