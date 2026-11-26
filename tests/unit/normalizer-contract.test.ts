@@ -278,8 +278,8 @@ const populated: Array<[AutomationProvider, string, unknown]> = [
     {
       ...githubRepo,
       pull_request: githubPr,
-      requested_reviewers: [{ login: 'grace' }],
-      requested_teams: [{ slug: 'platform' }],
+      requested_reviewer: { login: 'grace' },
+      requested_team: { slug: 'platform' },
     },
   ],
   [

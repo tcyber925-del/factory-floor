@@ -5,7 +5,6 @@ import {
   type Fields,
   isRecord,
   keywordsFrom,
-  list,
   pluck,
   str,
   strings,
@@ -56,13 +55,6 @@ function pathsOf(payload: unknown): string[] {
     }
   }
   return paths;
-}
-
-/** Reads one nested key across a list, e.g. `pull_requests[].user.login`. */
-function nested(value: unknown, ...path: string[]): string[] {
-  return strings(
-    list(value).map((item) => path.reduce<unknown>((node, key) => at(node, key), item)),
-  );
 }
 
 /** @openhands mentions, used for the `mentioned` field. */
@@ -132,8 +124,10 @@ function reviewRequestedFields(payload: unknown): Fields {
     skip_bots: DEFAULT_SKIP_BOTS,
     repos: reposOf(payload),
     authors: authorOf(at(payload, 'pull_request')),
-    reviewers: pluck(at(payload, 'requested_reviewers'), 'login'),
-    reviewer_teams: pluck(at(payload, 'requested_teams'), 'slug'),
+    // This action sends top-level singular `requested_reviewer`/`requested_team`;
+    // the plural arrays live on `pull_request` and describe all of its reviewers.
+    reviewers: pluck(at(payload, 'requested_reviewer'), 'login'),
+    reviewer_teams: pluck(at(payload, 'requested_team'), 'slug'),
   });
 }
 
@@ -205,12 +199,10 @@ export function normalizeGithub(event: string, payload: unknown): Fields {
         // `pull_requests` entries are references with no labels, so labels come
         // from the PR objects GitHub embeds when it has them.
         authors: strings(at(run, 'actor', 'login')) ?? authorOf(run),
-        labels: nested(at(run, 'pull_requests'), 'labels', 'name'),
       });
     }
     case 'check_suite_completed': {
       const suite = at(payload, 'check_suite');
-      const pr = at(suite, 'pull_requests');
       return compact({
         repos: reposOf(payload),
         conclusions: strings(at(suite, 'conclusion')),
@@ -220,7 +212,6 @@ export function normalizeGithub(event: string, payload: unknown): Fields {
         // sender. Labels are not carried at all, and emitting a wrong path
         // would make those filters look matchable when they never are.
         authors: strings(at(suite, 'head_commit', 'author', 'name')),
-        labels: nested(pr, 'labels', 'name'),
       });
     }
     // Both rerequest events declare `repos`, so an empty object would make
