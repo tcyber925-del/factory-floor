@@ -195,9 +195,8 @@ export function normalizeGithub(event: string, payload: unknown): Fields {
         workflows: strings(at(run, 'name')),
         branches: strings(at(run, 'head_branch')),
         conclusions: strings(at(run, 'conclusion')),
-        // A run carries `actor`/`triggering_actor`, not `user`; its
-        // `pull_requests` entries are references with no labels, so labels come
-        // from the PR objects GitHub embeds when it has them.
+        // A run carries `actor`/`triggering_actor`, not `user`, and its
+        // `pull_requests` entries are bare references — no labels to emit.
         authors: strings(at(run, 'actor', 'login')) ?? authorOf(run),
       });
     }
