@@ -198,7 +198,6 @@ describe('provider event names are schema events', () => {
 
     note('jira', jiraEventName({ webhookEvent: 'jira:issue_created' }));
     note('jira', jiraEventName({ webhookEvent: 'jira:comment_created' }));
-    note('jira', jiraEventName({ webhookEvent: 'jira:agent_session_created' }));
     note('jira', jiraEventName({ webhookEvent: 'jira:issue_updated', changelog: { items: [{ field: 'status' }] } }));
     note('jira', jiraEventName({ webhookEvent: 'jira:issue_updated', changelog: { items: [{ field: 'labels' }] } }));
 
@@ -223,7 +222,8 @@ describe('provider event names are schema events', () => {
     ]) {
       note('azure_devops', azureEventName({ eventType }));
     }
-    note('azure_devops', azureEventName({ eventType: 'git.pullrequest.updated', resource: { status: 'closed' } }));
+    // Azure's terminal PR statuses are `completed` and `abandoned`.
+    note('azure_devops', azureEventName({ eventType: 'git.pullrequest.updated', resource: { status: 'completed' } }));
     note(
       'azure_devops',
       azureEventName({
@@ -243,16 +243,41 @@ describe('provider event names are schema events', () => {
     // choice available, so this pair is exempt from the reachability rule
     // rather than split on a distinction the payload does not carry.
     const AMBIGUOUS = new Set(['slack.message_dm']);
+    // Jira publishes no `agent_session_created` webhook event. The schema
+    // lists the name for both Jira and Linear because it is a Linear concept;
+    // for Jira nothing can produce it, so it is exempt rather than faked.
+    const NOT_SENT_BY_PROVIDER = new Set(['jira.agent_session_created']);
 
     const unreachable: string[] = [];
     for (const provider of ['github', 'slack', 'linear', 'jira', 'gitlab', 'azure_devops', 'teams']) {
       const emitted = reachable.get(provider) ?? new Set<string>();
       for (const declared of declaredEvents(provider)) {
         const name = `${provider}.${declared}`;
-        if (!emitted.has(declared) && !AMBIGUOUS.has(name)) unreachable.push(name);
+        if (!emitted.has(declared) && !AMBIGUOUS.has(name) && !NOT_SENT_BY_PROVIDER.has(name)) {
+          unreachable.push(name);
+        }
       }
     }
     expect(unreachable, 'declared events no delivery can produce').toEqual([]);
+  });
+
+  it('maps both Azure terminal statuses to pull_request_closed', () => {
+    // Azure never sends `closed`; its terminal PR statuses are `completed`
+    // (merged) and `abandoned` (declined).
+    for (const status of ['completed', 'abandoned']) {
+      expect(
+        azureEventName({ eventType: 'git.pullrequest.updated', resource: { status } }),
+      ).toBe('pull_request_closed');
+    }
+    expect(
+      azureEventName({ eventType: 'git.pullrequest.updated', resource: { status: 'active' } }),
+    ).toBe('pull_request_updated');
+  });
+
+  it('never invents a Jira event the provider does not send', () => {
+    // `agent_session_created` is a Linear concept the schema lists for Jira
+    // too; Jira publishes no such webhook event.
+    expect(jiraEventName({ webhookEvent: 'jira:agent_session_created' })).toBeUndefined();
   });
 
   it('an unknown delivery maps to undefined instead of a guessed name', () => {

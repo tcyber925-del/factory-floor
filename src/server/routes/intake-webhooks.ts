@@ -246,10 +246,9 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         return { error: { code: 'invalid_request', message: 'Body is not valid JSON' } };
       }
 
-      // A retry of an already-accepted delivery starts nothing. The check is
-      // read-only and the ACCEPTED row is written only after enqueue succeeds,
-      // so a failure there leaves the delivery unclaimed and a retry can run
-      // instead of being swallowed as a duplicate.
+      // A retry of an already-accepted delivery starts nothing. This read is a
+      // fast path only: the authoritative check is inside the transaction
+      // below, because two processes can both pass a check that runs before it.
       if (isDuplicateDelivery(db, endpoint.id, deliveryId)) {
         reply.code(202);
         return { delivery_id: deliveryId, duplicate: true };
@@ -261,6 +260,13 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
       const result = db.transaction(
         (tx) => {
           const txDb = tx as unknown as Db;
+          // Re-check under the write lock. Two concurrent deliveries of the
+          // same id both pass the read above; only one may enqueue, or the
+          // loser would create a work item that `recordDelivery` then reports
+          // as a duplicate, leaving an item nothing claims.
+          if (isDuplicateDelivery(txDb, endpoint.id, deliveryId)) {
+            return { duplicate: true as const };
+          }
           const enqueued = enqueueFromEvent(txDb, {
             factoryId: endpoint.factoryId,
             provider: 'webhook',
@@ -282,10 +288,15 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
             receivedAt,
           });
 
-          return enqueued;
+          return { duplicate: false as const, ...enqueued };
         },
         { behavior: 'immediate' },
       );
+
+      if (result.duplicate) {
+        reply.code(202);
+        return { delivery_id: deliveryId, duplicate: true };
+      }
 
       startRun(result.created);
       reply.code(202);
@@ -340,18 +351,27 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
 
         // The custom route caps and rate-limits before any write; a provider
         // path must do the same, or an unauthenticated sender can push
-        // unbounded bodies through it.
-        if (rawBytes.length > WEBHOOK_BODY_LIMIT) {
-          reply.code(413);
-          return { error: { code: 'too_large', message: 'Payload exceeds 256 KB' } };
-        }
-
+        // unbounded bodies through it. The bucket is consulted first so a
+        // rate-limited caller cannot grow the delivery log by sending an
+        // oversized body, which is why a rate-limited delivery is not recorded.
         bucket.prune(Date.parse(receivedAt));
         const limited = bucket.take(Date.parse(receivedAt), endpoint.id);
         if (!limited.allowed) {
           reply.header('retry-after', String(limited.retryAfterSeconds));
           reply.code(429);
           return { error: { code: 'rate_limited', message: 'Too many deliveries' } };
+        }
+
+        if (rawBytes.length > WEBHOOK_BODY_LIMIT) {
+          recordDelivery(db, {
+            endpointId: endpoint.id,
+            deliveryId: deliveryIdFor({ endpoint: configOf(endpoint), headers, rawBody: rawBytes }),
+            outcome: 'TOO_LARGE',
+            payload: rawBody,
+            receivedAt,
+          });
+          reply.code(413);
+          return { error: { code: 'too_large', message: 'Payload exceeds 256 KB' } };
         }
 
         // A provider posts to a fixed path with no token, so only a signature
@@ -394,6 +414,13 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
 
         const body = parseBody();
         if (body === undefined) {
+          recordDelivery(db, {
+            endpointId: endpoint.id,
+            deliveryId: deliveryIdFor({ endpoint: config, headers, rawBody: rawBytes }),
+            outcome: 'INVALID_JSON',
+            payload: rawBody,
+            receivedAt: now(),
+          });
           reply.code(400);
           return { error: { code: 'invalid_request', message: 'Body is not valid JSON' } };
         }
@@ -413,9 +440,8 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           deliveryIdFor({ endpoint: config, headers, rawBody: rawBytes });
 
         // A provider retries a delivery it did not see acknowledged, so the
-        // same delivery id must not start the work twice. The delivery log is
-        // shared with the custom-webhook route, and the check runs before the
-        // work so a retry costs one read.
+        // same delivery id must not start the work twice. This read is a fast
+        // path only; the authoritative check is inside the transaction.
         if (isDuplicateDelivery(db, endpoint.id, deliveryId)) {
           reply.code(202);
           return { delivery_id: deliveryId, duplicate: true };
@@ -426,6 +452,11 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         const result = db.transaction(
           (tx) => {
             const txDb = tx as unknown as Db;
+            // Two concurrent deliveries of one id both pass the read above;
+            // only one may enqueue, or the loser leaves an orphan work item.
+            if (isDuplicateDelivery(txDb, endpoint.id, deliveryId)) {
+              return { duplicate: true as const };
+            }
             const enqueued = enqueueFromEvent(txDb, {
               factoryId: endpoint.factoryId,
               provider: route.provider,
@@ -444,10 +475,15 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
               receivedAt: now(),
             });
 
-            return enqueued;
+            return { duplicate: false as const, ...enqueued };
           },
           { behavior: 'immediate' },
         );
+
+        if (result.duplicate) {
+          reply.code(202);
+          return { delivery_id: deliveryId, duplicate: true };
+        }
 
         startRun(result.created);
         reply.code(202);

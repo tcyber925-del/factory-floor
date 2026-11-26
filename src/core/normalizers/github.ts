@@ -69,12 +69,10 @@ function nested(value: unknown, ...path: string[]): string[] {
 /** @openhands mentions, used for the `mentioned` field. */
 function mentionedInText(body: string | undefined): string[] {
   if (body === undefined) return [];
-  return (body.match(/@([A-Za-z0-9-]+)/g) ?? []).map((handle) => handle.slice(1));
-}
-
-/** @openhands mentions, used for the `mentioned` field. */
-function mentionedOf(payload: unknown): string[] {
-  return mentionedInText(str(at(subjectOf(payload), 'body')));
+  // A leading boundary keeps `foo@bar.com` from reading as a mention of `bar`.
+  return (body.match(/(?:^|[^A-Za-z0-9])@([A-Za-z0-9-]+)/g) ?? []).map((match) =>
+    match.slice(match.indexOf('@') + 1),
+  );
 }
 
 function issueFields(payload: unknown): Fields {
@@ -144,35 +142,35 @@ function numberList(value: unknown): number[] {
   return raw.filter((item): item is number => typeof item === 'number');
 }
 
-
-/** `mentioned` is declared only on the mention events, so add it only there. */
-function withMentioned(event: string, fields: Fields, payload: unknown): Fields {
-  if (event !== 'issue_mentioned' && event !== 'pull_request_mentioned') return fields;
-  return compact({ ...fields, mentioned: mentionedOf(payload) });
-}
-
-/** A comment's author and body, which is what `issue_commented`/`pull_request_commented` filter on. */
+/**
+ * A comment's author, body, and mentions are what the `*_commented` and
+ * `*_mentioned` events filter on. Reading the parent issue instead would make
+ * `mentioned` name whoever the issue body mentions, never the comment that
+ * actually fired the event.
+ */
 function commentFields(payload: unknown, parent: (payload: unknown) => Fields): Fields {
   const comment = at(payload, 'comment');
   if (!isRecord(comment)) return parent(payload);
+  const body = str(at(comment, 'body'));
   return compact({
     ...parent(payload),
     authors: authorOf(comment),
-    keywords: strings(at(comment, 'body')),
+    keywords: body === undefined ? undefined : [body],
+    mentioned: mentionedInText(body),
   });
 }
 
 export function normalizeGithub(event: string, payload: unknown): Fields {
-  if (event === 'issue_commented') {
+  if (event === 'issue_commented' || event === 'issue_mentioned') {
     return commentFields(payload, issueFields);
   }
 
-  if (event === 'pull_request_commented') {
+  if (event === 'pull_request_commented' || event === 'pull_request_mentioned') {
     return commentFields(payload, pullRequestFields);
   }
 
   if (event.startsWith('issue_')) {
-    return withMentioned(event, issueFields(payload), payload);
+    return issueFields(payload);
   }
 
   if (event === 'pull_request_review_submitted') {
@@ -184,7 +182,7 @@ export function normalizeGithub(event: string, payload: unknown): Fields {
   }
 
   if (event.startsWith('pull_request_')) {
-    return withMentioned(event, pullRequestFields(payload), payload);
+    return pullRequestFields(payload);
   }
 
   switch (event) {
@@ -239,6 +237,3 @@ export function normalizeGithub(event: string, payload: unknown): Fields {
       return {};
   }
 }
-
-/** Exported for the `mentioned` field, which only some events carry. */
-export { mentionedOf };

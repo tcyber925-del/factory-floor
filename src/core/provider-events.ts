@@ -168,7 +168,9 @@ export function jiraEventName(body: Record<string, unknown>): string | undefined
   if (event === undefined) return undefined;
   if (event === 'jira:issue_created') return 'issue_created';
   if (event === 'jira:comment_created') return 'app_mentioned';
-  if (event === 'jira:agent_session_created') return 'agent_session_created';
+  // Jira publishes no webhook event named `agent_session_created`; the name is
+  // a Linear concept the schema lists for both providers. Nothing maps to it
+  // here rather than inventing an event Jira never sends.
   if (event !== 'jira:issue_updated') return undefined;
 
   const items = record(body.changelog)?.items;
@@ -213,12 +215,16 @@ export function azureEventName(body: Record<string, unknown>): string | undefine
       return 'push';
     case 'git.pullrequest.created':
       return 'pull_request_created';
-    case 'git.pullrequest.updated':
+    case 'git.pullrequest.updated': {
       // The schema names `pull_request_closed` separately from `updated`, and
       // Azure reports both through this one event, so the status decides.
-      return str(record(body.resource)?.status) === 'closed'
+      // Azure's terminal statuses are `completed` and `abandoned`; it never
+      // sends `closed`, so testing for that would make the event unreachable.
+      const status = str(record(body.resource)?.status);
+      return status === 'completed' || status === 'abandoned'
         ? 'pull_request_closed'
         : 'pull_request_updated';
+    }
     case 'git.pullrequest.merged':
       return 'pull_request_merged';
     case 'ms.vss-code.git.pull-request-comment-event': {

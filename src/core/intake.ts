@@ -172,6 +172,33 @@ function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unk
     }
   }
 
+  // A GitLab merge request and its notes share `object_attributes.iid`; the
+  // subject lookup above only reads `issue`/`pull_request`/`data`, so without
+  // this a follow-up note opens a second work item for the same MR.
+  if (provider === 'gitlab') {
+    const attrs = at(record, 'object_attributes');
+    const iid = at(attrs, 'iid') ?? at(record, 'object_attributes', 'iid');
+    const project = at(record, 'project', 'path_with_namespace');
+    if (typeof iid === 'number' || typeof iid === 'string') {
+      const scope = typeof project === 'string' ? `${project}#` : '';
+      return `gitlab:${scope}${String(iid)}`;
+    }
+  }
+
+  // Azure puts a PR's identity under `resource.pullRequestId` and a work item's
+  // under `resource.id`, neither of which the subject lookup above reads.
+  if (provider === 'azure_devops') {
+    const resource = at(record, 'resource');
+    const prId = at(resource, 'pullRequestId');
+    const workItemId = at(resource, 'id');
+    const identity = prId ?? workItemId;
+    if (typeof identity === 'number' || typeof identity === 'string') {
+      const repo = Array.isArray(fields.repos) ? fields.repos[0] : undefined;
+      const scope = typeof repo === 'string' ? `${repo}#` : '';
+      return `azure_devops:${scope}${String(identity)}`;
+    }
+  }
+
   if (provider === 'teams') {
     const conversation =
       typeof record.conversation === 'object' && record.conversation !== null

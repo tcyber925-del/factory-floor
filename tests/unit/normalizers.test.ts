@@ -26,6 +26,47 @@ describe('normalizer: github', () => {
     repository: { full_name: 'acme/payments', default_branch: 'main' },
   };
 
+  const commentMention = {
+    action: 'created',
+    issue: {
+      number: 12,
+      title: 'Crash on boot',
+      body: 'Ping @ada about this',
+      user: { login: 'ada', type: 'User' },
+      assignees: [],
+      labels: [],
+    },
+    comment: { body: 'hey @grace can you look?', user: { login: 'linus', type: 'User' } },
+    repository: { full_name: 'acme/payments', default_branch: 'main' },
+  };
+
+  it('reads authors, keywords, and mentions from the comment, not the issue', () => {
+    // The comment is what fired the event. Reading the issue would name
+    // `ada` (the issue author, mentioned in its body) and never `grace`.
+    const { fields } = normalize('github', 'issue_mentioned', commentMention);
+    expect(fields.authors).toEqual(['linus']);
+    expect(fields.mentioned).toEqual(['grace']);
+    expect(fields.keywords).toEqual(['hey @grace can you look?']);
+  });
+
+  it('does not read an email address in the comment as a mention', () => {
+    const payload = {
+      ...commentMention,
+      comment: { body: 'mail me at foo@bar.com', user: { login: 'linus', type: 'User' } },
+    };
+    const { fields } = normalize('github', 'issue_mentioned', payload);
+    // Absent proves the comment was read: the issue body still mentions @ada.
+    expect(fields.mentioned ?? []).toEqual([]);
+  });
+
+  it('still fires issue_commented for a comment that mentions someone', () => {
+    // A comment with an `@` is both a comment and a mention; neither event
+    // should swallow the other.
+    const { fields } = normalize('github', 'issue_commented', commentMention);
+    expect(fields.authors).toEqual(['linus']);
+    expect(fields.keywords).toEqual(['hey @grace can you look?']);
+  });
+
   it('emits the documented filter keys for issue_labeled', () => {
     const { fields } = normalize('github', 'issue_labeled', issueLabeled);
     expect(keysOf(fields)).toEqual(['assignees', 'authors', 'labels', 'repos', 'skip_bots']);

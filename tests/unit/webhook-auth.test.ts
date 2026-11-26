@@ -111,6 +111,41 @@ describe('verifyWebhook: signature schemes', () => {
     expect(result.ok).toBe(true);
   });
 
+  it.each([
+    ['stripe', (bytes: Buffer, ts: string) => ({
+      headers: { 'stripe-signature': `t=${ts},v1=${createHmac('sha256', SECRET).update(Buffer.concat([Buffer.from(`${ts}.`), bytes])).digest('hex')}` },
+    })],
+    ['slack', (bytes: Buffer, ts: string) => ({
+      headers: { 'x-slack-request-timestamp': ts, 'x-slack-signature': `v0=${createHmac('sha256', SECRET).update(Buffer.concat([Buffer.from(`v0:${ts}:`), bytes])).digest('hex')}` },
+    })],
+    ['standard_webhooks', (bytes: Buffer, ts: string) => ({
+      headers: {
+        'webhook-id': 'msg_1',
+        'webhook-timestamp': ts,
+        'webhook-signature': `v1,${createHmac('sha256', SECRET).update(Buffer.concat([Buffer.from(`msg_1.${ts}.`), bytes])).digest('base64')}`,
+      },
+    })],
+  ] as const)(
+    'verifies %s over the raw bytes when the body is not valid UTF-8',
+    (scheme, build) => {
+      // These schemes sign a prefix plus the body. Building that base string
+      // with a template literal coerces the Buffer to a UTF-8 string and
+      // replaces invalid bytes with U+FFFD, so the digest would not match.
+      const bytes = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0x7d]);
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const { headers } = build(bytes, timestamp);
+      const result = verifyWebhook(
+        endpoint({ authMode: 'signature', signatureScheme: scheme }),
+        headers,
+        bytes,
+        SECRET,
+        undefined,
+        Date.now(),
+      );
+      expect(result.ok).toBe(true);
+    },
+  );
+
   it('rejects a non-UTF-8 body whose signature was computed over the decoded string', () => {
     const bytes = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0x7d]);
     // The old behaviour: sign the lossy decode. That must not be accepted.

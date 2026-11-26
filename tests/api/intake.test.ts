@@ -264,6 +264,25 @@ describe('POST /webhooks/github', () => {
     expect(response.statusCode).toBe(413);
   });
 
+  it('records an oversized provider delivery as TOO_LARGE', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    const padded = { ...issuePayload(1, 'opened'), padding: 'x'.repeat(300 * 1024) };
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': sign(padded).signature,
+      },
+      payload: sign(padded).payload,
+    });
+    const rows = ctx.sqlite
+      .prepare('select outcome from webhook_deliveries order by received_at desc')
+      .all() as Array<{ outcome: string }>;
+    expect(rows.map((row) => row.outcome)).toContain('TOO_LARGE');
+  });
+
   it('logs a rejected provider delivery as UNAUTHORIZED', async () => {
     seedProviderEndpoint(ctx, 'github');
     await ctx.app.inject({

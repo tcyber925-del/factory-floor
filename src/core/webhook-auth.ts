@@ -66,6 +66,18 @@ function hmac(
 }
 
 /**
+ * A signed prefix followed by the body bytes exactly as they arrived.
+ * Concatenating as strings would decode the body as UTF-8 first, and a body
+ * that is not valid UTF-8 would verify against bytes the provider never signed.
+ */
+function prefixBytes(prefix: string, body: string | Buffer): Buffer {
+  return Buffer.concat([
+    Buffer.from(prefix, 'utf8'),
+    typeof body === 'string' ? Buffer.from(body, 'utf8') : body,
+  ]);
+}
+
+/**
  * §11.5 signature schemes. Every comparison is constant-time and every scheme
  * fails closed when its header is absent or the secret is missing.
  */
@@ -100,7 +112,7 @@ function verifySignature(
       // Stripe's own tolerance is 5 minutes; a replay outside it is refused.
       const ageMs = Math.abs(nowMs - Number(timestamp) * 1000);
       if (!Number.isFinite(ageMs) || ageMs > STRIPE_TOLERANCE_MS) return FAILED('stale timestamp');
-      return safeEqual(v1, hmac('sha256', secret, `${timestamp}.${rawBody}`, 'hex'))
+      return safeEqual(v1, hmac('sha256', secret, prefixBytes(`${timestamp}.`, rawBody), 'hex'))
         ? { ok: true }
         : FAILED('signature mismatch');
     }
@@ -116,7 +128,7 @@ function verifySignature(
       if (!Number.isFinite(ageMs) || ageMs > STANDARD_WEBHOOKS_TOLERANCE_MS) {
         return FAILED('stale timestamp');
       }
-      const expected = hmac('sha256', secret, `${id}.${timestamp}.${rawBody}`, 'base64');
+      const expected = hmac('sha256', secret, prefixBytes(`${id}.${timestamp}.`, rawBody), 'base64');
       // The header may carry several space-separated `v1,<sig>` entries.
       const candidates = signature.split(' ').map((entry) => entry.split(',')[1] ?? '');
       return candidates.some((candidate) => safeEqual(candidate, expected))
@@ -164,7 +176,7 @@ function verifySignature(
       if (!Number.isFinite(ageMs) || ageMs > SLACK_TOLERANCE_MS) return FAILED('stale timestamp');
       // Slack signs `v0:{timestamp}:{body}`; the version prefix is part of the
       // base string, not just the header.
-      const expected = hmac('sha256', secret, `v0:${timestamp}:${rawBody}`, 'hex');
+      const expected = hmac('sha256', secret, prefixBytes(`v0:${timestamp}:`, rawBody), 'hex');
       return safeEqual(value.slice('v0='.length), expected)
         ? { ok: true }
         : FAILED('signature mismatch');

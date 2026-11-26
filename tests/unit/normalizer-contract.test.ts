@@ -242,7 +242,14 @@ const populated: Array<[AutomationProvider, string, unknown]> = [
   [
     'github',
     'issue_mentioned',
-    { ...githubRepo, issue: { ...githubIssue, body: 'ping @grace about this' } },
+    // A GitHub mention arrives as a comment; `githubEventName` classifies an
+    // `issue_comment` whose body @-mentions someone as this event.
+    {
+      ...githubRepo,
+      action: 'created',
+      issue: { ...githubIssue, body: 'unrelated' },
+      comment: { body: 'ping @grace about this', user: { login: 'linus', type: 'User' } },
+    },
   ],
   [
     'github',

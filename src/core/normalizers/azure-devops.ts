@@ -44,6 +44,21 @@ export function normalizeAzureDevops(event: string, payload: unknown): Fields {
 
   const repo = repoName(payload);
 
+  if (event === 'pull_request_commented' || event === 'pull_request_mentioned') {
+    // The comment event carries the text under `resource.comment`; reading
+    // `description` would name whoever the PR body mentions, never the comment
+    // that fired the event.
+    const comment = str(at(resource, 'comment'));
+    return compact({
+      repos: repo,
+      source_repos: repo,
+      branches: strings(branchFromRef(at(resource, 'sourceRefName'))),
+      base_branches: strings(branchFromRef(at(resource, 'targetRefName'))),
+      keywords: comment === undefined ? undefined : [comment],
+      mentioned: mentionedIn(comment),
+    });
+  }
+
   if (event.startsWith('pull_request_')) {
     return compact({
       repos: repo,

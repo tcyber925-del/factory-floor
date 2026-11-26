@@ -442,3 +442,69 @@ describe('enqueueFromEvent: provider defaults', () => {
     expect(result.reason).toMatch(/bot/i);
   });
 });
+
+describe('enqueueFromEvent: thread identity', () => {
+  let ctx: ReturnType<typeof fixture>;
+
+  beforeEach(() => {
+    ctx = fixture();
+  });
+
+  // A follow-up on the same conversation must continue the existing work item.
+  // When the provider's identity field is not read, each delivery opens a new
+  // item and the conversation forks.
+  const cases = [
+    {
+      provider: 'gitlab',
+      event: 'merge_request',
+      payload: {
+        object_kind: 'merge_request',
+        project: { path_with_namespace: 'acme/payments' },
+        object_attributes: { iid: 7, action: 'update', source_branch: 'a', target_branch: 'main' },
+      },
+    },
+    {
+      provider: 'azure_devops',
+      event: 'pull_request_updated',
+      payload: {
+        eventType: 'git.pullrequest.updated',
+        resource: {
+          pullRequestId: 42,
+          status: 'active',
+          sourceRefName: 'refs/heads/a',
+          targetRefName: 'refs/heads/main',
+          repository: { name: 'payments', project: { name: 'acme' } },
+        },
+      },
+    },
+  ] as const;
+
+  for (const testCase of cases) {
+    it(`continues one work item for repeated ${testCase.provider} deliveries`, () => {
+      seedAutomation(ctx.sqlite, {
+        id: 'auto_thread',
+        name: 'thread',
+        provider: testCase.provider,
+        event: testCase.event,
+        filters: {},
+      });
+
+      const enqueue = (deliveryId: string) =>
+        enqueueFromEvent(ctx.db, {
+          factoryId: 'fac_1',
+          provider: testCase.provider,
+          event: testCase.event,
+          payload: testCase.payload,
+          deliveryId,
+          dataDir: ctx.dataDir,
+          now: () => NOW,
+        });
+
+      expect(enqueue('d-1').enqueued).toBe(true);
+      const second = enqueue('d-2');
+      expect(second.enqueued).toBe(false);
+      expect(second.continued).toBe(true);
+      expect(ctx.db.select().from(workItems).all()).toHaveLength(1);
+    });
+  }
+});
