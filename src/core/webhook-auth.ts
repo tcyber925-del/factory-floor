@@ -54,10 +54,15 @@ function safeEqual(a: string, b: string): boolean {
 function hmac(
   algorithm: 'sha256' | 'sha1',
   secret: string | Buffer,
-  body: string,
+  body: string | Buffer,
   encoding: 'hex' | 'base64',
 ) {
-  return createHmac(algorithm, secret).update(body, 'utf8').digest(encoding);
+  // A Buffer is hashed as the exact bytes received. Decoding to a string first
+  // would replace invalid UTF-8 with U+FFFD and change the digest, so a body
+  // with such bytes could never verify against the provider's signature.
+  return createHmac(algorithm, secret)
+    .update(typeof body === 'string' ? Buffer.from(body, 'utf8') : body)
+    .digest(encoding);
 }
 
 /**
@@ -67,7 +72,7 @@ function hmac(
 function verifySignature(
   scheme: SignatureScheme,
   headers: Headers,
-  rawBody: string,
+  rawBody: string | Buffer,
   secret: string,
   nowMs: number,
 ): VerifyResult {
@@ -235,7 +240,7 @@ const STANDARD_WEBHOOKS_TOLERANCE_MS = 5 * 60 * 1000;
 export function verifyWebhook(
   endpoint: WebhookEndpointConfig,
   headers: Headers,
-  rawBody: string,
+  rawBody: string | Buffer,
   secret: string | undefined,
   urlToken?: string,
   nowMs: number = Date.now(),
@@ -306,7 +311,7 @@ const PROVIDER_DELIVERY_HEADERS = [
 export interface DeliveryIdInput {
   endpoint: WebhookEndpointConfig;
   headers: Headers;
-  rawBody: string;
+  rawBody: string | Buffer;
 }
 
 /**
@@ -335,5 +340,5 @@ export function deliveryIdFor(input: DeliveryIdInput): string {
   const warp = header(input.headers, 'x-warp-delivery-id');
   if (warp !== undefined && warp !== '') return warp;
 
-  return createHash('sha256').update(input.rawBody, 'utf8').digest('hex');
+  return createHash('sha256').update(input.rawBody).digest('hex');
 }

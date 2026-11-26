@@ -96,6 +96,34 @@ describe('verifyWebhook: signature schemes', () => {
     expect(sig('github', { 'x-hub-signature-256': `sha256=${hmacHex(BODY, 'wrong')}` }).ok).toBe(false);
   });
 
+  it('verifies over the raw bytes, so a non-UTF-8 body still matches', () => {
+    // 0xFF is not valid UTF-8. Decoding the body to a string first would
+    // replace it with U+FFFD and change the digest, so a real provider body
+    // containing such bytes could never verify.
+    const bytes = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0x7d]);
+    const expected = createHmac('sha256', SECRET).update(bytes).digest('hex');
+    const result = verifyWebhook(
+      endpoint({ authMode: 'signature', signatureScheme: 'github' }),
+      { 'x-hub-signature-256': `sha256=${expected}` },
+      bytes,
+      SECRET,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('rejects a non-UTF-8 body whose signature was computed over the decoded string', () => {
+    const bytes = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0x7d]);
+    // The old behaviour: sign the lossy decode. That must not be accepted.
+    const decoded = createHmac('sha256', SECRET).update(bytes.toString('utf8'), 'utf8').digest('hex');
+    const result = verifyWebhook(
+      endpoint({ authMode: 'signature', signatureScheme: 'github' }),
+      { 'x-hub-signature-256': `sha256=${decoded}` },
+      bytes,
+      SECRET,
+    );
+    expect(result.ok).toBe(false);
+  });
+
   it('rejects a GitHub signature with no prefix', () => {
     expect(sig('github', { 'x-hub-signature-256': hmacHex(BODY, SECRET) }).ok).toBe(false);
   });

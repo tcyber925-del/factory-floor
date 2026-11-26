@@ -245,6 +245,43 @@ describe('POST /webhooks/github', () => {
     expect(response.statusCode).toBe(401);
   });
 
+  it('caps an oversized provider body at 413 before verifying it', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    // A provider path must refuse what the custom route refuses, or it becomes
+    // the way around the 256 KB cap.
+    const padded = { ...issuePayload(1, 'opened'), padding: 'x'.repeat(300 * 1024) };
+    const signed = sign(padded);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': signed.signature,
+      },
+      payload: signed.payload,
+    });
+    expect(response.statusCode).toBe(413);
+  });
+
+  it('logs a rejected provider delivery as UNAUTHORIZED', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': 'sha256=deadbeef',
+      },
+      payload: issuePayload(1, 'opened'),
+    });
+    const rows = ctx.sqlite
+      .prepare('select outcome from webhook_deliveries order by received_at desc')
+      .all() as Array<{ outcome: string }>;
+    expect(rows.map((row) => row.outcome)).toContain('UNAUTHORIZED');
+  });
+
   it('refuses a second factory claiming a provider name', async () => {
     seedProviderEndpoint(ctx, 'github');
     // A *different* factory, so the (factory_id, name) index cannot be what

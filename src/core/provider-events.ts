@@ -78,6 +78,17 @@ export function githubEventName(headers: Headers, body: Record<string, unknown>)
     return 'pull_request_merged';
   }
 
+  // The schema declares `issue_mentioned`/`pull_request_mentioned` alongside
+  // the `*_commented` events, so a comment that @-mentions someone is the
+  // mention event and a plain comment is the commented one. Without this the
+  // mention events could never fire.
+  if (body.action === 'created' && (kind === 'issue_comment' || kind === 'pull_request_review_comment')) {
+    const text = str(record(body.comment)?.body);
+    if (text !== undefined && /@[A-Za-z0-9-]+/.test(text)) {
+      return kind === 'issue_comment' ? 'issue_mentioned' : 'pull_request_mentioned';
+    }
+  }
+
   const events = GITHUB_EVENTS[kind];
   if (events === undefined) return undefined;
   return events[str(body.action) ?? ''] ?? events[''];
@@ -157,6 +168,7 @@ export function jiraEventName(body: Record<string, unknown>): string | undefined
   if (event === undefined) return undefined;
   if (event === 'jira:issue_created') return 'issue_created';
   if (event === 'jira:comment_created') return 'app_mentioned';
+  if (event === 'jira:agent_session_created') return 'agent_session_created';
   if (event !== 'jira:issue_updated') return undefined;
 
   const items = record(body.changelog)?.items;
@@ -202,11 +214,19 @@ export function azureEventName(body: Record<string, unknown>): string | undefine
     case 'git.pullrequest.created':
       return 'pull_request_created';
     case 'git.pullrequest.updated':
-      return 'pull_request_updated';
+      // The schema names `pull_request_closed` separately from `updated`, and
+      // Azure reports both through this one event, so the status decides.
+      return str(record(body.resource)?.status) === 'closed'
+        ? 'pull_request_closed'
+        : 'pull_request_updated';
     case 'git.pullrequest.merged':
       return 'pull_request_merged';
-    case 'ms.vss-code.git.pull-request-comment-event':
-      return 'pull_request_commented';
+    case 'ms.vss-code.git.pull-request-comment-event': {
+      const text = str(record(body.resource)?.comment);
+      return text !== undefined && /@[A-Za-z0-9_.-]+/.test(text)
+        ? 'pull_request_mentioned'
+        : 'pull_request_commented';
+    }
     case 'workitem.created':
       return 'work_item_created';
     case 'workitem.updated': {

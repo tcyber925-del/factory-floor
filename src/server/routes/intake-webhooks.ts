@@ -179,9 +179,11 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
       }
 
       const config = configOf(endpoint);
-      const rawBody = ((request as unknown as RawRequest).rawBody ?? Buffer.from('')).toString(
-        'utf8',
-      );
+      // Signature verification and the body digest run over the bytes exactly
+      // as they arrived; the decoded string is only for JSON parsing and for
+      // what the delivery log stores.
+      const rawBytes = (request as unknown as RawRequest).rawBody ?? Buffer.from('');
+      const rawBody = rawBytes.toString('utf8');
       const headers = headersOf(request);
       const receivedAt = now();
 
@@ -195,10 +197,10 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         return { error: { code: 'rate_limited', message: 'Too many deliveries' } };
       }
 
-      if (Buffer.byteLength(rawBody, 'utf8') > WEBHOOK_BODY_LIMIT) {
+      if (rawBytes.length > WEBHOOK_BODY_LIMIT) {
         recordDelivery(db, {
           endpointId: endpoint.id,
-          deliveryId: deliveryIdFor({ endpoint: config, headers, rawBody }),
+          deliveryId: deliveryIdFor({ endpoint: config, headers, rawBody: rawBytes }),
           outcome: 'TOO_LARGE',
           payload: rawBody,
           receivedAt,
@@ -210,7 +212,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
       const verified = verifyWebhook(
         config,
         headers,
-        rawBody,
+        rawBytes,
         resolveSecret(db, endpoint, secretKey),
         params.token,
         Date.parse(receivedAt),
@@ -218,7 +220,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
       if (!verified.ok) {
         recordDelivery(db, {
           endpointId: endpoint.id,
-          deliveryId: deliveryIdFor({ endpoint: config, headers, rawBody }),
+          deliveryId: deliveryIdFor({ endpoint: config, headers, rawBody: rawBytes }),
           outcome: 'UNAUTHORIZED',
           payload: rawBody,
           receivedAt,
@@ -227,7 +229,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         return { error: { code: 'unauthorized', message: 'Webhook authentication failed' } };
       }
 
-      const deliveryId = deliveryIdFor({ endpoint: config, headers, rawBody });
+      const deliveryId = deliveryIdFor({ endpoint: config, headers, rawBody: rawBytes });
 
       let parsed: unknown;
       try {
@@ -300,12 +302,12 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
     for (const route of PROVIDER_ROUTES) {
       app.post(route.path, async (request, reply) => {
         const headers = headersOf(request);
-        const rawBody = ((request as unknown as RawRequest).rawBody ?? Buffer.from('')).toString(
-          'utf8',
-        );
         // The content-type parser keeps only the bytes, so a signature is
         // checked over exactly what arrived. Parsing happens after verification,
         // except for Slack's unsigned handshake, which must be detected first.
+        const rawBytes = (request as unknown as RawRequest).rawBody ?? Buffer.from('');
+        const rawBody = rawBytes.toString('utf8');
+        const receivedAt = now();
         const parseBody = (): Record<string, unknown> | undefined => {
           try {
             const parsed: unknown = rawBody === '' ? {} : JSON.parse(rawBody);
@@ -336,6 +338,22 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           return { error: { code: 'not_found', message: 'No endpoint for this provider' } };
         }
 
+        // The custom route caps and rate-limits before any write; a provider
+        // path must do the same, or an unauthenticated sender can push
+        // unbounded bodies through it.
+        if (rawBytes.length > WEBHOOK_BODY_LIMIT) {
+          reply.code(413);
+          return { error: { code: 'too_large', message: 'Payload exceeds 256 KB' } };
+        }
+
+        bucket.prune(Date.parse(receivedAt));
+        const limited = bucket.take(Date.parse(receivedAt), endpoint.id);
+        if (!limited.allowed) {
+          reply.header('retry-after', String(limited.retryAfterSeconds));
+          reply.code(429);
+          return { error: { code: 'rate_limited', message: 'Too many deliveries' } };
+        }
+
         // A provider posts to a fixed path with no token, so only a signature
         // can authenticate it. Any other mode would leave ingress open; reject
         // it rather than silently accepting unauthenticated deliveries.
@@ -357,12 +375,19 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         const verified = verifyWebhook(
           { ...config, signatureScheme: PROVIDER_SCHEMES[route.provider] },
           headers,
-          rawBody,
+          rawBytes,
           resolveSecret(db, endpoint, secretKey),
           undefined,
           Date.parse(now()),
         );
         if (!verified.ok) {
+          recordDelivery(db, {
+            endpointId: endpoint.id,
+            deliveryId: deliveryIdFor({ endpoint: config, headers, rawBody: rawBytes }),
+            outcome: 'UNAUTHORIZED',
+            payload: rawBody,
+            receivedAt: now(),
+          });
           reply.code(401);
           return { error: { code: 'unauthorized', message: 'Webhook authentication failed' } };
         }
@@ -385,7 +410,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         const deliveryId =
           one(headers, 'x-github-delivery') ??
           one(headers, 'x-warp-delivery-id') ??
-          deliveryIdFor({ endpoint: config, headers, rawBody });
+          deliveryIdFor({ endpoint: config, headers, rawBody: rawBytes });
 
         // A provider retries a delivery it did not see acknowledged, so the
         // same delivery id must not start the work twice. The delivery log is

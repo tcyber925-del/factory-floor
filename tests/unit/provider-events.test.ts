@@ -141,6 +141,120 @@ describe('provider event names are schema events', () => {
     expect(teamsEventName({ type: 'conversationUpdate' })).toBeUndefined();
   });
 
+  it('every declared event is reachable from some delivery', () => {
+    // The mirror of the subset check above. Asserting only emitted ⊆ declared
+    // lets a declared event sit unreachable forever, because an automation on
+    // it can never fire and no test notices. Each provider is driven with the
+    // deliveries it actually sends, and every name they produce is collected.
+    const reachable = new Map<string, Set<string>>();
+    const note = (provider: string, name: string | undefined) => {
+      if (name === undefined) return;
+      const set = reachable.get(provider) ?? new Set<string>();
+      set.add(name);
+      reachable.set(provider, set);
+    };
+
+    for (const [kind, actions] of Object.entries(GITHUB_EVENTS)) {
+      for (const action of Object.keys(actions)) {
+        note('github', providerEventName('github', { 'x-github-event': kind }, { action }));
+      }
+    }
+    note(
+      'github',
+      providerEventName('github', { 'x-github-event': 'pull_request' }, {
+        action: 'closed',
+        pull_request: { merged: true },
+      }),
+    );
+    // A comment mentioning someone is the `*_mentioned` event, not `*_commented`.
+    note(
+      'github',
+      providerEventName('github', { 'x-github-event': 'issue_comment' }, {
+        action: 'created',
+        comment: { body: 'ping @openhands' },
+      }),
+    );
+    note(
+      'github',
+      providerEventName('github', { 'x-github-event': 'pull_request_review_comment' }, {
+        action: 'created',
+        comment: { body: 'ping @openhands' },
+      }),
+    );
+
+    for (const channelType of ['im', 'mpim', 'group', 'channel']) {
+      note('slack', slackEventName({ event: { type: 'message', channel_type: channelType } }));
+    }
+    note('slack', slackEventName({ event: { type: 'reaction_added' } }));
+    note('slack', slackEventName({ event: { type: 'member_joined_channel' } }));
+    note('slack', slackEventName({ event: { type: 'app_mention' } }));
+
+    note('linear', linearEventName({ type: 'Issue', action: 'create', data: { id: 'i1' } }));
+    note('linear', linearEventName({ type: 'Comment', action: 'create', data: { id: 'c1' } }));
+    note('linear', linearEventName({ type: 'AgentSession', action: 'create', data: { id: 'a1' } }));
+    note('linear', linearEventName({ type: 'Issue', action: 'update', data: { updatedFrom: { stateId: 's' } } }));
+    note('linear', linearEventName({ type: 'Issue', action: 'update', data: { updatedFrom: { assigneeId: 'u' } } }));
+    note('linear', linearEventName({ type: 'Issue', action: 'update', data: { updatedFrom: { labelIds: ['l'] } } }));
+
+    note('jira', jiraEventName({ webhookEvent: 'jira:issue_created' }));
+    note('jira', jiraEventName({ webhookEvent: 'jira:comment_created' }));
+    note('jira', jiraEventName({ webhookEvent: 'jira:agent_session_created' }));
+    note('jira', jiraEventName({ webhookEvent: 'jira:issue_updated', changelog: { items: [{ field: 'status' }] } }));
+    note('jira', jiraEventName({ webhookEvent: 'jira:issue_updated', changelog: { items: [{ field: 'labels' }] } }));
+
+    for (const objectKind of ['push', 'merge_request', 'note']) {
+      note('gitlab', gitlabEventName({ object_kind: objectKind }));
+    }
+    // A note that @-mentions the bot is `bot_mentioned`; the note text lives
+    // under `object_attributes.note`.
+    note(
+      'gitlab',
+      gitlabEventName({ object_kind: 'note', object_attributes: { note: 'ping @openhands' } }),
+    );
+
+    for (const eventType of [
+      'git.push',
+      'git.pullrequest.created',
+      'git.pullrequest.updated',
+      'git.pullrequest.merged',
+      'ms.vss-code.git.pull-request-comment-event',
+      'workitem.created',
+      'workitem.commented',
+    ]) {
+      note('azure_devops', azureEventName({ eventType }));
+    }
+    note('azure_devops', azureEventName({ eventType: 'git.pullrequest.updated', resource: { status: 'closed' } }));
+    note(
+      'azure_devops',
+      azureEventName({
+        eventType: 'ms.vss-code.git.pull-request-comment-event',
+        resource: { comment: 'ping @openhands' },
+      }),
+    );
+    note('azure_devops', azureEventName({ eventType: 'workitem.updated', resource: { fields: { 'System.AssignedTo': 'a' } } }));
+    note('azure_devops', azureEventName({ eventType: 'workitem.updated', resource: { fields: { 'System.Tags': 't' } } }));
+
+    note('teams', teamsEventName({ type: 'message', text: 'hi' }));
+    note('teams', teamsEventName({ type: 'message', entities: [{ type: 'mention' }] }));
+
+    // `message_dm` and `message_im` are two schema names for one Slack signal:
+    // a direct message arrives with `channel_type: 'im'`, and Slack sends no
+    // field that separates a "dm" from an "im". Mapping one is the whole
+    // choice available, so this pair is exempt from the reachability rule
+    // rather than split on a distinction the payload does not carry.
+    const AMBIGUOUS = new Set(['slack.message_dm']);
+
+    const unreachable: string[] = [];
+    for (const provider of ['github', 'slack', 'linear', 'jira', 'gitlab', 'azure_devops', 'teams']) {
+      const emitted = reachable.get(provider) ?? new Set<string>();
+      for (const declared of declaredEvents(provider)) {
+        const name = `${provider}.${declared}`;
+        if (!emitted.has(declared) && !AMBIGUOUS.has(name)) unreachable.push(name);
+      }
+    }
+    expect(unreachable, 'declared events no delivery can produce').toEqual([]);
+  });
+
   it('an unknown delivery maps to undefined instead of a guessed name', () => {
     expect(gitlabEventName({ object_kind: 'pipeline' })).toBeUndefined();
     expect(azureEventName({ eventType: 'ms.vss-release.deployment-completed-event' })).toBeUndefined();

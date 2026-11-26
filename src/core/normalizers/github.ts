@@ -4,6 +4,7 @@ import {
   compact,
   type Fields,
   isRecord,
+  list,
   pluck,
   str,
   strings,
@@ -56,6 +57,13 @@ function pathsOf(payload: unknown): string[] {
     }
   }
   return paths;
+}
+
+/** Reads one nested key across a list, e.g. `pull_requests[].user.login`. */
+function nested(value: unknown, ...path: string[]): string[] {
+  return strings(
+    list(value).map((item) => path.reduce<unknown>((node, key) => at(node, key), item)),
+  );
 }
 
 /** @openhands mentions, used for the `mentioned` field. */
@@ -143,7 +151,26 @@ function withMentioned(event: string, fields: Fields, payload: unknown): Fields 
   return compact({ ...fields, mentioned: mentionedOf(payload) });
 }
 
+/** A comment's author and body, which is what `issue_commented`/`pull_request_commented` filter on. */
+function commentFields(payload: unknown, parent: (payload: unknown) => Fields): Fields {
+  const comment = at(payload, 'comment');
+  if (!isRecord(comment)) return parent(payload);
+  return compact({
+    ...parent(payload),
+    authors: authorOf(comment),
+    keywords: strings(at(comment, 'body')),
+  });
+}
+
 export function normalizeGithub(event: string, payload: unknown): Fields {
+  if (event === 'issue_commented') {
+    return commentFields(payload, issueFields);
+  }
+
+  if (event === 'pull_request_commented') {
+    return commentFields(payload, pullRequestFields);
+  }
+
   if (event.startsWith('issue_')) {
     return withMentioned(event, issueFields(payload), payload);
   }
@@ -176,15 +203,30 @@ export function normalizeGithub(event: string, payload: unknown): Fields {
         workflows: strings(at(run, 'name')),
         branches: strings(at(run, 'head_branch')),
         conclusions: strings(at(run, 'conclusion')),
+        // Declared on this event; a run carries its actor and head-branch labels.
+        authors: authorOf(run),
+        labels: nested(at(run, 'pull_requests'), 'labels', 'name'),
       });
     }
     case 'check_suite_completed': {
       const suite = at(payload, 'check_suite');
+      const pr = at(suite, 'pull_requests');
       return compact({
         repos: reposOf(payload),
         conclusions: strings(at(suite, 'conclusion')),
         branches: strings(at(suite, 'head_branch')),
+        // Declared on this event; the suite's PRs carry the author and labels.
+        authors: nested(pr, 'user', 'login'),
+        labels: nested(pr, 'labels', 'name'),
       });
+    }
+    // Both rerequest events declare `repos`, so an empty object would make
+    // every `repos` filter on them unmatchable.
+    case 'check_suite_rerequested': {
+      return compact({ repos: reposOf(payload), skip_bots: DEFAULT_SKIP_BOTS });
+    }
+    case 'check_run_rerequested': {
+      return compact({ repos: reposOf(payload), skip_bots: DEFAULT_SKIP_BOTS });
     }
     case 'commit_status': {
       return compact({
