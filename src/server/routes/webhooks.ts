@@ -5,11 +5,23 @@ import { z } from 'zod';
 import type { Db } from '../../db/client';
 import { webhookDeliveries, webhookEndpoints, workItems } from '../../db/schema';
 import { writeAudit } from '../../core/audit';
+import { atLeast } from '../../core/rbac';
 import { newId } from '../../core/ids';
 import { AppError } from '../../shared/errors';
 import type { WebhookAuthMode, WebhookEndpointDto } from '../../shared/types';
 /** §11.5: at most 20 webhooks per factory, enforced where they are created. */
 const MAX_WEBHOOKS_PER_FACTORY = 20;
+
+/** Names a provider route resolves to; owning one captures that provider's ingress. */
+const PROVIDER_ENDPOINT_NAMES = new Set([
+  'github',
+  'slack',
+  'linear',
+  'jira',
+  'gitlab',
+  'azure_devops',
+  'teams',
+]);
 
 /** DB auth modes are the storage vocabulary; the DTO carries it as-is. */
 const CREATE_MODES = z.enum(['token', 'url_token', 'signature']);
@@ -172,10 +184,22 @@ export function createWebhookEndpointRoutes(deps: { db: Db }) {
       '/api/app/factories/:uid/webhooks',
       { preHandler: app.authenticate },
       async (request, reply) => {
-        const { factory } = await app.authorizeFactory(request, request.params.uid, 'EDITOR');
+        const { factory, role } = await app.authorizeFactory(request, request.params.uid, 'EDITOR');
         const user = request.auth;
         if (user === null) throw new AppError('not_authorized', 'Sign in required', 401);
         const body = CreateBody.parse(request.body);
+
+        // Provider ingress is deployment-wide: the provider posts to a fixed
+        // path, so whichever factory owns the `github`/`slack`/... endpoint
+        // receives that traffic. Letting any factory editor claim the name
+        // would let them take another factory's ingress, so it is admin-only.
+        if (PROVIDER_ENDPOINT_NAMES.has(body.name.toLowerCase()) && !atLeast(role, 'ADMIN')) {
+          throw new AppError(
+            'not_authorized',
+            'Only a factory admin may create a provider webhook endpoint',
+            403,
+          );
+        }
 
         if (body.authMode === 'signature' && !body.signatureScheme) {
           throw new AppError(

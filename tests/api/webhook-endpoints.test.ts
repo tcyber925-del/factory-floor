@@ -6,11 +6,13 @@ const FACTORY_UID = 'demo-payments';
 describe('webhook endpoint routes', () => {
   let ctx: TestContext;
   let admin: string;
+  let editor: string;
   let viewer: string;
 
   beforeEach(async () => {
     ctx = await makeApp();
     admin = await loginAs(ctx.app, 'ada@acme.dev');
+    editor = await loginAs(ctx.app, 'lin@acme.dev');
     viewer = await loginAs(ctx.app, 'vic@acme.dev');
   });
 
@@ -281,5 +283,40 @@ describe('webhook endpoint routes', () => {
       headers: { cookie: viewer },
     });
     expect(response.statusCode).toBe(200);
+  });
+
+  // A provider posts to a fixed path, so the factory that owns the
+  // `github`/`slack`/... endpoint receives that provider's traffic. Allowing a
+  // factory editor to claim the name would let them take another factory's
+  // ingress, so it is admin-only.
+  it('refuses a provider-named endpoint for a non-admin editor', async () => {
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: editor },
+      payload: { name: 'github', authMode: 'signature', signatureScheme: 'github' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.code).toBe('not_authorized');
+  });
+
+  it('lets an admin create a provider-named endpoint', async () => {
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'github', authMode: 'signature', signatureScheme: 'github' },
+    });
+    expect(response.statusCode).toBe(201);
+  });
+
+  it('still lets an editor create an ordinary endpoint', async () => {
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: editor },
+      payload: { name: 'Build hook', authMode: 'url_token' },
+    });
+    expect(response.statusCode).toBe(201);
   });
 });
