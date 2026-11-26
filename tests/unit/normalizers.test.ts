@@ -367,3 +367,34 @@ describe('azure work item tags', () => {
     expect(fields.labels).toEqual(['bug', 'urgent']);
   });
 });
+
+describe('payload paths the providers actually use', () => {
+  it('reads Teams ids from channelData', () => {
+    const { fields } = normalize('teams', 'message_posted', {
+      text: 'deploy please',
+      channelData: { channel: { id: '19:chan' }, team: { id: '19:team' } },
+      from: { id: '29:user' },
+    });
+    expect(fields.channel_ids).toEqual(['19:chan']);
+    expect(fields.team_ids).toEqual(['19:team']);
+  });
+
+  it('reads a workflow run author from actor', () => {
+    const { fields } = normalize('github', 'workflow_run_completed', {
+      repository: { full_name: 'acme/payments' },
+      workflow_run: { name: 'ci', head_branch: 'main', conclusion: 'success', actor: { login: 'ada' } },
+    });
+    expect(fields.authors).toEqual(['ada']);
+  });
+
+  it('treats a PR conversation comment as a pull-request comment with PR fields', () => {
+    const payload = {
+      repository: { full_name: 'acme/payments' },
+      issue: { number: 3, title: 'x', labels: [{ name: 'bug' }], user: { login: 'ada' }, pull_request: { url: 'u' } },
+      comment: { body: 'plain note', user: { login: 'linus' } },
+    };
+    const { fields } = normalize('github', 'pull_request_commented', payload);
+    expect(fields.repos).toEqual(['acme/payments']);
+    expect(fields.labels).toEqual(['bug']);
+  });
+});

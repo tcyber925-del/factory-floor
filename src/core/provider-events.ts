@@ -43,6 +43,8 @@ export const GITHUB_EVENTS: Record<string, Record<string, string>> = {
     labeled: 'issue_labeled',
     assigned: 'issue_assigned',
   },
+  // `issue_comment` fires for both issues and PRs; `githubEventName` picks the
+  // PR variant when the payload carries `issue.pull_request`.
   issue_comment: { created: 'issue_commented' },
   pull_request: {
     opened: 'pull_request_opened',
@@ -87,13 +89,14 @@ export function githubEventName(headers: Headers, body: Record<string, unknown>)
     // Same leading boundary as the normalizer's extraction: without it an email
     // address classified as a mention while yielding no `mentioned` value, so a
     // plain comment neither fired `*_commented` nor matched a mention filter.
+    // A comment on a pull request is a PR comment, not an issue comment; the
+    // `issue_comment` payload marks it with `issue.pull_request`.
+    const onPullRequest =
+      kind === 'pull_request_review_comment' || record(body.issue)?.pull_request !== undefined;
     if (text !== undefined && /(?:^|[^A-Za-z0-9])@[A-Za-z0-9-]+/.test(text)) {
-      // A comment on a pull request is a PR comment, not an issue comment.
-      const onPullRequest =
-        kind === 'pull_request_review_comment' ||
-        record(body.issue)?.pull_request !== undefined;
       return onPullRequest ? 'pull_request_mentioned' : 'issue_mentioned';
     }
+    if (onPullRequest && kind === 'issue_comment') return 'pull_request_commented';
   }
 
   const events = GITHUB_EVENTS[kind];

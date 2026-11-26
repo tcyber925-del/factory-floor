@@ -90,7 +90,10 @@ function issueFields(payload: unknown): Fields {
 }
 
 function pullRequestFields(payload: unknown): Fields {
-  const pr = at(payload, 'pull_request');
+  // An `issue_comment` on a pull request carries the PR under `issue`, not
+  // `pull_request`; without this fallback the PR fields (repos, labels,
+  // skip_bots) were absent and those filters could never match.
+  const pr = at(payload, 'pull_request') ?? at(payload, 'issue');
   if (!isRecord(pr)) return {};
   return compact({
     skip_bots: DEFAULT_SKIP_BOTS,
@@ -198,8 +201,10 @@ export function normalizeGithub(event: string, payload: unknown): Fields {
         workflows: strings(at(run, 'name')),
         branches: strings(at(run, 'head_branch')),
         conclusions: strings(at(run, 'conclusion')),
-        // Declared on this event; a run carries its actor and head-branch labels.
-        authors: authorOf(run),
+        // A run carries `actor`/`triggering_actor`, not `user`; its
+        // `pull_requests` entries are references with no labels, so labels come
+        // from the PR objects GitHub embeds when it has them.
+        authors: strings(at(run, 'actor', 'login')) ?? authorOf(run),
         labels: nested(at(run, 'pull_requests'), 'labels', 'name'),
       });
     }
@@ -210,8 +215,11 @@ export function normalizeGithub(event: string, payload: unknown): Fields {
         repos: reposOf(payload),
         conclusions: strings(at(suite, 'conclusion')),
         branches: strings(at(suite, 'head_branch')),
-        // Declared on this event; the suite's PRs carry the author and labels.
-        authors: nested(pr, 'user', 'login'),
+        // The suite's `pull_requests` entries are references with no `user` or
+        // `labels`, so an author is only available from the head commit's
+        // sender. Labels are not carried at all, and emitting a wrong path
+        // would make those filters look matchable when they never are.
+        authors: strings(at(suite, 'head_commit', 'author', 'name')),
         labels: nested(pr, 'labels', 'name'),
       });
     }
