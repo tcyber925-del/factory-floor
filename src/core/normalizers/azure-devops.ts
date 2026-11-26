@@ -7,6 +7,14 @@ function repoName(payload: unknown): string[] {
   return [project[0] === undefined ? name[0]! : `${project[0]}/${name[0]}`];
 }
 
+/**
+ * A PR comment's text. The real payload nests it under `comment.content`; the
+ * bare-string form only appears in hand-written fixtures, so both are read.
+ */
+function commentText(resource: unknown): string | undefined {
+  return str(at(resource, 'comment')) ?? str(at(resource, 'comment', 'content'));
+}
+
 /** @handles in free text, used for the `mentioned` field. */
 function mentionedIn(value: unknown): string[] {
   const text = str(value);
@@ -60,7 +68,7 @@ export function normalizeAzureDevops(event: string, payload: unknown): Fields {
     // The comment event carries the text under `resource.comment`; reading
     // `description` would name whoever the PR body mentions, never the comment
     // that fired the event.
-    const comment = str(at(resource, 'comment'));
+    const comment = commentText(resource);
     return compact({
       repos: repo,
       source_repos: repo,

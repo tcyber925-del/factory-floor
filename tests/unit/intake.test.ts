@@ -464,6 +464,18 @@ describe('enqueueFromEvent: thread identity', () => {
       },
     },
     {
+      // A note's `object_attributes` describes the note; the MR iid is on the
+      // top-level `merge_request` object.
+      provider: 'gitlab',
+      event: 'merge_request',
+      payload: {
+        object_kind: 'note',
+        project: { path_with_namespace: 'acme/payments' },
+        merge_request: { iid: 7 },
+        object_attributes: { id: 900, note: 'please retry', noteable_type: 'MergeRequest' },
+      },
+    },
+    {
       provider: 'azure_devops',
       event: 'pull_request_updated',
       payload: {

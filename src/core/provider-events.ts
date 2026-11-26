@@ -84,8 +84,15 @@ export function githubEventName(headers: Headers, body: Record<string, unknown>)
   // mention events could never fire.
   if (body.action === 'created' && (kind === 'issue_comment' || kind === 'pull_request_review_comment')) {
     const text = str(record(body.comment)?.body);
-    if (text !== undefined && /@[A-Za-z0-9-]+/.test(text)) {
-      return kind === 'issue_comment' ? 'issue_mentioned' : 'pull_request_mentioned';
+    // Same leading boundary as the normalizer's extraction: without it an email
+    // address classified as a mention while yielding no `mentioned` value, so a
+    // plain comment neither fired `*_commented` nor matched a mention filter.
+    if (text !== undefined && /(?:^|[^A-Za-z0-9])@[A-Za-z0-9-]+/.test(text)) {
+      // A comment on a pull request is a PR comment, not an issue comment.
+      const onPullRequest =
+        kind === 'pull_request_review_comment' ||
+        record(body.issue)?.pull_request !== undefined;
+      return onPullRequest ? 'pull_request_mentioned' : 'issue_mentioned';
     }
   }
 
@@ -150,7 +157,10 @@ export function linearEventName(body: Record<string, unknown>): string | undefin
   if (action === 'create') return 'issue_created';
   if (action !== 'update') return undefined;
 
-  const updated = record(record(body.data)?.updatedFrom);
+  // Linear sends `updatedFrom` as a top-level sibling of `data`, not inside it.
+  // Reading only `data.updatedFrom` left every issue update unrecognized, so
+  // `issue_assigned`/`issue_labeled`/`issue_state_changed` never fired.
+  const updated = record(body.updatedFrom ?? record(body.data)?.updatedFrom);
   if (updated === undefined) return undefined;
   if (updated.stateId !== undefined) return 'issue_state_changed';
   if (updated.assigneeId !== undefined) return 'issue_assigned';
@@ -228,7 +238,12 @@ export function azureEventName(body: Record<string, unknown>): string | undefine
     case 'git.pullrequest.merged':
       return 'pull_request_merged';
     case 'ms.vss-code.git.pull-request-comment-event': {
-      const text = str(record(body.resource)?.comment);
+      // The real payload nests the text under `resource.comment.content`; the
+      // string form only appears in hand-written fixtures.
+      const resource = record(body.resource);
+      const text =
+        str(resource?.comment) ??
+        str(record(resource?.comment)?.content);
       return text !== undefined && /@[A-Za-z0-9_.-]+/.test(text)
         ? 'pull_request_mentioned'
         : 'pull_request_commented';

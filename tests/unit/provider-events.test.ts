@@ -287,3 +287,47 @@ describe('provider event names are schema events', () => {
     expect(providerEventName('github', { 'x-github-event': 'fork' }, {})).toBeUndefined();
   });
 });
+
+describe('real provider payload shapes', () => {
+  it('Linear sends updatedFrom beside data, not inside it', () => {
+    expect(
+      providerEventName('linear', {}, {
+        type: 'Issue',
+        action: 'update',
+        data: { id: 'i1', stateId: 's2' },
+        updatedFrom: { stateId: 's1' },
+      }),
+    ).toBe('issue_state_changed');
+  });
+
+  it('Azure PR comments carry an object with content', () => {
+    expect(
+      providerEventName('azure_devops', {}, {
+        eventType: 'ms.vss-code.git.pull-request-comment-event',
+        resource: { comment: { content: 'ping @openhands' }, pullRequest: { pullRequestId: 12 } },
+      }),
+    ).toBe('pull_request_mentioned');
+  });
+
+  it('an email address is not a mention, so a plain comment stays a comment', () => {
+    const body = {
+      action: 'created',
+      issue: { number: 1 },
+      comment: { body: 'mail me at foo@bar.com' },
+    };
+    expect(providerEventName('github', { 'x-github-event': 'issue_comment' }, body)).toBe(
+      'issue_commented',
+    );
+  });
+
+  it('a comment on a pull request is a pull-request mention', () => {
+    const body = {
+      action: 'created',
+      issue: { number: 1, pull_request: { url: 'u' } },
+      comment: { body: 'hey @grace can you look?' },
+    };
+    expect(providerEventName('github', { 'x-github-event': 'issue_comment' }, body)).toBe(
+      'pull_request_mentioned',
+    );
+  });
+});

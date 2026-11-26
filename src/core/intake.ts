@@ -182,8 +182,14 @@ function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unk
   // subject lookup above only reads `issue`/`pull_request`/`data`, so without
   // this a follow-up note opens a second work item for the same MR.
   if (provider === 'gitlab') {
+    // On a note, `object_attributes` describes the note and the MR iid lives on
+    // the top-level `merge_request` object, so reading only `object_attributes`
+    // gave every note its own work item.
     const attrs = at(record, 'object_attributes');
-    const iid = at(attrs, 'iid') ?? at(record, 'object_attributes', 'iid');
+    const iid =
+      at(record, 'merge_request', 'iid') ??
+      at(attrs, 'iid') ??
+      at(record, 'object_attributes', 'iid');
     const project = at(record, 'project', 'path_with_namespace');
     if (typeof iid === 'number' || typeof iid === 'string') {
       const scope = typeof project === 'string' ? `${project}#` : '';
