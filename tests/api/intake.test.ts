@@ -607,6 +607,11 @@ describe('POST /webhooks/github', () => {
     // Appending alone leaves the reply inert until someone dispatches by hand.
     const queued = ctx.db.select().from(runs).where(eq(runs.workItemId, item.id)).all();
     expect(queued).toHaveLength(2);
+    // The run must carry the reply, not the original prompt: the worker sends
+    // `run.prompt` to the harness, so reusing the stored prompt made the
+    // follow-up inert even though the message row existed.
+    const ordered = [...queued].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    expect(ordered.at(-1)?.prompt).toContain('"body": "ping"');
   });
 
   it('does not start a continuation run past a human gate', async () => {

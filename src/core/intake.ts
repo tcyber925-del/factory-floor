@@ -376,11 +376,12 @@ export function enqueueFromEvent(db: Db, input: EnqueueFromEventInput): EnqueueR
     if (threadKey !== undefined) {
       const existing = findWorkItemByThread(db, input.factoryId, threadKey);
       if (existing !== undefined) {
+        const followUp = buildPrompt(automation.prompt, input.event, input.payload);
         createMessage(db, {
           workItemId: existing.workItemId,
           role: 'USER',
           agentId: null,
-          content: buildPrompt(automation.prompt, input.event, input.payload),
+          content: followUp,
           metadata: { provider: input.provider, event: input.event, deliveryId: input.deliveryId },
           createdAt: now(),
         });
@@ -389,7 +390,10 @@ export function enqueueFromEvent(db: Db, input: EnqueueFromEventInput): EnqueueR
           continued: true,
           workItemId: existing.workItemId,
           automationId: automation.id,
-          continuation: existing,
+          // §9.4: the continuation run carries the follow-up. Returning the
+          // stored row would re-send the original prompt and the reply would
+          // never reach the agent, even though the message row was written.
+          continuation: { ...existing, prompt: followUp },
         };
       }
     }
