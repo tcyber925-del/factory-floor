@@ -201,7 +201,10 @@ function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unk
   // under `resource.id`, neither of which the subject lookup above reads.
   if (provider === 'azure_devops') {
     const resource = at(record, 'resource');
-    const prId = at(resource, 'pullRequestId');
+    // A comment event nests the PR under `resource.pullRequest`, and its
+    // `resource.id` is the comment's own id — keying on that forks the thread
+    // at every comment.
+    const prId = at(resource, 'pullRequest', 'pullRequestId') ?? at(resource, 'pullRequestId');
     const workItemId = at(resource, 'id');
     const identity = prId ?? workItemId;
     if (typeof identity === 'number' || typeof identity === 'string') {

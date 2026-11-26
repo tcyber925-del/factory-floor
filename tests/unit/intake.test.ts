@@ -527,4 +527,40 @@ describe('enqueueFromEvent: thread identity', () => {
       expect(second.continuation?.title).toBeTruthy();
     });
   }
+
+  // A PR comment nests the PR id under `resource.pullRequest`; `resource.id` is
+  // the comment's own id, so keying on it forks the thread at every comment.
+  it('continues one work item for comments on the same Azure PR', () => {
+    seedAutomation(ctx.sqlite, {
+      id: 'auto_az',
+      name: 'az',
+      provider: 'azure_devops',
+      event: 'pull_request_commented',
+      filters: {},
+    });
+
+    const comment = (id: number) => ({
+      eventType: 'ms.vss-code.git.pull-request-comment-event',
+      resource: {
+        id,
+        comment: { content: 'please retry' },
+        pullRequest: { pullRequestId: 42 },
+        repository: { name: 'payments', project: { name: 'acme' } },
+      },
+    });
+    const enqueue = (payload: unknown, deliveryId: string) =>
+      enqueueFromEvent(ctx.db, {
+        factoryId: 'fac_1',
+        provider: 'azure_devops',
+        event: 'pull_request_commented',
+        payload,
+        deliveryId,
+        dataDir: ctx.dataDir,
+        now: () => NOW,
+      });
+
+    expect(enqueue(comment(501), 'az-1').enqueued).toBe(true);
+    expect(enqueue(comment(502), 'az-2').continued).toBe(true);
+    expect(ctx.db.select().from(workItems).all()).toHaveLength(1);
+  });
 });
