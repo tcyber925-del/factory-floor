@@ -106,13 +106,18 @@ export function createDefinitionRoutes(deps: {
       '/api/app/factories/:uid/definition',
       { preHandler: app.authenticate },
       async (request, reply) => {
-        const { factory } = await app.authorizeFactory(request, request.params.uid, 'EDITOR');
+        const { factory, role } = await app.authorizeFactory(
+          request,
+          request.params.uid,
+          'EDITOR',
+        );
         const body = FileBody.parse(request.body);
         assertSize(body.files);
         const result = applyDefinition(deps.db, {
           factoryId: factory.id,
           files: body.files,
           actorUserId: request.auth?.id ?? null,
+          actorRole: role,
           definitionsDir: deps.definitionsDir ?? `${deps.config.dataDir}/definitions`,
         });
         if (!result.applied) {

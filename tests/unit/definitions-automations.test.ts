@@ -256,6 +256,44 @@ enabled: true
     expect(endpoint!.secretName).toBe('GITHUB_WEBHOOK');
   });
 
+  it('refuses a provider-named webhook from an editor, through the definition', async () => {
+    const ctx = await makeApp();
+    ctxs.push(ctx);
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const response = await applyTree(
+      ctx,
+      cookie,
+      baseTree({ 'webhooks/github.yaml': 'secretName: GITHUB_WEBHOOK\n' }),
+    );
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.code).toBe('not_authorized');
+    // The demo seed's own tree may have endpoints; the reserved name must not appear.
+    expect(
+      ctx.db
+        .select()
+        .from(webhookEndpoints)
+        .where(eq(webhookEndpoints.factoryId, 'fac_demo_payments'))
+        .all()
+        .map((row) => row.name),
+    ).not.toContain('github');
+  });
+
+  it('lets an admin declare a provider-named webhook in the definition', async () => {
+    const ctx = await makeApp();
+    ctxs.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const response = await applyTree(
+      ctx,
+      cookie,
+      baseTree({ 'webhooks/github.yaml': 'secretName: GITHUB_WEBHOOK\n' }),
+    );
+
+    expect(response.statusCode).toBe(200);
+  });
+
   it('removes a definition webhook when it leaves the tree but keeps a UI one', async () => {
     const ctx = await makeApp();
     ctxs.push(ctx);

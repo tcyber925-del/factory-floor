@@ -319,4 +319,46 @@ describe('webhook endpoint routes', () => {
     });
     expect(response.statusCode).toBe(201);
   });
+
+  // The create guard is only as good as the rename path: an editor could
+  // otherwise take a provider name by creating an ordinary endpoint and
+  // renaming it.
+  it('refuses a rename onto a provider name for a non-admin editor', async () => {
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: editor },
+      payload: { name: 'Build hook', authMode: 'url_token' },
+    });
+    expect(created.statusCode).toBe(201);
+    const uid = created.json().endpoint.uid as string;
+
+    const renamed = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/${uid}`,
+      headers: { cookie: editor },
+      payload: { name: 'github' },
+    });
+    expect(renamed.statusCode).toBe(403);
+    expect(renamed.json().error.code).toBe('not_authorized');
+  });
+
+  it('lets an admin rename an endpoint onto a provider name', async () => {
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks`,
+      headers: { cookie: admin },
+      payload: { name: 'Build hook', authMode: 'signature', signatureScheme: 'github' },
+    });
+    expect(created.statusCode).toBe(201);
+    const uid = created.json().endpoint.uid as string;
+
+    const renamed = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/${FACTORY_UID}/webhooks/${uid}`,
+      headers: { cookie: admin },
+      payload: { name: 'github' },
+    });
+    expect(renamed.statusCode).toBe(200);
+  });
 });

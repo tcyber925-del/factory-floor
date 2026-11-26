@@ -8,6 +8,8 @@ import {
 import { newId } from '../ids';
 import { writeAudit } from '../audit';
 import { AppError } from '../../shared/errors';
+import { assertProviderNameAllowed } from '../provider-endpoint-names';
+import type { Role } from '../../shared/types';
 import { parseDefinitionTree } from './parse';
 import { buildDefinitionFiles, isManagedPath, treeDigest } from './build';
 import type { DefinitionFile, ParsedDefinition, ValidationIssue } from './types';
@@ -20,6 +22,8 @@ export interface ApplyDefinitionInput {
   factoryId: string;
   files: DefinitionFile[];
   actorUserId: string | null;
+  /** The actor's factory role, so a definition cannot grant a reserved name. */
+  actorRole?: Role;
   definitionsDir?: string;
 }
 export interface ApplyDefinitionResult {
@@ -317,6 +321,7 @@ function replaceDefinitionWebhooks(
   factoryId: string,
   parsed: ParsedDefinition,
   timestamp: string,
+  actorRole?: Role,
 ): void {
   tx.delete(webhookEndpoints)
     .where(and(eq(webhookEndpoints.factoryId, factoryId), eq(webhookEndpoints.source, 'DEFINITION')))
@@ -328,6 +333,9 @@ function replaceDefinitionWebhooks(
     // webhooks/<name>.yaml — the file name is the source's identity.
     const fileName = document.path.split('/')[1] ?? 'webhook';
     const name = fileName.replace(/\.yaml$/, '');
+    // Same reservation as the API route: a definition edit must not be a way
+    // for a non-admin to claim a provider's deployment-wide ingress.
+    if (actorRole !== undefined) assertProviderNameAllowed(name, actorRole);
     const secretName = typeof data.secretName === 'string' ? data.secretName : undefined;
     if (secretName === undefined) continue;
 
@@ -463,6 +471,7 @@ export function applyDefinitionTx(
   factoryId: string,
   parsed: ParsedDefinition,
   actorUserId: string | null,
+  actorRole?: Role,
 ): string {
   const factory = tx.select().from(factories).where(eq(factories.id, factoryId)).get();
   if (!factory) throw new AppError('resource_not_found', 'Factory not found', 404);
@@ -489,7 +498,7 @@ export function applyDefinitionTx(
   upsertDefinitionMcp(tx, factoryId, parsed, agentIds);
   applySecretAttachments(tx, factoryId, parsed, agentIds);
   replaceDefinitionAutomations(tx, factoryId, parsed, agentIds, timestamp);
-  replaceDefinitionWebhooks(tx, factoryId, parsed, timestamp);
+  replaceDefinitionWebhooks(tx, factoryId, parsed, timestamp, actorRole);
 
   tx.delete(factoryFiles).where(eq(factoryFiles.factoryId, factoryId)).run();
   for (const file of [...parsed.files].sort((a, b) => a.path.localeCompare(b.path))) {
@@ -560,7 +569,13 @@ export function applyDefinition(db: Db, input: ApplyDefinitionInput): ApplyDefin
 
   let checkId = '';
   db.transaction((tx) => {
-    checkId = applyDefinitionTx(tx, input.factoryId, parsed.definition, input.actorUserId);
+    checkId = applyDefinitionTx(
+      tx,
+      input.factoryId,
+      parsed.definition,
+      input.actorUserId,
+      input.actorRole,
+    );
   });
 
   let mirror: 'written' | 'skipped' | 'failed' = 'skipped';
