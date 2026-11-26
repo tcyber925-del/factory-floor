@@ -127,6 +127,33 @@ describe('tick: due schedules', () => {
     expect(row.next_run_at).toBe('2026-01-02T00:00:00.000Z');
   });
 
+  it('pauses an unparseable cron instead of blocking every other schedule', () => {
+    // Both are due; the bad one sorts first by next_run_at.
+    ctx.sqlite
+      .prepare(
+        `insert into automations (id,uid,factory_id,name,provider,event,filters,prompt,enabled,source,created_at,updated_at)
+         values ('auto_bad','auto-uid-bad','fac_1','broken','schedule','cron_fired','{}','Broken',1,'UI',?,?)`,
+      )
+      .run(NOW, NOW);
+    ctx.sqlite
+      .prepare(
+        `insert into automation_schedules (id,uid,automation_id,cron,next_run_at,paused,created_at,updated_at)
+         values ('sched_bad','sched-uid-bad','auto_bad','not a cron','2025-12-31T00:00:00.000Z',0,?,?)`,
+      )
+      .run(NOW, NOW);
+    seedSchedule(ctx.sqlite, { cron: '@daily', nextRunAt: '2026-01-01T00:00:00.000Z' });
+
+    const result = tick(ctx.db, { now: () => NOW, dataDir: ctx.dataDir });
+
+    // The good schedule still fired, and the bad one is out of the way.
+    expect(result.fired).toBe(1);
+    expect(ctx.db.select().from(workItems).all()).toHaveLength(1);
+    const bad = ctx.sqlite
+      .prepare('select paused from automation_schedules where id = ?')
+      .get('sched_bad') as { paused: number };
+    expect(bad.paused).toBe(1);
+  });
+
   it('creates one work item, not two, when two ticks share the same now', () => {
     seedSchedule(ctx.sqlite, { cron: '@daily', nextRunAt: '2026-01-01T00:00:00.000Z' });
 

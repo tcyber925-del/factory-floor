@@ -8,6 +8,7 @@ import type { FilterTree } from './matcher';
 import { validateFilters } from './matcher-schema';
 import { normalize } from './normalizers';
 import type { Fields } from './normalizers';
+import { at } from './normalizers/shared';
 import { createWorkItem } from './work-items';
 import { createMessage } from './conversations';
 import { workItems } from '../db/schema';
@@ -45,6 +46,7 @@ function skippedByProviderDefault(
 ): boolean {
   if (bot === undefined || !bot.isBot) return false;
   const filters = parseFilters(automation.filters);
+  if (filters === undefined) return false;
   const policy = readSkipBots(filters);
   if (policy === 'none') return false;
   if (policy === 'self') return bot.isSelf;
@@ -57,12 +59,17 @@ function readSkipBots(filters: FilterTree): 'all' | 'self' | 'none' {
   return raw === 'self' || raw === 'none' ? raw : 'all';
 }
 
-function parseFilters(raw: string): FilterTree {
+/**
+ * `undefined` means the stored JSON is corrupt, which is different from `{}`:
+ * an empty tree legitimately matches every event, so collapsing the two would
+ * make a corrupted automation fire on everything. Callers fail closed.
+ */
+function parseFilters(raw: string): FilterTree | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === 'object' && parsed !== null ? (parsed as FilterTree) : {};
+    return typeof parsed === 'object' && parsed !== null ? (parsed as FilterTree) : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
@@ -124,6 +131,38 @@ function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unk
         : typeof record.data === 'object' && record.data !== null
           ? (record.data as Record<string, unknown>)
           : undefined;
+
+  // A Linear comment's `data.id` is the comment, not the issue it belongs to,
+  // so every comment would open its own work item. The issue is `data.issueId`.
+  if (provider === 'linear') {
+    const issueId =
+      typeof record.data === 'object' && record.data !== null
+        ? ((record.data as Record<string, unknown>).issueId ?? at(record.data, 'issue', 'id'))
+        : undefined;
+    if (typeof issueId === 'string') return `linear:${issueId}`;
+  }
+
+  // A Slack channel is not a conversation: every message in it would continue
+  // the first work item. The thread (root message) is, so key on channel+thread.
+  if (provider === 'slack') {
+    const inner =
+      typeof record.event === 'object' && record.event !== null
+        ? (record.event as Record<string, unknown>)
+        : record;
+    const channel = inner.channel;
+    const thread = inner.thread_ts ?? inner.ts;
+    if (typeof channel === 'string' && typeof thread === 'string') {
+      return `slack:${channel}:${thread}`;
+    }
+  }
+
+  if (provider === 'teams') {
+    const conversation =
+      typeof record.conversation === 'object' && record.conversation !== null
+        ? (record.conversation as Record<string, unknown>).id
+        : undefined;
+    if (typeof conversation === 'string') return `teams:${conversation}`;
+  }
 
   const repo = Array.isArray(fields.repos) ? fields.repos[0] : undefined;
   const scope = typeof repo === 'string' ? `${repo}#` : '';
@@ -240,7 +279,10 @@ export function enqueueFromEvent(db: Db, input: EnqueueFromEventInput): EnqueueR
     // A stored filter tree is validated before it is evaluated, and a tree that
     // fails validation never matches. A throw here would fail the whole event,
     // losing deliveries for every other automation, so it fails closed instead.
-    const filters = payloadFilters(parseFilters(automation.filters));
+    const stored = parseFilters(automation.filters);
+    // A corrupted row is skipped rather than treated as match-all.
+    if (stored === undefined) continue;
+    const filters = payloadFilters(stored);
     if (!validateFilters(filters).ok) continue;
     if (!matchesFilters(filters, fields)) continue;
     const sourceRef: Record<string, unknown> = {

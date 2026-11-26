@@ -60,9 +60,16 @@ async function seedEndpoint(
   ctx.sqlite
     .prepare(
       `insert into automations (id,uid,factory_id,name,provider,event,filters,prompt,enabled,source,created_at,updated_at)
-       values ('auto_wh','auto-wh-uid',?,'custom','webhook','delivery','{}','Handle the delivery',1,'UI',?,?)`,
+       values ('auto_wh','auto-wh-uid',?,'custom','webhook','received',?,'Handle the delivery',1,'UI',?,?)`,
     )
-    .run(factoryRow.id, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+    .run(
+      factoryRow.id,
+      // A real filter, so the test fails if the route stops emitting
+      // `webhook_ids` or stops naming the source endpoint.
+      JSON.stringify({ webhook_ids: ['test-source'] }),
+      '2026-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z',
+    );
 
   return { uid, endpointId };
 }

@@ -40,9 +40,31 @@ export interface AppDeps {
   events?: EventBus;
 }
 
+/**
+ * `/webhooks/w/:uid/:token` carries a bearer secret in the path. Everything
+ * else is logged unchanged so URLs stay useful for debugging.
+ */
+export function redactUrlToken(url: string): string {
+  return url.replace(/^(\/webhooks\/w\/[^/?]+)\/[^/?]+/, '$1/[redacted]');
+}
+
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: deps.config.env !== 'test',
+    logger:
+      deps.config.env === 'test'
+        ? false
+        : {
+            serializers: {
+              // `url_token` auth puts the secret in the path, and Pino's default
+              // request serializer logs `req.url` verbatim, so the token would
+              // reach the logs. Mask that one segment and leave the rest alone.
+              req: (request) => ({
+                method: request.method,
+                url: redactUrlToken(request.url),
+                remoteAddress: request.ip,
+              }),
+            },
+          },
     // The client address drives the login rate limit, so a client-supplied
     // `X-Forwarded-For` header is only trusted when the deployment says so.
     trustProxy: deps.config.trustProxy,

@@ -339,6 +339,72 @@ describe('POST /webhooks/github', () => {
     expect(intakeWorkItems(ctx)).toHaveLength(1);
   });
 
+  it('skips an automation whose stored filters are corrupt, rather than matching all', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+
+    // Corrupt the stored tree the way a bad migration or manual edit would.
+    ctx.sqlite
+      .prepare("update automations set filters = '{not json' where id = 'auto_github_issue_created'")
+      .run();
+
+    const body = {
+      action: 'opened',
+      issue: { number: 9, title: 'x', body: '', labels: [], user: { login: 'ada' } },
+      repository: { full_name: 'acme/payments' },
+    };
+    const { payload, signature } = sign(body);
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': signature,
+      },
+      payload,
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(intakeWorkItems(ctx)).toHaveLength(0);
+  });
+
+  it('keys a Linear comment on its issue, not on the comment id', async () => {
+    seedProviderEndpoint(ctx, 'linear');
+    seedProviderAutomation(ctx, { provider: 'linear', event: 'issue_created', filters: {} });
+    seedProviderAutomation(ctx, { provider: 'linear', event: 'comment_created', filters: {} });
+
+    const issue = { id: 'iss-1', identifier: 'ENG-1', title: 'Ship it' };
+    const first = { type: 'Issue', action: 'create', data: { ...issue, creatorId: 'u1' } };
+    const comment = (id: string) => ({
+      type: 'Comment',
+      action: 'create',
+      data: { id, body: 'ping', issueId: 'iss-1', userId: 'u2', issue },
+    });
+
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/linear',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(first).signature },
+      payload: sign(first).payload,
+    });
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+
+    // Two different comments on the same issue must continue that work item.
+    for (const id of ['comment-a', 'comment-b']) {
+      const body = comment(id);
+      await ctx.app.inject({
+        method: 'POST',
+        url: '/webhooks/linear',
+        headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(body).signature },
+        payload: sign(body).payload,
+      });
+    }
+
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+  });
+
   it('continues a Jira thread, which carries no repo', async () => {
     seedProviderEndpoint(ctx, 'jira');
     seedProviderAutomation(ctx, { provider: 'jira', event: 'issue_created', filters: {} });

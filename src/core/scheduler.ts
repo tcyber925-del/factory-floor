@@ -83,13 +83,16 @@ interface ClaimedSchedule {
   nextRunAt: string;
 }
 
+/** `paused` reports a schedule that was disabled instead of claimed. */
+type ClaimOutcome = ClaimedSchedule | { paused: true };
+
 /**
  * Claims one due schedule inside the caller's transaction: the conditional
  * update matches only while `next_run_at` still equals the value we read, so two
  * ticks at the same instant cannot both fire. Returns the claimed row, or null
  * when the claim lost.
  */
-function claimScheduleInTx(db: Db, nowIso: string): ClaimedSchedule | null {
+function claimScheduleInTx(db: Db, nowIso: string): ClaimOutcome | null {
   const due = db
     .select({
       id: automationSchedules.id,
@@ -113,7 +116,27 @@ function claimScheduleInTx(db: Db, nowIso: string): ClaimedSchedule | null {
   const candidate = due[0];
   if (candidate === undefined) return null;
 
-  const nextRunAt = parseCron(candidate.cron, new Date(nowIso)).toISOString();
+  let nextRunAt: string;
+  try {
+    nextRunAt = parseCron(candidate.cron, new Date(nowIso)).toISOString();
+  } catch {
+    // An unparseable cron would throw on every tick with this row still first,
+    // so no other schedule would ever run. Pause it and let the loop continue;
+    // pausing removes it from the due set, so the next pass makes progress.
+    db.update(automationSchedules)
+      .set({ paused: true, updatedAt: nowIso })
+      .where(eq(automationSchedules.id, candidate.id))
+      .run();
+    writeAudit(db, {
+      actorUserId: null,
+      action: 'schedule.paused',
+      subjectType: 'automation_schedule',
+      subjectId: candidate.id,
+      detail: { automationId: candidate.automationId, cron: candidate.cron, reason: 'invalid_cron' },
+    });
+    return { paused: true };
+  }
+
   const claimed = db
     .update(automationSchedules)
     .set({ nextRunAt, lastRunAt: nowIso, updatedAt: nowIso })
@@ -134,6 +157,7 @@ function claimScheduleInTx(db: Db, nowIso: string): ClaimedSchedule | null {
   };
 }
 
+
 /**
  * Runs one scheduler pass: claims and fires every due schedule. Claim, work
  * item, and audit commit together, so a failure anywhere rolls the claim back
@@ -150,6 +174,9 @@ export function tick(db: Db, options: TickOptions): { fired: number } {
         const txDb = tx as unknown as Db;
         const claim = claimScheduleInTx(txDb, nowIso);
         if (claim === null) return null;
+        // A paused schedule produced no work, but the loop must keep going so
+        // the remaining due rows still fire.
+        if ('paused' in claim) return { paused: true };
 
         const automation = txDb
           .select()
@@ -189,7 +216,9 @@ export function tick(db: Db, options: TickOptions): { fired: number } {
     );
 
     if (claimed === null) break;
-    fired += 1;
+    // Pausing an invalid cron made progress without firing anything; keep
+    // looping so the other due schedules still get their turn.
+    if (!('paused' in claimed)) fired += 1;
   }
 
   return { fired };

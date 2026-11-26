@@ -230,10 +230,12 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           const enqueued = enqueueFromEvent(txDb, {
             factoryId: endpoint.factoryId,
             provider: 'webhook',
-            event: 'delivery',
+            event: 'received',
             payload: parsed,
             deliveryId,
-            webhookId: endpoint.id,
+            // `webhook_ids` matches the source the operator names in the
+            // automation (`webhook_ids: [sentry-alerts]`), not the internal row id.
+            webhookId: endpoint.name,
             dataDir,
             now,
           });
