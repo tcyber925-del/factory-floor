@@ -44,7 +44,8 @@ create table webhook_endpoints (
   -- secret_name points at a managed secret (Phase 5 wires that up).
   auth_mode text not null check (auth_mode in ('token','url_token','signature')),
   signature_scheme text check (signature_scheme in
-    ('github','pagerduty','sentry','standard_webhooks','stripe','vercel')),
+    ('github','pagerduty','sentry','standard_webhooks','stripe','vercel',
+     'slack','linear','gitlab','teams','jira','azure_devops')),
   secret_name text,
   delivery_id_header text,
   enabled integer not null default 1,

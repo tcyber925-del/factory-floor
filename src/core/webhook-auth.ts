@@ -6,7 +6,19 @@ export type SignatureScheme =
   | 'sentry'
   | 'standard_webhooks'
   | 'stripe'
-  | 'vercel';
+  | 'vercel'
+  /** Slack Events API: HMAC-SHA256 over `v0:{timestamp}:{body}`, hex. */
+  | 'slack'
+  /** Linear: HMAC-SHA256 over the raw body, hex. */
+  | 'linear'
+  /** GitLab legacy secret token: a plain shared-secret compare, no HMAC. */
+  | 'gitlab'
+  /** Teams outgoing webhook: HMAC-SHA256 over the raw body, base64. */
+  | 'teams'
+  /** Jira admin webhook: `X-Hub-Signature: sha256=<hex>` over the raw body. */
+  | 'jira'
+  /** Azure DevOps: HTTP Basic credentials configured on the subscription. */
+  | 'azure_devops';
 
 export type AuthMode = 'token' | 'url_token' | 'signature';
 
@@ -39,7 +51,12 @@ function safeEqual(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function hmac(algorithm: 'sha256' | 'sha1', secret: string, body: string, encoding: 'hex' | 'base64') {
+function hmac(
+  algorithm: 'sha256' | 'sha1',
+  secret: string | Buffer,
+  body: string,
+  encoding: 'hex' | 'base64',
+) {
   return createHmac(algorithm, secret).update(body, 'utf8').digest(encoding);
 }
 
@@ -133,12 +150,86 @@ function verifySignature(
         : FAILED('signature mismatch');
     }
 
+    case 'slack': {
+      const timestamp = header(headers, 'x-slack-request-timestamp');
+      const value = header(headers, 'x-slack-signature');
+      if (timestamp === undefined || value === undefined) return FAILED('missing signature');
+      if (!value.startsWith('v0=')) return FAILED('malformed signature');
+      const ageMs = Math.abs(nowMs - Number(timestamp) * 1000);
+      if (!Number.isFinite(ageMs) || ageMs > SLACK_TOLERANCE_MS) return FAILED('stale timestamp');
+      // Slack signs `v0:{timestamp}:{body}`; the version prefix is part of the
+      // base string, not just the header.
+      const expected = hmac('sha256', secret, `v0:${timestamp}:${rawBody}`, 'hex');
+      return safeEqual(value.slice('v0='.length), expected)
+        ? { ok: true }
+        : FAILED('signature mismatch');
+    }
+
+    case 'linear': {
+      const value = header(headers, 'linear-signature');
+      if (value === undefined) return FAILED('missing signature');
+      // Linear signs the raw body only; its timestamp header is not signed, so
+      // it cannot be used for replay protection without a separate check.
+      return safeEqual(value, hmac('sha256', secret, rawBody, 'hex'))
+        ? { ok: true }
+        : FAILED('signature mismatch');
+    }
+
+    case 'gitlab': {
+      // GitLab's legacy token is the secret itself, echoed in a header, so this
+      // is a constant-time compare rather than an HMAC. It is weaker by design
+      // and is why the scheme is documented as such.
+      const value = header(headers, 'x-gitlab-token');
+      if (value === undefined) return FAILED('missing signature');
+      return safeEqual(value, secret) ? { ok: true } : FAILED('token mismatch');
+    }
+
+    case 'teams': {
+      // `Authorization: HMAC <base64>`; Teams base64-decodes the registration
+      // token before using it as the key, so the digest is base64 too.
+      const value = header(headers, 'authorization');
+      if (value === undefined) return FAILED('missing authorization header');
+      const [scheme, signature] = value.split(' ');
+      if (scheme?.toUpperCase() !== 'HMAC' || signature === undefined) {
+        return FAILED('unsupported authorization scheme');
+      }
+      // The key is the base64-decoded token as raw bytes; decoding it to a
+      // string first would corrupt any non-UTF-8 byte.
+      const expected = hmac('sha256', Buffer.from(secret, 'base64'), rawBody, 'base64');
+      return safeEqual(signature, expected) ? { ok: true } : FAILED('signature mismatch');
+    }
+
+    case 'jira': {
+      // Atlassian Connect apps receive a JWT, but a REST-registered admin
+      // webhook sends a WebSub-style digest over the raw body.
+      const value = header(headers, 'x-hub-signature');
+      if (value === undefined || !value.startsWith('sha256=')) return FAILED('missing signature');
+      return safeEqual(value.slice('sha256='.length), hmac('sha256', secret, rawBody, 'hex'))
+        ? { ok: true }
+        : FAILED('signature mismatch');
+    }
+
+    case 'azure_devops': {
+      // Azure DevOps has no signature header; it sends the credentials chosen
+      // when the subscription was created. The secret holds `user:password`.
+      const value = header(headers, 'authorization');
+      if (value === undefined) return FAILED('missing authorization header');
+      const [scheme, token] = value.split(' ');
+      if (scheme?.toLowerCase() !== 'basic' || token === undefined) {
+        return FAILED('unsupported authorization scheme');
+      }
+      const expected = Buffer.from(secret, 'utf8').toString('base64');
+      return safeEqual(token, expected) ? { ok: true } : FAILED('token mismatch');
+    }
+
     default:
       return FAILED('unknown signature scheme');
   }
 }
 
 const STRIPE_TOLERANCE_MS = 5 * 60 * 1000;
+/** Slack's documented replay window. */
+const SLACK_TOLERANCE_MS = 5 * 60 * 1000;
 const STANDARD_WEBHOOKS_TOLERANCE_MS = 5 * 60 * 1000;
 
 export function verifyWebhook(
@@ -197,6 +288,10 @@ const FORBIDDEN_DELIVERY_HEADERS = new Set([
   'x-vercel-signature',
   'sentry-hook-signature',
   'x-pagerduty-signature',
+  'x-slack-signature',
+  'linear-signature',
+  'x-gitlab-token',
+  'x-hub-signature',
 ]);
 
 const PROVIDER_DELIVERY_HEADERS = [

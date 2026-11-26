@@ -7,6 +7,7 @@ import { hashToken } from '../../src/core/crypto';
 import { createSecret } from '../../src/core/secrets';
 
 const SECRET = 'gh_webhook_secret';
+type Provider = 'github' | 'slack' | 'linear' | 'jira' | 'gitlab' | 'azure_devops' | 'teams';
 const SECRET_NAME = 'GITHUB_WEBHOOK';
 
 function seedProviderAutomation(
@@ -53,7 +54,7 @@ function seedProviderEndpoint(ctx: TestContext, provider: string): { uid: string
     .prepare(
       `insert into webhook_endpoints
         (id,uid,factory_id,name,token_hash,auth_mode,signature_scheme,secret_name,enabled,created_at,updated_at)
-       values (?,?,?,?,?,'signature','github',?,1,?,?)`,
+       values (?,?,?,?,?,'signature',?,?,1,?,?)`,
     )
     .run(
       `wh_${provider}`,
@@ -61,6 +62,7 @@ function seedProviderEndpoint(ctx: TestContext, provider: string): { uid: string
       factory.id,
       provider,
       hashToken('unused'),
+      provider,
       SECRET_NAME,
       '2026-01-01T00:00:00.000Z',
       '2026-01-01T00:00:00.000Z',
@@ -68,11 +70,107 @@ function seedProviderEndpoint(ctx: TestContext, provider: string): { uid: string
   return { uid: `whuid_${provider}` };
 }
 
-/** Signs a body the way GitHub does, so the route's signature check passes. */
-function sign(body: unknown): { payload: string; signature: string } {
+/**
+ * Signs a body the way the provider at `path` does. Signing everything GitHub's
+ * way would let a route pass while verifying the wrong scheme, which is how the
+ * provider routes went untested.
+ */
+function sign(
+  body: unknown,
+  provider: Provider = 'github',
+): { payload: string; signature: string; timestamp?: string } {
   const payload = JSON.stringify(body);
-  const signature = `sha256=${createHmac('sha256', SECRET).update(payload, 'utf8').digest('hex')}`;
-  return { payload, signature };
+  switch (provider) {
+    case 'github':
+    case 'jira':
+      // Both send `sha256=<hex>`; GitHub in `x-hub-signature-256`, Jira in
+      // `x-hub-signature`.
+      return {
+        payload,
+        signature: `sha256=${createHmac('sha256', SECRET).update(payload, 'utf8').digest('hex')}`,
+      };
+    case 'linear':
+      // Linear sends the bare hex digest.
+      return {
+        payload,
+        signature: createHmac('sha256', SECRET).update(payload, 'utf8').digest('hex'),
+      };
+    case 'slack': {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = createHmac('sha256', SECRET)
+        .update(`v0:${timestamp}:${payload}`, 'utf8')
+        .digest('hex');
+      return { payload, signature: `v0=${signature}`, timestamp };
+    }
+    case 'gitlab':
+      return { payload, signature: SECRET };
+    case 'teams':
+      return {
+        payload,
+        signature: createHmac('sha256', Buffer.from(SECRET, 'base64')).update(payload, 'utf8').digest('base64'),
+      };
+    case 'azure_devops':
+      return { payload, signature: Buffer.from(SECRET, 'utf8').toString('base64') };
+  }
+}
+
+/**
+ * Seeds a provider endpoint whose stored scheme disagrees with its route. The
+ * provider paths are fixed, so the route must win; this is how the mismatch is
+ * exercised.
+ */
+function seedProviderEndpointWithScheme(
+  ctx: TestContext,
+  provider: string,
+  scheme: string,
+): void {
+  const factory = ctx.sqlite
+    .prepare("select id, team_id from factories where uid = 'demo-payments'")
+    .get() as { id: string; team_id: string };
+  createSecret(ctx.db, {
+    teamId: factory.team_id,
+    factoryId: factory.id,
+    name: SECRET_NAME,
+    value: SECRET,
+    actorUserId: null,
+    key: Buffer.alloc(32, 7),
+  });
+  ctx.sqlite
+    .prepare(
+      `insert into webhook_endpoints
+        (id,uid,factory_id,name,token_hash,auth_mode,signature_scheme,secret_name,enabled,created_at,updated_at)
+       values (?,?,?,?,?,'signature',?,?,1,?,?)`,
+    )
+    .run(
+      `wh_${provider}`,
+      `whuid_${provider}`,
+      factory.id,
+      provider,
+      hashToken('unused'),
+      scheme,
+      SECRET_NAME,
+      '2026-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z',
+    );
+}
+
+/** Posts a Slack event signed the way Slack does, with a fresh timestamp. */
+async function postSlack(ctx: TestContext, body: unknown) {
+  const payload = JSON.stringify(body);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', SECRET)
+    .update(`v0:${timestamp}:${payload}`, 'utf8')
+    .digest('hex');
+  return ctx.app.inject({
+    method: 'POST',
+    url: '/webhooks/slack',
+    headers: {
+      'content-type': 'application/json',
+      'x-slack-request-timestamp': timestamp,
+      'x-slack-signature': `v0=${signature}`,
+    },
+    payload,
+  });
 }
 
 /** Work items this test created, ignoring the demo seed. */
@@ -411,8 +509,8 @@ describe('POST /webhooks/github', () => {
     await ctx.app.inject({
       method: 'POST',
       url: '/webhooks/linear',
-      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(first).signature },
-      payload: sign(first).payload,
+      headers: { 'content-type': 'application/json', 'linear-signature': sign(first, 'linear').signature },
+      payload: sign(first, 'linear').payload,
     });
     expect(intakeWorkItems(ctx)).toHaveLength(1);
 
@@ -422,8 +520,8 @@ describe('POST /webhooks/github', () => {
       await ctx.app.inject({
         method: 'POST',
         url: '/webhooks/linear',
-        headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(body).signature },
-        payload: sign(body).payload,
+        headers: { 'content-type': 'application/json', 'linear-signature': sign(body, 'linear').signature },
+        payload: sign(body, 'linear').payload,
       });
     }
 
@@ -444,16 +542,16 @@ describe('POST /webhooks/github', () => {
     await ctx.app.inject({
       method: 'POST',
       url: '/webhooks/jira',
-      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(payload('first')).signature },
-      payload: sign(payload('first')).payload,
+      headers: { 'content-type': 'application/json', 'x-hub-signature': sign(payload('first'), 'jira').signature },
+      payload: sign(payload('first'), 'jira').payload,
     });
     expect(intakeWorkItems(ctx)).toHaveLength(1);
 
     const response = await ctx.app.inject({
       method: 'POST',
       url: '/webhooks/jira',
-      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(payload('second')).signature },
-      payload: sign(payload('second')).payload,
+      headers: { 'content-type': 'application/json', 'x-hub-signature': sign(payload('second'), 'jira').signature },
+      payload: sign(payload('second'), 'jira').payload,
     });
 
     expect(response.statusCode).toBe(202);
@@ -522,50 +620,46 @@ describe('POST /webhooks/slack', () => {
   it('creates a work item for an app mention', async () => {
     seedProviderEndpoint(ctx, 'slack');
     seedProviderAutomation(ctx, { provider: 'slack', event: 'app_mention', filters: {} });
-    const response = await ctx.app.inject({
-      method: 'POST',
-      url: '/webhooks/slack',
-      headers: {
-        'content-type': 'application/json',
-        'x-hub-signature-256': sign({
-          event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' },
-        }).signature,
-      },
-      payload: sign({
-        event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' },
-      }).payload,
+    const response = await postSlack(ctx, {
+      event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' },
     });
     expect(response.statusCode).toBe(202);
     expect(intakeWorkItems(ctx)).toHaveLength(1);
   });
 
-  it('ignores a bot message so it cannot loop', async () => {
+  it('rejects a Slack delivery signed with a stale timestamp', async () => {
     seedProviderEndpoint(ctx, 'slack');
     seedProviderAutomation(ctx, { provider: 'slack', event: 'app_mention', filters: {} });
-    await ctx.app.inject({
+    const body = JSON.stringify({
+      event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' },
+    });
+    // Slack's replay window is five minutes, so an old signature must not work.
+    const stale = String(Math.floor(Date.now() / 1000) - 60 * 60);
+    const response = await ctx.app.inject({
       method: 'POST',
       url: '/webhooks/slack',
       headers: {
         'content-type': 'application/json',
-        'x-hub-signature-256': sign({
-          event: {
-            type: 'app_mention',
-            channel: 'C1',
-            user: 'U1',
-            bot_id: 'B1',
-            text: 'deploy the api',
-          },
-        }).signature,
+        'x-slack-request-timestamp': stale,
+        'x-slack-signature': `v0=${createHmac('sha256', SECRET).update(`v0:${stale}:${body}`).digest('hex')}`,
       },
-      payload: sign({
-        event: {
-          type: 'app_mention',
-          channel: 'C1',
-          user: 'U1',
-          bot_id: 'B1',
-          text: 'deploy the api',
-        },
-      }).payload,
+      payload: body,
+    });
+    expect(response.statusCode).toBe(401);
+    expect(intakeWorkItems(ctx)).toHaveLength(0);
+  });
+
+  it('ignores a bot message so it cannot loop', async () => {
+    seedProviderEndpoint(ctx, 'slack');
+    seedProviderAutomation(ctx, { provider: 'slack', event: 'app_mention', filters: {} });
+    await postSlack(ctx, {
+      event: {
+        type: 'app_mention',
+        channel: 'C1',
+        user: 'U1',
+        bot_id: 'B1',
+        text: 'deploy the api',
+      },
     });
     expect(intakeWorkItems(ctx)).toHaveLength(0);
   });
@@ -580,6 +674,110 @@ describe('provider ingress authentication', () => {
 
   afterEach(async () => {
     await closeApp(ctx);
+  });
+
+  it('verifies a Slack route with Slack rules, not with the stored scheme', async () => {
+    // The route is the authority on the scheme: Slack signs `v0:{ts}:{body}`, so
+    // a GitHub-style digest over the body alone must be refused even when the
+    // endpoint row says `github`. Trusting the row is what let six provider
+    // routes go unverified.
+    seedProviderEndpointWithScheme(ctx, 'slack', 'github');
+    seedProviderAutomation(ctx, { provider: 'slack', event: 'app_mention', filters: {} });
+    const body = JSON.stringify({
+      event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' },
+    });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+
+    const asGitHub = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/slack',
+      headers: {
+        'content-type': 'application/json',
+        'x-slack-request-timestamp': timestamp,
+        'x-slack-signature': `v0=${createHmac('sha256', SECRET).update(body).digest('hex')}`,
+      },
+      payload: body,
+    });
+    expect(asGitHub.statusCode).toBe(401);
+    expect(intakeWorkItems(ctx)).toHaveLength(0);
+
+    const asSlack = await postSlack(ctx, {
+      event: { type: 'app_mention', channel: 'C1', user: 'U1', text: 'deploy the api' },
+    });
+    expect(asSlack.statusCode).toBe(202);
+    expect(intakeWorkItems(ctx)).toHaveLength(1);
+  });
+
+  it('verifies a Linear route with the Linear signature', async () => {
+    seedProviderEndpoint(ctx, 'linear');
+    seedProviderAutomation(ctx, { provider: 'linear', event: 'issue_created', filters: {} });
+    const body = { type: 'Issue', action: 'create', data: { id: 'iss-9', title: 'T' } };
+
+    const wrongHeader = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/linear',
+      headers: {
+        'content-type': 'application/json',
+        'x-hub-signature-256': sign(body, 'linear').signature,
+      },
+      payload: sign(body, 'linear').payload,
+    });
+    // Linear's header is `Linear-Signature`; a GitHub header is not a credential
+    // Linear ever sends.
+    expect(wrongHeader.statusCode).toBe(401);
+
+    const correct = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/linear',
+      headers: {
+        'content-type': 'application/json',
+        'linear-signature': sign(body, 'linear').signature,
+      },
+      payload: sign(body, 'linear').payload,
+    });
+    expect(correct.statusCode).toBe(202);
+  });
+
+  it('verifies a Teams route with base64 HMAC credentials', async () => {
+    seedProviderEndpoint(ctx, 'teams');
+    seedProviderAutomation(ctx, { provider: 'teams', event: 'message', filters: {} });
+    const body = { type: 'message', text: 'hello', from: { id: 'u1' }, channelId: 'c1' };
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/teams',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `HMAC ${sign(body, 'teams').signature}`,
+      },
+      payload: sign(body, 'teams').payload,
+    });
+    expect(response.statusCode).toBe(202);
+  });
+
+  it('verifies an Azure DevOps route with basic credentials', async () => {
+    seedProviderEndpoint(ctx, 'azure_devops');
+    seedProviderAutomation(ctx, { provider: 'azure_devops', event: 'pull_request_created', filters: {} });
+    const body = { eventType: 'git.pullrequest.created', resource: { pullRequestId: 3 } };
+
+    const unauthorised = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/azure-devops',
+      headers: { 'content-type': 'application/json' },
+      payload: sign(body, 'azure_devops').payload,
+    });
+    expect(unauthorised.statusCode).toBe(401);
+
+    const authorised = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/azure-devops',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Basic ${sign(body, 'azure_devops').signature}`,
+      },
+      payload: sign(body, 'azure_devops').payload,
+    });
+    expect(authorised.statusCode).toBe(202);
   });
 
   it('rejects a provider endpoint whose auth mode is not signature', async () => {

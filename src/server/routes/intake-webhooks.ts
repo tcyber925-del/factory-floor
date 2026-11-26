@@ -350,8 +350,12 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           };
         }
 
+        // The scheme is a property of the route: a provider always signs the
+        // same way, and an endpoint's stored scheme describes a custom webhook,
+        // not this fixed path. Trusting the stored value would let a `github`
+        // endpoint verify GitHub HMAC on Slack traffic.
         const verified = verifyWebhook(
-          config,
+          { ...config, signatureScheme: PROVIDER_SCHEMES[route.provider] },
           headers,
           rawBody,
           resolveSecret(db, endpoint, secretKey),
@@ -432,10 +436,23 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
   };
 }
 
-const PROVIDER_ROUTES: Array<{
+/** The scheme each provider route verifies with, regardless of what is stored. */
+const PROVIDER_SCHEMES: Record<ProviderRoute['provider'], SignatureScheme> = {
+  github: 'github',
+  slack: 'slack',
+  linear: 'linear',
+  jira: 'jira',
+  gitlab: 'gitlab',
+  azure_devops: 'azure_devops',
+  teams: 'teams',
+};
+
+type ProviderRoute = {
   path: string;
   provider: 'github' | 'slack' | 'linear' | 'jira' | 'gitlab' | 'azure_devops' | 'teams';
-}> = [
+};
+
+const PROVIDER_ROUTES: ProviderRoute[] = [
   { path: '/webhooks/github', provider: 'github' },
   { path: '/webhooks/slack', provider: 'slack' },
   { path: '/webhooks/linear', provider: 'linear' },

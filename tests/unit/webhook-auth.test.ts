@@ -142,9 +142,111 @@ describe('verifyWebhook: signature schemes', () => {
   });
 
   it('rejects every scheme when the signature header is missing', () => {
-    for (const scheme of ['github', 'stripe', 'standard_webhooks', 'vercel', 'sentry', 'pagerduty'] as const) {
+    for (const scheme of [
+      'github',
+      'stripe',
+      'standard_webhooks',
+      'vercel',
+      'sentry',
+      'pagerduty',
+      'slack',
+      'linear',
+      'gitlab',
+      'teams',
+      'jira',
+      'azure_devops',
+    ] as const) {
       expect(sig(scheme, {}).ok).toBe(false);
     }
+  });
+
+  it('accepts a Slack v0 signature over v0:{timestamp}:{body}', () => {
+    const timestamp = freshTimestamp();
+    const signature = `v0=${hmacHex(`v0:${timestamp}:${BODY}`, SECRET)}`;
+    expect(
+      sig('slack', { 'x-slack-request-timestamp': timestamp, 'x-slack-signature': signature }).ok,
+    ).toBe(true);
+  });
+
+  it('rejects a Slack signature with a stale timestamp', () => {
+    const timestamp = '1600000000';
+    const signature = `v0=${hmacHex(`v0:${timestamp}:${BODY}`, SECRET)}`;
+    expect(
+      sig('slack', { 'x-slack-request-timestamp': timestamp, 'x-slack-signature': signature }).ok,
+    ).toBe(false);
+  });
+
+  it('rejects a Slack signature computed over the body alone', () => {
+    // Signing the bare body would let a captured signature be replayed with any
+    // timestamp, so the version-and-timestamp prefix must be part of the input.
+    const timestamp = freshTimestamp();
+    const signature = `v0=${hmacHex(BODY, SECRET)}`;
+    expect(
+      sig('slack', { 'x-slack-request-timestamp': timestamp, 'x-slack-signature': signature }).ok,
+    ).toBe(false);
+  });
+
+  it('accepts a Linear signature, which covers the raw body in hex', () => {
+    expect(sig('linear', { 'linear-signature': hmacHex(BODY, SECRET) }).ok).toBe(true);
+  });
+
+  it('rejects a Linear signature made with another secret', () => {
+    expect(sig('linear', { 'linear-signature': hmacHex(BODY, 'other') }).ok).toBe(false);
+  });
+
+  it('accepts a GitLab token, which is a plain shared-secret compare', () => {
+    expect(sig('gitlab', { 'x-gitlab-token': SECRET }).ok).toBe(true);
+  });
+
+  it('rejects a wrong GitLab token', () => {
+    expect(sig('gitlab', { 'x-gitlab-token': 'nope' }).ok).toBe(false);
+  });
+
+  it('accepts a Teams HMAC authorization header over the raw body', () => {
+    const token = Buffer.from('teams-registration-token').toString('base64');
+    const expected = createHmac('sha256', Buffer.from(token, 'base64'))
+      .update(BODY, 'utf8')
+      .digest('base64');
+    const result = verifyWebhook(
+      endpoint({ authMode: 'signature', signatureScheme: 'teams' }),
+      { authorization: `HMAC ${expected}` },
+      BODY,
+      token,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('rejects a Teams header that is not the HMAC scheme', () => {
+    const token = Buffer.from('teams-registration-token').toString('base64');
+    const expected = createHmac('sha256', Buffer.from(token, 'base64'))
+      .update(BODY, 'utf8')
+      .digest('base64');
+    expect(
+      verifyWebhook(
+        endpoint({ authMode: 'signature', signatureScheme: 'teams' }),
+        { authorization: `Bearer ${expected}` },
+        BODY,
+        token,
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('accepts a Jira admin webhook signature', () => {
+    expect(sig('jira', { 'x-hub-signature': `sha256=${hmacHex(BODY, SECRET)}` }).ok).toBe(true);
+  });
+
+  it('rejects a Jira signature with no sha256 prefix', () => {
+    expect(sig('jira', { 'x-hub-signature': hmacHex(BODY, SECRET) }).ok).toBe(false);
+  });
+
+  it('accepts Azure DevOps basic credentials', () => {
+    const expected = Buffer.from(SECRET, 'utf8').toString('base64');
+    expect(sig('azure_devops', { authorization: `Basic ${expected}` }).ok).toBe(true);
+  });
+
+  it('rejects Azure DevOps credentials that do not match', () => {
+    const wrong = Buffer.from('other:creds', 'utf8').toString('base64');
+    expect(sig('azure_devops', { authorization: `Basic ${wrong}` }).ok).toBe(false);
   });
 
   it('rejects a signature scheme that was never configured', () => {

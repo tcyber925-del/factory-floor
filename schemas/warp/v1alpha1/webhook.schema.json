@@ -27,7 +27,13 @@
         "sentry",
         "standard_webhooks",
         "stripe",
-        "vercel"
+        "vercel",
+        "slack",
+        "linear",
+        "gitlab",
+        "teams",
+        "jira",
+        "azure_devops"
       ],
       "description": "Provider-native signature scheme this source verifies. Required when authMode is signature; invalid otherwise."
     },
