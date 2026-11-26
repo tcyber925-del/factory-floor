@@ -25,7 +25,11 @@ function workItemFields(payload: unknown): Fields {
   return compact({
     assignees: strings(at(fields, 'System.AssignedTo', 'uniqueName')),
     authors: strings(at(fields, 'System.CreatedBy', 'uniqueName')),
-    labels: strings(at(fields, 'System.Tags')),
+    // Azure stores tags as one semicolon-delimited string, not a list.
+    labels: strings(at(fields, 'System.Tags'))
+      .flatMap((tags) => tags.split(';'))
+      .map((tag) => tag.trim())
+      .filter((tag) => tag.length > 0),
     work_item_types: strings(at(fields, 'System.WorkItemType')),
     mentioned: mentionedIn(at(fields, 'System.Description')),
   });

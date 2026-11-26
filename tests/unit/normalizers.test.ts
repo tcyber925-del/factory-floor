@@ -358,3 +358,12 @@ describe('keywords are words, and a comment bot is the commenter', () => {
     expect(event.bot).toEqual({ isBot: true, isSelf: false });
   });
 });
+
+describe('azure work item tags', () => {
+  it('splits System.Tags into separate labels', () => {
+    const { fields } = normalize('azure_devops', 'work_item_created', {
+      resource: { id: 7, fields: { 'System.Tags': 'bug; urgent ; ' } },
+    });
+    expect(fields.labels).toEqual(['bug', 'urgent']);
+  });
+});
