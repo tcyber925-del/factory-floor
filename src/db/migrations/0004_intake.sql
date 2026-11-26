@@ -49,9 +49,6 @@ create table webhook_endpoints (
   secret_name text,
   delivery_id_header text,
   enabled integer not null default 1,
-  -- A file-declared source is owned by the definition tree and replaced on
-  -- apply; a UI-created one is not, and the tree must never delete it.
-  source text not null default 'UI' check (source in ('UI','DEFINITION','API')),
   created_at text not null,
   updated_at text not null,
   unique (factory_id, name)
