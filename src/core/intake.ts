@@ -1,6 +1,6 @@
 import { and, eq, notInArray } from 'drizzle-orm';
 import type { Db } from '../db/client';
-import { automations } from '../db/schema';
+import { automations, factories } from '../db/schema';
 import type { AutomationProvider, WorkItemStatus } from '../shared/types';
 import { createArtifact } from './artifacts';
 import { matchesFilters } from './matcher';
@@ -42,6 +42,12 @@ export interface EnqueueResult {
   reason?: string;
   /** A follow-up on a thread that already has a work item appended to it. */
   continued?: boolean;
+  /**
+   * Present only when this event continued an existing item. §9.4: the follow-up
+   * queues a continuation run for the current stage, so the caller dispatches it
+   * after committing, exactly as it does for `created`.
+   */
+  continuation?: CreatedWorkItem;
   /**
    * Present only when this event created the item. The caller dispatches the
    * TRIAGE run after its own transaction commits: dispatching inside it would
@@ -237,12 +243,21 @@ function findWorkItemByThread(
   db: Db,
   factoryId: string,
   threadKey: string,
-): { id: string } | undefined {
+): CreatedWorkItem | undefined {
   // Finished items are excluded in SQL, so a long-lived factory does not parse
   // its whole history on every inbound event.
   const candidates = db
-    .select({ id: workItems.id, sourceRef: workItems.sourceRef })
+    .select({
+      id: workItems.id,
+      uid: workItems.uid,
+      factoryId: workItems.factoryId,
+      factoryUid: factories.uid,
+      title: workItems.title,
+      prompt: workItems.prompt,
+      sourceRef: workItems.sourceRef,
+    })
     .from(workItems)
+    .innerJoin(factories, eq(factories.id, workItems.factoryId))
     .where(
       and(
         eq(workItems.factoryId, factoryId),
@@ -255,7 +270,14 @@ function findWorkItemByThread(
     try {
       const ref: unknown = JSON.parse(row.sourceRef);
       if (typeof ref === 'object' && ref !== null && (ref as Record<string, unknown>).thread === threadKey) {
-        return { id: row.id };
+        return {
+          workItemId: row.id,
+          workItemUid: row.uid,
+          factoryId: row.factoryId,
+          factoryUid: row.factoryUid,
+          title: row.title,
+          prompt: row.prompt,
+        };
       }
     } catch {
       continue;
@@ -346,7 +368,7 @@ export function enqueueFromEvent(db: Db, input: EnqueueFromEventInput): EnqueueR
       const existing = findWorkItemByThread(db, input.factoryId, threadKey);
       if (existing !== undefined) {
         createMessage(db, {
-          workItemId: existing.id,
+          workItemId: existing.workItemId,
           role: 'USER',
           agentId: null,
           content: buildPrompt(automation.prompt, input.event, input.payload),
@@ -356,8 +378,9 @@ export function enqueueFromEvent(db: Db, input: EnqueueFromEventInput): EnqueueR
         return {
           enqueued: false,
           continued: true,
-          workItemId: existing.id,
+          workItemId: existing.workItemId,
           automationId: automation.id,
+          continuation: existing,
         };
       }
     }

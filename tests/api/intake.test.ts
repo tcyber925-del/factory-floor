@@ -549,6 +549,94 @@ describe('POST /webhooks/github', () => {
     expect(queued[0]!.stage).toBe('TRIAGE');
   });
 
+  it('queues a continuation run when a follow-up continues an item', async () => {
+    seedProviderEndpoint(ctx, 'linear');
+    seedProviderAutomation(ctx, { provider: 'linear', event: 'issue_created', filters: {} });
+    seedProviderAutomation(ctx, { provider: 'linear', event: 'comment_created', filters: {} });
+
+    const issue = { id: 'iss-9', identifier: 'ENG-9', title: 'Follow up' };
+    const first = { type: 'Issue', action: 'create', data: { ...issue, creatorId: 'u1' } };
+    const comment = {
+      type: 'Comment',
+      action: 'create',
+      data: { id: 'c-1', body: 'ping', issueId: 'iss-9', userId: 'u2', issue },
+    };
+
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/linear',
+      headers: { 'content-type': 'application/json', 'linear-signature': sign(first, 'linear').signature },
+      payload: sign(first, 'linear').payload,
+    });
+    const item = intakeWorkItems(ctx)[0]!;
+    expect(ctx.db.select().from(runs).where(eq(runs.workItemId, item.id)).all()).toHaveLength(1);
+
+    // A follow-up arrives after the first run finished. While that run is still
+    // live the dispatcher refuses a second stage run, which is correct, so the
+    // run must be settled before the follow-up to observe the continuation.
+    ctx.sqlite
+      .prepare("update runs set status = 'SUCCEEDED', finished_at = ? where work_item_id = ?")
+      .run('2026-01-01T00:05:00.000Z', item.id);
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/linear',
+      headers: { 'content-type': 'application/json', 'linear-signature': sign(comment, 'linear').signature },
+      payload: sign(comment, 'linear').payload,
+    });
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toMatchObject({ continued: true });
+
+    // §9.4: the follow-up appends a message *and* queues a continuation run.
+    // Appending alone leaves the reply inert until someone dispatches by hand.
+    const queued = ctx.db.select().from(runs).where(eq(runs.workItemId, item.id)).all();
+    expect(queued).toHaveLength(2);
+  });
+
+  it('does not start a continuation run past a human gate', async () => {
+    seedProviderEndpoint(ctx, 'linear');
+    seedProviderAutomation(ctx, { provider: 'linear', event: 'issue_created', filters: {} });
+    seedProviderAutomation(ctx, { provider: 'linear', event: 'comment_created', filters: {} });
+
+    const issue = { id: 'iss-5', identifier: 'ENG-5', title: 'Gate' };
+    const first = { type: 'Issue', action: 'create', data: { ...issue, creatorId: 'u1' } };
+    const comment = {
+      type: 'Comment',
+      action: 'create',
+      data: { id: 'c-5', body: 'ship it', issueId: 'iss-5', userId: 'u2', issue },
+    };
+
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/linear',
+      headers: { 'content-type': 'application/json', 'linear-signature': sign(first, 'linear').signature },
+      payload: sign(first, 'linear').payload,
+    });
+    const item = intakeWorkItems(ctx)[0]!;
+    // Park the item on a spec-approval gate with its run settled.
+    ctx.sqlite
+      .prepare("update runs set status = 'SUCCEEDED', finished_at = ? where work_item_id = ?")
+      .run('2026-01-01T00:05:00.000Z', item.id);
+    ctx.sqlite
+      .prepare("update work_items set status = 'WAITING_ON_HUMAN', checkpoint = 'SPEC_APPROVAL' where id = ?")
+      .run(item.id);
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/linear',
+      headers: { 'content-type': 'application/json', 'linear-signature': sign(comment, 'linear').signature },
+      payload: sign(comment, 'linear').payload,
+    });
+    expect(response.statusCode).toBe(202);
+
+    // §9.4: a follow-up "resumes instead of creating a duplicate stage run",
+    // and an inbound event carries no approval, so it must not clear the gate.
+    const queued = ctx.db.select().from(runs).where(eq(runs.workItemId, item.id)).all();
+    expect(queued).toHaveLength(1);
+    const row = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(row.checkpoint).toBe('SPEC_APPROVAL');
+  });
+
   it('keys a Linear comment on its issue, not on the comment id', async () => {
     seedProviderEndpoint(ctx, 'linear');
     seedProviderAutomation(ctx, { provider: 'linear', event: 'issue_created', filters: {} });

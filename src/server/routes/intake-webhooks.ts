@@ -1,5 +1,5 @@
 import { and, eq, isNull } from 'drizzle-orm';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../../db/client';
 import { factories, secrets, webhookEndpoints } from '../../db/schema';
 import { decryptSecret } from '../../core/crypto';
@@ -125,12 +125,45 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
   const bucket = deps.bucket ?? createWebhookRateLimiter();
 
   /**
-   * Starts the first run for a work item intake just created. It runs after the
-   * delivery transaction commits, so a dispatcher refusal cannot roll back the
-   * delivery record; a refusal is not an error here, since the item still
+   * Starts the next run for an item intake created or continued. It runs after
+   * the delivery transaction commits, so a dispatcher refusal cannot roll back
+   * the delivery record. `enqueueRun` throws on a refused dispatch (an active
+   * run, a closed item), and by then the delivery is already ACCEPTED; letting
+   * it escape would answer 500 for a delivery the provider then retries and
+   * gets 202 "duplicate" for. A refusal is therefore swallowed: the item still
    * exists and can be started by hand.
    */
-  const startRun = (created: CreatedWorkItem | undefined): void => {
+  const dispatch = (item: CreatedWorkItem, log: FastifyBaseLogger): void => {
+    if (deps.worker === undefined) return;
+    try {
+      dispatchNextRun(deps.worker, {
+        factoryId: item.factoryId,
+        workItemId: item.workItemId,
+        title: item.title,
+        prompt: item.prompt,
+        requesterUserId: null,
+      });
+    } catch (error) {
+      // A dispatcher refusal leaves the delivery valid and the item startable.
+      log.warn(
+        { err: error, workItemId: item.workItemId },
+        'intake could not start a run; the work item stays startable',
+      );
+    }
+  };
+
+  /** §9.4: a follow-up queues a continuation run for the item's current stage. */
+  const continueRun = (item: CreatedWorkItem | undefined, log: FastifyBaseLogger): void => {
+    if (item === undefined) return;
+    // `nextDispatchFor` refuses a WAITING_ON_HUMAN item that still holds a
+    // checkpoint, so an inbound follow-up cannot clear a human gate.
+    dispatch(item, log);
+  };
+
+  const startRun = (
+    created: CreatedWorkItem | undefined,
+    log: FastifyBaseLogger,
+  ): void => {
     if (created === undefined || deps.worker === undefined) return;
     deps.worker.events.publish({
       type: 'work_item.created',
@@ -139,13 +172,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
       workItemUid: created.workItemUid,
       data: { title: created.title, stage: 'TRIAGE', status: 'ACTIVE' },
     });
-    dispatchNextRun(deps.worker, {
-      factoryId: created.factoryId,
-      workItemId: created.workItemId,
-      title: created.title,
-      prompt: created.prompt,
-      requesterUserId: null,
-    });
+    dispatch(created, log);
   };
 
   return async function webhookIngressRoutes(app: FastifyInstance): Promise<void> {
@@ -298,7 +325,8 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         return { delivery_id: deliveryId, duplicate: true };
       }
 
-      startRun(result.created);
+      startRun(result.created, request.log);
+      continueRun(result.continuation, request.log);
       reply.code(202);
       return { delivery_id: deliveryId, enqueued: result.enqueued };
     };
@@ -485,7 +513,8 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           return { delivery_id: deliveryId, duplicate: true };
         }
 
-        startRun(result.created);
+        startRun(result.created, request.log);
+        continueRun(result.continuation, request.log);
         reply.code(202);
         return {
           delivery_id: deliveryId,

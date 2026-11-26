@@ -505,6 +505,14 @@ describe('enqueueFromEvent: thread identity', () => {
       expect(second.enqueued).toBe(false);
       expect(second.continued).toBe(true);
       expect(ctx.db.select().from(workItems).all()).toHaveLength(1);
+      // §9.4: the follow-up queues a continuation run, so the caller needs the
+      // item's identity. Without it the reply is inert until someone acts.
+      expect(second.continuation).toMatchObject({
+        workItemId: second.workItemId,
+        factoryId: 'fac_1',
+        factoryUid: 'factory-1',
+      });
+      expect(second.continuation?.title).toBeTruthy();
     });
   }
 });
