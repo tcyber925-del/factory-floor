@@ -97,7 +97,7 @@ export interface AutomationScheduleSummary {
   updatedAt: string;
 }
 
-export type WebhookAuthMode = 'BEARER' | 'URL_TOKEN' | 'GITHUB_SIGNATURE' | 'SLACK_SIGNATURE' | 'NONE';
+export type WebhookAuthMode = 'token' | 'url_token' | 'signature';
 
 export interface WebhookEndpointSummary {
   id: string;
@@ -106,6 +106,7 @@ export interface WebhookEndpointSummary {
   factoryUid: string;
   name: string;
   authMode: WebhookAuthMode;
+  signatureScheme: string | null;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;

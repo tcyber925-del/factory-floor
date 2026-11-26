@@ -8,17 +8,30 @@ import { writeAudit } from '../../core/audit';
 import { newId } from '../../core/ids';
 import { AppError } from '../../shared/errors';
 import type { WebhookAuthMode, WebhookEndpointDto } from '../../shared/types';
-import { MAX_WEBHOOKS_PER_FACTORY } from './intake-webhooks';
+/** §11.5: at most 20 webhooks per factory, enforced where they are created. */
+const MAX_WEBHOOKS_PER_FACTORY = 20;
 
-
-/** DB auth modes are the storage vocabulary; the DTO carries the public one. */
+/** DB auth modes are the storage vocabulary; the DTO carries it as-is. */
 const CREATE_MODES = z.enum(['token', 'url_token', 'signature']);
 
 const CreateBody = z.object({
   name: z.string().trim().min(1).max(120),
   authMode: CREATE_MODES.default('url_token'),
   signatureScheme: z
-    .enum(['github', 'pagerduty', 'sentry', 'standard_webhooks', 'stripe', 'vercel'])
+    .enum([
+      'github',
+      'pagerduty',
+      'sentry',
+      'standard_webhooks',
+      'stripe',
+      'vercel',
+      'slack',
+      'linear',
+      'gitlab',
+      'teams',
+      'jira',
+      'azure_devops',
+    ])
     .nullable()
     .optional(),
   secretName: z.string().trim().min(1).max(120).nullable().optional(),
@@ -34,14 +47,10 @@ const UpdateBody = z.object({
 
 type EndpointRow = typeof webhookEndpoints.$inferSelect;
 
-/** Public auth modes are a UI vocabulary over the three storage modes. */
+/** The DTO carries the storage vocabulary; `signatureScheme` refines it for the UI. */
 function publicAuthMode(row: EndpointRow): WebhookAuthMode {
-  if (row.authMode === 'signature') {
-    if (row.signatureScheme === 'github') return 'GITHUB_SIGNATURE';
-    if (row.signatureScheme === 'slack') return 'SLACK_SIGNATURE';
-    return 'BEARER';
-  }
-  return row.authMode === 'url_token' ? 'URL_TOKEN' : 'BEARER';
+  // The column is untyped text; the DB CHECK constraint is what restricts it.
+  return row.authMode as WebhookAuthMode;
 }
 
 function toDto(row: EndpointRow, factoryUid: string): WebhookEndpointDto {
@@ -52,6 +61,7 @@ function toDto(row: EndpointRow, factoryUid: string): WebhookEndpointDto {
     factoryUid,
     name: row.name,
     authMode: publicAuthMode(row),
+    signatureScheme: row.signatureScheme ?? null,
     enabled: row.enabled,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

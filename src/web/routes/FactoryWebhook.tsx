@@ -91,7 +91,7 @@ export default function FactoryWebhook() {
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight">{endpoint.name}</h1>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Badge>{authLabel(endpoint.authMode)}</Badge>
+                  <Badge>{authLabel(endpoint.authMode, endpoint.signatureScheme)}</Badge>
                   <Badge>{endpoint.enabled ? 'Enabled' : 'Disabled'}</Badge>
                 </div>
               </div>

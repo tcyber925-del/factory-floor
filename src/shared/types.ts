@@ -327,7 +327,10 @@ export interface AutomationScheduleDto {
 }
 export interface WebhookEndpointDto {
   id: string; uid: string; factoryId: string; factoryUid: string; name: string;
-  authMode: WebhookAuthMode; enabled: boolean;
+  authMode: WebhookAuthMode;
+  /** Present only for `signature` endpoints; tells the UI which scheme is used. */
+  signatureScheme: string | null;
+  enabled: boolean;
   createdAt: string; updatedAt: string;
 }
 export interface WebhookDeliveryDto {

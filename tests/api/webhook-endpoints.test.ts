@@ -178,7 +178,7 @@ describe('webhook endpoint routes', () => {
     ctx.sqlite
       .prepare(
         `insert into automations (id,uid,factory_id,name,provider,event,filters,prompt,enabled,source,created_at,updated_at)
-         values ('auto_link','auto-link-uid',?,'linked','webhook','delivery','{}','Handle it',1,'UI',?,?)`,
+         values ('auto_link','auto-link-uid',?,'linked','webhook','received','{}','Handle it',1,'UI',?,?)`,
       )
       .run(factoryId, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
 

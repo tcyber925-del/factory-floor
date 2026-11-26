@@ -3,14 +3,14 @@ import Badge from './ui/Badge';
 import type { WebhookEndpointSummary } from '../lib/types';
 
 const AUTH_LABEL: Record<string, string> = {
-  BEARER: 'Bearer token',
-  URL_TOKEN: 'URL token',
-  GITHUB_SIGNATURE: 'GitHub signature',
-  SLACK_SIGNATURE: 'Slack signature',
-  NONE: 'No auth',
+  token: 'Bearer token',
+  url_token: 'URL token',
+  signature: 'Signature',
 };
 
-export function authLabel(mode: string): string {
+/** Names the scheme when there is one, so a signature endpoint is not just "Signature". */
+export function authLabel(mode: string, scheme?: string | null): string {
+  if (mode === 'signature' && scheme) return `${AUTH_LABEL[mode]} (${scheme.replaceAll('_', ' ')})`;
   return AUTH_LABEL[mode] ?? mode;
 }
 
@@ -37,7 +37,7 @@ export default function WebhookList({
                 {endpoint.name}
               </Link>
               <p className="mono mt-1 text-xs text-[var(--muted)]">
-                {authLabel(endpoint.authMode)}
+                {authLabel(endpoint.authMode, endpoint.signatureScheme)}
               </p>
             </div>
             <Badge>{endpoint.enabled ? 'Enabled' : 'Disabled'}</Badge>
