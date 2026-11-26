@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { closeApp, makeApp, type TestContext } from './helpers';
-import { conversations, workItems } from '../../src/db/schema';
+import { conversations, runs, workItems } from '../../src/db/schema';
 import { hashToken } from '../../src/core/crypto';
 import { createSecret } from '../../src/core/secrets';
 
@@ -368,6 +368,31 @@ describe('POST /webhooks/github', () => {
 
     expect(response.statusCode).toBe(202);
     expect(intakeWorkItems(ctx)).toHaveLength(0);
+  });
+
+  it('starts the TRIAGE run for a matched event, like the manual route does', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+
+    const body = issuePayload(1, 'opened');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': sign(body).signature,
+      },
+      payload: sign(body).payload,
+    });
+    expect(response.statusCode).toBe(202);
+
+    const item = intakeWorkItems(ctx)[0]!;
+    const queued = ctx.db.select().from(runs).where(eq(runs.workItemId, item.id)).all();
+    // Without a dispatch the item would sit at TRIAGE forever: intake created
+    // it but nothing ever queued the first stage.
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.stage).toBe('TRIAGE');
   });
 
   it('keys a Linear comment on its issue, not on the comment id', async () => {

@@ -4,6 +4,9 @@ import type { Db } from '../../db/client';
 import { factories, secrets, webhookEndpoints } from '../../db/schema';
 import { decryptSecret } from '../../core/crypto';
 import { enqueueFromEvent } from '../../core/intake';
+import type { CreatedWorkItem } from '../../core/intake';
+import { dispatchNextRun } from '../../core/orchestrator/worker';
+import type { WorkerDeps } from '../../core/orchestrator/worker';
 import { providerEventName } from '../../core/provider-events';
 import { deliveryIdFor, verifyWebhook } from '../../core/webhook-auth';
 import type { AuthMode, Headers, SignatureScheme } from '../../core/webhook-auth';
@@ -23,6 +26,11 @@ interface IngressDeps {
   secretKey: Buffer;
   now?: () => string;
   bucket?: TokenBucket;
+  /**
+   * Needed to start the TRIAGE run for a newly created work item. Omitted in
+   * tests that only assert the item exists.
+   */
+  worker?: WorkerDeps;
 }
 
 type RawRequest = { rawBody?: Buffer } & Record<string, unknown>;
@@ -115,6 +123,30 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
   const { db, dataDir, secretKey } = deps;
   const now = deps.now ?? (() => new Date().toISOString());
   const bucket = deps.bucket ?? createWebhookRateLimiter();
+
+  /**
+   * Starts the first run for a work item intake just created. It runs after the
+   * delivery transaction commits, so a dispatcher refusal cannot roll back the
+   * delivery record; a refusal is not an error here, since the item still
+   * exists and can be started by hand.
+   */
+  const startRun = (created: CreatedWorkItem | undefined): void => {
+    if (created === undefined || deps.worker === undefined) return;
+    deps.worker.events.publish({
+      type: 'work_item.created',
+      factoryId: created.factoryId,
+      factoryUid: created.factoryUid,
+      workItemUid: created.workItemUid,
+      data: { title: created.title, stage: 'TRIAGE', status: 'ACTIVE' },
+    });
+    dispatchNextRun(deps.worker, {
+      factoryId: created.factoryId,
+      workItemId: created.workItemId,
+      title: created.title,
+      prompt: created.prompt,
+      requesterUserId: null,
+    });
+  };
 
   return async function webhookIngressRoutes(app: FastifyInstance): Promise<void> {
     // A signature is computed over the exact bytes received, so the raw body is
@@ -253,6 +285,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         { behavior: 'immediate' },
       );
 
+      startRun(result.created);
       reply.code(202);
       return { delivery_id: deliveryId, enqueued: result.enqueued };
     };
@@ -387,6 +420,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           { behavior: 'immediate' },
         );
 
+        startRun(result.created);
         reply.code(202);
         return {
           delivery_id: deliveryId,

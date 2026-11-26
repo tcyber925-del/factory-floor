@@ -3,6 +3,8 @@ import { and, eq, lte } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { automationSchedules, automations } from '../db/schema';
 import { writeAudit } from './audit';
+import { dispatchNextRun } from './orchestrator/worker';
+import type { WorkerDeps } from './orchestrator/worker';
 import { createWorkItem } from './work-items';
 
 /**
@@ -74,6 +76,11 @@ export function parseCron(expression: string, from: Date): Date {
 export interface TickOptions {
   now?: () => string;
   dataDir: string;
+  /**
+   * Starts the TRIAGE run for a schedule's work item. Omitted in tests that
+   * only assert the item exists.
+   */
+  worker?: WorkerDeps;
 }
 
 interface ClaimedSchedule {
@@ -185,7 +192,7 @@ export function tick(db: Db, options: TickOptions): { fired: number } {
           .get();
         if (automation === undefined) return null;
 
-        createWorkItem(txDb, {
+        const item = createWorkItem(txDb, {
           factoryId: automation.factoryId,
           requesterUserId: null,
           title: `${automation.name} — schedule ${claim.cron}`,
@@ -210,15 +217,34 @@ export function tick(db: Db, options: TickOptions): { fired: number } {
           detail: { automationId: automation.id, cron: claim.cron },
         });
 
-        return claim;
+        return { claim, item };
       },
       { behavior: 'immediate' },
     );
 
     if (claimed === null) break;
-    // Pausing an invalid cron made progress without firing anything; keep
-    // looping so the other due schedules still get their turn.
-    if (!('paused' in claimed)) fired += 1;
+    if ('paused' in claimed) {
+      // Pausing an invalid cron made progress without firing anything; keep
+      // looping so the other due schedules still get their turn.
+      continue;
+    }
+    if (options.worker !== undefined) {
+      options.worker.events.publish({
+        type: 'work_item.created',
+        factoryId: claimed.item.factoryId,
+        factoryUid: claimed.item.factoryUid,
+        workItemUid: claimed.item.uid,
+        data: { title: claimed.item.title, stage: 'TRIAGE', status: 'ACTIVE' },
+      });
+      dispatchNextRun(options.worker, {
+        factoryId: claimed.item.factoryId,
+        workItemId: claimed.item.id,
+        title: claimed.item.title,
+        prompt: claimed.item.prompt,
+        requesterUserId: null,
+      });
+    }
+    fired += 1;
   }
 
   return { fired };

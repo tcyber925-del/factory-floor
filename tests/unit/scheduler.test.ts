@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDb } from '../../src/db/client';
+import { eq } from 'drizzle-orm';
 import { migrate } from '../../src/db/migrate';
 import { parseCron, tick } from '../../src/core/scheduler';
-import { workItems } from '../../src/db/schema';
+import { runs, workItems } from '../../src/db/schema';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -125,6 +126,38 @@ describe('tick: due schedules', () => {
       .prepare('select next_run_at from automation_schedules where id = ?')
       .get('sched_1') as { next_run_at: string };
     expect(row.next_run_at).toBe('2026-01-02T00:00:00.000Z');
+  });
+
+  it('starts the TRIAGE run for a fired schedule when a worker is wired', () => {
+    seedSchedule(ctx.sqlite, { cron: '@daily', nextRunAt: '2026-01-01T00:00:00.000Z' });
+    // A TRIAGE run only exists when the factory has an agent for that stage.
+    ctx.sqlite
+      .prepare(
+        `insert into agents (id,uid,factory_id,name,display_name,agent_type,created_at,updated_at)
+         values ('agent_triage','agent-uid-triage','fac_1','triage','Triage','TRIAGE',?,?)`,
+      )
+      .run(NOW, NOW);
+    const published: string[] = [];
+
+    tick(ctx.db, {
+      now: () => NOW,
+      dataDir: ctx.dataDir,
+      worker: {
+        db: ctx.db,
+        events: { publish: (event) => published.push(event.type) },
+        dataDir: ctx.dataDir,
+        secretKey: '',
+        allowCommands: false,
+        demoSpeed: 1,
+        keepWorkspaces: false,
+        runTimeoutMs: 60_000,
+      },
+    });
+
+    const item = ctx.db.select().from(workItems).all()[0]!;
+    const queued = ctx.db.select().from(runs).where(eq(runs.workItemId, item.id)).all();
+    expect(queued).toHaveLength(1);
+    expect(published).toContain('work_item.created');
   });
 
   it('pauses an unparseable cron instead of blocking every other schedule', () => {

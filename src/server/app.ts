@@ -21,6 +21,7 @@ import { createWebhookIngressRoutes } from './routes/intake-webhooks';
 import { EventBus } from './events';
 import { registerStatic } from './static';
 import { deriveKey } from '../core/crypto';
+import type { WorkerDeps } from '../core/orchestrator/worker';
 
 export interface AppDeps {
   db: Db;
@@ -73,6 +74,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const events = deps.events ?? new EventBus();
   app.decorate('domainEvents', events);
 
+  // The same dispatcher the worker and the work-item routes use, so an intake
+  // path can never queue a run the worker would have refused.
+  const workerDeps: WorkerDeps = {
+    db: deps.db,
+    events,
+    dataDir: deps.config.dataDir,
+    secretKey: deps.config.secretKey ?? '',
+    allowCommands: deps.config.allowAgentCommands,
+    demoSpeed: deps.config.demoSpeed,
+    keepWorkspaces: deps.config.keepWorkspaces,
+    runTimeoutMs: deps.config.runTimeoutMs,
+  };
+
   await app.register(cookie, { secret: deps.config.sessionSecret });
   registerErrorHandling(app);
   registerSecurity(app, deps.config.appUrl);
@@ -94,6 +108,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       db: deps.db,
       dataDir: deps.config.dataDir,
       secretKey: deriveKey(deps.config.secretKey),
+      // A matched webhook starts its TRIAGE run immediately, the same way the
+      // manual route does, instead of waiting for someone to press start.
+      worker: workerDeps,
     }),
   );
   await app.register(

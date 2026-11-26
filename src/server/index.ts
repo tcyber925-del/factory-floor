@@ -38,7 +38,7 @@ async function main() {
 
   // §9.1: fail runs left INPROGRESS by a previous crash before claiming new work.
   recoverStaleRuns(db, app.domainEvents, { timeoutMs: config.runTimeoutMs });
-  startWorker({
+  const workerDeps = {
     db,
     events: app.domainEvents,
     dataDir: config.dataDir,
@@ -47,11 +47,12 @@ async function main() {
     demoSpeed: config.demoSpeed,
     keepWorkspaces: config.keepWorkspaces,
     runTimeoutMs: config.runTimeoutMs,
-  });
+  };
+  startWorker(workerDeps);
 
   // §11.4: fires due cron schedules. Stopped on shutdown so a test that starts
   // the app does not leave a timer behind.
-  const scheduler = startScheduler(db, { dataDir: config.dataDir });
+  const scheduler = startScheduler(db, { dataDir: config.dataDir, worker: workerDeps });
 
   const shutdown = async () => {
     scheduler.stop();

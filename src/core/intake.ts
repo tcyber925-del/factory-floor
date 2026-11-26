@@ -25,6 +25,16 @@ export interface EnqueueFromEventInput {
   now?: () => string;
 }
 
+/** The work item a match created, so the caller can start its first run. */
+export interface CreatedWorkItem {
+  workItemId: string;
+  workItemUid: string;
+  factoryId: string;
+  factoryUid: string;
+  title: string;
+  prompt: string;
+}
+
 export interface EnqueueResult {
   enqueued: boolean;
   workItemId?: string;
@@ -32,6 +42,12 @@ export interface EnqueueResult {
   reason?: string;
   /** A follow-up on a thread that already has a work item appended to it. */
   continued?: boolean;
+  /**
+   * Present only when this event created the item. The caller dispatches the
+   * TRIAGE run after its own transaction commits: dispatching inside it would
+   * roll the delivery record back if the dispatcher refused.
+   */
+  created?: CreatedWorkItem;
 }
 
 type AutomationRow = typeof automations.$inferSelect;
@@ -340,7 +356,19 @@ export function enqueueFromEvent(db: Db, input: EnqueueFromEventInput): EnqueueR
       dataDir: input.dataDir,
     });
 
-    return { enqueued: true, workItemId: item.id, automationId: automation.id };
+    return {
+      enqueued: true,
+      workItemId: item.id,
+      automationId: automation.id,
+      created: {
+        workItemId: item.id,
+        workItemUid: item.uid,
+        factoryId: item.factoryId,
+        factoryUid: item.factoryUid,
+        title: item.title,
+        prompt: item.prompt,
+      },
+    };
   }
 
   return botSkipped
