@@ -236,17 +236,16 @@ function replaceDefinitionAutomations(
   timestamp: string,
 ): void {
   const owned = tx
-    .select({ id: automations.id })
+    .select()
     .from(automations)
     .where(and(eq(automations.factoryId, factoryId), eq(automations.source, 'DEFINITION')))
     .all();
+  const byName = new Map(owned.map((row) => [row.name, row]));
 
-  for (const row of owned) {
-    tx.delete(automationSchedules).where(eq(automationSchedules.automationId, row.id)).run();
-  }
-  tx.delete(automations)
-    .where(and(eq(automations.factoryId, factoryId), eq(automations.source, 'DEFINITION')))
-    .run();
+  // Identity is the definition name, not the row id: a save must keep the row
+  // it already owns so its uid, creation time, schedule history, and the
+  // work-item references pointing at it all survive.
+  const kept = new Set<string>();
 
   for (const document of parsed.preserved) {
     if (document.document !== 'automation.schema.json') continue;
@@ -265,48 +264,97 @@ function replaceDefinitionAutomations(
       const event = typeof entry.event === 'string' ? entry.event : undefined;
       if (provider === undefined || event === undefined) return;
 
-      const automationId = newId.automation();
-      tx.insert(automations)
-        .values({
-          id: automationId,
-          uid: crypto.randomUUID(),
-          factoryId,
-          name: triggers.length === 1 ? directory : `${directory}-${index + 1}`,
-          provider,
-          event,
-          filters: JSON.stringify(entry.filter ?? {}),
-          prompt,
-          agentId: agentName ? agentIds.get(agentName) ?? null : null,
-          enabled: data.enabled !== false,
-          source: 'DEFINITION',
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        })
-        .run();
+      const name = triggers.length === 1 ? directory : `${directory}-${index + 1}`;
+      const existing = byName.get(name);
+      const values = {
+        provider,
+        event,
+        filters: JSON.stringify(entry.filter ?? {}),
+        prompt,
+        agentId: agentName ? agentIds.get(agentName) ?? null : null,
+        enabled: data.enabled !== false,
+        updatedAt: timestamp,
+      };
+
+      let automationId: string;
+      if (existing === undefined) {
+        automationId = newId.automation();
+        tx.insert(automations)
+          .values({
+            id: automationId,
+            uid: crypto.randomUUID(),
+            factoryId,
+            name,
+            ...values,
+            source: 'DEFINITION',
+            createdAt: timestamp,
+          })
+          .run();
+      } else {
+        automationId = existing.id;
+        tx.update(automations).set(values).where(eq(automations.id, automationId)).run();
+      }
+      kept.add(name);
 
       const schedule = entry.schedule;
-      if (typeof schedule === 'object' && schedule !== null) {
-        const cron = (schedule as Record<string, unknown>).cron;
-        if (typeof cron === 'string' && cron.trim() !== '') {
-          // The first run is derived from the cron, not left empty: a schedule
-          // with no next run is one the scheduler never claims.
-          const nextRunAt = parseCron(cron.trim(), new Date(timestamp)).toISOString();
-          tx.insert(automationSchedules)
-            .values({
-              id: newId.schedule(),
-              uid: crypto.randomUUID(),
-              automationId,
-              cron: cron.trim(),
-              nextRunAt,
-              lastRunAt: null,
-              paused: false,
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            })
-            .run();
+      const cron =
+        typeof schedule === 'object' && schedule !== null
+          ? (schedule as Record<string, unknown>).cron
+          : undefined;
+      const cronText = typeof cron === 'string' ? cron.trim() : '';
+
+      const current = tx
+        .select()
+        .from(automationSchedules)
+        .where(eq(automationSchedules.automationId, automationId))
+        .get();
+
+      if (cronText === '') {
+        if (current !== undefined) {
+          tx.delete(automationSchedules).where(eq(automationSchedules.id, current.id)).run();
         }
+        return;
+      }
+
+      // The first run is derived from the cron, not left empty: a schedule
+      // with no next run is one the scheduler never claims. An unchanged cron
+      // keeps the row, so `lastRunAt` and a paused flag are not reset.
+      if (current !== undefined && current.cron === cronText) {
+        tx.update(automationSchedules)
+          .set({ updatedAt: timestamp })
+          .where(eq(automationSchedules.id, current.id))
+          .run();
+        return;
+      }
+
+      const nextRunAt = parseCron(cronText, new Date(timestamp)).toISOString();
+      if (current === undefined) {
+        tx.insert(automationSchedules)
+          .values({
+            id: newId.schedule(),
+            uid: crypto.randomUUID(),
+            automationId,
+            cron: cronText,
+            nextRunAt,
+            lastRunAt: null,
+            paused: false,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+      } else {
+        tx.update(automationSchedules)
+          .set({ cron: cronText, nextRunAt, updatedAt: timestamp })
+          .where(eq(automationSchedules.id, current.id))
+          .run();
       }
     });
+  }
+
+  for (const row of owned) {
+    if (kept.has(row.name)) continue;
+    tx.delete(automationSchedules).where(eq(automationSchedules.automationId, row.id)).run();
+    tx.delete(automations).where(eq(automations.id, row.id)).run();
   }
 }
 
@@ -323,9 +371,16 @@ function replaceDefinitionWebhooks(
   timestamp: string,
   actorRole?: Role,
 ): void {
-  tx.delete(webhookEndpoints)
+  const owned = tx
+    .select()
+    .from(webhookEndpoints)
     .where(and(eq(webhookEndpoints.factoryId, factoryId), eq(webhookEndpoints.source, 'DEFINITION')))
-    .run();
+    .all();
+  const byName = new Map(owned.map((row) => [row.name, row]));
+  // The name is the identity. Keeping the row keeps its uid — the custom
+  // endpoint URL a sender is configured with — and its delivery log, which
+  // `webhook_deliveries.endpoint_id` cascades away with a delete.
+  const kept = new Set<string>();
 
   for (const document of parsed.preserved) {
     if (document.document !== 'webhook.schema.json') continue;
@@ -345,25 +400,39 @@ function replaceDefinitionWebhooks(
         ? data.signatureScheme
         : null;
 
-    tx.insert(webhookEndpoints)
-      .values({
-        id: newId.webhook(),
-        uid: crypto.randomUUID(),
-        factoryId,
-        name,
-        // A file-declared source has no URL token: its secret is the managed one.
-        tokenHash: '',
-        authMode,
-        signatureScheme,
-        secretName,
-        deliveryIdHeader:
-          typeof data.deliveryIdHeader === 'string' ? data.deliveryIdHeader : null,
-        enabled: data.enabled !== false,
-        source: 'DEFINITION',
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      })
-      .run();
+    const values = {
+      // A file-declared source has no URL token: its secret is the managed one.
+      tokenHash: '',
+      authMode,
+      signatureScheme,
+      secretName,
+      deliveryIdHeader: typeof data.deliveryIdHeader === 'string' ? data.deliveryIdHeader : null,
+      enabled: data.enabled !== false,
+      updatedAt: timestamp,
+    };
+
+    const existing = byName.get(name);
+    if (existing === undefined) {
+      tx.insert(webhookEndpoints)
+        .values({
+          id: newId.webhook(),
+          uid: crypto.randomUUID(),
+          factoryId,
+          name,
+          ...values,
+          source: 'DEFINITION',
+          createdAt: timestamp,
+        })
+        .run();
+    } else {
+      tx.update(webhookEndpoints).set(values).where(eq(webhookEndpoints.id, existing.id)).run();
+    }
+    kept.add(name);
+  }
+
+  for (const row of owned) {
+    if (kept.has(row.name)) continue;
+    tx.delete(webhookEndpoints).where(eq(webhookEndpoints.id, row.id)).run();
   }
 }
 

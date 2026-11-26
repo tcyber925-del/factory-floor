@@ -225,6 +225,101 @@ Sweep the backlog.
     expect(Date.parse(schedule!.nextRunAt)).toBeGreaterThan(0);
   });
 
+  // A save used to delete every DEFINITION row and re-insert it, which moved
+  // the uid, cascaded the delivery log away, and reset schedule history.
+  it('keeps definition automation, schedule, and webhook identity across a save', async () => {
+    const ctx = await makeApp();
+    ctxs.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const tree = baseTree({
+      'automations/triage-bug/automation.md': `---
+displayName: Triage bugs
+enabled: true
+agent: implementer
+triggers:
+  - provider: schedule
+    event: cron_fired
+    schedule:
+      cron: "0 9 * * *"
+---
+Triage the labeled bug and open a fix.
+`,
+      'webhooks/build-hook.yaml': 'secretName: BUILD_HOOK\n',
+    });
+
+    expect((await applyTree(ctx, cookie, tree)).statusCode).toBe(200);
+
+    const automation = automationsOf(ctx).find((row) => row.name === 'triage-bug');
+    expect(automation).toBeDefined();
+    const endpoint = ctx.db
+      .select()
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.factoryId, 'fac_demo_payments'))
+      .all()
+      .find((row) => row.name === 'build-hook');
+    expect(endpoint).toBeDefined();
+
+    const schedule = ctx.db
+      .select()
+      .from(automationSchedules)
+      .where(eq(automationSchedules.automationId, automation!.id))
+      .get();
+    expect(schedule).toBeDefined();
+
+    // Mark history that a delete-and-recreate would erase.
+    ctx.sqlite
+      .prepare(`update automation_schedules set last_run_at = ? where id = ?`)
+      .run('2026-01-01T09:00:00.000Z', schedule!.id);
+
+    // A save that changes nothing about them (only the factory description).
+    expect(
+      (
+        await applyTree(
+          ctx,
+          cookie,
+          baseTree({
+            'automations/triage-bug/automation.md': `---
+displayName: Triage bugs
+enabled: true
+agent: implementer
+triggers:
+  - provider: schedule
+    event: cron_fired
+    schedule:
+      cron: "0 9 * * *"
+---
+Triage the labeled bug and open a fix.
+`,
+            'webhooks/build-hook.yaml': 'secretName: BUILD_HOOK\n',
+          }),
+        )
+      ).statusCode,
+    ).toBe(200);
+
+    const after = automationsOf(ctx).find((row) => row.name === 'triage-bug');
+    expect(after!.id).toBe(automation!.id);
+    expect(after!.uid).toBe(automation!.uid);
+    expect(after!.createdAt).toBe(automation!.createdAt);
+
+    const afterSchedule = ctx.db
+      .select()
+      .from(automationSchedules)
+      .where(eq(automationSchedules.automationId, automation!.id))
+      .get();
+    expect(afterSchedule!.id).toBe(schedule!.id);
+    expect(afterSchedule!.lastRunAt).toBe('2026-01-01T09:00:00.000Z');
+
+    const afterEndpoint = ctx.db
+      .select()
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.factoryId, 'fac_demo_payments'))
+      .all()
+      .find((row) => row.name === 'build-hook');
+    expect(afterEndpoint!.id).toBe(endpoint!.id);
+    expect(afterEndpoint!.uid).toBe(endpoint!.uid);
+  });
+
   it('creates a webhook endpoint from a definition file', async () => {
     const ctx = await makeApp();
     ctxs.push(ctx);
