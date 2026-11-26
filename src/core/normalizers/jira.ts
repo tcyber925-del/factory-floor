@@ -17,7 +17,12 @@ export function normalizeJira(event: string, payload: unknown): Fields {
     case 'status_changed': {
       return compact({ ...base, status_ids: strings(at(fields, 'status', 'id')) });
     }
-    case 'app_mentioned':
+    case 'app_mentioned': {
+      // The comment that fired the event carries the text, not the issue
+      // summary; reading the summary would filter on words the caller never
+      // wrote in the reply.
+      return compact({ ...base, keywords: strings(at(payload, 'comment', 'body')) });
+    }
     case 'agent_session_created': {
       return compact({ ...base, keywords: strings(at(fields, 'summary')) });
     }

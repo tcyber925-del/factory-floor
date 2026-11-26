@@ -262,6 +262,22 @@ describe('POST /webhooks/github', () => {
       payload: signed.payload,
     });
     expect(response.statusCode).toBe(413);
+    // §13.3: every failure uses the one envelope, and the code is one of the
+    // documented set. A bare `too_large` is neither.
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_request' } });
+    expect(response.json().error).toHaveProperty('details');
+  });
+
+  it('reports an unknown webhook in the documented error envelope', async () => {
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/w/whuid_missing',
+      headers: { 'content-type': 'application/json' },
+      payload: '{}',
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ error: { code: 'resource_not_found' } });
+    expect(response.json().error).toHaveProperty('details');
   });
 
   it('records an oversized provider delivery as TOO_LARGE', async () => {

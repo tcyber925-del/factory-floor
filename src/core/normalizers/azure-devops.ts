@@ -38,6 +38,14 @@ function workItemFields(payload: unknown): Fields {
 export function normalizeAzureDevops(event: string, payload: unknown): Fields {
   const resource = at(payload, 'resource');
 
+  if (event === 'work_item_mentioned') {
+    // A work item comment arrives under `resource.fields['System.History']`;
+    // `System.Description` is the work item body, so reading it would never
+    // name whoever the comment mentioned.
+    const comment = str(at(resource, 'fields', 'System.History'));
+    return compact({ ...workItemFields(payload), mentioned: mentionedIn(comment) });
+  }
+
   if (event.startsWith('work_item_')) {
     return workItemFields(payload);
   }

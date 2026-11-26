@@ -9,6 +9,7 @@ import { dispatchNextRun } from '../../core/orchestrator/worker';
 import type { WorkerDeps } from '../../core/orchestrator/worker';
 import { providerEventName } from '../../core/provider-events';
 import { deliveryIdFor, verifyWebhook } from '../../core/webhook-auth';
+import { AppError, errorResponse } from '../../shared/errors';
 import type { AuthMode, Headers, SignatureScheme } from '../../core/webhook-auth';
 import {
   createWebhookRateLimiter,
@@ -202,7 +203,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         .get();
       if (endpoint === undefined || !endpoint.enabled) {
         reply.code(404);
-        return { error: { code: 'not_found', message: 'Webhook not found' } };
+        return errorResponse(new AppError('resource_not_found', 'Webhook not found', 404));
       }
 
       const config = configOf(endpoint);
@@ -221,7 +222,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
       if (!limited.allowed) {
         reply.header('retry-after', String(limited.retryAfterSeconds));
         reply.code(429);
-        return { error: { code: 'rate_limited', message: 'Too many deliveries' } };
+        return errorResponse(new AppError('resource_unavailable', 'Too many deliveries', 429));
       }
 
       if (rawBytes.length > WEBHOOK_BODY_LIMIT) {
@@ -233,7 +234,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           receivedAt,
         });
         reply.code(413);
-        return { error: { code: 'too_large', message: 'Payload exceeds 256 KB' } };
+        return errorResponse(new AppError('invalid_request', 'Payload exceeds 256 KB', 413));
       }
 
       const verified = verifyWebhook(
@@ -253,7 +254,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           receivedAt,
         });
         reply.code(401);
-        return { error: { code: 'unauthorized', message: 'Webhook authentication failed' } };
+        return errorResponse(new AppError('authentication_required', 'Webhook authentication failed', 401));
       }
 
       const deliveryId = deliveryIdFor({ endpoint: config, headers, rawBody: rawBytes });
@@ -270,7 +271,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           receivedAt,
         });
         reply.code(400);
-        return { error: { code: 'invalid_request', message: 'Body is not valid JSON' } };
+        return errorResponse(new AppError('invalid_request', 'Body is not valid JSON', 400));
       }
 
       // A retry of an already-accepted delivery starts nothing. This read is a
@@ -374,7 +375,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
 
         if (endpoint === undefined) {
           reply.code(404);
-          return { error: { code: 'not_found', message: 'No endpoint for this provider' } };
+          return errorResponse(new AppError('resource_not_found', 'No endpoint for this provider', 404));
         }
 
         // The custom route caps and rate-limits before any write; a provider
@@ -387,7 +388,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         if (!limited.allowed) {
           reply.header('retry-after', String(limited.retryAfterSeconds));
           reply.code(429);
-          return { error: { code: 'rate_limited', message: 'Too many deliveries' } };
+          return errorResponse(new AppError('resource_unavailable', 'Too many deliveries', 429));
         }
 
         if (rawBytes.length > WEBHOOK_BODY_LIMIT) {
@@ -399,7 +400,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
             receivedAt,
           });
           reply.code(413);
-          return { error: { code: 'too_large', message: 'Payload exceeds 256 KB' } };
+          return errorResponse(new AppError('invalid_request', 'Payload exceeds 256 KB', 413));
         }
 
         // A provider posts to a fixed path with no token, so only a signature
@@ -408,12 +409,13 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
         const config = configOf(endpoint);
         if (config.authMode !== 'signature') {
           reply.code(401);
-          return {
-            error: {
-              code: 'unauthorized',
-              message: 'Provider webhooks require signature authentication',
-            },
-          };
+          return errorResponse(
+            new AppError(
+              'authentication_required',
+              'Provider webhooks require signature authentication',
+              401,
+            ),
+          );
         }
 
         // The scheme is a property of the route: a provider always signs the
@@ -437,7 +439,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
             receivedAt: now(),
           });
           reply.code(401);
-          return { error: { code: 'unauthorized', message: 'Webhook authentication failed' } };
+          return errorResponse(new AppError('authentication_required', 'Webhook authentication failed', 401));
         }
 
         const body = parseBody();
@@ -450,7 +452,7 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
             receivedAt: now(),
           });
           reply.code(400);
-          return { error: { code: 'invalid_request', message: 'Body is not valid JSON' } };
+          return errorResponse(new AppError('invalid_request', 'Body is not valid JSON', 400));
         }
 
         const event = providerEventName(route.provider, headers, body);

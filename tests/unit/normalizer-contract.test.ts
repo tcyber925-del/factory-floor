@@ -142,7 +142,10 @@ const cases: Array<[AutomationProvider, string, unknown]> = [
   [
     'jira',
     'app_mentioned',
-    { issue: { fields: { project: { key: 'ENG' }, labels: ['bug'], summary: 'help' } } },
+    {
+      issue: { fields: { project: { key: 'ENG' }, labels: ['bug'], summary: 'help' } },
+      comment: { body: 'please look' },
+    },
   ],
   [
     'gitlab',
@@ -374,7 +377,10 @@ const populated: Array<[AutomationProvider, string, unknown]> = [
   [
     'jira',
     'app_mentioned',
-    { issue: { fields: { project: { key: 'ENG' }, labels: ['bug'], summary: 'help' } } },
+    {
+      issue: { fields: { project: { key: 'ENG' }, labels: ['bug'], summary: 'help' } },
+      comment: { body: 'please look' },
+    },
   ],
   [
     'linear',
@@ -420,5 +426,27 @@ describe('normalizer contract: a populated payload reaches every declared key', 
     const emitted = new Set(Object.keys(fields));
     const missing = allowed.filter((key) => !ALIASES.has(key) && !emitted.has(key));
     expect(missing).toEqual([]);
+  });
+});
+
+describe('mention events read the comment that fired them', () => {
+  it('jira app_mentioned takes keywords from the comment, not the issue summary', () => {
+    const { fields } = normalize('jira', 'app_mentioned', {
+      issue: { fields: { project: { key: 'ENG' }, labels: [], summary: 'unrelated summary' } },
+      comment: { body: 'can you check the retry budget' },
+    });
+    expect(fields.keywords).toEqual(['can you check the retry budget']);
+  });
+
+  it('azure work_item_mentioned takes mentioned from System.History, not System.Description', () => {
+    const { fields } = normalize('azure_devops', 'work_item_mentioned', {
+      resource: {
+        fields: {
+          'System.Description': 'mentions @bodyuser in the work item body',
+          'System.History': 'thanks @commentuser',
+        },
+      },
+    });
+    expect(fields.mentioned).toEqual(['commentuser']);
   });
 });
