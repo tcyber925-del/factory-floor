@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { matchesFilters } from '../../src/core/matcher';
 import { normalize } from '../../src/core/normalizers';
 
 /**
@@ -46,7 +47,7 @@ describe('normalizer: github', () => {
     const { fields } = normalize('github', 'issue_mentioned', commentMention);
     expect(fields.authors).toEqual(['linus']);
     expect(fields.mentioned).toEqual(['grace']);
-    expect(fields.keywords).toEqual(['hey @grace can you look?']);
+    expect(fields.keywords).toEqual(['hey', 'grace', 'can', 'you', 'look']);
   });
 
   it('does not read an email address in the comment as a mention', () => {
@@ -64,7 +65,7 @@ describe('normalizer: github', () => {
     // should swallow the other.
     const { fields } = normalize('github', 'issue_commented', commentMention);
     expect(fields.authors).toEqual(['linus']);
-    expect(fields.keywords).toEqual(['hey @grace can you look?']);
+    expect(fields.keywords).toEqual(['hey', 'grace', 'can', 'you', 'look']);
   });
 
   it('emits the documented filter keys for issue_labeled', () => {
@@ -331,5 +332,29 @@ describe('normalizer: envelope', () => {
     expect(() => normalize('github', 'issue_labeled', null)).not.toThrow();
     expect(() => normalize('slack', 'app_mention', 'not-an-object')).not.toThrow();
     expect(normalize('github', 'issue_labeled', null).fields).toEqual({});
+  });
+});
+
+describe('keywords are words, and a comment bot is the commenter', () => {
+  it('a single keyword matches text containing it', () => {
+    // `keywords` is a stringMatcher, and `in` compares whole values. Emitting
+    // the raw sentence made a one-word filter match nothing.
+    const { fields } = normalize('github', 'issue_commented', {
+      repository: { full_name: 'acme/payments' },
+      issue: { number: 1, title: 'deploy is broken', body: '', labels: [], user: { login: 'ada', type: 'User' } },
+      comment: { body: 'please deploy this', user: { login: 'linus', type: 'User' } },
+    });
+    expect(fields.keywords).toContain('deploy');
+    expect(matchesFilters({ keywords: ['deploy'] }, fields)).toBe(true);
+  });
+
+  it('skip_bots sees a bot commenter, not the human issue author', () => {
+    const payload = {
+      repository: { full_name: 'acme/payments' },
+      issue: { number: 1, title: 't', body: '', labels: [], user: { login: 'ada', type: 'User' } },
+      comment: { body: 'automated', user: { login: 'renovate[bot]', type: 'Bot' } },
+    };
+    const event = normalize('github', 'issue_commented', payload);
+    expect(event.bot).toEqual({ isBot: true, isSelf: false });
   });
 });

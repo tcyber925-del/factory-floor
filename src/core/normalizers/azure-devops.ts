@@ -1,4 +1,4 @@
-import { at, branchFromRef, compact, type Fields, isRecord, str, strings } from './shared';
+import { at, branchFromRef, compact, type Fields, isRecord, keywordsFrom, str, strings } from './shared';
 
 function repoName(payload: unknown): string[] {
   const name = strings(at(payload, 'resource', 'repository', 'name'));
@@ -62,7 +62,7 @@ export function normalizeAzureDevops(event: string, payload: unknown): Fields {
       source_repos: repo,
       branches: strings(branchFromRef(at(resource, 'sourceRefName'))),
       base_branches: strings(branchFromRef(at(resource, 'targetRefName'))),
-      keywords: comment === undefined ? undefined : [comment],
+      keywords: keywordsFrom(comment),
       mentioned: mentionedIn(comment),
     });
   }

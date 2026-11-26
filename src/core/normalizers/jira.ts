@@ -1,4 +1,4 @@
-import { at, compact, type Fields, strings } from './shared';
+import { at, compact, type Fields, keywordsFrom, str, strings } from './shared';
 
 /**
  * Jira. The schema narrows keys per event: issue_created/issue_labeled carry
@@ -21,10 +21,10 @@ export function normalizeJira(event: string, payload: unknown): Fields {
       // The comment that fired the event carries the text, not the issue
       // summary; reading the summary would filter on words the caller never
       // wrote in the reply.
-      return compact({ ...base, keywords: strings(at(payload, 'comment', 'body')) });
+      return compact({ ...base, keywords: keywordsFrom(str(at(payload, 'comment', 'body'))) });
     }
     case 'agent_session_created': {
-      return compact({ ...base, keywords: strings(at(fields, 'summary')) });
+      return compact({ ...base, keywords: keywordsFrom(str(at(fields, 'summary'))) });
     }
     default:
       return base;

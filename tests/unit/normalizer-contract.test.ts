@@ -435,7 +435,7 @@ describe('mention events read the comment that fired them', () => {
       issue: { fields: { project: { key: 'ENG' }, labels: [], summary: 'unrelated summary' } },
       comment: { body: 'can you check the retry budget' },
     });
-    expect(fields.keywords).toEqual(['can you check the retry budget']);
+    expect(fields.keywords).toEqual(['can', 'you', 'check', 'the', 'retry', 'budget']);
   });
 
   it('azure work_item_mentioned takes mentioned from System.History, not System.Description', () => {

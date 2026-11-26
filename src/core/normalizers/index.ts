@@ -46,13 +46,22 @@ function botSignal(provider: AutomationProvider, payload: unknown): NormalizedEv
 
   if (provider !== 'github') return undefined;
 
+  // A comment event fires because of its commenter, so `comment.user` decides
+  // `skip_bots` when present; the issue or PR author only applies when the
+  // event has no comment.
+  const comment =
+    isRecord(payload) && isRecord(payload.comment) ? payload.comment : undefined;
   const subject =
     isRecord(payload) && isRecord(payload.pull_request)
       ? payload.pull_request
       : isRecord(payload) && isRecord(payload.issue)
         ? payload.issue
         : undefined;
-  const user = isRecord(subject) && isRecord(subject.user) ? subject.user : undefined;
+  const user = isRecord(comment) && isRecord(comment.user)
+    ? comment.user
+    : isRecord(subject) && isRecord(subject.user)
+      ? subject.user
+      : undefined;
   if (user === undefined) return undefined;
   const login = typeof user.login === 'string' ? user.login : undefined;
   const type = typeof user.type === 'string' ? user.type : undefined;

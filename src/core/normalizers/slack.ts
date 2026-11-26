@@ -1,10 +1,7 @@
-import { at, compact, type Fields, str, strings } from './shared';
+import { at, compact, type Fields, keywordsFrom, str, strings } from './shared';
 
-/** Splits message text into words so `keywords` can match any of them. */
 function keywordsOf(text: unknown): string[] {
-  const value = str(text);
-  if (value === undefined) return [];
-  return value.split(/[^A-Za-z0-9_-]+/).filter((word) => word.length > 0);
+  return keywordsFrom(str(text));
 }
 
 /** Slack. Keys: channel_ids, user_ids, emojis, item_user_ids, keywords. */

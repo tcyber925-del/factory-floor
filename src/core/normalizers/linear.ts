@@ -1,4 +1,4 @@
-import { at, compact, type Fields, pluck, str, strings } from './shared';
+import { at, compact, type Fields, keywordsFrom, pluck, str, strings } from './shared';
 
 /** @handles in comment text, used for `mentioned_user_ids` matching by name. */
 function mentionedIn(value: unknown): string[] {
@@ -46,7 +46,7 @@ export function normalizeLinear(event: string, payload: unknown): Fields {
       projects: strings(at(data, 'project', 'name')),
       team_ids: strings(at(data, 'teamId')),
       teams: strings(at(data, 'team', 'name')),
-      keywords: strings(at(data, 'title')),
+      keywords: keywordsFrom(str(at(data, 'title'))),
     });
   }
 
@@ -60,7 +60,7 @@ export function normalizeLinear(event: string, payload: unknown): Fields {
     states: strings(at(data, 'state', 'name')),
     team_ids: strings(at(data, 'teamId')),
     teams: strings(at(data, 'team', 'name')),
-    keywords: strings(at(data, 'title')),
+    keywords: keywordsFrom(str(at(data, 'title'))),
     mentioned_user_ids: mentionedIn(at(data, 'description')),
   });
 }

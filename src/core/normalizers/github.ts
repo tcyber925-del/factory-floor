@@ -4,6 +4,7 @@ import {
   compact,
   type Fields,
   isRecord,
+  keywordsFrom,
   list,
   pluck,
   str,
@@ -40,12 +41,10 @@ function subjectOf(payload: unknown): unknown {
   return at(payload, 'pull_request') ?? at(payload, 'issue');
 }
 
-/** Title and body text, which is what the schema's `keywords` filter matches. */
+/** Title and body text, split into words so `keywords` matches any of them. */
 function keywordsOf(payload: unknown): string[] {
   const subject = subjectOf(payload);
-  const title = str(at(subject, 'title'));
-  const body = str(at(subject, 'body'));
-  return [title, body].filter((value): value is string => value !== undefined);
+  return keywordsFrom(str(at(subject, 'title')), str(at(subject, 'body')));
 }
 
 function pathsOf(payload: unknown): string[] {
@@ -120,9 +119,7 @@ function reviewFields(payload: unknown): Fields {
     review_states: strings(at(review, 'state')),
     reviewers: strings(at(review, 'user', 'login')),
     mentioned: mentionedInText(str(at(review, 'body'))),
-    keywords: [str(at(pr, 'title')), str(at(review, 'body'))].filter(
-      (value): value is string => value !== undefined,
-    ),
+    keywords: keywordsFrom(str(at(pr, 'title')), str(at(review, 'body'))),
   });
 }
 
@@ -155,7 +152,7 @@ function commentFields(payload: unknown, parent: (payload: unknown) => Fields): 
   return compact({
     ...parent(payload),
     authors: authorOf(comment),
-    keywords: body === undefined ? undefined : [body],
+    keywords: keywordsFrom(body),
     mentioned: mentionedInText(body),
   });
 }

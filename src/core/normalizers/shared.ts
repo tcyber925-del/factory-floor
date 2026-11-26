@@ -62,3 +62,15 @@ export function branchFromRef(ref: unknown): string | undefined {
   return value.replace(/^refs\/heads\//, '').replace(/^refs\/tags\//, '');
 }
 
+
+/**
+ * Splits free text into words for `keywords`. The schema types `keywords` as a
+ * stringMatcher, and `in` compares whole values, so a normalizer that emits the
+ * raw sentence only ever matches a filter that repeats that exact sentence.
+ */
+export function keywordsFrom(...texts: (string | undefined)[]): string[] {
+  return texts
+    .filter((text): text is string => text !== undefined)
+    .flatMap((text) => text.split(/[^A-Za-z0-9_-]+/))
+    .filter((word) => word.length > 0);
+}
