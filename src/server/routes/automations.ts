@@ -83,9 +83,18 @@ export function createAutomationRoutes(deps: { db: Db }) {
     return row;
   }
 
-  function assertAgentExists(agentId: string | null | undefined): void {
+  /**
+   * Scoped to the factory: an agent id from another factory must look as
+   * absent as one that does not exist, or an editor could attach a foreign
+   * agent and cross the tenant boundary.
+   */
+  function assertAgentExists(factoryId: string, agentId: string | null | undefined): void {
     if (agentId === null || agentId === undefined) return;
-    const agent = db.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).get();
+    const agent = db
+      .select({ id: agents.id })
+      .from(agents)
+      .where(and(eq(agents.id, agentId), eq(agents.factoryId, factoryId)))
+      .get();
     if (agent === undefined) throw new AppError('invalid_request', 'Unknown agent', 400);
   }
 
@@ -144,7 +153,7 @@ export function createAutomationRoutes(deps: { db: Db }) {
         const user = request.auth;
         if (user === null) throw new AppError('not_authorized', 'Sign in required', 401);
         const body = CreateBody.parse(request.body);
-        assertAgentExists(body.agentId);
+        assertAgentExists(factory.id, body.agentId);
 
         const now = new Date().toISOString();
         const id = newId.automation();
@@ -205,7 +214,7 @@ export function createAutomationRoutes(deps: { db: Db }) {
           );
         }
         const body = UpdateBody.parse(request.body);
-        assertAgentExists(body.agentId);
+        assertAgentExists(factory.id, body.agentId);
 
         const patch: Partial<typeof automations.$inferInsert> = { updatedAt: new Date().toISOString() };
         if (body.name !== undefined) patch.name = body.name;

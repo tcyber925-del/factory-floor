@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { agents } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
 const FACTORY_UID = 'demo-payments';
@@ -62,6 +64,32 @@ describe('automation routes', () => {
       .prepare('select action, subject_type from audit_log where subject_id = ?')
       .all(body.automation.id) as Array<{ action: string; subject_type: string }>;
     expect(audits.some((row) => row.action.includes('automation'))).toBe(true);
+  });
+
+  // An agent id from another factory must look as absent as one that does not
+  // exist; otherwise an editor crosses the tenant boundary.
+  it('rejects an agent that belongs to another factory', async () => {
+    const foreign = ctx.db
+      .select({ id: agents.id })
+      .from(agents)
+      .where(eq(agents.factoryId, 'fac_demo_web'))
+      .get();
+    expect(foreign).toBeDefined();
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/factories/${FACTORY_UID}/automations`,
+      headers: { cookie: admin },
+      payload: {
+        name: 'Cross tenant',
+        provider: 'github',
+        event: 'pull_request.opened',
+        prompt: 'Do something.',
+        agentId: foreign!.id,
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toBe('Unknown agent');
   });
 
   it('rejects a duplicate automation name in the same factory', async () => {
