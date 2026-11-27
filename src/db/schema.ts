@@ -528,3 +528,120 @@ export const attentionItems = sqliteTable(
   },
   (table) => [index('attention_user_status_idx').on(table.userId, table.status)],
 );
+
+export const automations = sqliteTable(
+  'automations',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    provider: text('provider').notNull(),
+    event: text('event').notNull(),
+    filters: text('filters').notNull().default('{}'),
+    prompt: text('prompt').notNull(),
+    agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    source: text('source').notNull().default('UI'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('automations_uid_idx').on(table.uid),
+    uniqueIndex('automations_factory_name_idx').on(table.factoryId, table.name),
+  ],
+);
+
+export const automationSchedules = sqliteTable(
+  'automation_schedules',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    automationId: text('automation_id')
+      .notNull()
+      .references(() => automations.id, { onDelete: 'cascade' }),
+    cron: text('cron').notNull(),
+    nextRunAt: text('next_run_at').notNull(),
+    lastRunAt: text('last_run_at'),
+    paused: integer('paused', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('automation_schedules_automation_idx').on(table.automationId),
+    index('automation_schedules_due_idx').on(table.nextRunAt),
+  ],
+);
+
+export const webhookEndpoints = sqliteTable(
+  'webhook_endpoints',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    authMode: text('auth_mode').notNull(),
+    signatureScheme: text('signature_scheme'),
+    secretName: text('secret_name'),
+    deliveryIdHeader: text('delivery_id_header'),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('webhook_endpoints_uid_idx').on(table.uid),
+    uniqueIndex('webhook_endpoints_factory_name_idx').on(table.factoryId, table.name),
+    uniqueIndex('webhook_endpoints_provider_idx')
+      .on(table.name)
+      .where(
+        sql`name in ('github','slack','linear','jira','gitlab','azure_devops','teams')`,
+      ),
+  ],
+);
+
+export const webhookDeliveries = sqliteTable(
+  'webhook_deliveries',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    endpointId: text('endpoint_id')
+      .notNull()
+      .references(() => webhookEndpoints.id, { onDelete: 'cascade' }),
+    deliveryId: text('delivery_id').notNull(),
+    outcome: text('outcome').notNull(),
+    payload: text('payload'),
+    receivedAt: text('received_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('webhook_deliveries_uid_idx').on(table.uid),
+    // Only an accepted delivery claims its id; a rejected one must stay retryable.
+    uniqueIndex('webhook_deliveries_accepted_idx')
+      .on(table.endpointId, table.deliveryId)
+      .where(sql`outcome = 'ACCEPTED'`),
+    index('webhook_deliveries_recent_idx').on(table.endpointId, sql`received_at desc`),
+  ],
+);
+
+export const outboxMessages = sqliteTable(
+  'outbox_messages',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    workItemId: text('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').references(() => conversations.id, {
+      onDelete: 'set null',
+    }),
+    provider: text('provider').notNull(),
+    body: text('body').notNull(),
+    status: text('status').notNull(),
+    error: text('error'),
+    attemptedAt: text('attempted_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('outbox_messages_work_item_idx').on(table.workItemId, table.createdAt),
+  ],
+);

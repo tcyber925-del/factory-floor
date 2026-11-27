@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseDefinitionTree, type DefinitionFile } from '../../src/core/definitions';
+import { validateDocument } from '../../src/core/definitions/schema';
 
 const factoryYaml = `schemaVersion: v1alpha1
 name: payments
@@ -220,5 +223,35 @@ describe('parseDefinitionTree', () => {
     const result = parseDefinitionTree([]);
     expect(result.ok).toBe(false);
     expect(result.ok ? [] : result.issues[0]?.message).toMatch(/factory\.yaml/);
+  });
+});
+
+describe('the vendored webhook schema stays generated', () => {
+  // `npm run schemas:fetch` overwrites this file, so an addition made here would
+  // vanish and definitions using it would stop validating.
+  it('does not carry our provider signature schemes', () => {
+    const document = JSON.parse(
+      readFileSync(join(process.cwd(), 'schemas/warp/v1alpha1/webhook.schema.json'), 'utf8'),
+    ) as { properties: { signatureScheme: { enum: string[] } } };
+    expect(document.properties.signatureScheme.enum).toEqual([
+      'github',
+      'pagerduty',
+      'sentry',
+      'standard_webhooks',
+      'stripe',
+      'vercel',
+    ]);
+  });
+
+  it('accepts the schemes this clone adds, as an overlay at load time', () => {
+    for (const scheme of ['slack', 'linear', 'gitlab', 'teams', 'jira', 'azure_devops']) {
+      // The document carries no name or version: the file path supplies both.
+      const issues = validateDocument('webhook.schema.json', {
+        authMode: 'signature',
+        signatureScheme: scheme,
+        secretName: 'shared-secret',
+      });
+      expect(issues, scheme).toEqual([]);
+    }
   });
 });

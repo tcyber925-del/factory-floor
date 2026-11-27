@@ -17,8 +17,11 @@ import { createAttentionRoutes } from './routes/attention';
 import { createRunRoutes } from './routes/runs';
 import { createWorkItemRoutes } from './routes/work-items';
 import { createEventRoutes } from './routes/events';
+import { createWebhookIngressRoutes } from './routes/intake-webhooks';
 import { EventBus } from './events';
 import { registerStatic } from './static';
+import { deriveKey } from '../core/crypto';
+import type { WorkerDeps } from '../core/orchestrator/worker';
 
 export interface AppDeps {
   db: Db;
@@ -38,9 +41,31 @@ export interface AppDeps {
   events?: EventBus;
 }
 
+/**
+ * `/webhooks/w/:uid/:token` carries a bearer secret in the path. Everything
+ * else is logged unchanged so URLs stay useful for debugging.
+ */
+export function redactUrlToken(url: string): string {
+  return url.replace(/^(\/webhooks\/w\/[^/?]+)\/[^/?]+/, '$1/[redacted]');
+}
+
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: deps.config.env !== 'test',
+    logger:
+      deps.config.env === 'test'
+        ? false
+        : {
+            serializers: {
+              // `url_token` auth puts the secret in the path, and Pino's default
+              // request serializer logs `req.url` verbatim, so the token would
+              // reach the logs. Mask that one segment and leave the rest alone.
+              req: (request) => ({
+                method: request.method,
+                url: redactUrlToken(request.url),
+                remoteAddress: request.ip,
+              }),
+            },
+          },
     // The client address drives the login rate limit, so a client-supplied
     // `X-Forwarded-For` header is only trusted when the deployment says so.
     trustProxy: deps.config.trustProxy,
@@ -48,6 +73,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   const events = deps.events ?? new EventBus();
   app.decorate('domainEvents', events);
+
+  // The same dispatcher the worker and the work-item routes use, so an intake
+  // path can never queue a run the worker would have refused.
+  const workerDeps: WorkerDeps = {
+    db: deps.db,
+    events,
+    dataDir: deps.config.dataDir,
+    secretKey: deps.config.secretKey ?? '',
+    allowCommands: deps.config.allowAgentCommands,
+    demoSpeed: deps.config.demoSpeed,
+    keepWorkspaces: deps.config.keepWorkspaces,
+    runTimeoutMs: deps.config.runTimeoutMs,
+  };
 
   await app.register(cookie, { secret: deps.config.sessionSecret });
   registerErrorHandling(app);
@@ -65,6 +103,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createRunRoutes({ db: deps.db, events }));
   await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createEventRoutes({ db: deps.db, events }));
+  await app.register(
+    createWebhookIngressRoutes({
+      db: deps.db,
+      dataDir: deps.config.dataDir,
+      secretKey: deriveKey(deps.config.secretKey),
+      // A matched webhook starts its TRIAGE run immediately, the same way the
+      // manual route does, instead of waiting for someone to press start.
+      worker: workerDeps,
+    }),
+  );
   await app.register(
     createDefinitionRoutes({
       db: deps.db,

@@ -278,8 +278,64 @@ export type DomainEventType =
   | 'run.event'
   | 'attention.created'
   | 'attention.resolved'
-  | 'pr.updated';
+  | 'pr.updated'
+  | 'automation.updated'
+  | 'webhook.delivery';
 export interface DomainEvent {
   seq: number; type: DomainEventType; factoryId: string; factoryUid: string;
   at: string; workItemUid?: string; data?: Record<string, unknown>;
+}
+
+/** Lowercase provider tags: these are matched against §11.3 filter values. */
+export const AUTOMATION_PROVIDERS = [
+  'github','slack','linear','jira','gitlab','azure_devops','teams','webhook','schedule','factory',
+] as const;
+export type AutomationProvider = (typeof AUTOMATION_PROVIDERS)[number];
+export const AUTOMATION_SOURCES = ['UI','DEFINITION','API'] as const;
+export type AutomationSource = (typeof AUTOMATION_SOURCES)[number];
+export const WEBHOOK_AUTH_MODES = ['token', 'url_token', 'signature'] as const;
+export type WebhookAuthMode = (typeof WEBHOOK_AUTH_MODES)[number];
+export const DELIVERY_OUTCOMES = [
+  'ACCEPTED','UNAUTHORIZED','INVALID_JSON','NOT_FOUND','TOO_LARGE','RATE_LIMITED','DUPLICATE',
+] as const;
+export type DeliveryOutcome = (typeof DELIVERY_OUTCOMES)[number];
+export const OUTBOX_STATUSES = ['SIMULATED','SENT','FAILED'] as const;
+export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
+
+/** §11.2. The envelope every intake path produces before matching. */
+export interface FactoryEvent {
+  id: string;
+  provider: AutomationProvider;
+  event: string;
+  payload: unknown;
+  deliveryId?: string;
+  receivedAt: string;
+  factoryId?: string;
+  headers?: Record<string, string>;
+}
+
+export interface AutomationDto {
+  id: string; uid: string; factoryId: string; factoryUid: string; name: string;
+  provider: AutomationProvider; event: string; filters: Record<string, unknown>;
+  prompt: string; agentId: string | null; enabled: boolean; source: AutomationSource;
+  createdAt: string; updatedAt: string;
+}
+export interface AutomationScheduleDto {
+  id: string; uid: string; automationId: string; cron: string;
+  nextRunAt: string; lastRunAt: string | null; paused: boolean;
+  createdAt: string; updatedAt: string;
+}
+export interface WebhookEndpointDto {
+  id: string; uid: string; factoryId: string; factoryUid: string; name: string;
+  authMode: WebhookAuthMode; enabled: boolean;
+  createdAt: string; updatedAt: string;
+}
+export interface WebhookDeliveryDto {
+  id: string; uid: string; endpointId: string; deliveryId: string;
+  outcome: DeliveryOutcome; receivedAt: string;
+}
+export interface OutboxMessageDto {
+  id: string; uid: string; workItemId: string; conversationId: string | null;
+  provider: string; body: string; status: OutboxStatus;
+  error: string | null; attemptedAt: string | null; createdAt: string;
 }
