@@ -3,6 +3,8 @@ import { NavLink } from 'react-router-dom';
 const links = [
   ['', 'Overview'],
   ['agents', 'Agents'],
+  ['automations', 'Automations'],
+  ['webhooks', 'Webhooks'],
   ['skills', 'Skills'],
   ['routers', 'Routers'],
   ['runners', 'Runners'],

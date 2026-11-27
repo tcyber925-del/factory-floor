@@ -4,6 +4,7 @@ import {
   Boxes,
   Cpu,
   FileCog,
+  Inbox,
   GitBranch,
   KeyRound,
   Layers,
@@ -12,16 +13,18 @@ import {
   Settings,
   ShieldCheck,
   Users,
+  Webhook,
   Wrench,
 } from 'lucide-react';
 import { Navigate, useParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import AppShell from '../components/AppShell';
+import IntakeSummary from '../components/IntakeSummary';
 import WorkItemRow from '../components/WorkItemRow';
 import Skeleton from '../components/ui/Skeleton';
 import { ApiError, api, isUnauthorized, roleLabel } from '../lib/api';
 import { formatDateTime } from '../lib/format';
-import { qk, useFactory, useFactoryResource } from '../lib/queries';
+import { qk, useAutomations, useFactory, useFactoryResource, useWebhooks } from '../lib/queries';
 import type { Agent, ConfigCheck, Repository, Runner, WorkItem, WorkItemStage } from '../lib/types';
 
 const STAGES: WorkItemStage[] = ['TRIAGE', 'SPEC', 'IMPLEMENT', 'REVIEW', 'COMPLETE'];
@@ -41,6 +44,8 @@ const STAGE_BARS: Record<string, string> = {
 };
 
 const CONFIG_LINKS = [
+  ['automations', 'Automations', Inbox],
+  ['webhooks', 'Webhooks', Webhook],
   ['agents', 'Agents', Users],
   ['routers', 'Routers', Route],
   ['runners', 'Runners', Cpu],
@@ -76,6 +81,8 @@ export default function FactoryPage() {
       ),
     enabled: Boolean(uid),
   });
+  const automations = useAutomations(uid);
+  const webhooks = useWebhooks(uid);
   const definition = useQuery({
     queryKey: qk.resource(uid ?? '', 'definition'),
     queryFn: () =>
@@ -235,6 +242,14 @@ export default function FactoryPage() {
                   ))}
                 </div>
               )}
+            </section>
+
+            <section className="mt-8">
+              <IntakeSummary
+                uid={uid ?? ''}
+                automations={automations.data?.automations ?? []}
+                endpoints={webhooks.data?.endpoints ?? []}
+              />
             </section>
 
             <section className="mt-8">

@@ -32,13 +32,17 @@
 - `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9`. Clean reproducible Phase 1 reference.
 - `feat/phase-2-domain`, `feat/phase-3-orchestrator-core`, `feat/phase-3-orchestrator` — merged
   (PR #1, #3, #4 respectively). Kept on origin as history; do not branch from them.
-- Phase 4 work branches from `main`.
+- `feat/phase-4-intake` — Phase 4 (intake). **Local only, not pushed, not merged.** 15 commits
+  ahead of `main`. Everything below describes this branch, not `main`.
+- Phase 5 branches from `main` once Phase 4 merges.
 
 ## 4. Migration status (GitHub)
 - Remote `origin` → `https://github.com/tcyber925-del/warp-software-factory.git` (HTTPS, auth via `gh`).
 - Visibility: private.
-- **CI is configured** (`.github/workflows/ci.yml`): deterministic checks (typecheck, lint, 268
-  unit/API tests, build) plus a Playwright E2E job, on every `push` to `main` and every PR.
+- **CI is configured** (`.github/workflows/ci.yml`): deterministic checks (typecheck, lint, the
+  unit/API suite via `npm test`, build) plus a Playwright E2E job, on every `push` to `main` and
+  every PR. The workflow does not pin a test count, so it does not go stale; the current local
+  figure is in §6.
 - **An advisory AI review is configured** (`.github/workflows/opencode-review.yaml`): runs on PRs,
   posts findings as a comment. It is advisory only — CI is the gate. It can time out (90 min) or
   fail on infrastructure; neither blocks a merge.
@@ -80,8 +84,16 @@ commit): typecheck ✅, lint ✅, tests 223/223 across 33 files ✅, build ✅, 
 production smoke ✅ (`/api/health` returns `worker: idle`, demo harness available, live
 harnesses unavailable), and a manual end-to-end run reached `COMPLETE` with a merged PR.
 
+Last verified for Phase 4 (branch `feat/phase-4-intake` @ `226a931`): typecheck ✅, lint ✅
+0 problems, tests **503/503 across 50 files** ✅, build ✅, E2E **33/33** ✅, production smoke ✅
+(`/api/health` returns `db: ok`, `worker: idle`, `scheduler: idle`). E2E needed the system-Chromium
+workaround below, because this host has no Playwright browser bundle.
+
 E2E on a host without Playwright's bundled Chromium but with a system Chromium: pass
-`launchOptions.executablePath` (`/usr/bin/chromium`) rather than skipping the suite.
+`launchOptions.executablePath` (`/usr/bin/chromium`) rather than skipping the suite. The config
+file must live **inside the repo** — a config in `/tmp` resolves `webServer.command` against
+`/tmp`, so `npm run dev:api` fails with exit 254 and Playwright reports only "was not able to
+start".
 
 ## 7. Environment & secrets
 - `.env.example` lists all variables (APP_URL, PORT, HOST, DATABASE_URL, SESSION_SECRET, FACTORY_SECRET_KEY, DEMO_MODE, TRUST_PROXY, ALLOW_AGENT_COMMANDS, HARNESS_DEMO_SPEED, KEEP_WORKSPACES, OPENAI_*, ANTHROPIC_*, GITHUB_*, SLACK_*, LINEAR_*, JIRA_*, GITLAB_*, AZURE_DEVOPS_*, TEAMS_*).
@@ -125,30 +137,53 @@ E2E on a host without Playwright's bundled Chromium but with a system Chromium: 
   15s app boot + 15s navigation + 15s selector = 45s. PR #4 raises it to 60s and fixes it.
   Treat a red `main` after a stacked merge as a signal to check the *base* PR, not just the tip.
 
-## 12. Next work — Phase 4 (Intake)
-- Scope (spec §22): **automations, the matcher, the scheduler, webhooks, provider adapters,
-  outbox, home.** Detail lives in spec §11.
-- **Nothing for Phase 4 exists yet.** No `automations`, `automation_schedules`,
-  `webhook_endpoints`, `webhook_deliveries`, or `outbox_messages` tables; no routes; no
-  `cron-parser` dependency; no plan doc. Two things were built to receive it: `work_items.
-  source_type` already allows `SCHEDULE|WEBHOOK|INTEGRATION`, and `integrations` already has a
-  `SIMULATED` status for demo mode.
-- **Start with a plan doc**, following the convention of the three existing ones in
-  `docs/superpowers/plans/`. Phase 4 is large enough to want the same two-PR split: core (schema +
-  matcher + scheduler + webhook ingress) and surface (adapters + outbox + intake UI).
-- Highest-risk piece is the **§11.3 automation matcher**: ten ANDed filter operators with explicit
-  edge cases ("missing keys fail `in`, pass `not_in`", depth/leaf/value limits, rejecting a value
-  in both `in` and `not_in`). Write those tests first.
-- Phase 3 delivered: the run queue and lifecycle, the demo harness, local Git worktrees and
-  branches, pull request records, human gates (spec approval, PR review, merge), attention items,
-  and the run and attention API/UI. Recorded in `docs/PHASE_3_ACCEPTANCE.md`.
+## 12. Phase 4 acceptance (complete on branch, not merged)
+- Recorded in `docs/PHASE_4_ACCEPTANCE.md`. Plan: `docs/superpowers/plans/2026-11-24-intake.md`
+  (all 54 checkboxes ticked and verified against code or a command).
+- **State: implemented and verified on `feat/phase-4-intake` @ `226a931`. Not pushed, not merged.**
+  This is the single most important fact for the next session: `main` has no Phase 4 code, so
+  anything you read on `main` will look like Phase 4 was never built.
+- Delivered: the `automations`, `automation_schedules`, `webhook_endpoints`,
+  `webhook_deliveries`, and `outbox_messages` tables; the pure §11.3 matcher; the §11.4
+  `cron-parser` scheduler with an atomic per-tick claim; §11.5 custom webhook ingress with a
+  token-bucket rate limit and a delivery log; provider routes with follow-up continuation; the
+  outbox; automations and webhooks as definition-tree documents; the automation and webhook
+  admin UI; and a seeded delivery history. One new dependency: `cron-parser`.
+- Highest-risk piece was the §11.3 matcher, as predicted: four ANDed filter operators (`in`,
+  `not_in`, `exists`, `contains`), where "missing key fails `in` but passes `not_in`" and "a value
+  in both `in` and `not_in` is rejected" are the counter-intuitive cases. 26 tests cover it; the
+  module touches no database, clock, network, or randomness.
+- Invariants established here, now in `AGENTS.md`: automations, schedules, and webhooks with
+  `source = DEFINITION` are read-only through the API (update and delete return `409`, as does any
+  schedule mutation on such an automation); and webhook credentials are verified over the raw
+  bytes before the body is parsed, so a rejected body becomes a delivery outcome rather than a
+  `400` first.
+- Five deliberate deviations from the plan as written are listed in the acceptance doc under
+  "Deviations from the plan". The two worth knowing before touching this code: the auth order
+  (verify, then parse) is load-bearing and was a bug fix, not a style choice; and
+  `SLACK_SIGNATURE` / `NONE` are declared in `WebhookAuthMode` but are not settable, because
+  Slack deliveries arrive on the provider route which verifies its own scheme.
 - Constraints carried forward: do not break Phase 1–3 tests; one active stage-advancing run per
-  work item; worktrees are per-run and cleaned up; approvals and merges are human gates enforced
-  server-side; the demo harness must produce real Git branches, commits, diffs, tests, and PR
-  records; live harnesses stay unavailable until Phase 6.
-- Phase 3 known limits: live harnesses, Computer Use, remote runners, and multi-repo PR fan-out
-  are not implemented. Phase 4 webhooks will therefore start runs that only the demo harness can
-  execute — state this in the Phase 4 acceptance doc so it is not mistaken for a regression.
+  work item; `transitionWorkItem` is still the only writer of `stage`/`status`/`checkpoint`;
+  approvals and merges are human gates enforced server-side.
+- Phase 4 known limits: intake starts runs that only the **demo harness** can execute, because
+  live harnesses stay unavailable until Phase 6. Real outbound provider calls (a real Slack reply,
+  a real GitHub PR through a provider API) are also Phase 6; Phase 4 writes the outbox row and
+  records the attempt. `openai` and `anthropic` report `unavailable` without credentials, and
+  `claude-code` and `codex` report `unknown` until their CLIs are probed.
+
+## 12a. Next work — Phase 5 (Measurement)
+- Merge `feat/phase-4-intake` first; Phase 5 branches from `main` after that.
+- Scope (spec §22): **dashboard metrics and charts, scorers, benchmarks, self-improvement.**
+  Detail lives in spec §11 and the metrics/scorer/benchmark tables in §10 (`metrics_daily`,
+  `scorers`, `scorer_results`, `benchmarks`, `benchmark_tasks`, `benchmark_runs`,
+  `benchmark_trials`, `self_improvement_proposals`).
+- Phase 4 left one thing in place for it: `runs` already carries `input_tokens`, `output_tokens`,
+  and `cost_cents` per run (`src/db/schema.ts`), so cost and token metrics have a source.
+  `metrics_daily` and the scorer/benchmark tables named in spec §10 **do not exist yet** — Phase 5
+  adds them. The spec's §10 table list is the target shape, not the current schema.
+- Start with a plan doc in `docs/superpowers/plans/`, as Phases 1–4 each did. Do not plan it
+  against a `main` that lacks Phase 4.
 
 ## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).
