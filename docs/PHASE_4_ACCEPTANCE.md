@@ -3,8 +3,10 @@
 Phase 4 makes work arrive from a source other than a human typing into the web chat. This
 record states what shipped, how it is verified, and what is deliberately absent.
 
-Branch: `feat/phase-4-intake`. Started from `main` @ `c7f864a` and rebased onto the current
-`main` @ `cdda174`; the branch contains all of `main`, so the merge is fast-forwardable.
+Landed on `main` as two PRs: #10 (`feat/phase-4-intake-core`, squash-merged as `7881ae6`) and
+#13, which merges `feat/phase-4-intake-core` onto `main` for the surface half. #11 had been
+merged into its stacked base rather than `main`, so the surface half needed a real merge — the
+trees matched but the squash-merge SHA diverged, so a fast-forward was not possible.
 Plan: `docs/superpowers/plans/2026-11-24-intake.md`.
 Spec: `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md` (§11, §12, §22).
 
@@ -103,7 +105,7 @@ All commands run from the repository root. Record the observed result, not the e
 |---|---|---|
 | Typecheck | `npm run typecheck` | exit 0 |
 | Lint | `npm run lint` | exit 0, 0 problems |
-| Unit + API tests | `npm test` | 50 files, 503 tests passing |
+| Unit + API tests | `npm test` | 53 files, 627 tests passing |
 | Production build | `npm run build` | exit 0 |
 | E2E | `npm run test:e2e` | 33 tests passing |
 | Production smoke | `PORT=3000 APP_URL=http://localhost:3000 npm start` then `curl -fsS http://localhost:3000/api/health` | `{"status":"ok","db":"ok","worker":"idle","scheduler":"idle",...}` |
@@ -112,16 +114,16 @@ Phase 4's own coverage:
 
 | Area | Test file | Tests |
 |---|---|---|
-| Matcher (§11.3) | `tests/unit/matcher.test.ts` | 26 |
-| Envelope, normalizers, continuation | `tests/unit/intake.test.ts` | 13 |
-| Scheduler (§11.4) | `tests/unit/scheduler.test.ts` | 22 |
-| Webhook auth, bucket, delivery log (§11.5) | `tests/unit/webhook-delivery.test.ts` | 12 |
-| Webhook auth schemes | `tests/unit/webhook-auth.test.ts` | 25 |
+| Matcher (§11.3) | `tests/unit/matcher.test.ts` | 29 |
+| Envelope, normalizers, continuation | `tests/unit/intake.test.ts` | 17 |
+| Scheduler (§11.4) | `tests/unit/scheduler.test.ts` | 25 |
+| Webhook auth, bucket, delivery log (§11.5) | `tests/unit/webhook-delivery.test.ts` | 16 |
+| Webhook auth schemes | `tests/unit/webhook-auth.test.ts` | 44 |
 | Webhook ingress routes | `tests/api/webhooks.test.ts` | 13 |
-| Automation routes | `tests/api/automations.test.ts` | 9 |
+| Automation routes | `tests/api/automations.test.ts` | 10 |
 | Schedule routes | `tests/api/schedules.test.ts` | 8 |
-| Webhook endpoint routes, delivery log | `tests/api/webhook-endpoints.test.ts` | 11 |
-| Provider webhook routes | `tests/api/intake.test.ts` | 8 |
+| Webhook endpoint routes, delivery log | `tests/api/webhook-endpoints.test.ts` | 16 |
+| Provider webhook routes | `tests/api/intake.test.ts` | 35 |
 | Intake UI | `tests/e2e/intake.spec.ts` | 6 |
 
 The E2E suite also still covers the Phase 1–3 specs. `tests/e2e/intake.spec.ts` checks that the
@@ -181,9 +183,11 @@ Run `npm run dev` and open `http://localhost:5173`. Log in as `ada@acme.dev` / `
   remain Phase 6.
 - **Rate limit is per-process.** The 60/minute token bucket lives in memory, so it is per API
   process, not cluster-wide. A restart clears it.
-- **Delivery log is trimmed.** It retains the most recent 100 entries per endpoint rather than
-  growing without bound; older deliveries are dropped.
-- **Two declared auth modes are not settable.** `WebhookAuthMode` also declares `SLACK_SIGNATURE`
-  and `NONE`, which no route accepts and no verifier handles: endpoint creation allows
-  `BEARER`/`URL_TOKEN`/`GITHUB_SIGNATURE`, and Slack deliveries go through the provider route,
-  which verifies its own signature. The declarations are display-level only.
+- **Delivery log is trimmed per outcome class.** Each endpoint retains the most recent 100
+  `ACCEPTED` deliveries and the most recent 100 of every other outcome, rather than growing
+  without bound. The two classes are trimmed separately on purpose: `ACCEPTED` is the
+  duplicate-detection record, so a burst of rejected traffic must not evict one — that would let
+  a late provider retry look new and create a second work item.
+- **Endpoint auth modes.** All three declared modes are settable and verified: `token`,
+  `url_token`, and `signature`. Provider routes (Slack, Linear, GitHub, GitLab, Teams, Jira,
+  Azure DevOps) do not use an endpoint's `authMode`; they verify with their own provider scheme.
