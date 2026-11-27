@@ -54,7 +54,7 @@ is `uuid()` v4, not a prefixed ULID, matching the existing convention. `src/core
 - **Stage medians do not sum.** §18.1 says so directly. Never assert `kickoff→PR + PR→review + review→merge === kickoff→merge`; a test that does will fail on real data and the metric is still right.
 - **Autonomy is a PR ratio, not a run ratio**: merged PRs with `human_push_count = 0` over merged PRs, both restricted to the range. An empty denominator yields `null`, not `0`, so the UI can show "no data" instead of "0%".
 - **Cost is integer cents everywhere.** No floats in the database or the API. Rates are stored as integer cents-per-million-tokens or cents-per-minute **per model**. Apply each run's own model rates to its own tokens, accumulate exact integer numerators, add one platform fee **per run row**, and round exactly once at the end (Task 2 step 3 spells out the order).
-- **Subtree cost is attributed by root runs only.** Each root run's subtree cost is split across that root's own PRs; child runs are never attributed separately, or their cost counts twice.
+- **Subtree cost is attributed by root runs only.** Each root run's whole subtree cost is split across every PR in that subtree, so each PR is attributed once; child runs are never attributed separately, or their cost counts twice.
 - **A benchmark trial is a real run.** It goes through `enqueueRun` and the existing worker, carries `metadata.benchmarkRunId` and `metadata.trialId`, and appears in the normal run list. Do not build a second execution path.
 - **Scoring never mutates the run.** A scorer result is a separate row. `runs.status` is not touched by scoring, including a failing score.
 - **Scoring is idempotent per `(scorer_id, run_id)`.** On-demand dispatch replaces the prior result (delete-then-insert in one transaction, or upsert on a unique index). Automatic sampling must not create duplicates when the same terminal run is observed twice.
@@ -255,7 +255,8 @@ git add -A && git commit -m "feat(measurement): migration 0006, models, and id p
 - A run with 1,000,000 input and 500,000 output tokens at 300/1500 cents per million costs `300 + 750 = 1050` cents.
 - Compute minutes round up to whole cents only at the end; a 0.4-cent result is `0`, a 0.6-cent result is `1`.
 - A run's total includes its children's tokens and compute.
-- A platform fee of 25 cents applies once per run, not once per child.
+- A platform fee of 25 cents applies **once per run row** — a parent with two children pays 75
+  cents of fees, not 25.
 - A run with two PRs splits its cost evenly, and the two shares sum exactly to the total (no lost cent — assign the remainder to the first PR and test it).
 - A run with no PR contributes to total cost but not to per-PR cost.
 - An unknown model uses the default rate rather than throwing.
@@ -276,10 +277,13 @@ model rates to its own tokens, accumulate exact numerators, and round exactly on
    it to a running numerator.
 2. Convert each run's compute minutes the same way (numerator `minutes * ratePerMinute`,
    denominator `1`), again per run.
-3. Add the platform fee **once per run row in the subtree**. A parent with two children pays three
-   fees. (An earlier draft's test said "once per run, not once per child", which contradicted
-   this; the fee is per `runs` row. The test must match this rule.)
-4. Round the single accumulated total once: `Math.round(totalNumerator / denominator)`.
+3. Add the platform fee **once per run row in the subtree** — a parent with two children pays three
+   fees. The Step 1 test must assert exactly that.
+4. **Bring everything to one common denominator before summing.** Token numerators are over
+   `1_000_000`, compute numerators are over `1`, and the platform fee is already whole cents. Scale
+   compute and fee numerators by `1_000_000` so every term is over `1_000_000`, sum, then round once:
+   `Math.round(totalNumerator / 1_000_000)`. Mixing denominators and dividing by one of them is
+   dimensionally wrong and would under-report compute cost by six orders of magnitude.
 
 Rounding each component separately can differ from one final rounding by a cent, which is why the
 order is specified. Add a test whose rates and token counts make per-component rounding and final
@@ -287,13 +291,16 @@ rounding disagree, and assert the final rounding wins. Add a second test with a 
 **different models** whose result differs from billing both at either single rate — that is the
 test that catches the summed-tokens bug.
 
-**No double counting across PRs (#6).** Subtree cost is attributed to PRs by **root runs only**:
-for each run with no `parent_run_id`, compute its subtree cost and split it across *that root run's
-own* PRs. Child runs are then never independently attributed, because their cost is already inside
-their root's subtree. Implement attribution as an explicit walk over root runs — not by iterating
-all runs — and test the case where both a parent and a child have a PR: the child's PR receives a
-share of the parent's subtree, and the total across all PRs equals the total across all root
-subtrees, with no run counted twice.
+**No double counting across PRs (#6).** The unit of attribution is the **root run**: for each run
+with no `parent_run_id`, compute its whole subtree cost once, then split that amount evenly across
+**every PR produced anywhere in that subtree** (the root's own PRs *and* its descendants' PRs), so
+each PR is attributed exactly once. Child runs are never attributed independently — their cost is
+already inside the root's total. A root with no PR anywhere in its subtree contributes to total run
+cost but to no per-PR cost.
+
+Implement as an explicit walk over root runs, never by iterating all runs. Test the case where both
+a parent and a child have a PR: the child's PR receives a share of the parent's subtree, the sum
+across all PRs equals the sum across all root subtrees, and no run is counted twice.
 
 - [ ] **Step 4: Run the test** → PASS. Run `npx tsc --noEmit` → clean.
 
@@ -418,8 +425,10 @@ actually succeeded. So:
 
 1. `runs.ts` exports `onRunFinished(listener)` — a module-level listener list, registered at server
    boot in `src/server/app.ts`. Nothing in `runs.ts` imports anything from Phase 5.
-2. `finishRun` **commits first, then invokes listeners after the transaction**, each in a
-   `try/catch` that logs and swallows. A listener failure must never fail a run.
+2. `finishRun` **commits first, then invokes listeners at the very end of the function** — after
+   the transaction *and* after its `transitionWorkItem` side effects (`src/core/runs.ts:513-560`),
+   so a listener observes the settled work item, not a stale one. Each listener runs in a
+   `try/catch` that logs and swallows; a listener failure must never fail a run.
 3. `scorers.ts` registers its sampling listener; `metrics-cache.ts` registers its cache-update
    listener; `benchmarks.ts` registers its trial-advance listener. Order does not matter because
    each is independent and idempotent.
@@ -475,8 +484,9 @@ git add -A && git commit -m "feat(measurement): scorers, deterministic demo judg
 - Create: `src/core/benchmarks.ts`, `src/core/benchmark-results.ts`, `src/server/routes/benchmarks.ts`
 - Modify: `src/server/app.ts` (register the trial-advance listener),
   `src/core/orchestrator/lifecycle.ts` (`NextDispatchInput.isBenchmark`, `nextDispatchFor` returns
-  `null` for benchmark items), `src/db/schema.ts` + `0006_measurement.sql`
-  (`benchmark_runs.concurrency`)
+  `null` for benchmark items), **`src/core/orchestrator/worker.ts`** (`dispatchNextRun` must read the
+  `benchmark` label and pass `isBenchmark`, or the guard never fires), `src/db/schema.ts` +
+  `0006_measurement.sql` (`benchmark_runs.concurrency`)
 - Test: `tests/unit/benchmark-results.test.ts`, `tests/api/benchmarks.test.ts`
 
 **Interfaces:**
@@ -493,21 +503,28 @@ enqueued as this plan first described. The fixes below add the `onRunFinished` h
 a dispatch guard to `lifecycle.ts`; `EnqueueRunInput` itself stays as it is (point 6). Resolve it
 explicitly:
 
-1. **Every trial gets a real work item, created at `IMPLEMENT`, labelled `benchmark`.** Not at
-   `TRIAGE`: a trial *is* an implementation run, and `finishRun` only advances a work item whose
-   stage the run owns (`ownsWorkItemStage`, `src/core/runs.ts:99-102`). A `TRIAGE` item with an
-   `IMPLEMENT` run never advances, stays `ACTIVE/TRIAGE`, and then
-   `dispatchNextRun` → `nextDispatchFor` (`src/core/orchestrator/lifecycle.ts:57-75`) queues a
-   *stray triage run* for it after every finished run (`worker.ts:465-480`). Each trial would spawn
-   an extra run, pollute its own results, and consume queue slots.
+1. **Every trial gets a real work item, created at `TRIAGE` (the only stage `createWorkItem`
+   writes — `src/core/work-items.ts:70-83`), labelled `benchmark`.** The item is then moved to
+   `IMPLEMENT` by a legal `transitionWorkItem` call (`LEGAL_STAGE_EDGES.TRIAGE` includes
+   `IMPLEMENT`, `src/core/work-items.ts:211-219`), and the trial's run runs at `IMPLEMENT`.
+   The `isBenchmark` guard in point 2 is what stops the dispatch loop: without it, the finished
+   item is still `ACTIVE`, and `dispatchNextRun` → `nextDispatchFor`
+   (`src/core/orchestrator/lifecycle.ts:57-75`) queues a stray run for it after every finish
+   (`worker.ts:465-480`).
 2. **Trial work items are excluded from dispatch.** Even at `IMPLEMENT` a finished trial item is
    still `ACTIVE`, so `nextDispatchFor` would queue another `IMPLEMENT` run. Extend
    `NextDispatchInput` with `isBenchmark: boolean` and have `nextDispatchFor` return `null` when it
    is true. Detect it from the `benchmark` label on the work item. This is the primary guard and it
    holds regardless of ordering.
-3. **Settle the item after the trial run finishes.** When the trial's run reaches a terminal state,
-   the trial orchestration marks its work item `COMPLETE` (or `CANCELLED` when the benchmark run was
-   cancelled) so the inbox shows a finished trial rather than an orphan. Hygiene, not the guard.
+3. **Settle the item after the trial run finishes, using only legal edges.** `LEGAL_STAGE_EDGES`
+   does **not** allow `IMPLEMENT → COMPLETE` (`IMPLEMENT: ['REVIEW','SPEC','CANCELLED']`), so a
+   finished trial must not be marked `COMPLETE` from `IMPLEMENT` — that throws `409`. Instead:
+   a successful trial moves `IMPLEMENT → REVIEW → COMPLETE` is **not** wanted either (it would
+   enqueue a review run). The correct settlement is to transition to `CANCELLED` with a reason of
+   `benchmark trial finished`, or — preferred — to leave the stage and set only
+   `toStatus: 'COMPLETE'` on the existing `transitionWorkItem` API if it permits a status-only
+   update. **Verify which the API allows before implementing; do not assume.** Either way the
+   `isBenchmark` guard (point 2) is the correctness fix and settlement is cosmetic.
 4. **Use `source_type='API'`.** `work_items.source_type` is a CHECK constraint limited to
    `('MANUAL','API','SCHEDULE','WEBHOOK','INTEGRATION')` (`src/db/migrations/0002_domain.sql:167`),
    so inventing `BENCHMARK` would fail at insert. The origin is already carried by
@@ -559,7 +576,11 @@ explicitly:
 
 - [ ] **Step 3: Implement suites, launch, trial orchestration, and results**
 
-Trials run sequentially by default; a `concurrency` of 1 is the safe default for SQLite and is what the tests assert. Each trial calls `enqueueRun` with the task prompt, the configuration's harness/model/runner, and `metadata` linking it back. On terminal success, score the trial with the selected scorers and store the mean.
+Trials run sequentially by default; `benchmark_runs.concurrency` defaults to 1, which is the safe
+default for SQLite and what the tests assert. Each trial calls `enqueueRun` with the task prompt and
+the configuration's **`harness`** only — `model` and `runner` are recorded on the trial row and in
+`metadata` for display, never passed to `enqueueRun`, because it does not accept them and the worker
+does not read them (point 6). Scoring happens in the `onRunFinished` listener, not here.
 
 - [ ] **Step 4: Run the tests** → PASS. Full suite + `tsc` → clean.
 
@@ -597,8 +618,10 @@ helpers in `src/core/git.ts`:
 1. Pick the target repository: the factory's **first repository in `repository_id` order** (the same
    one the demo seed marks primary). If the factory has no repository, fail with
    `400 repository_required` rather than creating a proposal that cannot become a PR.
-2. `createSeededBranch(repoDir, branch, baseBranch)` for `self-improvement/<scorer>-<short-hash>`
-   off the factory's default branch, then `createWorktree` for the edit.
+2. `createSeededBranch(repoDir, branch, baseBranch, message)` — the signature is
+   `(repoDir, branch, base, message)` (`src/core/git.ts:44-49`); a three-argument call would fail
+   `tsc` — for `self-improvement/<scorer>-<short-hash>` off the factory's default branch, then
+   `createWorktree` for the edit.
 3. Write the proposed change — for the demo analyzer, an edit to the affected agent's prompt or the
    scorer's instructions file — and `commitAll(workspace, message)`.
 4. `diffAgainstBase` for the PR body's stats, then `openLocalPr` with the real
@@ -656,7 +679,9 @@ Extend `tests/unit/seed.test.ts` to assert:
 - 90 days of runs exist with a mix of statuses, and at least one run per day in the last 30.
 - PRs include autonomous and human-pushed examples, and at least one of each size band.
 - ~20 runs have scorer results with non-empty reasoning.
-- One benchmark suite exists with two completed runs and three configurations.
+- One benchmark suite exists with two completed runs and three configurations. **Seeded trials are
+  written directly** (rows in `benchmark_trials` with `run_id` pointing at seeded run rows), never
+  by calling `launchBenchmark` — the seed must not enqueue real work or start the worker.
 - One `OPEN` self-improvement proposal exists with a `pull_request_id`.
 - A `by-task` router exists.
 - **One local verification run exists with `SCREENSHOT` artifacts attached to its PR** (spec §19.5).
@@ -666,7 +691,11 @@ Extend `tests/unit/seed.test.ts` to assert:
   artifact, and that artifact's `run_id` matches the PR's run. This is the evidence trail §10.6
   describes.
 - The seed is idempotent: running it twice does not duplicate.
-- Dashboard metrics on the seeded factory are non-zero and internally consistent (autonomy between 0 and 1, medians non-null).
+- Dashboard metrics on the seeded factory are non-zero and internally consistent (autonomy
+  between 0 and 1). The 90-day seed **must populate `first_review_at` on most merged PRs** — the
+  existing `seed-runs.ts:547` writes `null` for every PR, which would make the review-stage median
+  `null` — and the assertion is that the headline kickoff→merge median is non-null, not that every
+  stage median is.
 
 - [ ] **Step 2: Run it and confirm it fails** → FAIL.
 
