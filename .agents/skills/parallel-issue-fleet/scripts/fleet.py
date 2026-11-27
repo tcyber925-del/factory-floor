@@ -20,7 +20,7 @@ Usage:
     fleet.py list
     fleet.py sandboxes [--status PAUSED]
     fleet.py verify-isolation [--conv <id>]
-    fleet.py readiness --body issue.md     # exit 0 ready, 1 not ready; JSON on stdout
+    fleet.py readiness --body issue.md     # 0 dispatchable, 1 unspecified; JSON on stdout
 
 Environment:
     OPENHANDS_API_KEY   Cloud API key (required)
@@ -117,34 +117,54 @@ TRIAGE_END = "<!-- openhands-ai-triage:end -->"
 # agent compose the block, which a live run rendered as `**Acceptance
 # criteria.**` followed by a numbered list. Only the two markers are guaranteed
 # in legacy mode, so parse both shapes and never trust an inner heading alone.
-_CHECKBOX = re.compile(r"^-\s*\[ \]\s*(.+)$")
-_NUMBERED = re.compile(r"^\d+\.\s*(.+)$")
 _GUARDED_CRITERIA = re.compile(r"^###\s*Acceptance Criteria\s*$", re.IGNORECASE)
 _LEGACY_CRITERIA = re.compile(r"^\*\*Acceptance criteria\.?\*\*\s*$", re.IGNORECASE)
+
+# An issue that was never triaged may still carry its own acceptance criteria.
+# Only an explicit heading counts; a passing mention of the phrase in prose does
+# not, or every issue that discusses criteria would look dispatchable.
+_WRITTEN_CRITERIA = re.compile(
+    r"^(?:#{1,6}\s*|\*\*)\s*acceptance criteria\s*:?\s*(?:\*\*)?\s*$", re.IGNORECASE
+)
+_ANY_LIST_ITEM = re.compile(r"^(?:[-*]\s*(?:\[[ xX]\]\s*)?|\d+\.\s*)(.+)$")
+
+
+def _collect_list(lines: list[str], start: int) -> list[str]:
+    """Collect the list that follows a criteria heading, stopping at prose."""
+    criteria: list[str] = []
+    for line in lines[start:]:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = _ANY_LIST_ITEM.match(stripped)
+        if match:
+            criteria.append(match.group(1).strip())
+            continue
+        # Any other content ends the list: both triage formats and written
+        # criteria are followed by prose (rationale, disclosure) that is not
+        # itself a criterion.
+        if criteria:
+            break
+    return criteria
 
 
 def _criteria_from(block: str) -> list[str]:
     """Pull criteria out of a triage block in either supported format."""
-    criteria: list[str] = []
-    collecting = False
-    for line in block.splitlines():
+    lines = block.splitlines()
+    for index, line in enumerate(lines):
         stripped = line.strip()
         if _GUARDED_CRITERIA.match(stripped) or _LEGACY_CRITERIA.match(stripped):
-            collecting = True
-            continue
-        if not collecting:
-            continue
-        if not stripped:
-            continue
-        match = _CHECKBOX.match(stripped) or _NUMBERED.match(stripped)
-        if match:
-            criteria.append(match.group(1).strip())
-            continue
-        # Any other content ends the list: legacy blocks continue with prose
-        # (priority rationale, the disclosure line) after the criteria.
-        if criteria:
-            break
-    return criteria
+            return _collect_list(lines, index + 1)
+    return []
+
+
+def written_criteria(body: str) -> list[str]:
+    """Criteria the issue itself states under an acceptance-criteria heading."""
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        if _WRITTEN_CRITERIA.match(line.strip()):
+            return _collect_list(lines, index + 1)
+    return []
 
 
 def triage_block(body: str) -> str | None:
@@ -159,29 +179,52 @@ def triage_block(body: str) -> str | None:
 
 
 def readiness(body: str) -> dict:
-    """Decide whether an issue body is ready to dispatch.
+    """Report whether an issue is specified well enough to dispatch.
 
-    Block presence is the only ready signal: `ready-for-dev` is applied only when
-    the deployment configures an authorized-writers triage policy, so it is not a
-    reliable fallback.
+    Two things specify an issue: a triage block, or acceptance criteria written
+    into the body itself. Triage is preferred because its criteria are
+    independent of the text the worker read; written criteria are accepted
+    because the alternative is not dispatching a perfectly clear issue. The
+    caller is told which one applied so review can state its own weakness.
+
+    `ready-for-dev` is not a fallback signal: it is applied only when the
+    deployment configures an authorized-writers triage policy.
     """
     block = triage_block(body)
-    if block is None:
+    if block is not None:
+        criteria = _criteria_from(block)
+        if criteria:
+            return {"ready": True, "source": "triage", "reason": None, "criteria": criteria}
+        # A block that exists but cannot be read is a malformed block, not an
+        # absent one. Do not fall back to written criteria here: triage spoke,
+        # and silently ignoring it would hide the defect.
         return {
             "ready": False,
-            "reason": "no triage block; the issue is untriaged or triage returned "
-            "decision_needed. Read its triage comment, answer the questions, and re-run.",
-            "criteria": [],
-        }
-    criteria = _criteria_from(block)
-    if not criteria:
-        return {
-            "ready": False,
+            "source": "triage",
             "reason": "triage block present but no readable criteria; the block may be "
             "malformed. Read it as prose before dispatching.",
             "criteria": [],
         }
-    return {"ready": True, "reason": None, "criteria": criteria}
+
+    criteria = written_criteria(body)
+    if criteria:
+        return {
+            "ready": True,
+            "source": "written",
+            "reason": "no triage block; dispatching on the issue's own acceptance criteria. "
+            "These are not independent of the worker's reading, so the review report must "
+            "say so.",
+            "criteria": criteria,
+        }
+
+    return {
+        "ready": False,
+        "source": None,
+        "reason": "no triage block and no written acceptance criteria; the issue is "
+        "unspecified. Run triage and answer its questions, or write the criteria into the "
+        "issue, then re-run.",
+        "criteria": [],
+    }
 
 
 # ---------------------------------------------------------------- ledger
@@ -973,7 +1016,8 @@ def cmd_readiness(args) -> None:
 
     result = readiness(body)
     print(json.dumps({"ok": True, **result}, indent=2))
-    # Non-zero on not-ready so a coordinator can gate on the exit status alone.
+    # Exit 1 means the issue is unspecified from both sources. Written criteria
+    # count as specified, so this is the only case that blocks dispatch.
     raise SystemExit(0 if result["ready"] else 1)
 
 
@@ -1051,7 +1095,7 @@ def main() -> None:
 
     gate = sub.add_parser(
         "readiness",
-        help="gate an issue body on its triage block (exit 0 ready, 1 not ready)",
+        help="report whether an issue is specified enough to dispatch (0 yes, 1 no)",
     )
     gate.add_argument("--body", help="file holding the issue body; omit to read stdin")
     gate.set_defaults(func=cmd_readiness)

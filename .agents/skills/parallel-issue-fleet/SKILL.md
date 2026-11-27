@@ -106,36 +106,50 @@ That comment format is only guaranteed in **guarded CLI mode**, where `render()`
 legacy direct mode the agent writes the comment itself and formats it freely — a live run emitted
 `**Decision: needs a decision before development can be scoped**` followed by a numbered list. So
 do not parse the comment's heading or bullet style. Treat the **presence of the marker block in
-the body** as the only ready signal, and read the comment as prose for a human to answer.
+the body** as the only signal *triage itself* gives, and read the comment as prose for a human to
+answer. An absent block means triage said nothing, not that the issue is unworkable.
 
 Its contract is strict: `ready` requires `criteria` and no `questions`; `decision_needed`
-requires `questions` and no criteria. Readiness is therefore binary: either the marker block is
-present or it is not.
+requires `questions` and no criteria. So the *presence of the block* is binary, and it is the
+signal triage gives you — but it is not the only way to specify an issue.
 
-Gate the plan on it. Do not hand-roll the parse — `fleet.py readiness` does it, handling both
-output formats, and exits non-zero when the issue is not ready:
+Check for it before dispatch. Do not hand-roll the parse — `fleet.py readiness` does it, handling
+both output formats and both specification sources:
 
 ```bash
 # save the body the API returned, then gate on the exit status
 gh api "repos/$REPO/issues/$N" -q .body > /tmp/issue.md
 python3 .agents/skills/parallel-issue-fleet/scripts/fleet.py readiness --body /tmp/issue.md
-# -> {"ok": true, "ready": true, "reason": null, "criteria": [...]}   exit 0
-# -> {"ok": true, "ready": false, "reason": "...", "criteria": []}    exit 1
+# -> {"ready": true,  "source": "triage",  "reason": null, "criteria": [...]}   exit 0
+# -> {"ready": true,  "source": "written", "reason": "...", "criteria": [...]}  exit 0
+# -> {"ready": false, "source": null,      "reason": "...", "criteria": []}     exit 1
 ```
+
+**Exit 0 means dispatchable, from either source.** `source` tells you which:
+
+- `triage` — an independent block. Use its criteria as the review's source of truth.
+- `written` — the issue's own criteria. Dispatchable, but the worker read the same text, so the
+  review report must state that its criteria were not independently established.
+- `null` — neither is present. This is the only hard stop: run triage, or write the criteria in.
 
 Pipe the `criteria` array into the worker brief and the review prompt. `ready-for-dev` is only
 applied when the deployment configures an `authorized-writers` triage policy, so the label is not
-a reliable signal on a default deployment; block presence is.
+a reliable signal on a default deployment; the `source` field is.
 
-- **Dispatch only issues carrying the `openhands-ai-triage:start` block.** Where the label exists,
-  that is `ready-for-dev`.
-- **Never dispatch an issue with no marker block.** Its questions are unanswered, so a worker
-  would guess. Read the triage comment, answer the questions, let triage re-run, and dispatch once
-  it produces the block. The block's absence — not any wording in the comment — is the signal.
-- **Review against the `### Acceptance Criteria` list, not your own reading of the issue.**
-  This is the point of triage: it is an *independent* source of truth. In review, a diff that
-  satisfies the issue text but not the criteria is a failed diff. In legacy direct mode the list
-  is numbered prose instead, so pass it to the review prompt verbatim rather than by heading.
+- **Dispatch an issue when it is *specified*, not when it merely has a block.** Two things
+  specify an issue: an independent triage block, or acceptance criteria already written into the
+  issue body that are complete and testable. Either is enough; triage is not a prerequisite.
+- **When neither is present, do not dispatch.** The worker would guess. Run triage, answer its
+  questions, and dispatch once it produces a block — or write the criteria into the issue
+  yourself. An untriaged issue with no written criteria is the only hard stop.
+- **Say which source the review used.** A triage block is an independent check; criteria you or
+  the issue author wrote are not, because the worker read the same text. When review rests on
+  written criteria, the report must say so, so a misread issue is not mistaken for a verified one.
+- **Review against the criteria, not your own reading of the issue.** A diff that satisfies the
+  issue text but not the criteria is a failed diff. With a triage block the list is independent.
+  Without one, use the issue's own written criteria — weaker, because the worker read the same
+  text, which is exactly the gap this rule exists to narrow. In legacy direct mode the triage list
+  is numbered prose, so pass it to the review prompt verbatim rather than by heading.
 
 The station is a separate catalog automation with its own schedule; this skill does not create
 it. Set it up with the `software-factory` or `openhands-automation` skill. It is LLM-backed, so
