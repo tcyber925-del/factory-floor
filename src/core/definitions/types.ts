@@ -57,7 +57,13 @@ export interface ParsedRouter {
   routing: unknown;
   sourcePath: string;
 }
-export interface ParsedPreserved { path: string; document: SchemaDocument | null; data: unknown }
+export interface ParsedPreserved {
+  path: string;
+  document: SchemaDocument | null;
+  data: unknown;
+  /** Markdown body after the frontmatter fence; the prompt for an automation. */
+  body?: string;
+}
 
 export interface ParsedDefinition {
   factory: Record<string, unknown> & {

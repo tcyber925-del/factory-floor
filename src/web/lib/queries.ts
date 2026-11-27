@@ -1,6 +1,13 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { api, type FactoryWithRole } from './api';
-import type { AccessMember, FactoryDetail } from './types';
+import type {
+  AccessMember,
+  AutomationScheduleSummary,
+  AutomationSummary,
+  FactoryDetail,
+  WebhookDeliverySummary,
+  WebhookEndpointSummary,
+} from './types';
 
 export const qk = {
   me: ['me'] as const,
@@ -12,6 +19,13 @@ export const qk = {
   messages: (uid: string) => ['work-item', uid, 'messages'] as const,
   run: (uid: string) => ['run', uid] as const,
   attention: (status?: string) => ['attention', status ?? 'all'] as const,
+  automations: (uid: string) => ['factory', uid, 'automations'] as const,
+  automation: (uid: string, automationUid: string) =>
+    ['factory', uid, 'automations', automationUid] as const,
+  webhooks: (uid: string) => ['factory', uid, 'webhooks'] as const,
+  webhook: (uid: string, webhookUid: string) => ['factory', uid, 'webhooks', webhookUid] as const,
+  deliveries: (uid: string, webhookUid: string) =>
+    ['factory', uid, 'webhooks', webhookUid, 'deliveries'] as const,
 };
 
 export function useFactories() {
@@ -58,4 +72,60 @@ export function invalidateFactory(queryClient: QueryClient, uid: string): void {
   void queryClient.invalidateQueries({ queryKey: qk.factory(uid) });
   void queryClient.invalidateQueries({ queryKey: ['factories'] });
   void queryClient.invalidateQueries({ queryKey: ['work-items'] });
+}
+
+/** Intake lists use their own envelope keys, so they do not fit `useFactoryResource`. */
+export function useAutomations(uid: string | undefined) {
+  return useQuery({
+    queryKey: qk.automations(uid ?? ''),
+    queryFn: () => api<{ automations: AutomationSummary[] }>(`/api/app/factories/${uid}/automations`),
+    enabled: Boolean(uid),
+  });
+}
+
+export function useAutomation(uid: string | undefined, automationUid: string | undefined) {
+  return useQuery({
+    queryKey: qk.automation(uid ?? '', automationUid ?? ''),
+    queryFn: () =>
+      api<{ automation: AutomationSummary; schedule: AutomationScheduleSummary | null }>(
+        `/api/app/factories/${uid}/automations/${automationUid}`,
+      ),
+    enabled: Boolean(uid && automationUid),
+  });
+}
+
+export function useWebhooks(uid: string | undefined) {
+  return useQuery({
+    queryKey: qk.webhooks(uid ?? ''),
+    queryFn: () => api<{ endpoints: WebhookEndpointSummary[] }>(`/api/app/factories/${uid}/webhooks`),
+    enabled: Boolean(uid),
+  });
+}
+
+export function useWebhook(uid: string | undefined, webhookUid: string | undefined) {
+  return useQuery({
+    queryKey: qk.webhook(uid ?? '', webhookUid ?? ''),
+    queryFn: () =>
+      api<{ endpoint: WebhookEndpointSummary }>(
+        `/api/app/factories/${uid}/webhooks/${webhookUid}`,
+      ),
+    enabled: Boolean(uid && webhookUid),
+  });
+}
+
+export function useDeliveries(uid: string | undefined, webhookUid: string | undefined) {
+  return useQuery({
+    queryKey: qk.deliveries(uid ?? '', webhookUid ?? ''),
+    queryFn: () =>
+      api<{ deliveries: WebhookDeliverySummary[] }>(
+        `/api/app/factories/${uid}/webhooks/${webhookUid}/deliveries`,
+      ),
+    enabled: Boolean(uid && webhookUid),
+  });
+}
+
+/** Refresh the intake projections of one factory after a mutation. */
+export function invalidateIntake(queryClient: QueryClient, uid: string): void {
+  void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'automations'] });
+  void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'webhooks'] });
 }
