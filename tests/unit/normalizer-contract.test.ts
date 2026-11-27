@@ -419,6 +419,26 @@ const populated: Array<[AutomationProvider, string, unknown]> = [
   ],
 ];
 
+// Keys the schema declares that no payload of that event can supply. They are
+// listed here rather than silently skipped, so a filter on one is a known dead
+// end and any new gap fails this test instead of hiding in an omission from
+// `populated`.
+const UNREACHABLE: Array<[AutomationProvider, string, string]> = [
+  // A check suite carries `pull_requests` references with no labels, and the
+  // suite itself has none.
+  ['github', 'check_suite_completed', 'labels'],
+  // A workflow run has `actor`, not a labelled PR object; `pull_requests` is a
+  // list of bare references.
+  ['github', 'workflow_run_completed', 'labels'],
+];
+
+describe('normalizer contract: unreachable keys are enumerated', () => {
+  it.each(UNREACHABLE)('%s %s cannot emit %s', (provider, event, key) => {
+    expect(declared.get(`${provider}|${event}`)).toContain(key);
+    expect(ALIASES.has(key)).toBe(false);
+  });
+});
+
 describe('normalizer contract: a populated payload reaches every declared key', () => {
   it.each(populated)('%s %s emits every declared key', (provider, event, payload) => {
     const allowed = [...(declared.get(`${provider}|${event}`) ?? [])];

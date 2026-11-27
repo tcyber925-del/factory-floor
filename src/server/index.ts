@@ -52,7 +52,11 @@ async function main() {
 
   // §11.4: fires due cron schedules. Stopped on shutdown so a test that starts
   // the app does not leave a timer behind.
-  const scheduler = startScheduler(db, { dataDir: config.dataDir, worker: workerDeps });
+  const scheduler = startScheduler(db, {
+    dataDir: config.dataDir,
+    worker: workerDeps,
+    logger: app.log,
+  });
 
   const shutdown = async () => {
     scheduler.stop();

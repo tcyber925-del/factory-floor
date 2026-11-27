@@ -361,18 +361,6 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
 
         const endpoint = resolveProviderEndpoint(db, route.provider);
 
-        // Slack's one-time URL verification carries no signature and creates
-        // no work, so it must be answered before any auth check. This is the one
-        // place the body is read before verification; Slack sends no signature
-        // for the handshake and the response reveals only the caller's own value.
-        if (route.provider === 'slack') {
-          const handshake = parseBody();
-          if (handshake?.type === 'url_verification') {
-            reply.code(200);
-            return { challenge: handshake.challenge };
-          }
-        }
-
         if (endpoint === undefined) {
           reply.code(404);
           return errorResponse(new AppError('resource_not_found', 'No endpoint for this provider', 404));
@@ -401,6 +389,18 @@ export function createWebhookIngressRoutes(deps: IngressDeps) {
           });
           reply.code(413);
           return errorResponse(new AppError('invalid_request', 'Payload exceeds 256 KB', 413));
+        }
+
+        // Slack's one-time URL verification carries no signature and creates no
+        // work, so it is answered without one — but only after the endpoint
+        // exists and the rate limit and size cap have been applied, or the path
+        // is an unauthenticated echo endpoint that bypasses both.
+        if (route.provider === 'slack') {
+          const handshake = parseBody();
+          if (handshake?.type === 'url_verification') {
+            reply.code(200);
+            return { challenge: handshake.challenge };
+          }
         }
 
         // A provider posts to a fixed path with no token, so only a signature

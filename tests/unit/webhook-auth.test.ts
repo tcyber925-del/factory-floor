@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { deliveryIdFor, verifyWebhook } from '../../src/core/webhook-auth';
+import { AppError } from '../../src/shared/errors';
 import type { WebhookEndpointConfig } from '../../src/core/webhook-auth';
 import { hashToken } from '../../src/core/crypto';
 
@@ -331,6 +332,23 @@ describe('deliveryIdFor: identity chain', () => {
       rawBody: BODY,
     });
     expect(id).toBe('from-config');
+  });
+
+  it('refuses a credential-bearing header as a 4xx, not a plain error', () => {
+    // The endpoint owner configured this, so it is their request error; a bare
+    // `Error` surfaced as a 500.
+    let thrown: unknown;
+    try {
+      deliveryIdFor({
+        endpoint: endpoint({ deliveryIdHeader: 'authorization' }),
+        headers: { authorization: 'Bearer secret' },
+        rawBody: BODY,
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AppError);
+    expect((thrown as AppError).statusCode).toBe(400);
   });
 
   it('falls back to the provider delivery header', () => {

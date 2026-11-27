@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
+import { AppError } from '../shared/errors';
 export type SignatureScheme =
   | 'github'
   | 'pagerduty'
@@ -336,8 +337,11 @@ export function deliveryIdFor(input: DeliveryIdInput): string {
   const configured = input.endpoint.deliveryIdHeader?.toLowerCase();
   if (configured !== undefined) {
     if (FORBIDDEN_DELIVERY_HEADERS.has(configured)) {
-      throw new Error(
+      // A 4xx, not a 500: the endpoint configuration is the caller's problem.
+      throw new AppError(
+        'invalid_request',
         `deliveryIdHeader "${configured}" could carry a credential; refusing to use it as a delivery id`,
+        400,
       );
     }
     const value = header(input.headers, configured);

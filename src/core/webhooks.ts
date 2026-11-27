@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { webhookDeliveries } from '../db/schema';
 import { writeAudit } from './audit';
@@ -161,21 +161,47 @@ export function recordDelivery(
 
 const RETAINED_DELIVERIES = 100;
 
+/**
+ * Trims each outcome class separately. A shared trim let rejected traffic evict
+ * an ACCEPTED row, and ACCEPTED is the duplicate-detection record: once it is
+ * gone a late provider retry looks new and creates a second work item.
+ */
 function trimDeliveries(db: Db, endpointId: string): void {
-  const rows = db
-    .select({ id: webhookDeliveries.id })
-    .from(webhookDeliveries)
-    .where(eq(webhookDeliveries.endpointId, endpointId))
-    .orderBy(desc(webhookDeliveries.receivedAt))
-    .all();
-  for (const row of rows.slice(RETAINED_DELIVERIES)) {
-    db.delete(webhookDeliveries).where(eq(webhookDeliveries.id, row.id)).run();
+  for (const accepted of [true, false]) {
+    const rows = db
+      .select({ id: webhookDeliveries.id })
+      .from(webhookDeliveries)
+      .where(
+        and(
+          eq(webhookDeliveries.endpointId, endpointId),
+          accepted
+            ? eq(webhookDeliveries.outcome, 'ACCEPTED')
+            : ne(webhookDeliveries.outcome, 'ACCEPTED'),
+        ),
+      )
+      .orderBy(desc(webhookDeliveries.receivedAt))
+      .all();
+    for (const row of rows.slice(RETAINED_DELIVERIES)) {
+      db.delete(webhookDeliveries).where(eq(webhookDeliveries.id, row.id)).run();
+    }
   }
 }
 
+/**
+ * The list shape, deliberately without `payload`: an accepted delivery keeps the
+ * sender's body, which may contain a secret, and a list response must not echo it.
+ * The payload viewer reads one row at a time instead.
+ */
 export function recentDeliveries(db: Db, endpointId: string, limit = RETAINED_DELIVERIES) {
   return db
-    .select()
+    .select({
+      id: webhookDeliveries.id,
+      uid: webhookDeliveries.uid,
+      endpointId: webhookDeliveries.endpointId,
+      deliveryId: webhookDeliveries.deliveryId,
+      outcome: webhookDeliveries.outcome,
+      receivedAt: webhookDeliveries.receivedAt,
+    })
     .from(webhookDeliveries)
     .where(eq(webhookDeliveries.endpointId, endpointId))
     .orderBy(desc(webhookDeliveries.receivedAt))

@@ -540,6 +540,38 @@ describe('POST /webhooks/github', () => {
     expect(intakeWorkItems(ctx)).toHaveLength(0);
   });
 
+  it('skips an automation whose stored filters are an array, not a tree', async () => {
+    seedProviderEndpoint(ctx, 'github');
+    seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
+
+    // `[]` parses as JSON and `typeof [] === 'object'`, so it used to become an
+    // empty tree and match every event instead of failing closed.
+    ctx.sqlite
+      .prepare("update automations set filters = '[]' where id = 'auto_github_issue_created'")
+      .run();
+
+    const body = {
+      action: 'opened',
+      issue: { number: 9, title: 'x', body: '', labels: [], user: { login: 'ada' } },
+      repository: { full_name: 'acme/payments' },
+    };
+    const { payload, signature } = sign(body);
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-hub-signature-256': signature,
+      },
+      payload,
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(intakeWorkItems(ctx)).toHaveLength(0);
+  });
+
   it('starts the TRIAGE run for a matched event, like the manual route does', async () => {
     seedProviderEndpoint(ctx, 'github');
     seedProviderAutomation(ctx, { provider: 'github', event: 'issue_created', filters: {} });
@@ -663,7 +695,9 @@ describe('POST /webhooks/github', () => {
     seedProviderAutomation(ctx, { provider: 'linear', event: 'issue_created', filters: {} });
     seedProviderAutomation(ctx, { provider: 'linear', event: 'comment_created', filters: {} });
 
-    const issue = { id: 'iss-1', identifier: 'ENG-1', title: 'Ship it' };
+    // Real Linear issues carry `number` as well as `id`; including it is what
+    // proves the thread key comes from the id rather than the generic fallback.
+    const issue = { id: 'iss-1', number: 1, identifier: 'ENG-1', title: 'Ship it' };
     const first = { type: 'Issue', action: 'create', data: { ...issue, creatorId: 'u1' } };
     const comment = (id: string) => ({
       type: 'Comment',
@@ -780,6 +814,30 @@ describe('POST /webhooks/slack', () => {
     expect(response.statusCode).toBe(200);
     expect((response.json() as { challenge: string }).challenge).toBe('abc123');
     expect(intakeWorkItems(ctx)).toHaveLength(0);
+  });
+
+  it('refuses the Slack handshake when no endpoint exists, instead of echoing', async () => {
+    // No endpoint configured: the handshake used to be answered anyway, so the
+    // path was an unauthenticated echo service.
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/slack',
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'url_verification', challenge: 'abc123' },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).not.toHaveProperty('challenge');
+  });
+
+  it('refuses an oversized Slack handshake instead of bypassing the size cap', async () => {
+    seedProviderEndpoint(ctx, 'slack');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/webhooks/slack',
+      headers: { 'content-type': 'application/json' },
+      payload: { type: 'url_verification', challenge: 'x'.repeat(300 * 1024) },
+    });
+    expect(response.statusCode).toBe(413);
   });
 
   it('creates a work item for an app mention', async () => {

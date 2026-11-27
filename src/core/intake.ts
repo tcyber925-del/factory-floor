@@ -89,7 +89,11 @@ function readSkipBots(filters: FilterTree): 'all' | 'self' | 'none' {
 function parseFilters(raw: string): FilterTree | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === 'object' && parsed !== null ? (parsed as FilterTree) : undefined;
+    // An array is an object to `typeof` but not a filter tree: it would become
+    // `{}` downstream and then match every event, so a corrupt row must fail
+    // closed here instead.
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+    return parsed as FilterTree;
   } catch {
     return undefined;
   }
@@ -156,10 +160,15 @@ function threadKeyFor(provider: AutomationProvider, fields: Fields, payload: unk
 
   // A Linear comment's `data.id` is the comment, not the issue it belongs to,
   // so every comment would open its own work item. The issue is `data.issueId`.
+  // An Issue payload has only `data.id`, and it also carries `number`, which the
+  // generic fall-through below would key on — so the id must be resolved here
+  // for both shapes, or an issue and its comments land on different threads.
   if (provider === 'linear') {
     const issueId =
       typeof record.data === 'object' && record.data !== null
-        ? ((record.data as Record<string, unknown>).issueId ?? at(record.data, 'issue', 'id'))
+        ? ((record.data as Record<string, unknown>).issueId ??
+          at(record.data, 'issue', 'id') ??
+          (record.data as Record<string, unknown>).id)
         : undefined;
     if (typeof issueId === 'string') return `linear:${issueId}`;
   }

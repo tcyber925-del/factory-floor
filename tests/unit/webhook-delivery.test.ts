@@ -120,6 +120,37 @@ describe('recordDelivery: the delivery log', () => {
     expect(row.payload).toBeNull();
   });
 
+  it('never evicts an accepted delivery, however much rejected traffic arrives', () => {
+    recordDelivery(ctx.db, {
+      endpointId: 'wh_1',
+      deliveryId: 'the-real-one',
+      outcome: 'ACCEPTED',
+      payload: '{"a":1}',
+      receivedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    // A flood of rejected attempts, all newer than the accepted one. The trim is
+    // shared, so it used to delete the accepted row and a late provider retry of
+    // `the-real-one` would then look new and create a second work item.
+    for (let i = 0; i < 150; i += 1) {
+      recordDelivery(ctx.db, {
+        endpointId: 'wh_1',
+        deliveryId: `bad-${i}`,
+        outcome: 'UNAUTHORIZED',
+        payload: '{}',
+        receivedAt: `2026-01-01T00:0${1 + Math.floor(i / 60)}:${String(i % 60).padStart(2, '0')}.000Z`,
+      });
+    }
+
+    expect(isDuplicateDelivery(ctx.db, 'wh_1', 'the-real-one')).toBe(true);
+    const accepted = ctx.db
+      .select()
+      .from(webhookDeliveries)
+      .all()
+      .filter((row) => row.outcome === 'ACCEPTED');
+    expect(accepted).toHaveLength(1);
+  });
+
   it('is idempotent on (endpoint, delivery) so a duplicate does not double-log', () => {
     recordDelivery(ctx.db, {
       endpointId: 'wh_1',
@@ -204,6 +235,21 @@ describe('recordDelivery: the delivery log', () => {
     expect(rows.length).toBeLessThanOrEqual(100);
     // The newest delivery survives the trim.
     expect(rows.some((row) => row.deliveryId === 'd119')).toBe(true);
+  });
+
+  it('omits the stored payload from the delivery list', () => {
+    recordDelivery(ctx.db, {
+      endpointId: 'wh_1',
+      deliveryId: 'd1',
+      outcome: 'ACCEPTED',
+      payload: '{"token":"super-secret"}',
+      receivedAt: NOW,
+    });
+    // The list is what a UI renders; echoing the body would leak a secret that
+    // the sender put in it.
+    const [row] = recentDeliveries(ctx.db, 'wh_1');
+    expect(row).not.toHaveProperty('payload');
+    expect(row!.deliveryId).toBe('d1');
   });
 
   it('lists recent deliveries newest first', () => {

@@ -76,6 +76,8 @@ export function parseCron(expression: string, from: Date): Date {
 export interface TickOptions {
   now?: () => string;
   dataDir: string;
+  /** Present in the server; tests that only assert rows omit it. */
+  logger?: { warn: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void };
   /**
    * Starts the TRIAGE run for a schedule's work item. Omitted in tests that
    * only assert the item exists.
@@ -236,13 +238,24 @@ export function tick(db: Db, options: TickOptions): { fired: number } {
         workItemUid: claimed.item.uid,
         data: { title: claimed.item.title, stage: 'TRIAGE', status: 'ACTIVE' },
       });
-      dispatchNextRun(options.worker, {
-        factoryId: claimed.item.factoryId,
-        workItemId: claimed.item.id,
-        title: claimed.item.title,
-        prompt: claimed.item.prompt,
-        requesterUserId: null,
-      });
+      // The claim, the work item, and the audit row are already committed, so a
+      // refused dispatch must not escape: it would abort the whole tick and skip
+      // every other due schedule, and the occurrence is already spent because
+      // `next_run_at` advanced. The item stays startable by hand.
+      try {
+        dispatchNextRun(options.worker, {
+          factoryId: claimed.item.factoryId,
+          workItemId: claimed.item.id,
+          title: claimed.item.title,
+          prompt: claimed.item.prompt,
+          requesterUserId: null,
+        });
+      } catch (error) {
+        options.logger?.warn(
+          { err: error, workItemId: claimed.item.id },
+          'schedule fired but no run could start; the work item stays startable',
+        );
+      }
     }
     fired += 1;
   }
@@ -261,8 +274,9 @@ export function startScheduler(db: Db, options: TickOptions): SchedulerHandle {
   const timer = setInterval(() => {
     try {
       tick(db, options);
-    } catch {
+    } catch (error) {
       // A single bad schedule must not kill the ticker; the next tick retries.
+      options.logger?.error({ err: error }, 'scheduler tick failed');
     }
   }, TICK_INTERVAL_MS);
   timer.unref();

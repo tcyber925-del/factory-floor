@@ -160,6 +160,61 @@ describe('tick: due schedules', () => {
     expect(published).toContain('work_item.created');
   });
 
+  it('keeps firing other due schedules when one dispatch is refused', () => {
+    // Both are due. The first dispatch throws, which used to abort the whole
+    // tick: the second schedule never fired and the first occurrence was lost
+    // because next_run_at had already advanced.
+    ctx.sqlite
+      .prepare(
+        `insert into automations (id,uid,factory_id,name,provider,event,filters,prompt,enabled,source,created_at,updated_at)
+         values ('auto_2','auto-uid-2','fac_1','nightly-two','schedule','cron_fired','{}','Second audit',1,'UI',?,?)`,
+      )
+      .run(NOW, NOW);
+    ctx.sqlite
+      .prepare(
+        `insert into automation_schedules (id,uid,automation_id,cron,next_run_at,paused,created_at,updated_at)
+         values ('sched_2','sched-uid-2','auto_2','@daily','2026-01-01T00:00:00.000Z',0,?,?)`,
+      )
+      .run(NOW, NOW);
+    seedSchedule(ctx.sqlite, { cron: '@daily', nextRunAt: '2026-01-01T00:00:00.000Z' });
+    // A TRIAGE run needs an agent for the stage, and the trigger makes every
+    // run insert fail — the same shape as a refused dispatch.
+    ctx.sqlite
+      .prepare(
+        `insert into agents (id,uid,factory_id,name,display_name,agent_type,created_at,updated_at)
+         values ('agent_triage','agent-uid-triage','fac_1','triage','Triage','TRIAGE',?,?)`,
+      )
+      .run(NOW, NOW);
+    ctx.sqlite
+      .prepare(
+        `create trigger refuse_runs before insert on runs
+         begin select raise(abort, 'dispatch refused'); end`,
+      )
+      .run();
+    const warnings: string[] = [];
+
+    const result = tick(ctx.db, {
+      now: () => NOW,
+      dataDir: ctx.dataDir,
+      logger: { warn: (_obj, msg) => warnings.push(msg), error: (_obj, msg) => warnings.push(msg) },
+      worker: {
+        db: ctx.db,
+        events: { publish: () => {} },
+        dataDir: ctx.dataDir,
+        secretKey: '',
+        allowCommands: false,
+        demoSpeed: 1,
+        keepWorkspaces: false,
+        runTimeoutMs: 60_000,
+      },
+    });
+
+    // Both schedules fired their work item; neither occurrence was lost.
+    expect(result.fired).toBe(2);
+    expect(ctx.db.select().from(workItems).all()).toHaveLength(2);
+    expect(warnings).toHaveLength(2);
+  });
+
   it('pauses an unparseable cron instead of blocking every other schedule', () => {
     // Both are due; the bad one sorts first by next_run_at.
     ctx.sqlite
