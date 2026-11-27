@@ -52,8 +52,19 @@ Local-first reconstruction of Warp Factories (not affiliated with Warp; no copie
 
 ## Status
 
-Phases 1–3 are merged to `main` and CI-green. Phase 4 (intake) is implemented on
-`feat/phase-4-intake` and recorded in `docs/PHASE_4_ACCEPTANCE.md`.
+Phases 1–4 are merged to `main` and CI-green. Phase 4 (intake) landed via PR #10
+(`feat/phase-4-intake-core`, squash `7881ae6`) and PR #13 (surface landing, merge `ea40f67`),
+and is recorded in `docs/PHASE_4_ACCEPTANCE.md`.
+
+**Branch all new work from `main`.** The remote still carries `feat/phase-4-intake`,
+`feat/phase-4-intake-core`, and `feat/phase-4-intake-surface`. They are historical only: `main`
+already contains all of Phase 4. `feat/phase-4-intake` and `feat/phase-4-intake-surface` are
+**not** ancestors of `main` (their commits were squash- and merge-committed), so branching from
+either gives you a tree that diverges from `main` for no benefit.
+
+Phase 5 (measurement) is **planned, not implemented**. The plan is
+`docs/superpowers/plans/2026-11-14-measurement.md`; no Phase 5 code, migration, or table exists
+yet, and `metrics_daily` / `scorers` / `benchmarks` are still absent from the schema.
 
 ## References
 
@@ -66,6 +77,7 @@ Phases 1–3 are merged to `main` and CI-green. Phase 4 (intake) is implemented 
 - Phase 2 plan: `docs/superpowers/plans/2026-11-14-domain-ui.md`
 - Phase 3 plan: `docs/superpowers/plans/2026-11-15-orchestrator.md`
 - Phase 4 plan: `docs/superpowers/plans/2026-11-24-intake.md`
+- Phase 5 plan (not yet implemented): `docs/superpowers/plans/2026-11-14-measurement.md`
 - Design spec: `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md`
 - Cloud handoff: `HANDOFF.md`
 

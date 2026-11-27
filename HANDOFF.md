@@ -2,20 +2,20 @@
 
 > Auto-generated handoff for cloud agents continuing work on this repository.
 > Repository: https://github.com/tcyber925-del/warp-software-factory (private)
-> Default branch: `main` · HEAD: `052f2f4` (handoff HEAD reference)
+> Default branch: `main` · HEAD: `9321247` (handoff HEAD reference)
 
 ## 1. Project summary
 - **Name:** `warp-software-factory` v0.1.0 (private, `private: true`).
 - **Purpose:** Local-first reconstruction of "Warp Factories" (not affiliated with Warp; no copied assets). Fastify 5 + SQLite + React 19/Vite SPA.
 - **Runtime:** Node.js ≥ 24 (declared in `package.json` `engines`).
-- **Status:** Phases 1, 2, and 3 complete. Phase 3 (Orchestrator) is on branch
-  `feat/phase-3-orchestrator` from `main` @ `58fc7fc`; no pull request yet.
+- **Status:** Phases 1–4 are merged to `main` and CI-green. Phase 5 (measurement) is planned only;
+  see §12a. Branch all new work from `main`.
 
 ## 2. Repository layout
 ```
 .
 ├── src/                 # server, core, shared, web
-│   ├── db/migrations/    # 0001_foundation.sql, 0002_domain.sql
+│   ├── db/migrations/    # 0001_foundation … 0005_webhook_source
 │   └── web/             # React SPA (routes, components, lib)
 ├── tests/               # unit, api, e2e
 ├── docs/                # acceptance, specs, plans
@@ -28,13 +28,17 @@
 ```
 
 ## 3. Branches
-- `main` — default; contains Phase 1, Phase 2, and Phase 3. HEAD `c7f864a`. Green CI.
+- `main` — default; contains Phases 1–4. HEAD `9321247`. Green CI.
 - `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9`. Clean reproducible Phase 1 reference.
 - `feat/phase-2-domain`, `feat/phase-3-orchestrator-core`, `feat/phase-3-orchestrator` — merged
   (PR #1, #3, #4 respectively). Kept on origin as history; do not branch from them.
-- `feat/phase-4-intake` — Phase 4 (intake). **Local only, not pushed, not merged.** 15 commits
-  ahead of `main`. Everything below describes this branch, not `main`.
-- Phase 5 branches from `main` once Phase 4 merges.
+- `feat/phase-4-intake`, `feat/phase-4-intake-core`, `feat/phase-4-intake-surface` — Phase 4.
+  **All merged to `main`** (PR #10 core squash `7881ae6`; PR #11 stacked into its base; PR #13
+  landed the surface half as merge `ea40f67`). Do not branch from any of them — `main` already has
+  all of Phase 4. Note the shapes differ: `feat/phase-4-intake-core` *is* an ancestor of `main`,
+  while `feat/phase-4-intake` and `feat/phase-4-intake-surface` are **not** (their commits were
+  squash- and merge-committed), so a branch cut from either would diverge from `main`.
+- Phase 5 branches from `main`.
 
 ## 4. Migration status (GitHub)
 - Remote `origin` → `https://github.com/tcyber925-del/warp-software-factory.git` (HTTPS, auth via `gh`).
@@ -89,6 +93,11 @@ Last verified for Phase 4 (branch `feat/phase-4-intake` @ `226a931`): typecheck 
 (`/api/health` returns `db: ok`, `worker: idle`, `scheduler: idle`). E2E needed the system-Chromium
 workaround below, because this host has no Playwright browser bundle.
 
+Last verified **on `main`** (`9321247`, 2026-11-14): typecheck ✅, lint ✅ (0 problems), tests
+**627/627 across 53 files** ✅, build ✅. GitHub Actions `CI` for `9321247` reported **success**.
+E2E was not re-run on this host during that check (no Playwright browser bundle); the 33/33 figure
+above is the Phase 4 branch record, not a re-measurement of `main`.
+
 E2E on a host without Playwright's bundled Chromium but with a system Chromium: pass
 `launchOptions.executablePath` (`/usr/bin/chromium`) rather than skipping the suite. The config
 file must live **inside the repo** — a config in `/tmp` resolves `webServer.command` against
@@ -137,12 +146,16 @@ start".
   15s app boot + 15s navigation + 15s selector = 45s. PR #4 raises it to 60s and fixes it.
   Treat a red `main` after a stacked merge as a signal to check the *base* PR, not just the tip.
 
-## 12. Phase 4 acceptance (complete on branch, not merged)
+## 12. Phase 4 acceptance (complete, merged)
 - Recorded in `docs/PHASE_4_ACCEPTANCE.md`. Plan: `docs/superpowers/plans/2026-11-24-intake.md`
   (all 54 checkboxes ticked and verified against code or a command).
-- **State: implemented and verified on `feat/phase-4-intake` @ `226a931`. Not pushed, not merged.**
-  This is the single most important fact for the next session: `main` has no Phase 4 code, so
-  anything you read on `main` will look like Phase 4 was never built.
+- **State: merged to `main`.** PR #10 (`feat/phase-4-intake-core`, squash `7881ae6`) carried the
+  core half; PR #11 had been merged into its stacked base rather than `main`; PR #13 landed the
+  surface half as merge `ea40f67`. The Phase 4 work was originally implemented and verified on
+  `feat/phase-4-intake` @ `226a931`, and that branch is still on origin as history — but `main` is
+  now the source of truth and contains all of it.
+- `main`'s `src/db/migrations/` runs `0001`–`0005`; `0004_intake.sql` and `0005_webhook_source.sql`
+  are the Phase 4 migrations.
 - Delivered: the `automations`, `automation_schedules`, `webhook_endpoints`,
   `webhook_deliveries`, and `outbox_messages` tables; the pure §11.3 matcher; the §11.4
   `cron-parser` scheduler with an atomic per-tick claim; §11.5 custom webhook ingress with a
@@ -173,7 +186,9 @@ start".
   `claude-code` and `codex` report `unknown` until their CLIs are probed.
 
 ## 12a. Next work — Phase 5 (Measurement)
-- Merge `feat/phase-4-intake` first; Phase 5 branches from `main` after that.
+- **Phase 4 is merged; branch Phase 5 from `main`.** The plan exists:
+  `docs/superpowers/plans/2026-11-14-measurement.md` (merged via PR #14). Nothing in it is
+  implemented yet.
 - Scope (spec §22): **dashboard metrics and charts, scorers, benchmarks, self-improvement.**
   Detail lives in spec §11 and the metrics/scorer/benchmark tables in §10 (`metrics_daily`,
   `scorers`, `scorer_results`, `benchmarks`, `benchmark_tasks`, `benchmark_runs`,
@@ -182,8 +197,11 @@ start".
   and `cost_cents` per run (`src/db/schema.ts`), so cost and token metrics have a source.
   `metrics_daily` and the scorer/benchmark tables named in spec §10 **do not exist yet** — Phase 5
   adds them. The spec's §10 table list is the target shape, not the current schema.
-- Start with a plan doc in `docs/superpowers/plans/`, as Phases 1–4 each did. Do not plan it
-  against a `main` that lacks Phase 4.
+- The plan doc already exists (see above); the next step is implementation, task by task.
+- One open decision blocks Tasks 4 and 5 of that plan: whether the `metrics_daily` cache rebuild
+  and automatic scorer sampling are exempt from the "every mutation writes an `audit_log` row"
+  rule. That needs an `AGENTS.md` amendment or a decision to audit them; it is recorded as an OPEN
+  DECISION in the plan.
 
 ## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).
