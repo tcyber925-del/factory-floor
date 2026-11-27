@@ -96,6 +96,13 @@ optional `repository` picks a non-primary repo by folder name.
 Both returned **404** (`Conversation ... is not reachable`) when the conversation's sandbox was
 stopped. Treat 404 as "no live workspace", not "no changes".
 
+**`git/diff` also returns 502** with an HTML page from `down.app.all-hands.dev` — observed
+2026-11-22 on two separate conversations, persistent across retries, while `git/changes` on the
+same conversation answered normally. It is server-side, not a bad `path`. `fleet.py diff --path`
+degrades to `git/changes` on any 5xx: exit 0, `degraded: true`, `changes` filtered to the file,
+`all_changes` carrying the full listing. Re-check whether this still reproduces before relying on
+`git/diff` for file contents.
+
 ## Message a worker
 
 ```
@@ -133,6 +140,7 @@ POST   /api/v1/app-conversations/{id}/switch_acp_model
 | `status: "ERROR"`, `detail: "Usage limit reached..."`, `app_conversation_id: null` | No quota. Nothing was created. |
 | `405` on `GET /api/conversations/{id}/children` | Children do not exist on Cloud |
 | `422` with `loc: ["query","path"]` on `git/diff` | `path` is required; use `git/changes` for the whole set |
+| `502` HTML page on `git/diff` | Server-side outage on that endpoint; `git/changes` still works. `fleet.py` degrades automatically |
 | `404` `Conversation ... is not reachable` | Sandbox stopped or id wrong |
 | `000` / no response on `send-message` | Worker busy; queue with `pending-messages` |
 

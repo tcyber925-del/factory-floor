@@ -701,28 +701,67 @@ def cmd_status(args) -> None:
     )
 
 
+HINTS = {
+    422: " 422 usually means the conversation has no running sandbox yet, "
+    "or its workspace is not a git repository.",
+    404: " 404 means the conversation is not reachable: its sandbox is stopped, "
+    "or the id is wrong.",
+}
+
+
 def cmd_diff(args) -> None:
     conv = args.conv
-    # git/diff requires a `path`; git/changes returns the whole changeset and is
-    # what a reviewer actually needs. Prefer the latter, fall back for one file.
-    if args.path:
-        query = f"path={urllib.parse.quote(args.path)}"
-        if args.ref:
-            query += f"&ref={urllib.parse.quote(args.ref)}"
-        endpoint = f"/api/v1/app-conversations/{conv}/git/diff?{query}"
-    else:
-        endpoint = f"/api/v1/app-conversations/{conv}/git/changes"
+    changes_endpoint = f"/api/v1/app-conversations/{conv}/git/changes"
+
+    if not args.path:
+        try:
+            body = request("GET", changes_endpoint)
+        except ApiError as exc:
+            die(f"diff unavailable: {exc}{HINTS.get(exc.status, '')}", 5)
+        print(json.dumps({"ok": True, "conversation_id": conv, "changes": body}, indent=2))
+        return
+
+    query = f"path={urllib.parse.quote(args.path)}"
+    if args.ref:
+        query += f"&ref={urllib.parse.quote(args.ref)}"
+    endpoint = f"/api/v1/app-conversations/{conv}/git/diff?{query}"
 
     try:
         body = request("GET", endpoint)
     except ApiError as exc:
-        hints = {
-            422: " 422 usually means the conversation has no running sandbox yet, "
-            "or its workspace is not a git repository.",
-            404: " 404 means the conversation is not reachable: its sandbox is stopped, "
-            "or the id is wrong.",
-        }
-        die(f"diff unavailable: {exc}{hints.get(exc.status, '')}", 5)
+        # git/diff has been observed returning 502 with an HTML error page while
+        # git/changes answers fine. Degrade to the changeset listing, narrowed to
+        # the requested path, rather than failing the review outright.
+        if not (exc.status >= 500 or exc.status == 0):
+            die(f"diff unavailable: {exc}{HINTS.get(exc.status, '')}", 5)
+        try:
+            changes = request("GET", changes_endpoint)
+        except ApiError as fallback_exc:
+            die(
+                f"diff unavailable: {exc}; git/changes fallback also failed: "
+                f"{fallback_exc}{HINTS.get(fallback_exc.status, '')}",
+                5,
+            )
+        matched = [c for c in items_of(changes) if c.get("path") == args.path]
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "conversation_id": conv,
+                    "changes": matched,
+                    "degraded": True,
+                    "degraded_reason": (
+                        f"git/diff returned {exc.status}; served the git/changes listing "
+                        f"filtered to {args.path!r}. File contents are unavailable — read "
+                        "the patch from the worker's pull request instead."
+                    ),
+                    "all_changes": items_of(changes),
+                },
+                indent=2,
+            )
+        )
+        return
+
     print(json.dumps({"ok": True, "conversation_id": conv, "changes": body}, indent=2))
 
 
