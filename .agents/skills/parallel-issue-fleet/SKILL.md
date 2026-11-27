@@ -185,6 +185,12 @@ python3 scripts/fleet.py diff --conv <id> --path src/parse.ts     # one file
 (`Conversation ... is not reachable`) means the sandbox is stopped — wait or relaunch, and do not
 read it as "no changes".
 
+**`git/diff` has been returning 502** with an HTML error page while `git/changes` answers
+normally. `diff --path` therefore degrades instead of failing: it exits 0 with `degraded: true`,
+`changes` filtered to the requested file, and `all_changes` holding the full listing. When you see
+`degraded`, the file *contents* are unavailable — read the patch from the worker's pull request.
+Only client errors (4xx) still exit 5, because those mean the request itself was wrong.
+
 Send corrections without blocking on a busy worker:
 
 ```bash
