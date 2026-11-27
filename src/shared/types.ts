@@ -327,12 +327,17 @@ export interface AutomationScheduleDto {
 }
 export interface WebhookEndpointDto {
   id: string; uid: string; factoryId: string; factoryUid: string; name: string;
-  authMode: WebhookAuthMode; enabled: boolean;
+  authMode: WebhookAuthMode;
+  /** Present only for `signature` endpoints; tells the UI which scheme is used. */
+  signatureScheme: string | null;
+  enabled: boolean;
   createdAt: string; updatedAt: string;
 }
 export interface WebhookDeliveryDto {
   id: string; uid: string; endpointId: string; deliveryId: string;
   outcome: DeliveryOutcome; receivedAt: string;
+  /** The work item this delivery started, when an automation matched it. */
+  workItemUid: string | null;
 }
 export interface OutboxMessageDto {
   id: string; uid: string; workItemId: string; conversationId: string | null;

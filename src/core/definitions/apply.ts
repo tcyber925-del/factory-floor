@@ -1,16 +1,20 @@
 import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import {
-  agentMcpServers, agents, configChecks, factoryFiles, factories, mcpServers,
-  repositories, routers, runners, runs, secrets, skills, agentSecrets,
+  agentMcpServers, agents, automations, automationSchedules, configChecks, factoryFiles,
+  factories, mcpServers, repositories, routers, runners, runs, secrets, skills, agentSecrets,
+  webhookEndpoints,
 } from '../../db/schema';
 import { newId } from '../ids';
 import { writeAudit } from '../audit';
 import { AppError } from '../../shared/errors';
+import { assertProviderNameAllowed } from '../provider-endpoint-names';
+import type { Role } from '../../shared/types';
 import { parseDefinitionTree } from './parse';
 import { buildDefinitionFiles, isManagedPath, treeDigest } from './build';
 import type { DefinitionFile, ParsedDefinition, ValidationIssue } from './types';
 import { writeDefinitionMirror } from './mirror';
+import { parseCron } from '../scheduler';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -18,6 +22,8 @@ export interface ApplyDefinitionInput {
   factoryId: string;
   files: DefinitionFile[];
   actorUserId: string | null;
+  /** The actor's factory role, so a definition cannot grant a reserved name. */
+  actorRole?: Role;
   definitionsDir?: string;
 }
 export interface ApplyDefinitionResult {
@@ -211,6 +217,225 @@ function replaceSkills(tx: Tx, factoryId: string, parsed: ParsedDefinition, agen
   }
 }
 
+/**
+ * A definition's automation is the source of truth: every definition-owned row
+ * is replaced on apply, and a row the tree no longer declares disappears. A
+ * UI-created automation (`source='UI'`) is never touched, because the tree does
+ * not own it.
+ *
+ * One automation may declare several triggers. Each becomes its own row — the
+ * matcher and the scheduler work on one (provider, event) pair at a time — and
+ * they share the definition's name, suffixed when there is more than one so the
+ * unique (factory, name) index still holds.
+ */
+function replaceDefinitionAutomations(
+  tx: Tx,
+  factoryId: string,
+  parsed: ParsedDefinition,
+  agentIds: Map<string, string>,
+  timestamp: string,
+): void {
+  const owned = tx
+    .select()
+    .from(automations)
+    .where(and(eq(automations.factoryId, factoryId), eq(automations.source, 'DEFINITION')))
+    .all();
+  const byName = new Map(owned.map((row) => [row.name, row]));
+
+  // Identity is the definition name, not the row id: a save must keep the row
+  // it already owns so its uid, creation time, schedule history, and the
+  // work-item references pointing at it all survive.
+  const kept = new Set<string>();
+
+  for (const document of parsed.preserved) {
+    if (document.document !== 'automation.schema.json') continue;
+    const data = document.data as Record<string, unknown>;
+    const triggers = Array.isArray(data.triggers) ? data.triggers : [];
+    if (triggers.length === 0) continue;
+
+    const directory = document.path.split('/')[1] ?? 'automation';
+    const agentName = typeof data.agent === 'string' ? data.agent : undefined;
+    const prompt = (document.body ?? '').trim();
+
+    triggers.forEach((trigger, index) => {
+      if (typeof trigger !== 'object' || trigger === null) return;
+      const entry = trigger as Record<string, unknown>;
+      const provider = typeof entry.provider === 'string' ? entry.provider : undefined;
+      const event = typeof entry.event === 'string' ? entry.event : undefined;
+      if (provider === undefined || event === undefined) return;
+
+      const name = triggers.length === 1 ? directory : `${directory}-${index + 1}`;
+      const existing = byName.get(name);
+      const values = {
+        provider,
+        event,
+        filters: JSON.stringify(entry.filter ?? {}),
+        prompt,
+        agentId: agentName ? agentIds.get(agentName) ?? null : null,
+        enabled: data.enabled !== false,
+        updatedAt: timestamp,
+      };
+
+      let automationId: string;
+      if (existing === undefined) {
+        automationId = newId.automation();
+        tx.insert(automations)
+          .values({
+            id: automationId,
+            uid: crypto.randomUUID(),
+            factoryId,
+            name,
+            ...values,
+            source: 'DEFINITION',
+            createdAt: timestamp,
+          })
+          .run();
+      } else {
+        automationId = existing.id;
+        tx.update(automations).set(values).where(eq(automations.id, automationId)).run();
+      }
+      kept.add(name);
+
+      const schedule = entry.schedule;
+      const cron =
+        typeof schedule === 'object' && schedule !== null
+          ? (schedule as Record<string, unknown>).cron
+          : undefined;
+      const cronText = typeof cron === 'string' ? cron.trim() : '';
+
+      const current = tx
+        .select()
+        .from(automationSchedules)
+        .where(eq(automationSchedules.automationId, automationId))
+        .get();
+
+      if (cronText === '') {
+        if (current !== undefined) {
+          tx.delete(automationSchedules).where(eq(automationSchedules.id, current.id)).run();
+        }
+        return;
+      }
+
+      // The first run is derived from the cron, not left empty: a schedule
+      // with no next run is one the scheduler never claims. An unchanged cron
+      // keeps the row, so `lastRunAt` and a paused flag are not reset.
+      if (current !== undefined && current.cron === cronText) {
+        tx.update(automationSchedules)
+          .set({ updatedAt: timestamp })
+          .where(eq(automationSchedules.id, current.id))
+          .run();
+        return;
+      }
+
+      const nextRunAt = parseCron(cronText, new Date(timestamp)).toISOString();
+      if (current === undefined) {
+        tx.insert(automationSchedules)
+          .values({
+            id: newId.schedule(),
+            uid: crypto.randomUUID(),
+            automationId,
+            cron: cronText,
+            nextRunAt,
+            lastRunAt: null,
+            paused: false,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+      } else {
+        tx.update(automationSchedules)
+          .set({ cron: cronText, nextRunAt, updatedAt: timestamp })
+          .where(eq(automationSchedules.id, current.id))
+          .run();
+      }
+    });
+  }
+
+  for (const row of owned) {
+    if (kept.has(row.name)) continue;
+    tx.delete(automationSchedules).where(eq(automationSchedules.automationId, row.id)).run();
+    tx.delete(automations).where(eq(automations.id, row.id)).run();
+  }
+}
+
+/**
+ * A file-declared webhook source names its secret but never carries it: the
+ * schema requires `secretName`, and the value stays in the managed store. As
+ * with automations, the definition owns its rows and they are replaced on
+ * apply; a UI-created endpoint is left alone.
+ */
+function replaceDefinitionWebhooks(
+  tx: Tx,
+  factoryId: string,
+  parsed: ParsedDefinition,
+  timestamp: string,
+  actorRole?: Role,
+): void {
+  const owned = tx
+    .select()
+    .from(webhookEndpoints)
+    .where(and(eq(webhookEndpoints.factoryId, factoryId), eq(webhookEndpoints.source, 'DEFINITION')))
+    .all();
+  const byName = new Map(owned.map((row) => [row.name, row]));
+  // The name is the identity. Keeping the row keeps its uid — the custom
+  // endpoint URL a sender is configured with — and its delivery log, which
+  // `webhook_deliveries.endpoint_id` cascades away with a delete.
+  const kept = new Set<string>();
+
+  for (const document of parsed.preserved) {
+    if (document.document !== 'webhook.schema.json') continue;
+    const data = document.data as Record<string, unknown>;
+    // webhooks/<name>.yaml — the file name is the source's identity.
+    const fileName = document.path.split('/')[1] ?? 'webhook';
+    const name = fileName.replace(/\.yaml$/, '');
+    // Same reservation as the API route: a definition edit must not be a way
+    // for a non-admin to claim a provider's deployment-wide ingress.
+    if (actorRole !== undefined) assertProviderNameAllowed(name, actorRole);
+    const secretName = typeof data.secretName === 'string' ? data.secretName : undefined;
+    if (secretName === undefined) continue;
+
+    const authMode = typeof data.authMode === 'string' ? data.authMode : 'token';
+    const signatureScheme =
+      authMode === 'signature' && typeof data.signatureScheme === 'string'
+        ? data.signatureScheme
+        : null;
+
+    const values = {
+      // A file-declared source has no URL token: its secret is the managed one.
+      tokenHash: '',
+      authMode,
+      signatureScheme,
+      secretName,
+      deliveryIdHeader: typeof data.deliveryIdHeader === 'string' ? data.deliveryIdHeader : null,
+      enabled: data.enabled !== false,
+      updatedAt: timestamp,
+    };
+
+    const existing = byName.get(name);
+    if (existing === undefined) {
+      tx.insert(webhookEndpoints)
+        .values({
+          id: newId.webhook(),
+          uid: crypto.randomUUID(),
+          factoryId,
+          name,
+          ...values,
+          source: 'DEFINITION',
+          createdAt: timestamp,
+        })
+        .run();
+    } else {
+      tx.update(webhookEndpoints).set(values).where(eq(webhookEndpoints.id, existing.id)).run();
+    }
+    kept.add(name);
+  }
+
+  for (const row of owned) {
+    if (kept.has(row.name)) continue;
+    tx.delete(webhookEndpoints).where(eq(webhookEndpoints.id, row.id)).run();
+  }
+}
+
 function upsertDefinitionMcp(
   tx: Tx,
   factoryId: string,
@@ -315,6 +540,7 @@ export function applyDefinitionTx(
   factoryId: string,
   parsed: ParsedDefinition,
   actorUserId: string | null,
+  actorRole?: Role,
 ): string {
   const factory = tx.select().from(factories).where(eq(factories.id, factoryId)).get();
   if (!factory) throw new AppError('resource_not_found', 'Factory not found', 404);
@@ -340,6 +566,8 @@ export function applyDefinitionTx(
   replaceSkills(tx, factoryId, parsed, agentIds);
   upsertDefinitionMcp(tx, factoryId, parsed, agentIds);
   applySecretAttachments(tx, factoryId, parsed, agentIds);
+  replaceDefinitionAutomations(tx, factoryId, parsed, agentIds, timestamp);
+  replaceDefinitionWebhooks(tx, factoryId, parsed, timestamp, actorRole);
 
   tx.delete(factoryFiles).where(eq(factoryFiles.factoryId, factoryId)).run();
   for (const file of [...parsed.files].sort((a, b) => a.path.localeCompare(b.path))) {
@@ -410,7 +638,13 @@ export function applyDefinition(db: Db, input: ApplyDefinitionInput): ApplyDefin
 
   let checkId = '';
   db.transaction((tx) => {
-    checkId = applyDefinitionTx(tx, input.factoryId, parsed.definition, input.actorUserId);
+    checkId = applyDefinitionTx(
+      tx,
+      input.factoryId,
+      parsed.definition,
+      input.actorUserId,
+      input.actorRole,
+    );
   });
 
   let mirror: 'written' | 'skipped' | 'failed' = 'skipped';

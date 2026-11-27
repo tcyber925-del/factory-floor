@@ -586,6 +586,7 @@ export const webhookEndpoints = sqliteTable(
     secretName: text('secret_name'),
     deliveryIdHeader: text('delivery_id_header'),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    source: text('source').notNull().default('UI'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

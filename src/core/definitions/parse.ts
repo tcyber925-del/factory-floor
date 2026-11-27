@@ -482,8 +482,9 @@ export function parseDefinitionTree(files: DefinitionFile[]): ParseResult {
       path: string,
       document: SchemaDocument,
       data: Record<string, unknown>,
+      body?: string,
     ) => {
-      preserved.push({ path, document, data });
+      preserved.push({ path, document, data, body });
     };
 
     for (const entry of ofKind('automation')) {
@@ -497,7 +498,7 @@ export function parseDefinitionTree(files: DefinitionFile[]): ParseResult {
           message: `Automation references unknown agent '${agent}'`,
         });
       }
-      preserve(entry.file.path, 'automation.schema.json', frontmatter.data);
+      preserve(entry.file.path, 'automation.schema.json', frontmatter.data, frontmatter.body);
     }
 
     for (const entry of ofKind('scorer')) {
