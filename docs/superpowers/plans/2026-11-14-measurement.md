@@ -21,7 +21,7 @@ This plan implements **Phase 5 (Measurement)** from spec §22. Phase 5 owns:
 - **Benchmarks (§18.3)**: suites bound to one agent, tasks with prompt and correctness criteria, a launch that takes 2+ configurations plus scorers and repetitions, sequential trials that are real runs, results with overall recommendation / most efficient / lowest cost, a comparison chart, per-task scorer grids, expandable trials, and cancel that stops pending trials and marks the run cancelled.
 - **Self-improvement (§18.4)**: opt-in per scorer, grouping of repeated failures by scorer/agent/pattern, the demo analyzer proposing a specific change, and a proposal that becomes a real branch/commit/PR through the existing PR path. Nothing is adopted automatically; the UI lists open/merged/closed proposals.
 - **UI**: `/factories/:uid` dashboard (metrics, charts, run breakdown, top PRs, scorer cards, self-improvement), `/factories/:uid/scorers`, `/factories/:uid/benchmarks`, `/factories/:uid/self-improvement`, plus scorer results on the run page.
-- **Seed (§19.5)**: 90 days of runs/PRs/costs/merges, a mix of autonomous and human-pushed PRs across sizes, scorer results for ~20 runs with reasoning, one benchmark suite with two completed runs across three configurations, one open self-improvement PR, and a `by-task` router.
+- **Seed (§19.5)**: 90 days of runs/PRs/costs/merges, a mix of autonomous and human-pushed PRs across sizes, scorer results for ~20 runs with reasoning, one benchmark suite with two completed runs across three configurations, one open self-improvement PR, a `by-task` router, and one local verification run with screenshots attached to its PR.
 
 Phase 5 explicitly does **not** own:
 
@@ -36,13 +36,20 @@ Phase 5 explicitly does **not** own:
 - Node.js 24, TypeScript strict mode, ESM, one `tsconfig.json`. Keep `noUncheckedIndexedAccess` and `noImplicitOverride`. Every indexed access returns `T | undefined`.
 - All API failures use `{ "error": { "code", "message", "details" } }` via `AppError`.
 - Every mutation writes an `audit_log` row in the **same transaction** as the mutation.
-- All timestamps are ISO 8601 UTC strings. Internal IDs are prefixed ULIDs (`sc_`, `scr_`, `bm_`, `bmt_`, `bmr_`, `bmtl_`, `sip_`, `md_`); `scorers.uid` and `benchmarks.uid` are UUID v4, matching the existing convention. `src/core/ids.ts` already declares `scorer` (`sc_`) and `benchmark` (`bm_`); extend it rather than redefining.
+- **Two system writes are explicitly exempt from the audit rule**, and both exemptions are narrow:
+  the `metrics_daily` cache rebuild/upsert (a derived projection of rows that are already audited,
+  written on a timer) and automatic `scorer_results` sampling (a derived verdict about an already
+  audited run). Every *user-initiated* mutation is audited: scorer CRUD, on-demand dispatch,
+  benchmark launch and cancel, and proposal creation. Without this written down, an implementer
+  will either spam `audit_log` with one row per tick or silently skip the rule for real mutations.
+- All timestamps are ISO 8601 UTC strings. Internal IDs are prefixed ULIDs (`sc_`, `scr_`, `bm_`, `bmt_`, `bmr_`, `bmtl_`, `sip_`, `md_`); **every** `uid` column (`scorers`, `benchmarks`, `benchmark_runs`, `self_improvement_proposals`)
+is `uuid()` v4, not a prefixed ULID, matching the existing convention. `src/core/ids.ts` already declares `scorer` (`sc_`) and `benchmark` (`bm_`); extend it rather than redefining.
 - **Headline metrics are recomputed, never read from the cache.** `metrics_daily` is written by a rebuild job and read only by charts. A test must assert that a metric endpoint returns correct numbers when `metrics_daily` is empty, and again after a run is added without a cache rebuild.
 - **Median, not mean, for cycle time and cost.** §18.1 says median for both. An even-sized set takes the mean of the two middle values; document that in the function and test it, because "median" implemented as `sorted[n/2]` is wrong for even counts.
 - **Opened and merged counts use different sources.** §18.1 is explicit that a range's merged count can exceed its opened count, because merged counts PRs merged *in* the range while opened counts PRs opened *in* it. Do not "fix" this by intersecting the two sets.
 - **Stage medians do not sum.** §18.1 says so directly. Never assert `kickoff→PR + PR→review + review→merge === kickoff→merge`; a test that does will fail on real data and the metric is still right.
 - **Autonomy is a PR ratio, not a run ratio**: merged PRs with `human_push_count = 0` over merged PRs, both restricted to the range. An empty denominator yields `null`, not `0`, so the UI can show "no data" instead of "0%".
-- **Cost is integer cents everywhere.** No floats in the database or the API. Rates are stored as integer cents-per-million-tokens or cents-per-minute and converted with integer arithmetic; round once, at the end, and document the rounding.
+- **Cost is integer cents everywhere.** No floats in the database or the API. Rates are stored as integer cents-per-million-tokens or cents-per-minute. Accumulate exact integer numerators across the run's subtree, add one platform fee **per run row**, and round exactly once at the end (Task 2 step 3 spells out the order; per-component rounding can differ by a cent).
 - **A benchmark trial is a real run.** It goes through `enqueueRun` and the existing worker, carries `metadata.benchmarkRunId` and `metadata.trialId`, and appears in the normal run list. Do not build a second execution path.
 - **Scoring never mutates the run.** A scorer result is a separate row. `runs.status` is not touched by scoring, including a failing score.
 - **Scoring is idempotent per `(scorer_id, run_id)`.** On-demand dispatch replaces the prior result (delete-then-insert in one transaction, or upsert on a unique index). Automatic sampling must not create duplicates when the same terminal run is observed twice.
@@ -63,6 +70,7 @@ Reviewers should check these hardest; each is a place this phase can be subtly w
 - **Cost attribution to PRs.** A run with children contributes its whole subtree, split evenly across its PRs. A parent run with no PR contributes nothing to per-PR cost but still counts in total run cost. Both halves need a test.
 - **Cache staleness.** A stale `metrics_daily` must never change a headline number. If a test passes with the cache deleted and fails with a stale row present, the endpoint is reading the cache.
 - **Scorer idempotency.** Sampling twice on one terminal run must leave one result. Dispatch after sampling must leave one result, with the newer value.
+- **Benchmark trials bypass automatic sampling.** A trial's runs carry `metadata.benchmarkRunId`, and `maybeSample` returns early for those — the benchmark run's own `scorer_ids` decide the scoring. A scorer not selected for that benchmark must not leave a row that changes the trial's mean. The unique index prevents duplicate *rows*, not extra *scorers*, so assert that a terminal trial run yields exactly the selected scorer results and nothing else.
 - **Trial cancellation.** Cancel must stop *pending* trials and mark the run `CANCELLED`, while leaving already-finished trials and their scores intact.
 - **Proposal safety.** A self-improvement proposal is a PR a human reviews. It must never write to `main`, and must never be applied automatically.
 
@@ -119,7 +127,7 @@ src/web/
     FactoryScorers.tsx                 # /factories/:uid/scorers
     FactoryScorer.tsx                  # /factories/:uid/scorers/:name
     FactoryBenchmarks.tsx              # /factories/:uid/benchmarks
-    FactoryBenchmark.tsx               # /factories/:uid/benchmarks/:uid
+    FactoryBenchmark.tsx               # /factories/:uid/benchmarks/:benchmarkUid
     FactorySelfImprovement.tsx         # /factories/:uid/self-improvement
     Run.tsx                            # (exists) add scorer results
   App.tsx                              # (exists) register the measurement routes
@@ -158,7 +166,11 @@ tests/e2e/
 
 Create `tests/unit/measurement-schema.test.ts` asserting:
 - The eight tables exist after `migrate(sqlite)`.
-- `scorer_results.classification` rejects a value outside the classification enum, and `score` rejects a value outside `0..100`.
+- `scorer_results.score` is a real in `0..1` and rejects `1.01`; `scorer_results.classification` has
+  **no database enum** — it is validated in the application against the owning scorer's label set.
+  The vendored `schemas/warp/v1alpha1/scorer.schema.json` defines `labels[].score` and
+  `passingScore` as `0..1` and treats classifications as per-scorer label values, so a fixed
+  database enum would reject valid definition-backed scorers.
 - `benchmark_runs.status` rejects a value outside `('QUEUED','RUNNING','SUCCEEDED','FAILED','CANCELLED')`.
 - `benchmark_trials.status` rejects a value outside `('PENDING','RUNNING','SUCCEEDED','FAILED','CANCELLED')`.
 - `self_improvement_proposals.status` rejects a value outside `('OPEN','MERGED','CLOSED')`.
@@ -180,8 +192,14 @@ Create `src/db/migrations/0006_measurement.sql` following `0004_intake.sql`'s co
 - `benchmarks`: id, uid, factory_id, name, description, agent_id, source_path.
 - `benchmark_tasks`: id, benchmark_id, name, prompt, correctness_criteria, source_run_id.
 - `benchmark_runs`: id, uid, benchmark_id, status, configurations JSON, scorer_ids JSON, repetitions, total_cost_cents, started_at, finished_at.
-- `benchmark_trials`: id, benchmark_run_id, task_id, configuration JSON, run_id, status, score, cost_cents.
-- `self_improvement_proposals`: id, uid, factory_id, status, summary, analysis_model, run_id, pull_request_id, created_at.
+- `benchmark_trials`: id, benchmark_run_id, task_id, configuration JSON, run_id, status, score, cost_cents, **error**.
+  The added `error` column is a deliberate deviation from §7.1: a live-harness configuration must
+  record *why* it failed (`unavailable`) even when no run row was ever created, and §7.1 has nowhere
+  to put that reason.
+- `self_improvement_proposals`: id, uid, factory_id, status, summary, analysis_model, run_id, pull_request_id, created_at, **group_key**.
+  The added `group_key` (deterministic `scorer_id:agent_id:pattern`, hashed) carries a **unique index
+  on `(factory_id, group_key)`** — that constraint, not application logic, is what stops a second
+  proposal for the same failure group when grouping re-runs.
 - `metrics_daily`: id, factory_id, date, runs, run_breakdown JSON, prs_opened, prs_merged, autonomy_merged, autonomy_total, median_cycle_minutes, median_cost_cents, updated_at.
 
 Note the deviation: spec §7.1 gives `benchmarks` a `source_path` and `benchmark_tasks` a `source_run_id`, and both are nullable. Keep them nullable; definition-backed suites arrive with the WARP-mode work, not here.
@@ -230,7 +248,23 @@ Run: `npx vitest run tests/unit/cost.test.ts --reporter=dot` → FAIL.
 
 - [ ] **Step 3: Implement `cost.ts`**
 
-Store rates as integer cents per million tokens and cents per minute. Compute with integers: `cents = Math.round((tokens * ratePerMillion) / 1_000_000)`. Document the rounding rule in a comment on the function, because the remainder assignment in the split is the non-obvious part.
+Store rates as integer cents per million tokens and cents per minute. **Accumulate in exact
+integers and round exactly once, at the very end of a run's total:**
+
+1. Sum input and output tokens across the run *and its whole child subtree*.
+2. Convert each token class to a rational cent amount — keep the numerator unrounded
+   (`tokens * ratePerMillion`, denominator `1_000_000`) and add the numerators.
+3. Convert compute minutes the same way (numerator `minutes * ratePerMinute`, denominator `1`).
+4. Add the platform fee **once per run in the subtree** — i.e. the fee is per run row, including
+   child runs, because a child run is a run and §18.1's cost model is per run. A parent with two
+   children therefore pays three fees, not one. (This resolves the earlier ambiguity: "once per
+   run" means once per `runs` row, not once per subtree.)
+5. Round the single accumulated total once: `Math.round(totalNumerator / denominator)`.
+
+Rounding each token class separately can differ from one final rounding by a cent, which is why
+the accumulation order is specified rather than left to the implementer. Add a test with rates and
+token counts chosen so per-component rounding and final rounding disagree, and assert the final
+rounding wins.
 
 - [ ] **Step 4: Run the test** → PASS. Run `npx tsc --noEmit` → clean.
 
@@ -255,10 +289,20 @@ git add -A && git commit -m "feat(measurement): integer-cents cost model with pe
 
 `tests/unit/metrics.test.ts` builds a small fixture (a factory, an agent, runs across statuses/sources/models/harnesses, PRs with varied `created_at`/`first_review_at`/`merged_at`/`human_push_count`) and asserts each §18.1 metric:
 
-- Total runs and each of the four breakdowns.
+- Total runs and each of the **five** breakdowns §18.1 names: agent type, status, source, model,
+  and harness. Harness is a first-class breakdown, not an afterthought: a factory can run the same
+  model through `demo` and a live harness, and the dashboard must show that split.
 - PRs opened counts by `created_at` in range; PRs merged counts by `merged_at` in range; a PR opened before the range and merged inside it appears in merged but not opened.
 - Autonomy: 2 of 3 merged with `human_push_count = 0` is `0.666…`; zero merged is `null`, not `0`.
 - Cycle time: three stages each get their own median, and the headline is kickoff→merge.
+  **Kickoff is defined as the work item's `runs.queuedAt` for the PR's `run_id`** (the earliest
+  `queuedAt` in the run's subtree when the PR's run has children) — not `startedAt`, which excludes
+  queue wait, and not the PR's `createdAt`, which is the stage's endpoint. Assert that a PR whose
+  run was queued but started much later measures from `queuedAt`.
+- **A merged PR with `firstReviewAt: null` is skipped from the review-stage median** and excluded
+  from `review→merge`, but still contributes to kickoff→PR and to the headline kickoff→merge, which
+  never requires a review. `src/core/seed-runs.ts` writes such PRs, so this is not hypothetical.
+  Assert the counts: with 3 merged PRs and 1 lacking a review, the review-stage median is over 2.
 - **`median([1,2,3,4]) === 2.5`** and `median([1,2,3]) === 2`.
 - Cost per PR is the median over PRs opened in range, with run cost including children.
 - Most expensive PRs returns ten, descending, and fewer than ten when fewer exist.
@@ -376,6 +420,30 @@ git add -A && git commit -m "feat(measurement): scorers, deterministic demo judg
 - Consumes: `enqueueRun` and `finishRun` (`src/core/runs.ts`), the worker in
   `src/core/orchestrator/worker.ts`, `scorers`, `judge`.
 - Produces: `launchBenchmark(db, { benchmarkId, configurations, scorerIds, repetitions })`, `cancelBenchmarkRun(db, id)`, `summarizeResults(db, benchmarkRunId)`, and the suite/task/run/trial routes.
+- Modifies: `src/core/runs.ts` — `EnqueueRunInput` gains two optional fields.
+
+**Why `runs.ts` must change.** `EnqueueRunInput` currently requires `workItemId`, `agentId`, and
+`stage`, accepts `harness` but no `model` or `runner`, and `enqueueRun` validates the agent type
+against the stage. A benchmark trial therefore cannot be enqueued as the plan originally described.
+Resolve it explicitly:
+
+1. **Every trial gets a real work item.** `launchBenchmark` creates one `TRIAGE` work item per
+   trial with a title of `<suite> / <task> / <config>` and the task prompt. This keeps
+   `work_items.stage` transitions inside `transitionWorkItem` and keeps trials visible in the
+   normal inbox — a trial that cannot be seen is not verifiable. Use `source_type='API'`:
+   `work_items.source_type` is a CHECK constraint limited to
+   `('MANUAL','API','SCHEDULE','WEBHOOK','INTEGRATION')` (`src/db/migrations/0002_domain.sql:167`),
+   so inventing `BENCHMARK` would fail at insert. Mark the origin in `metadata.benchmarkRunId`
+   instead, which is already how the trial links back.
+2. **Stage is `IMPLEMENT`.** The trial is a normal implementation run; the benchmark measures how
+   well that agent implements the task.
+3. **Extend `EnqueueRunInput` with `model?: string` and `runner?: string`**, both optional and
+   both written to `runs.model` / `runs.workerHost`. This is a small, additive change and the
+   alternative — a second enqueue path — is worse, because it would duplicate the queue, cap, and
+   agent-validation logic that makes trials trustworthy.
+4. **The configuration's harness must be available.** If it is not (a live harness), create no run:
+   write the trial `FAILED` with `error='harness unavailable: <name>'` (the `error` column from
+   Task 1) and leave `run_id` null.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -419,7 +487,17 @@ git add -A && git commit -m "feat(measurement): benchmark suites, trials as real
 - Test: `tests/unit/self-improvement.test.ts`, `tests/api/self-improvement.test.ts`
 
 **Interfaces:**
-- Consumes: `scorer_results`, `scorers`, `agents`, the Phase 3 branch/commit/PR path.
+- Consumes: `scorer_results`, `scorers`, `agents`, `enqueueRun`, and `openLocalPr`
+  (`src/core/pull-requests.ts`).
+
+**Why a work item is required.** `openLocalPr` takes a non-null `workItemId` and an optional
+`runId`. A self-improvement proposal is factory-level and the demo analyzer creates no run, so
+`createProposal` must **create a real work item** — stage `TRIAGE`, title naming the scorer and
+pattern — and pass it to `openLocalPr`. Use `source_type='API'` for the same reason as Task 6:
+the column is a five-value CHECK constraint, and the proposal is already identifiable by its
+`self_improvement_proposals` row. That work item is what makes the
+proposal visible, reviewable, and auditable like any other change. Record the resulting
+`pull_request_id` on the proposal row; do not invent a second PR path.
 - Produces: `groupFailures(db, factoryId)`, `createProposal(db, group)`, and the proposal routes.
 
 - [ ] **Step 1: Write the failing tests**
@@ -473,6 +551,10 @@ Extend `tests/unit/seed.test.ts` to assert:
 - One benchmark suite exists with two completed runs and three configurations.
 - One `OPEN` self-improvement proposal exists with a `pull_request_id`.
 - A `by-task` router exists.
+- **One local verification run exists with `SCREENSHOT` artifacts attached to its PR** (spec §19.5).
+  Assert the `VERIFY`-stage run exists, that its PR has at least one `SCREENSHOT` artifact, and
+  that the artifact's `run_id` matches — this is the evidence trail §10.6 describes, and it is
+  distinct from the ordinary seeded runs.
 - The seed is idempotent: running it twice does not duplicate.
 - Dashboard metrics on the seeded factory are non-zero and internally consistent (autonomy between 0 and 1, medians non-null).
 
@@ -520,7 +602,7 @@ Expected: FAIL — routes do not exist.
 
 - [ ] **Step 3: Build the UI**
 
-Charts are inline SVG over design tokens. Every number comes from an endpoint. Null-aware rendering throughout: `null` shows an em-dash or "no data", never `0`. Register the four new routes in `App.tsx` and link them from the factory shell.
+Charts are inline SVG over design tokens. Every number comes from an endpoint. Null-aware rendering throughout: `null` shows an em-dash or "no data", never `0`. Register the **six** new routes in `App.tsx` — `scorers`, `scorers/:scorerName`, `benchmarks`, `benchmarks/:benchmarkUid`, `self-improvement` (five new pages) plus the dashboard change on the existing `/factories/:uid` — and link them from the factory shell. Follow the existing param convention (`:automationUid`, `:webhookUid`), so no route repeats `:uid`.
 
 - [ ] **Step 4: Run the full gate**
 
@@ -580,7 +662,7 @@ Phase 5 is done when all of these hold:
 - [ ] A benchmark launch creates real runs, runs its trials, and summarises recommendation / most efficient / lowest cost.
 - [ ] Cancelling a benchmark run stops pending trials and preserves finished ones.
 - [ ] A self-improvement proposal is a real PR, created only above the threshold, never applied automatically.
-- [ ] The seed produces 90 days of history, scorer results, a benchmark suite with two completed runs, and one open proposal.
+- [ ] The seed produces 90 days of history, scorer results, a benchmark suite with two completed runs, one open proposal, a `by-task` router, and one local verification run with screenshots on its PR.
 - [ ] The dashboard, scorers, benchmarks, and self-improvement pages work, and a viewer is read-only.
 - [ ] `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, and `npm run test:e2e` all pass, with the Phase 1–4 suites still green.
 - [ ] `docs/PHASE_5_ACCEPTANCE.md` records measured results.
