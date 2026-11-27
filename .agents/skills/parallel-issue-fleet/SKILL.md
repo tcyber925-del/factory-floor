@@ -46,6 +46,9 @@ Check these before dispatching anything. Each one has silently broken a run.
 3. The repository has commits on the base branch. A repo with no `HEAD` produces a broken
    workspace.
 4. Every issue has a distinct file scope. Sandboxes stop filesystem collisions, not semantic ones.
+5. **Every issue states what "done" means.** Without written acceptance criteria the coordinator
+   reviews a diff against its own reading of the issue — the same reading the worker made, so an
+   ambiguous issue passes review twice. See [Readiness](#1a-readiness--run-triage-first).
 
 ## The workflow
 
@@ -56,6 +59,59 @@ Order dependent issues in separate waves; parallel work is for independent issue
 
 Record the plan in a ledger file, not in conversation memory. The script keeps
 `.fleet/ledger.json`.
+
+### 1a. Readiness — run triage first
+
+Recommended, and **required when an issue has no written acceptance criteria**. The fleet still
+runs on a well-specified issue with no triage, but it loses its only independent check.
+
+The `github-issue-triage` station rewrites the issue body. When the issue is ready it appends a
+marker block containing markdown sections:
+
+```markdown
+<!-- openhands-ai-triage:start -->
+## OpenHands AI triage
+
+### Scope
+<what the change covers>
+
+### Non-goals
+<what it deliberately excludes>
+
+### Acceptance Criteria
+- [ ] <criterion>
+- [ ] <criterion>
+
+<!-- triage-source:<sha256 of the inputs> -->
+<!-- openhands-ai-triage:end -->
+```
+
+When it is **not** ready, no marker block is written. Instead it posts an issue **comment** with a
+`### Decision needed` heading listing the open questions, and withholds the `ready-for-dev` label.
+
+Its contract is strict: `ready` requires `criteria` and no `questions`; `decision_needed`
+requires `questions` and no criteria. Readiness is therefore binary: either the marker block is
+present or it is not.
+
+Gate the plan on it. The marker block is the reliable signal; `ready-for-dev` is only applied when
+the deployment has configured an `authorized-writers` triage policy, so do not depend on the label
+alone:
+
+- **Dispatch only issues carrying the `openhands-ai-triage:start` block.** Where the label exists,
+  that is `ready-for-dev`.
+- **Never dispatch an issue whose latest triage comment says `### Decision needed`.** Its
+  questions are unanswered, so a worker would guess. Answer them, let triage re-run, and dispatch
+  once it produces the block.
+- **Review against the `### Acceptance Criteria` list, not your own reading of the issue.**
+  This is the point of triage: it is an *independent* source of truth. In review, a diff that
+  satisfies the issue text but not the criteria is a failed diff.
+
+The station is a separate catalog automation with its own schedule; this skill does not create
+it. Set it up with the `software-factory` or `openhands-automation` skill. It is LLM-backed, so
+budget for it: a `*/5` schedule is 288 runs a day. Hourly is usually enough.
+
+Do not make triage a hard dependency. Gating every dispatch on a polling station couples a
+burst workflow to a scheduler, and a triage outage then blocks the fleet silently.
 
 ### 2. Dispatch
 
@@ -179,6 +235,12 @@ Read each worker's changes over HTTP. Never enter a worker's sandbox to review i
 python3 scripts/fleet.py diff --conv <conversation_id>            # whole changeset
 python3 scripts/fleet.py diff --conv <id> --path src/parse.ts     # one file
 ```
+
+Review against the issue's `### Acceptance Criteria` list from its triage block when it has one (see
+[Readiness](#1a-readiness--run-triage-first)). Those criteria are independent of the worker's
+reading, which is what lets review catch a misread issue rather than confirm it. When there is no
+triage block, say so in the report: the review then rests on your own reading, and that limitation
+belongs in the record.
 
 `diff` reads `git/changes`, which needs no parameters and returns `[{status, path}, ...]`.
 `git/diff` requires a `path`; the script only calls it when one is given. A `404`

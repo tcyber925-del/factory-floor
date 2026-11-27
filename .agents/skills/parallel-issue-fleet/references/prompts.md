@@ -24,7 +24,10 @@ Responsibilities:
 5. After dispatching, run scripts/fleet.py status and refuse to continue if
    sandbox_collisions is non-empty.
 6. Never assume a worker started or finished. Read its status and its diff.
-7. Review each diff against the issue's acceptance criteria, test evidence, and file scope.
+7. Review each diff against the issue's `### Acceptance Criteria` list from its triage block —
+   not your own reading of the issue. If the issue has no triage block, review against the
+   issue's written acceptance criteria and say in your report that no independent criteria
+   existed.
 8. Send corrections with scripts/fleet.py followup. Do not rewrite a worker's branch yourself.
 9. Report completed, blocked, failed, and pending work.
 
@@ -96,7 +99,9 @@ Use in the coordinator when evaluating a completed worker.
 Review the diff for issue #<n>.
 
 Check:
-1. Does it implement the issue's acceptance criteria, and nothing beyond them?
+1. Does it implement the issue's `### Acceptance Criteria` list from its triage block, and
+   nothing beyond them? If the issue has no triage block, use its written acceptance criteria
+   and note that none were independently established.
 2. Does it touch only the files the issue scoped?
 3. Do the tests actually exercise the change, and do the reported results match the diff?
 4. Are there secrets, credentials, or debug artifacts in the diff?
