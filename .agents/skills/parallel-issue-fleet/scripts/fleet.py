@@ -20,6 +20,7 @@ Usage:
     fleet.py list
     fleet.py sandboxes [--status PAUSED]
     fleet.py verify-isolation [--conv <id>]
+    fleet.py readiness --body issue.md     # exit 0 ready, 1 not ready; JSON on stdout
 
 Environment:
     OPENHANDS_API_KEY   Cloud API key (required)
@@ -32,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -101,6 +103,85 @@ def items_of(body):
     if isinstance(body, dict):
         return body.get("items") or body.get("data") or []
     return []
+
+
+# ---------------------------------------------------------------- readiness
+
+
+TRIAGE_START = "<!-- openhands-ai-triage:start -->"
+TRIAGE_END = "<!-- openhands-ai-triage:end -->"
+
+# `github-issue-triage` has two output formats and they do not agree. Guarded
+# CLI mode (config sets triage_publisher_path) runs render(), which emits
+# `### Acceptance Criteria` with `- [ ]` checkboxes. Legacy direct mode has the
+# agent compose the block, which a live run rendered as `**Acceptance
+# criteria.**` followed by a numbered list. Only the two markers are guaranteed
+# in legacy mode, so parse both shapes and never trust an inner heading alone.
+_CHECKBOX = re.compile(r"^-\s*\[ \]\s*(.+)$")
+_NUMBERED = re.compile(r"^\d+\.\s*(.+)$")
+_GUARDED_CRITERIA = re.compile(r"^###\s*Acceptance Criteria\s*$", re.IGNORECASE)
+_LEGACY_CRITERIA = re.compile(r"^\*\*Acceptance criteria\.?\*\*\s*$", re.IGNORECASE)
+
+
+def _criteria_from(block: str) -> list[str]:
+    """Pull criteria out of a triage block in either supported format."""
+    criteria: list[str] = []
+    collecting = False
+    for line in block.splitlines():
+        stripped = line.strip()
+        if _GUARDED_CRITERIA.match(stripped) or _LEGACY_CRITERIA.match(stripped):
+            collecting = True
+            continue
+        if not collecting:
+            continue
+        if not stripped:
+            continue
+        match = _CHECKBOX.match(stripped) or _NUMBERED.match(stripped)
+        if match:
+            criteria.append(match.group(1).strip())
+            continue
+        # Any other content ends the list: legacy blocks continue with prose
+        # (priority rationale, the disclosure line) after the criteria.
+        if criteria:
+            break
+    return criteria
+
+
+def triage_block(body: str) -> str | None:
+    """Return the text between the triage markers, or None when there is no block."""
+    if TRIAGE_START not in body or TRIAGE_END not in body:
+        return None
+    start = body.index(TRIAGE_START) + len(TRIAGE_START)
+    end = body.index(TRIAGE_END, start)
+    if end < start:
+        return None
+    return body[start:end]
+
+
+def readiness(body: str) -> dict:
+    """Decide whether an issue body is ready to dispatch.
+
+    Block presence is the only ready signal: `ready-for-dev` is applied only when
+    the deployment configures an authorized-writers triage policy, so it is not a
+    reliable fallback.
+    """
+    block = triage_block(body)
+    if block is None:
+        return {
+            "ready": False,
+            "reason": "no triage block; the issue is untriaged or triage returned "
+            "decision_needed. Read its triage comment, answer the questions, and re-run.",
+            "criteria": [],
+        }
+    criteria = _criteria_from(block)
+    if not criteria:
+        return {
+            "ready": False,
+            "reason": "triage block present but no readable criteria; the block may be "
+            "malformed. Read it as prose before dispatching.",
+            "criteria": [],
+        }
+    return {"ready": True, "reason": None, "criteria": criteria}
 
 
 # ---------------------------------------------------------------- ledger
@@ -879,6 +960,23 @@ def cmd_verify_isolation(args) -> None:
         raise SystemExit(11)
 
 
+def cmd_readiness(args) -> None:
+    """Gate an issue on its triage block, reading the body from a file or stdin."""
+    if args.body:
+        source = Path(args.body).expanduser()
+        try:
+            body = source.read_text()
+        except OSError as exc:
+            die(f"cannot read {source}: {exc}", 2)
+    else:
+        body = sys.stdin.read()
+
+    result = readiness(body)
+    print(json.dumps({"ok": True, **result}, indent=2))
+    # Non-zero on not-ready so a coordinator can gate on the exit status alone.
+    raise SystemExit(0 if result["ready"] else 1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -950,6 +1048,13 @@ def main() -> None:
     verify = sub.add_parser("verify-isolation", help="assert workers stayed in their worktrees")
     verify.add_argument("--conv", help="check one worker instead of all shared-sandbox workers")
     verify.set_defaults(func=cmd_verify_isolation)
+
+    gate = sub.add_parser(
+        "readiness",
+        help="gate an issue body on its triage block (exit 0 ready, 1 not ready)",
+    )
+    gate.add_argument("--body", help="file holding the issue body; omit to read stdin")
+    gate.set_defaults(func=cmd_readiness)
 
     args = parser.parse_args()
     args.func(args)
