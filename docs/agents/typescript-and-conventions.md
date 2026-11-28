@@ -31,9 +31,10 @@ Two id systems coexist, and using the wrong one breaks Warp compatibility:
 | `agents` | **no** | `uid: newId.agent()`, a prefixed ULID |
 
 `agents` is the one exception. It is not covered by the uuid-format assertions in the test suite,
-so it passes CI while breaking the stated convention. Treat it as a latent inconsistency: match
-the existing behaviour (`newId.agent()`) rather than "fixing" it in an unrelated change, and do
-not extend the ULID pattern to new `uid` columns.
+so it passes CI while breaking the stated convention, and `toAgentDto` spreads the row so the
+ULID is returned to API clients. Tracked as **ENG-134**. Until it is resolved, match the existing
+behaviour (`newId.agent()`) rather than "fixing" it in an unrelated change, and do not extend the
+ULID pattern to new `uid` columns.
 
 ## Data shapes
 

@@ -47,7 +47,9 @@ Known exceptions, all deliberate and all verified in source:
 The pattern: a low-level primitive may skip auditing when its caller audits. If you add a new
 mutating primitive, either audit it or document which audited caller owns the row.
 
-This rule is **under review** for derived/cache writes — see `docs/agents/status.md`.
+The exemption above covers audited-primitive-vs-caller only. Whether **derived projections** (the
+`metrics_daily` cache rebuild and automatic `scorer_results` sampling) are exempt too is an open
+policy decision tracked as **ENG-135** — see `docs/agents/status.md`.
 
 ## Definitions are the source of truth
 

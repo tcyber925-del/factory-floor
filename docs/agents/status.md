@@ -32,7 +32,8 @@ Phase 5 Tasks 4 and 5 depend on an unresolved question: whether the `metrics_dai
 and automatic scorer sampling are exempt from the "every mutation writes an `audit_log` row" rule.
 Either amend the audit rule to name derived/cache writes as exempt, or decide to audit them. This
 is a human decision, recorded as OPEN DECISION in the Phase 5 plan and cross-referenced in
-`domain-invariants.md`.
+`domain-invariants.md`. Tracked as **ENG-135** (governance), with a recommendation to adopt a
+named carve-out for derived projections. This blocks Phase 5 Tasks 4-5.
 
 ## Phase 4 known limits
 
@@ -42,6 +43,21 @@ is a human decision, recorded as OPEN DECISION in the Phase 5 plan and cross-ref
   the outbox row and records the attempt.
 - `openai` and `anthropic` report `unavailable` without credentials; `claude-code` and `codex`
   report `unknown` until their CLIs are probed.
+
+## Doc layout decision — `docs/PHASE_*_ACCEPTANCE.md` stays put
+
+A suggestion to move these four files to `docs/phases/` was considered and **rejected**:
+
+- 30+ references exist, of which 9 files are immutable historical records (`.superpowers/sdd/…`
+  progress logs and task briefs, `docs/superpowers/plans/…`). They record paths as they were at
+  the time; rewriting them would falsify a historical record.
+- 6 live references (`README.md` x2, `HANDOFF.md` x4) plus the table above would need editing.
+- The Phase 5 plan instructs creating `docs/PHASE_5_ACCEPTANCE.md`, so a move must also amend the
+  plan before it is executed.
+
+The gain is cosmetic ordering; the cost is churned history and a stale path in a future plan.
+`docs/agents/` is deliberately separate: it is task-facing guidance, while `docs/PHASE_*` are
+per-phase acceptance records.
 
 ## Other references
 
