@@ -6,6 +6,7 @@ import { computeMetrics } from '../../src/core/metrics';
 import {
   agents,
   auditLog,
+  factories,
   metricsDaily,
   repositories,
   users,
@@ -41,6 +42,7 @@ function metricsUrl(factoryUid = 'demo-payments'): string {
 
 function insertCache(
   ctx: TestContext,
+  factoryId: string,
   date: string,
   updatedAt: string,
   values: { runs?: number; prsMerged?: number } = {},
@@ -59,8 +61,8 @@ function insertCache(
          median_cost_cents=excluded.median_cost_cents, updated_at=excluded.updated_at`,
     )
     .run(
-      `md_${date}`,
-      FACTORY_ID,
+      `md_${factoryId}_${date}`,
+      factoryId,
       date,
       values.runs ?? 0,
       '{}',
@@ -72,6 +74,154 @@ function insertCache(
       null,
       updatedAt,
     );
+}
+
+function isoAddDays(date: string, delta: number): string {
+  const base = new Date(`${date}T00:00:00.000Z`);
+  base.setUTCDate(base.getUTCDate() + delta);
+  return base.toISOString().slice(0, 10);
+}
+
+function createEmptyFactory(ctx: TestContext, uid: string): string {
+  const id = `fac_${uid}`;
+  const now = new Date().toISOString();
+  ctx.db
+    .insert(factories)
+    .values({
+      id,
+      uid,
+      teamId: 'team_demo',
+      name: uid,
+      alias: uid,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  return id;
+}
+
+function ensureWorkItemAndAgent(ctx: TestContext, factoryId: string): { workItemId: string } {
+  const now = new Date().toISOString();
+  const workItemId = `${factoryId}_wi`;
+  const agentId = `${factoryId}_agent`;
+  ctx.sqlite
+    .prepare(
+      `insert or ignore into work_items (id,uid,factory_id,title,prompt,created_at,updated_at)
+       values (?,?,?,?,?,?,?)`,
+    )
+    .run(workItemId, randomUUID(), factoryId, 'metrics wi', 'metrics wi', now, now);
+  ctx.sqlite
+    .prepare(
+      `insert or ignore into agents
+         (id,uid,factory_id,name,display_name,agent_type,created_at,updated_at)
+       values (?,?,?,?,?,?,?,?)`,
+    )
+    .run(agentId, randomUUID(), factoryId, 'implement', 'Implement', 'IMPLEMENT', now, now);
+  return { workItemId };
+}
+
+function ensureRepository(ctx: TestContext, factoryId: string): string {
+  const repositoryId = `${factoryId}_repo`;
+  const now = new Date().toISOString();
+  ctx.sqlite
+    .prepare(
+      `insert or ignore into repositories
+         (id,factory_id,owner,name,code_forge,default_branch,is_primary,created_at)
+       values (?,?,?,?,?,?,?,?)`,
+    )
+    .run(repositoryId, factoryId, 'acme', `${factoryId}-repo`, 'GITHUB', 'main', 1, now);
+  return repositoryId;
+}
+
+function insertRun(
+  ctx: TestContext,
+  factoryId: string,
+  input: { queuedAt: string; finishedAt: string },
+): void {
+  const { workItemId } = ensureWorkItemAndAgent(ctx, factoryId);
+  const agentId = `${factoryId}_agent`;
+  ctx.sqlite
+    .prepare(
+      `insert into runs (id,uid,factory_id,work_item_id,agent_id,title,prompt,stage,status,
+         source,harness,model,cost_cents,queued_at,finished_at,created_at,updated_at,metadata)
+       values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      `run_${randomUUID()}`,
+      randomUUID(),
+      factoryId,
+      workItemId,
+      agentId,
+      'Metrics run',
+      'no-op',
+      'IMPLEMENT',
+      'SUCCEEDED',
+      'MANUAL',
+      'demo',
+      'gpt-5',
+      100,
+      input.queuedAt,
+      input.finishedAt,
+      input.queuedAt,
+      input.finishedAt,
+      '{}',
+    );
+}
+
+function insertPr(
+  ctx: TestContext,
+  factoryId: string,
+  input: { createdAt: string; firstReviewAt?: string | null; mergedAt?: string | null },
+): void {
+  const { workItemId } = ensureWorkItemAndAgent(ctx, factoryId);
+  const repositoryId = ensureRepository(ctx, factoryId);
+  const next = ctx.sqlite
+    .prepare('select coalesce(max(number),0)+1 as n from pull_requests where repository_id=?')
+    .get(repositoryId) as { n: number };
+  ctx.sqlite
+    .prepare(
+      `insert into pull_requests
+         (id,uid,factory_id,work_item_id,repository_id,number,title,branch,base_branch,
+          status,human_push_count,created_at,first_review_at,merged_at)
+       values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      `pr_${randomUUID()}`,
+      randomUUID(),
+      factoryId,
+      workItemId,
+      repositoryId,
+      next.n,
+      'Metrics PR',
+      `factory/metrics-${next.n}`,
+      'main',
+      input.mergedAt ? 'MERGED' : 'OPEN',
+      0,
+      input.createdAt,
+      input.firstReviewAt ?? null,
+      input.mergedAt ?? null,
+    );
+}
+
+function insertCacheRange(
+  ctx: TestContext,
+  factoryId: string,
+  from: string,
+  days: number,
+  updatedAt: string,
+): void {
+  const statement = ctx.sqlite.prepare(
+    `insert into metrics_daily
+       (id,factory_id,date,runs,run_breakdown,prs_opened,prs_merged,autonomy_merged,
+        autonomy_total,median_cycle_minutes,median_cost_cents,updated_at)
+     values (?,?,?,?,?,?,?,?,?,?,?,?)`,
+  );
+  ctx.sqlite.transaction(() => {
+    for (let offset = 0; offset < days; offset += 1) {
+      const date = isoAddDays(from, offset);
+      statement.run(`md_${factoryId}_${date}`, factoryId, date, 0, '{}', 0, 0, 0, 0, null, null, updatedAt);
+    }
+  })();
 }
 
 function insertMergedPr(ctx: TestContext): void {
@@ -222,7 +372,7 @@ describe('metrics API', () => {
 
     // Poison the chart cache with an old timestamp. The headline payload must
     // be byte-identical, and the stale value must not reach the series.
-    insertCache(ctx, utcDate(0), STALE, { runs: 999999, prsMerged: 999999 });
+    insertCache(ctx, FACTORY_ID, utcDate(0), STALE, { runs: 999999, prsMerged: 999999 });
 
     const second = await ctx.app.inject({
       method: 'GET',
@@ -243,8 +393,8 @@ describe('metrics API', () => {
     const { from, to } = range();
 
     // Only the first and last day are cached; the middle day is missing.
-    insertCache(ctx, from, FRESH, { runs: 7 });
-    insertCache(ctx, to, FRESH, { runs: 9 });
+    insertCache(ctx, FACTORY_ID, from, FRESH, { runs: 7 });
+    insertCache(ctx, FACTORY_ID, to, FRESH, { runs: 9 });
 
     const response = await ctx.app.inject({
       method: 'GET',
@@ -270,7 +420,7 @@ describe('metrics API', () => {
     const cookie = await loginAs(ctx.app, 'ada@acme.dev');
     const { from, to } = range();
 
-    for (const date of [from, utcDate(-1), to]) insertCache(ctx, date, FRESH, { runs: 3 });
+    for (const date of [from, utcDate(-1), to]) insertCache(ctx, FACTORY_ID, date, FRESH, { runs: 3 });
 
     const response = await ctx.app.inject({
       method: 'GET',
@@ -298,7 +448,7 @@ describe('metrics API', () => {
     const beforeMerged = before.json().metrics.prsMerged as number;
 
     // The cache predates the merge, so the day must be recomputed in place.
-    insertCache(ctx, to, STALE, { prsMerged: 0 });
+    insertCache(ctx, FACTORY_ID, to, STALE, { prsMerged: 0 });
     insertMergedPr(ctx);
 
     const after = await ctx.app.inject({
@@ -322,7 +472,7 @@ describe('metrics API', () => {
     const cookie = await loginAs(ctx.app, 'ada@acme.dev');
     const { from } = range();
 
-    insertCache(ctx, from, FRESH, { runs: 5 });
+    insertCache(ctx, FACTORY_ID, from, FRESH, { runs: 5 });
     const cacheBefore = ctx.db.select().from(metricsDaily).all().length;
     const auditBefore = ctx.db.select().from(auditLog).all().length;
 
@@ -398,4 +548,119 @@ describe('metrics API', () => {
     // The GET route reads; it does not write the cache.
     expect(ctx.db.select().from(metricsDaily).all()).toHaveLength(0);
   });
+  it('accepts a 3660-day range and rejects 3661', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const uid = 'demo-range';
+    const factoryId = createEmptyFactory(ctx, uid);
+    const from = '2020-01-01';
+    const to3660 = isoAddDays(from, 3659);
+    insertCacheRange(ctx, factoryId, from, 3660, FRESH);
+
+    const accepted = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${uid}/metrics?from=${from}&to=${to3660}`,
+      headers: { cookie },
+    });
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.json().daily).toHaveLength(3660);
+
+    const rejected = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${uid}/metrics?from=${from}&to=${isoAddDays(from, 3660)}`,
+      headers: { cookie },
+    });
+    expect(rejected.statusCode).toBe(400);
+  });
+
+  it('does not invalidate an older cached day when activity happens today', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const uid = 'demo-older';
+    const factoryId = createEmptyFactory(ctx, uid);
+    const { from, to } = range();
+
+    insertCache(ctx, factoryId, from, FRESH, { runs: 7 });
+    const now = new Date().toISOString();
+    insertRun(ctx, factoryId, { queuedAt: now, finishedAt: now });
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${uid}/metrics?from=${from}&to=${to}`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const payload = response.json();
+    // Today's activity is after the older day's end, so it cannot invalidate it.
+    expect(payload.daily[0]).toMatchObject({ date: from, source: 'cache', runs: 7 });
+    expect(payload.daily[2]?.source).toBe('computed');
+    expect(payload.seriesSource).toBe('mixed');
+  });
+
+  it('invalidates the queued day when a run finishes after the cache write', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const uid = 'demo-run-finish';
+    const factoryId = createEmptyFactory(ctx, uid);
+    const { from, to } = range();
+    const today = utcDate(0);
+
+    insertCache(ctx, factoryId, today, STALE, { runs: 999999 });
+    const before = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${uid}/metrics?from=${from}&to=${to}`,
+      headers: { cookie },
+    });
+    expect(before.json().daily[2]).toMatchObject({ source: 'cache', runs: 999999 });
+
+    const now = new Date().toISOString();
+    insertRun(ctx, factoryId, { queuedAt: now, finishedAt: now });
+
+    const after = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${uid}/metrics?from=${from}&to=${to}`,
+      headers: { cookie },
+    });
+    const todayAfter = after.json().daily.find((day: { date: string }) => day.date === today);
+    expect(todayAfter.source).toBe('computed');
+    expect(todayAfter.runs).toBe(1);
+  });
+
+  it('invalidates a day when a PR first review happens after the cache write', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const uid = 'demo-first-review';
+    const factoryId = createEmptyFactory(ctx, uid);
+    const { from, to } = range();
+    const today = utcDate(0);
+
+    insertCache(ctx, factoryId, today, '2020-01-02T00:00:00.000Z', { runs: 999999 });
+    insertPr(ctx, factoryId, { createdAt: '2020-01-01T00:00:00.000Z' });
+
+    // The opening is older than the cache write, so the cache is still usable.
+    const before = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${uid}/metrics?from=${from}&to=${to}`,
+      headers: { cookie },
+    });
+    expect(before.json().daily[2]).toMatchObject({ source: 'cache', runs: 999999 });
+
+    ctx.sqlite
+      .prepare('update pull_requests set first_review_at=? where factory_id=?')
+      .run(new Date().toISOString(), factoryId);
+
+    const after = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/${uid}/metrics?from=${from}&to=${to}`,
+      headers: { cookie },
+    });
+    const todayAfter = after.json().daily.find((day: { date: string }) => day.date === today);
+    expect(todayAfter.source).toBe('computed');
+    expect(todayAfter.runs).not.toBe(999999);
+  });
+
 });

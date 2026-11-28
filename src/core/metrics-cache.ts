@@ -34,7 +34,7 @@ export interface RebuildDailyMetricsOptions {
   actorUserId?: string | null;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * `metrics_daily` is a derived projection: every value comes from audited
@@ -150,10 +150,10 @@ export function rebuildDailyMetrics(
   days: number,
   options: RebuildDailyMetricsOptions = {},
 ): number {
-  if (!Number.isFinite(days) || days <= 0) {
+  if (!Number.isInteger(days) || days <= 0) {
     throw new Error('days must be a positive integer');
   }
-  const count = Math.floor(days);
+  const count = days;
   const end = utcDate(options.now ?? new Date());
   const start = addDays(end, -(count - 1));
 
@@ -232,7 +232,7 @@ export function computeDailyMetrics(
   return rows;
 }
 
-function emptyBreakdown(): MetricsRunBreakdown {
+export function emptyBreakdown(): MetricsRunBreakdown {
   return { byAgentType: {}, byStatus: {}, bySource: {}, byModel: {}, byHarness: {} };
 }
 
@@ -245,7 +245,7 @@ function utcDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-function addDays(date: string, delta: number): string {
+export function addDays(date: string, delta: number): string {
   const [year, month, day] = date.split('-').map(Number);
   const base = Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1);
   return new Date(base + delta * DAY_MS).toISOString().slice(0, 10);

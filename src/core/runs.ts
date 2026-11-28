@@ -509,6 +509,12 @@ export function finishRun(
     });
   });
 
+  // The run update and its audit row are committed. Emit the completion hook
+  // before the optional work-item side effects below: a side-effect failure
+  // must not suppress a hook for a run that is already durable. Listener
+  // exceptions are caught and logged inside `emitRunFinished`.
+  emitRunFinished(getRun(db, runId)!);
+
   const factory = db.select().from(factories).where(eq(factories.id, row.factoryId)).get()!;
   events.publish({
     type: 'run.updated',
@@ -595,11 +601,7 @@ export function finishRun(
       });
     }
   }
-  const finished = getRun(db, runId)!;
-  // Post-commit: the run and every side effect are already durable, so a
-  // listener exception must not propagate into the caller.
-  emitRunFinished(finished);
-  return finished;
+  return getRun(db, runId)!;
 }
 
 /**

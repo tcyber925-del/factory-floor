@@ -9,7 +9,7 @@ import {
 import { enqueueRun, finishRun, onRunFinished } from '../../src/core/runs';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
-import { auditLog, metricsDaily, workItems } from '../../src/db/schema';
+import { auditLog, metricsDaily, runs as runsTable, workItems } from '../../src/db/schema';
 import { EventBus } from '../../src/server/events';
 
 const START = '2026-01-01T00:00:00.000Z';
@@ -171,6 +171,13 @@ describe('rebuildDailyMetrics', () => {
     expect(rows[0]?.runs).toBe(2);
     sqlite.close();
   });
+
+  it('rejects a non-integer day count', () => {
+    const { sqlite, db } = fixture();
+    expect(() => rebuildDailyMetrics(db, 'fac_1', 2.7)).toThrow(/positive integer/);
+    expect(() => rebuildDailyMetrics(db, 'fac_1', 0)).toThrow(/positive integer/);
+    sqlite.close();
+  });
 });
 
 describe('upsertDailyMetrics', () => {
@@ -269,6 +276,39 @@ describe('onRunFinished isolation', () => {
       expect(moved?.stage).toBe('REVIEW');
       expect(db.select().from(metricsDaily).all()).toHaveLength(0);
       expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      detach();
+    }
+    sqlite.close();
+  });
+
+  it('fires the listener before a post-commit side effect throws', () => {
+    const { sqlite, db, events, addWorkItem } = fixture();
+    const item = addWorkItem('wi_1');
+    sqlite.prepare("update work_items set stage='IMPLEMENT', status='ACTIVE' where id=?").run(item);
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item,
+      agentId: 'agt_impl',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: 'do it',
+    });
+
+    const seen: string[] = [];
+    const detach = onRunFinished((finished) => {
+      seen.push(finished.status);
+    });
+    try {
+      // IMPLEMENT -> TRIAGE is an illegal stage edge, so the work-item side
+      // effect throws after the run update has committed.
+      expect(() =>
+        finishRun(db, events, run.id, { status: 'SUCCEEDED', advanceTo: 'TRIAGE' }),
+      ).toThrow();
+
+      expect(seen).toEqual(['SUCCEEDED']);
+      const persisted = db.select().from(runsTable).where(eq(runsTable.id, run.id)).get();
+      expect(persisted?.status).toBe('SUCCEEDED');
     } finally {
       detach();
     }
