@@ -47,9 +47,26 @@ Known exceptions, all deliberate and all verified in source:
 The pattern: a low-level primitive may skip auditing when its caller audits. If you add a new
 mutating primitive, either audit it or document which audited caller owns the row.
 
-The exemption above covers audited-primitive-vs-caller only. Whether **derived projections** (the
-`metrics_daily` cache rebuild and automatic `scorer_results` sampling) are exempt too is an open
-policy decision tracked as **ENG-135** — see `docs/agents/status.md`.
+### Derived projections are exempt (decided: ENG-135)
+
+A **derived projection** may skip `audit_log` rows when it meets both conditions:
+
+1. Every value it writes is computed from rows that are themselves audited, so the
+   mutation is reconstructable from the audit log alone; and
+2. The rebuild that produced it is recorded **once** — a single row naming the projection, the
+   range rebuilt, and the trigger — rather than one row per projected value.
+
+Exactly two writes qualify today, both Phase 5: the `metrics_daily` cache rebuild/upsert and
+automatic `scorer_results` sampling. Both would otherwise write one row per scheduler tick, which
+buries the user-initiated mutations the audit log exists to make attributable.
+
+Every **user-initiated** mutation is audited regardless: scorer CRUD, on-demand dispatch,
+benchmark launch and cancel, proposal creation. The exemption never extends to a write whose
+input is a request body.
+
+This carve-out does not loosen the primary rule. If you cannot state both conditions for a new
+projection, audit it. Any projection added beyond the two named above needs its own entry in this
+section.
 
 ## Definitions are the source of truth
 

@@ -27,12 +27,13 @@ Read the file that matches your task. Do not guess at an invariant from a neighb
   strict-mode flags that change how code reads, ULID vs UUID `uid` rules, timestamps and money
   units, error shape, test DB setup.
 - **[docs/agents/domain-invariants.md](docs/agents/domain-invariants.md)** — `transitionWorkItem`
-  as sole stage writer, RBAC precedence, agent merge ban, audit-log rule and its exceptions,
-  definition read-only rules, webhook auth ordering, asset rule.
+  as sole stage writer, RBAC precedence, agent merge ban, audit-log rule and its exceptions
+  (including the derived-projection carve-out), definition read-only rules, webhook auth
+  ordering, asset rule.
 - **[docs/agents/git-and-ci.md](docs/agents/git-and-ci.md)** — branch policy (the stale
   `feat/phase-4-*` branches), CI jobs, how to read a red check, stacked-PR and merge rules,
   untracked paths.
 - **[docs/agents/status.md](docs/agents/status.md)** — phase history, what Phase 5 has and has
-  not built, and the OPEN DECISION blocking Phase 5 Tasks 4–5.
+  not built, and the resolved audit decision that had blocked Phase 5 Tasks 4–5.
 
 Long-form history: `README.md` (setup) and `HANDOFF.md` (verification record per phase).
