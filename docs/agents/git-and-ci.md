@@ -1,0 +1,71 @@
+# Git workflow, CI, and review
+
+## Branch from `main`
+
+All new work branches from `main`.
+
+The remote still carries `feat/phase-4-intake`, `feat/phase-4-intake-core`, and
+`feat/phase-4-intake-surface`. They are historical only — `main` already contains all of Phase 4:
+
+- `feat/phase-4-intake-core` **is** an ancestor of `main`.
+- `feat/phase-4-intake` and `feat/phase-4-intake-surface` are **not** ancestors (their commits
+  were squash- and merge-committed).
+
+A branch cut from either of the latter diverges from `main` for no benefit. Do not branch from
+them, and do not treat their existence as evidence that Phase 4 is unmerged.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every PR:
+
+- `checks` — typecheck, lint, `npm test`, build
+- `e2e` — installs Chromium, runs Playwright, uploads the report
+
+CI does not pin a test count, so it cannot go stale.
+
+`.github/workflows/opencode-review.yaml` posts advisory AI findings on PRs. It is advisory only —
+CI is the gate — and it can time out (90 min) or fail on infrastructure without blocking a merge.
+
+Re-run a review on demand by commenting `/opencode` on the PR. This also works on a merged PR
+while its branch still exists, which is the only way to review a push whose original run was
+cancelled. A `guard` job checks the commenter has write access and that the PR is not from a fork.
+
+Residual risk: the review token holds `pull-requests: write`, so "agents never approve" depends on
+**"Allow GitHub Actions to create and approve pull requests"** staying **off** in
+Settings → Actions → General.
+
+## Reading a red CI check
+
+A red check is not automatically your bug, and a green local run is not a green CI check. Check
+which of these it is before changing code:
+
+- **0 steps executed, empty runner, no logs** — runner/allocation failure, not a test failure.
+- **A failure starting at a timestamp that also hits unrelated branches** — systemic.
+- `main` push runs can succeed while every `pull_request` run fails, so "main is green" does not
+  clear a PR.
+
+State plainly what you measured locally and what CI actually reported. Do not merge on a red
+check you have not explained.
+
+## Merging
+
+- Merges and spec approvals are human gates enforced server-side; agents can never merge or
+  approve (see `domain-invariants.md`).
+- Never `git push --force`. Revert with `git revert <sha> && git push`.
+- Stacked PRs are fragile: squash-merging a base rewrites history, so a stacked PR cannot be
+  retargeted — its commits must be replayed onto the new `main` and the result verified by
+  comparing `git rev-parse HEAD^{tree}`. A red `main` after a stacked merge points at the *base*
+  PR, not the tip.
+
+## Not tracked
+
+`node_modules/`, `dist/`, `data/`, `.env`, `.DS_Store`, `playwright-report/`, `test-results/`,
+`*.log`, `.openhands/`, `.tmp/`. These are all in `.gitignore`; do not commit them or work around
+the ignore rules to include them.
+
+## Recovery
+
+- `git reflog` / `git fsck --unreachable` for lost local work.
+- Dependency trouble: confirm Node >= 24 and a build toolchain, then
+  `rm -rf node_modules && npm ci`.
+- Divergence: `git fetch origin`, inspect `git log --graph --all`, resolve locally.

@@ -1,11 +1,13 @@
-# Cloud Development Handoff — Warp Software Factory
+# Cloud Development Handoff — Factory Floor
 
 > Auto-generated handoff for cloud agents continuing work on this repository.
-> Repository: https://github.com/tcyber925-del/warp-software-factory (private)
+> Repository: https://github.com/tcyber925-del/factory-floor (public, MIT)
 > Default branch: `main` · HEAD: `9321247` (handoff HEAD reference)
 
 ## 1. Project summary
-- **Name:** `warp-software-factory` v0.1.0 (private, `private: true`).
+- **Name:** `factory-floor` v0.1.0. The GitHub repository is **public** under MIT.
+  `package.json` keeps `"private": true` on purpose — that flag stops an accidental
+  `npm publish` and is unrelated to GitHub visibility. Do not "fix" it when going public.
 - **Purpose:** Local-first reconstruction of "Warp Factories" (not affiliated with Warp; no copied assets). Fastify 5 + SQLite + React 19/Vite SPA.
 - **Runtime:** Node.js ≥ 24 (declared in `package.json` `engines`).
 - **Status:** Phases 1–4 are merged to `main` and CI-green. Phase 5 (measurement) is planned only;
@@ -41,8 +43,9 @@
 - Phase 5 branches from `main`.
 
 ## 4. Migration status (GitHub)
-- Remote `origin` → `https://github.com/tcyber925-del/warp-software-factory.git` (HTTPS, auth via `gh`).
-- Visibility: private.
+- Remote `origin` → `https://github.com/tcyber925-del/factory-floor.git` (HTTPS, auth via `gh`).
+  GitHub redirects the old `warp-software-factory` URLs, so existing clones keep working.
+- Visibility: public. License: MIT (`LICENSE`).
 - **CI is configured** (`.github/workflows/ci.yml`): deterministic checks (typecheck, lint, the
   unit/API suite via `npm test`, build) plus a Playwright E2E job, on every `push` to `main` and
   every PR. The workflow does not pin a test count, so it does not go stale; the current local
@@ -61,8 +64,8 @@
 
 ## 5. Setup in a cloud workspace
 ```bash
-git clone https://github.com/tcyber925-del/warp-software-factory.git
-cd warp-software-factory
+git clone https://github.com/tcyber925-del/factory-floor.git
+cd factory-floor
 cp .env.example .env          # demo mode needs no credentials
 npm install                   # requires Node >= 24 + native build toolchain
 npm run dev                   # Vite (5173) + API (3001)

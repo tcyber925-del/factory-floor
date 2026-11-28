@@ -1,0 +1,84 @@
+# Commands, setup, and local environment
+
+Node.js is required by `package.json` `engines` (`>=24`). Package manager is npm
+(`package-lock.json` is committed — use `npm ci` in CI-like contexts, `npm install` locally).
+
+## Setup
+
+```bash
+cp .env.example .env   # demo mode needs no credentials
+npm install            # native toolchain needed for better-sqlite3
+```
+
+`src/server/index.ts` and `src/db/migrate-cli.ts` call `node:process` `loadEnvFile()`, so `.env`
+is read at boot (a missing file is tolerated). There is no `dotenv` dependency and no
+`--env-file` flag in the npm scripts.
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | API (3001) + Vite (5173) concurrently, with reload |
+| `npm run dev:api` / `npm run dev:web` | One side only |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | `eslint .` |
+| `npm test` | Vitest unit + API suites |
+| `npm run test:watch` | Vitest watch mode |
+| `npm run build` | `vite build && tsc --noEmit` (outputs `dist/web`) |
+| `npm start` | Production server; serves the built SPA from `dist/web` |
+| `npm run test:e2e` | Playwright; starts both servers itself |
+| `npm run setup:browsers` | `playwright install chromium` |
+| `npm run db:migrate` | Apply SQL migrations |
+| `npm run schemas:fetch` | Refresh vendored JSON Schemas |
+
+Single test file, quiet output: `npx vitest run <file> --reporter=dot`.
+
+## Ports and URLs
+
+| | Dev | Production |
+|---|---|---|
+| Web | 5173 | 3000 |
+| API | 3001 | 3000 |
+
+Defaults come from `src/shared/config.ts`:
+`PORT` falls back to `3000` when `NODE_ENV=production`, else `3001`; `APP_URL` falls back to
+`http://localhost:5173` (dev) or `http://localhost:3000` (prod). So `npm start` does **not**
+require `PORT`/`APP_URL` to be set, but in production the two must describe the same origin or
+generated links and cookies will point at the wrong host.
+
+`HOST` defaults to `127.0.0.1` (local-first). Set `HOST=0.0.0.0` to expose the API.
+
+## Environment variables
+
+`.env.example` lists the full set: `APP_URL`, `PORT`, `HOST`, `DATABASE_URL`, `NODE_ENV`,
+`SESSION_SECRET`, `FACTORY_SECRET_KEY`, `DEMO_MODE`, `TRUST_PROXY`, `ALLOW_AGENT_COMMANDS`,
+`HARNESS_DEMO_SPEED`, `KEEP_WORKSPACES`, `OPENAI_*`, `ANTHROPIC_*`, `GITHUB_*`, `SLACK_*`,
+`LINEAR_*`, `JIRA_*`, `GITLAB_*`, `AZURE_DEVOPS_*`, `TEAMS_*`.
+
+- Demo mode (`DEMO_MODE=true`, the default) generates `data/demo-session-secret` and
+  `data/demo-factory-secret` on first boot, mode `0600`. Never commit them; let them regenerate.
+- Non-demo mode throws unless `SESSION_SECRET` (>= 16 chars) and `FACTORY_SECRET_KEY` are set.
+
+## SQLite
+
+`DATABASE_URL=file:./data/factory.db` by default; `data/` is gitignored. Reset the demo with
+`rm -rf data && npm run dev`.
+
+`better-sqlite3` is a native module: hosts without a prebuild need Python, make, and g++.
+
+## Production smoke
+
+```bash
+npm run build
+PORT=3000 APP_URL=http://localhost:3000 npm start
+```
+
+`npm start` serves `dist/web`; without a prior build the SPA 404s. `/api/health` reports
+`db`, `worker`, and `scheduler` state.
+
+## Playwright without a bundled browser
+
+If the host has a system Chromium but no Playwright browser bundle, set
+`launchOptions.executablePath` (e.g. `/usr/bin/chromium`) rather than skipping E2E. The config
+must live **inside the repo** — a config in `/tmp` resolves `webServer.command` against `/tmp`,
+so `npm run dev:api` fails with exit 254 and Playwright only reports "was not able to start".
