@@ -1,11 +1,15 @@
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireFactoryAccess, resolveFactoryAccess } from '../../core/access';
 import { computeMetrics } from '../../core/metrics';
-import { computeDailyMetrics, readDailyMetrics } from '../../core/metrics-cache';
+import {
+  computeDailyMetrics,
+  readDailyMetrics,
+  type DailyMetricsValues,
+} from '../../core/metrics-cache';
 import type { Db } from '../../db/client';
-import { factories } from '../../db/schema';
+import { factories, pullRequests, runs } from '../../db/schema';
 import { AppError } from '../../shared/errors';
 
 const MetricsQuery = z.object({
@@ -21,8 +25,16 @@ const MAX_RANGE_DAYS = 3660;
  * `GET /api/app/factories/:uid/metrics?from=&to=`.
  *
  * Headline numbers always come from `computeMetrics`, which reads the base
- * tables. `metrics_daily` is only the chart series; when it has no rows for the
- * range, the series is computed in place without writing.
+ * tables; no cached row can move one.
+ *
+ * The chart series is correct by construction and the route is read-only. For
+ * every day in `[from, to]` it uses the cached `metrics_daily` row only when
+ * that day is present and its `updatedAt` is at least the factory's freshness
+ * floor: `max(runs.queued_at, pull_requests.created_at,
+ * pull_requests.merged_at)`. A later activity timestamp — notably a PR merge,
+ * which does not fire the run-finished hook — invalidates the cache until the
+ * day is rebuilt. Missing or stale days are computed in place with no cache or
+ * audit writes, so a partially populated cache can never shorten the series.
  */
 export function createMetricsRoutes(deps: { db: Db }) {
   return async function metricsRoutes(app: FastifyInstance): Promise<void> {
@@ -70,21 +82,86 @@ export function createMetricsRoutes(deps: { db: Db }) {
         }
 
         const metrics = computeMetrics(deps.db, { factoryId: factory.id, from, to });
-        const cached = readDailyMetrics(deps.db, factory.id, from, to);
-        const daily =
-          cached.length > 0
-            ? cached
-            : computeDailyMetrics(deps.db, factory.id, from, to);
+        const cachedByDate = new Map(
+          readDailyMetrics(deps.db, factory.id, from, to).map((row) => [row.date, row]),
+        );
+        const floor = latestActivityAt(deps.db, factory.id);
+        const daily: SeriesDay[] = [];
+        let fromCache = 0;
+        for (let date = from; date <= to; date = addDays(date, 1)) {
+          const cached = cachedByDate.get(date);
+          if (cached && (floor === null || cached.updatedAt >= floor)) {
+            daily.push({ ...cached, source: 'cache' });
+            fromCache += 1;
+            continue;
+          }
+          const computed = computeDailyMetrics(deps.db, factory.id, date, date)[0] ?? zeroDay(date);
+          daily.push({ ...computed, updatedAt: null, source: 'computed' });
+        }
+        const seriesSource =
+          fromCache === 0 ? 'computed' : fromCache === daily.length ? 'cache' : 'mixed';
 
         return {
           factoryUid: factory.uid,
           range: { from, to },
           metrics,
           daily,
-          seriesSource: cached.length > 0 ? 'cache' : 'computed',
+          seriesSource,
         };
       },
     );
+  };
+}
+
+interface SeriesDay extends DailyMetricsValues {
+  /** `null` for a day computed on demand; a cached day carries its upsert time. */
+  updatedAt: string | null;
+  source: 'cache' | 'computed';
+}
+
+/** Latest base-row timestamp for the factory; `null` when it has no activity. */
+function latestActivityAt(db: Db, factoryId: string): string | null {
+  const latestRun = db
+    .select({ at: runs.queuedAt })
+    .from(runs)
+    .where(eq(runs.factoryId, factoryId))
+    .orderBy(desc(runs.queuedAt))
+    .limit(1)
+    .get()?.at;
+  const latestOpened = db
+    .select({ at: pullRequests.createdAt })
+    .from(pullRequests)
+    .where(eq(pullRequests.factoryId, factoryId))
+    .orderBy(desc(pullRequests.createdAt))
+    .limit(1)
+    .get()?.at;
+  const latestMerged = db
+    .select({ at: pullRequests.mergedAt })
+    .from(pullRequests)
+    .where(
+      and(eq(pullRequests.factoryId, factoryId), isNotNull(pullRequests.mergedAt)),
+    )
+    .orderBy(desc(pullRequests.mergedAt))
+    .limit(1)
+    .get()?.at;
+  let floor: string | null = null;
+  for (const at of [latestRun, latestOpened, latestMerged]) {
+    if (at !== undefined && at !== null && (floor === null || at > floor)) floor = at;
+  }
+  return floor;
+}
+
+function zeroDay(date: string): DailyMetricsValues {
+  return {
+    date,
+    runs: 0,
+    runBreakdown: { byAgentType: {}, byStatus: {}, bySource: {}, byModel: {}, byHarness: {} },
+    prsOpened: 0,
+    prsMerged: 0,
+    autonomyMerged: 0,
+    autonomyTotal: 0,
+    medianCycleMinutes: null,
+    medianCostCents: null,
   };
 }
 
