@@ -301,6 +301,24 @@ export const DELIVERY_OUTCOMES = [
 export type DeliveryOutcome = (typeof DELIVERY_OUTCOMES)[number];
 export const OUTBOX_STATUSES = ['SIMULATED','SENT','FAILED'] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
+export const BENCHMARK_RUN_STATUSES = [
+  'QUEUED',
+  'RUNNING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELLED',
+] as const;
+export type BenchmarkRunStatus = (typeof BENCHMARK_RUN_STATUSES)[number];
+export const BENCHMARK_TRIAL_STATUSES = [
+  'PENDING',
+  'RUNNING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELLED',
+] as const;
+export type BenchmarkTrialStatus = (typeof BENCHMARK_TRIAL_STATUSES)[number];
+export const PROPOSAL_STATUSES = ['OPEN', 'MERGED', 'CLOSED'] as const;
+export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
 /** §11.2. The envelope every intake path produces before matching. */
 export interface FactoryEvent {

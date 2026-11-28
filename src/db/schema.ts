@@ -1,5 +1,13 @@
 import { sql } from 'drizzle-orm';
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 
 export const teams = sqliteTable(
   'teams',
@@ -645,4 +653,167 @@ export const outboxMessages = sqliteTable(
   (table) => [
     index('outbox_messages_work_item_idx').on(table.workItemId, table.createdAt),
   ],
+);
+
+export const scorers = sqliteTable(
+  'scorers',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    agentNames: text('agent_names').notNull().default('[]'),
+    labels: text('labels').notNull().default('[]'),
+    passingScore: real('passing_score').notNull(),
+    samplingRate: integer('sampling_rate').notNull().default(10),
+    model: text('model'),
+    selfImprovement: integer('self_improvement', { mode: 'boolean' }).notNull().default(false),
+    instructions: text('instructions').notNull().default(''),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    sourcePath: text('source_path'),
+  },
+  (table) => [
+    uniqueIndex('scorers_uid_idx').on(table.uid),
+    uniqueIndex('scorers_factory_name_idx').on(table.factoryId, table.name),
+  ],
+);
+
+export const scorerResults = sqliteTable(
+  'scorer_results',
+  {
+    id: text('id').primaryKey(),
+    scorerId: text('scorer_id')
+      .notNull()
+      .references(() => scorers.id, { onDelete: 'cascade' }),
+    runId: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    // No database enum: the valid values are the owning scorer's labels.
+    classification: text('classification').notNull(),
+    score: real('score').notNull(),
+    passing: integer('passing', { mode: 'boolean' }).notNull(),
+    reasoning: text('reasoning').notNull().default(''),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('scorer_results_scorer_run_idx').on(table.scorerId, table.runId),
+    index('scorer_results_run_idx').on(table.runId),
+  ],
+);
+
+export const benchmarks = sqliteTable(
+  'benchmarks',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    sourcePath: text('source_path'),
+  },
+  (table) => [
+    uniqueIndex('benchmarks_uid_idx').on(table.uid),
+    uniqueIndex('benchmarks_factory_name_idx').on(table.factoryId, table.name),
+  ],
+);
+
+export const benchmarkTasks = sqliteTable(
+  'benchmark_tasks',
+  {
+    id: text('id').primaryKey(),
+    benchmarkId: text('benchmark_id')
+      .notNull()
+      .references(() => benchmarks.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    prompt: text('prompt').notNull(),
+    correctnessCriteria: text('correctness_criteria').notNull().default(''),
+    sourceRunId: text('source_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  },
+);
+
+export const benchmarkRuns = sqliteTable(
+  'benchmark_runs',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    benchmarkId: text('benchmark_id')
+      .notNull()
+      .references(() => benchmarks.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('QUEUED'),
+    configurations: text('configurations').notNull().default('[]'),
+    scorerIds: text('scorer_ids').notNull().default('[]'),
+    repetitions: integer('repetitions').notNull().default(1),
+    totalCostCents: integer('total_cost_cents').notNull().default(0),
+    startedAt: text('started_at'),
+    finishedAt: text('finished_at'),
+    concurrency: integer('concurrency').notNull().default(1),
+  },
+  (table) => [
+    uniqueIndex('benchmark_runs_uid_idx').on(table.uid),
+    index('benchmark_runs_benchmark_idx').on(table.benchmarkId, table.startedAt),
+  ],
+);
+
+export const benchmarkTrials = sqliteTable(
+  'benchmark_trials',
+  {
+    id: text('id').primaryKey(),
+    benchmarkRunId: text('benchmark_run_id')
+      .notNull()
+      .references(() => benchmarkRuns.id, { onDelete: 'cascade' }),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => benchmarkTasks.id, { onDelete: 'cascade' }),
+    configuration: text('configuration').notNull().default('{}'),
+    runId: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    status: text('status').notNull().default('PENDING'),
+    score: real('score'),
+    costCents: integer('cost_cents').notNull().default(0),
+    // A live harness that is unavailable fails before any run row exists.
+    error: text('error'),
+  },
+  (table) => [index('benchmark_trials_run_idx').on(table.benchmarkRunId, table.status)],
+);
+
+export const selfImprovementProposals = sqliteTable(
+  'self_improvement_proposals',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').notNull(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('OPEN'),
+    summary: text('summary').notNull(),
+    analysisModel: text('analysis_model'),
+    runId: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    pullRequestId: text('pull_request_id').references(() => pullRequests.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: text('created_at').notNull(),
+    groupKey: text('group_key').notNull(),
+  },
+  (table) => [
+    uniqueIndex('self_improvement_proposals_uid_idx').on(table.uid),
+    uniqueIndex('self_improvement_proposals_group_idx').on(table.factoryId, table.groupKey),
+  ],
+);
+
+export const metricsDaily = sqliteTable(
+  'metrics_daily',
+  {
+    id: text('id').primaryKey(),
+    factoryId: text('factory_id').notNull().references(() => factories.id, { onDelete: 'cascade' }),
+    date: text('date').notNull(),
+    runs: integer('runs').notNull().default(0),
+    runBreakdown: text('run_breakdown').notNull().default('{}'),
+    prsOpened: integer('prs_opened').notNull().default(0),
+    prsMerged: integer('prs_merged').notNull().default(0),
+    autonomyMerged: integer('autonomy_merged').notNull().default(0),
+    autonomyTotal: integer('autonomy_total').notNull().default(0),
+    medianCycleMinutes: integer('median_cycle_minutes'),
+    medianCostCents: integer('median_cost_cents'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('metrics_daily_factory_date_idx').on(table.factoryId, table.date)],
 );
