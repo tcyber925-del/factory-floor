@@ -1,4 +1,4 @@
-# Warp Software Factory
+# Factory Floor
 
 Local-first reconstruction of Warp Factories (not affiliated with Warp; no copied assets, fonts,
 icons, or copy). Fastify 5 + SQLite + React 19/Vite SPA.
