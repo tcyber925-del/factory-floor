@@ -25,6 +25,33 @@ export const PER_FACTORY_RUN_CAP = 2;
 const ACTIVE_STATUSES: RunStatus[] = ['QUEUED', 'INPROGRESS'];
 const TERMINAL_STATUSES: RunStatus[] = ['SUCCEEDED', 'BLOCKED', 'FAILED', 'CANCELLED', 'INTERRUPTED'];
 
+export type RunFinishedListener = (run: RunDto) => void;
+
+const runFinishedListeners = new Set<RunFinishedListener>();
+
+/**
+ * Registers a post-commit listener for a completed run. Returns an unsubscribe
+ * function so a server instance can detach its listeners when it closes. A
+ * listener runs after the run's transaction has committed and cannot fail the
+ * run: an exception is logged and swallowed.
+ */
+export function onRunFinished(listener: RunFinishedListener): () => void {
+  runFinishedListeners.add(listener);
+  return () => {
+    runFinishedListeners.delete(listener);
+  };
+}
+
+function emitRunFinished(run: RunDto): void {
+  for (const listener of [...runFinishedListeners]) {
+    try {
+      listener(run);
+    } catch (error) {
+      console.error('[runs] run-finished listener failed:', error);
+    }
+  }
+}
+
 export function isTerminalRunStatus(status: string): boolean {
   return TERMINAL_STATUSES.includes(status as RunStatus);
 }
@@ -568,7 +595,11 @@ export function finishRun(
       });
     }
   }
-  return getRun(db, runId)!;
+  const finished = getRun(db, runId)!;
+  // Post-commit: the run and every side effect are already durable, so a
+  // listener exception must not propagate into the caller.
+  emitRunFinished(finished);
+  return finished;
 }
 
 /**
