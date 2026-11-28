@@ -91,8 +91,92 @@ def test_no_block_is_not_ready():
     out = json.loads(proc.stdout)
     assert out["ok"] is True
     assert out["ready"] is False
-    assert "no triage block" in out["reason"]
+    assert out["source"] is None
+    assert "no written acceptance criteria" in out["reason"]
     assert out["criteria"] == []
+
+
+def test_written_criteria_are_dispatchable():
+    """An untriaged issue with its own criteria is dispatchable, not blocked.
+
+    This is the rule the docs state and the tool used to contradict: a non-zero
+    exit on a body with written criteria would stop a coordinator from
+    dispatching an issue that is perfectly well specified.
+    """
+    body = (
+        "`todo list` hides completed tasks.\n\n"
+        "## Acceptance criteria\n\n"
+        "1. `--all` includes done tasks.\n"
+        "2. Default output is unchanged.\n"
+        "3. Tests cover both paths.\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["ready"] is True
+    assert out["source"] == "written"
+    assert out["criteria"] == [
+        "`--all` includes done tasks.",
+        "Default output is unchanged.",
+        "Tests cover both paths.",
+    ]
+    # The reason must warn that these are not independent of the worker's reading.
+    assert "not independent" in out["reason"]
+
+
+def test_written_criteria_stop_at_prose():
+    """Prose after the list is not swallowed as criteria."""
+    body = (
+        "## Acceptance criteria\n"
+        "- First.\n- Second.\n\n"
+        "Note: this is a small change, so keep it minimal.\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["criteria"] == ["First.", "Second."]
+
+
+def test_mentioning_criteria_in_prose_is_not_enough():
+    """A passing mention must not make an unspecified issue dispatchable."""
+    body = (
+        "The login flow sometimes redirects to /home and sometimes /dashboard.\n\n"
+        "We should pick one and add acceptance criteria later.\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 1, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["ready"] is False
+    assert out["source"] is None
+
+
+def test_triage_block_wins_over_written_criteria():
+    """When both exist, the independent source is reported."""
+    body = GUARDED + "\n## Acceptance criteria\n- A weaker, self-written one.\n"
+    proc = run_gate(body)
+
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["source"] == "triage"
+    assert out["criteria"] == ["The thing exists.", "The thing has a test."]
+
+
+def test_malformed_block_does_not_fall_back_to_written_criteria():
+    """A broken block is a defect; do not silently ignore triage."""
+    body = (
+        "<!-- openhands-ai-triage:start -->\n## Triage\nNo list.\n"
+        "<!-- openhands-ai-triage:end -->\n\n"
+        "## Acceptance criteria\n- Written fallback.\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 1, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["ready"] is False
+    assert out["source"] == "triage"
+    assert "no readable criteria" in out["reason"]
 
 
 def test_block_without_criteria_is_not_ready():
