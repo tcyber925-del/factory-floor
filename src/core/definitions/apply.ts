@@ -5,7 +5,7 @@ import {
   factories, mcpServers, repositories, routers, runners, runs, secrets, skills, agentSecrets,
   webhookEndpoints,
 } from '../../db/schema';
-import { newId } from '../ids';
+import { newId, uuid } from '../ids';
 import { writeAudit } from '../audit';
 import { AppError } from '../../shared/errors';
 import { assertProviderNameAllowed } from '../provider-endpoint-names';
@@ -184,7 +184,7 @@ function upsertAgents(
       updatedAt: timestamp,
     };
     if (current) tx.update(agents).set(values).where(eq(agents.id, current.id)).run();
-    else tx.insert(agents).values({ id, uid: newId.agent(), ...values, isDefault: false, createdAt: timestamp }).run();
+    else tx.insert(agents).values({ id, uid: uuid(), ...values, isDefault: false, createdAt: timestamp }).run();
   }
   // `runs.agent_id` is NOT NULL with ON DELETE RESTRICT, so an agent that has
   // run history cannot be deleted without destroying or orphaning that history.

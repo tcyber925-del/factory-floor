@@ -1,6 +1,6 @@
 import type { Db } from '../db/client';
 import { agents } from '../db/schema';
-import { newId } from './ids';
+import { newId, uuid } from './ids';
 import type { AgentType } from '../shared/types';
 import { AppError } from '../shared/errors';
 
@@ -98,7 +98,7 @@ export function createDefaultAgents(
     if (!selected.has(template.agentType)) continue;
     tx.insert(agents).values({
       id: newId.agent(),
-      uid: newId.agent(),
+      uid: uuid(),
       factoryId,
       name: template.name,
       displayName: template.displayName,

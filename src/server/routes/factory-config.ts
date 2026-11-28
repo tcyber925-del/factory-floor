@@ -607,7 +607,7 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
           tx.insert(agents)
             .values({
               id,
-              uid: newId.agent(),
+              uid: uuid(),
               factoryId: ctx.id,
               name: body.name,
               displayName: body.displayName ?? body.name,
