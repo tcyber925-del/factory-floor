@@ -2,7 +2,12 @@ name: opencode-review
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # `synchronize` rather than `opened`: the first push arrives as `opened`, and
+    # every later push re-reviews the new diff. `reopened` and `ready_for_review`
+    # were dropped because both fire on a diff that was already reviewed, which
+    # spent a full review budget to repeat findings. Request a re-review of an
+    # unchanged diff explicitly with `/opencode`.
+    types: [opened, synchronize]
   # On-demand re-review: comment `/opencode` on any PR, including a merged one.
   # This is the only way to review a push that was cancelled, since a
   # `pull_request` run cannot be replayed once the branch is merged. It relies on

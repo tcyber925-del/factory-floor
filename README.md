@@ -1,6 +1,9 @@
-# Warp Software Factory
+# Factory Floor
 
-A local-first reconstruction of Warp Factories. This project is not affiliated with Warp and
+A local-first software factory: a Fastify + SQLite + React application that turns tracked work
+into runs, reviews, and pull requests, with an audited trail for every mutation.
+
+This is a reconstruction of the Warp Factories concept. It is **not affiliated with Warp** and
 does not copy Warp assets, fonts, icons, or copy.
 
 ## Phase 1: Foundation
@@ -247,3 +250,9 @@ and the run and attention surface. Phase 4 adds intake: automations and the matc
 scheduler, webhook ingress with a delivery log, follow-up continuation, the outbox, and the
 automation and webhook admin UI. Later phases add measurement, the developer surface, and proof
 artifacts.
+
+## License
+
+MIT — see `LICENSE`. This project is not affiliated with Warp; "Warp" is referenced only to
+describe the concept this project reconstructs, and the vendored `schemas/warp/` directory is
+included to document the compatible definition format.
