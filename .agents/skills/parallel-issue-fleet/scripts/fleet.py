@@ -105,6 +105,78 @@ def items_of(body):
     return []
 
 
+def absolute_request(
+    method: str, url: str, payload: dict | None = None, session_key: str | None = None, timeout: int = 60
+):
+    """Call an absolute URL (a sandbox agent-server) instead of the Cloud base.
+
+    The agent-server authenticates with the conversation's own session key, not
+    the Cloud API key that `request()` sends.
+    """
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Accept", "application/json")
+    if session_key:
+        req.add_header("X-Session-API-Key", session_key)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode() or "null"
+            return json.loads(body)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode()[:500]
+        raise ApiError(exc.code, url, detail) from None
+    except urllib.error.URLError as exc:
+        raise ApiError(0, url, f"unreachable: {exc.reason}") from None
+    except TimeoutError:
+        raise ApiError(0, url, f"timed out after {timeout}s") from None
+
+
+def conversation_row(conv: str) -> dict:
+    body = request("GET", f"/api/v1/app-conversations?ids={urllib.parse.quote(conv)}")
+    rows = items_of(body)
+    if not rows:
+        die(f"conversation {conv} not found", 4)
+    return rows[0]
+
+
+def start_conversation(conv: str, timeout: int = 60, interval: int = 2) -> str:
+    """Make sure a worker's agent loop is running; return its execution_status.
+
+    A sandbox can report RUNNING while the loop is idle. A message sent with
+    `run: false` is stored but never executed, so a followup to a paused or idle
+    worker silently does nothing. Resume the sandbox, then POST the
+    conversation's own `/run` endpoint to start a turn.
+    """
+    row = conversation_row(conv)
+    sandbox_id = row.get("sandbox_id")
+    if sandbox_id:
+        info = sandbox_info(sandbox_id)
+        if info.get("status") == "PAUSED":
+            resume_sandbox(sandbox_id)
+    if row.get("execution_status") == "running":
+        return "running"
+
+    url = row.get("conversation_url")
+    key = row.get("session_api_key")
+    if not url or not key:
+        die(f"conversation {conv} has no agent endpoint yet", 9)
+    try:
+        absolute_request("POST", f"{url.rstrip('/')}/run", {}, key)
+    except ApiError as exc:
+        die(f"could not start conversation {conv}: {exc}", 9)
+
+    deadline = time.time() + timeout
+    status = "unknown"
+    while time.time() < deadline:
+        status = conversation_row(conv).get("execution_status") or "unknown"
+        if status == "running":
+            return status
+        time.sleep(interval)
+    return status
+
+
 # ---------------------------------------------------------------- readiness
 
 
@@ -787,12 +859,18 @@ def cmd_status(args) -> None:
     deadline = time.time() + args.timeout
     while True:
         for worker in ledger["workers"]:
+            # A deleted worker has no start task or sandbox left to poll; asking
+            # for it returns [null] and used to crash the whole status command.
+            if worker.get("deleted"):
+                continue
             if worker.get("status") not in TERMINAL_START_STATES:
                 refresh_worker(worker)
         save_ledger(ledger)
 
         pending = [
-            w for w in ledger["workers"] if w.get("status") not in TERMINAL_START_STATES
+            w
+            for w in ledger["workers"]
+            if not w.get("deleted") and w.get("status") not in TERMINAL_START_STATES
         ]
         if not args.wait or not pending or time.time() >= deadline:
             break
@@ -890,10 +968,19 @@ def cmd_diff(args) -> None:
 
 
 def cmd_followup(args) -> None:
+    # Resume a paused sandbox first: send-message returns 409 while it is PAUSED.
+    row = conversation_row(args.conv)
+    sandbox_id = row.get("sandbox_id")
+    if sandbox_id and sandbox_info(sandbox_id).get("status") == "PAUSED":
+        resume_sandbox(sandbox_id)
+        row = conversation_row(args.conv)
+
+    # A busy worker should queue the message; an idle one must start a turn.
+    busy = row.get("execution_status") == "running"
     payload = {
         "role": "user",
         "content": [{"type": "text", "text": args.message}],
-        "run": args.run,
+        "run": args.run or not busy,
     }
     try:
         body = request(
@@ -911,7 +998,21 @@ def cmd_followup(args) -> None:
                 6,
             )
         die(f"followup failed: {exc}", 6)
-    print(json.dumps({"ok": True, "conversation_id": args.conv, "response": body}, indent=2))
+
+    # `run` is advisory: confirm the loop actually started, and start it if not.
+    status = "running" if busy else start_conversation(args.conv)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "conversation_id": args.conv,
+                "run": payload["run"],
+                "execution_status": status,
+                "response": body,
+            },
+            indent=2,
+        )
+    )
 
 
 def cmd_delete(args) -> None:
@@ -1071,7 +1172,11 @@ def main() -> None:
     followup = sub.add_parser("followup", help="send a message to a worker")
     followup.add_argument("--conv", required=True)
     followup.add_argument("--message", required=True)
-    followup.add_argument("--run", action="store_true", help="run the agent after sending")
+    followup.add_argument(
+        "--run",
+        action="store_true",
+        help="run the agent after sending (automatic when the worker is idle)",
+    )
     followup.add_argument("--timeout", type=int, default=30)
     followup.set_defaults(func=cmd_followup)
 

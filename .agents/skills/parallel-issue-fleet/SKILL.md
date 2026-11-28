@@ -319,6 +319,14 @@ Send corrections without blocking on a busy worker:
 python3 scripts/fleet.py followup --conv <id> --message "Add a test for the empty-input case."
 ```
 
+`followup` now resumes a paused sandbox and starts the turn itself. A message sent to an idle
+conversation used to be stored with `run: false` and never executed, and a paused sandbox rejected
+`send-message` with 409, so the correction silently vanished. The command resumes the sandbox when
+needed, reports `run: true` for an idle worker (`run: false` when the worker is already busy, so the
+message queues), then confirms `execution_status: running` — calling the conversation's own
+`/run` endpoint if the server did not start it. Check that field: anything other than `running`
+means the followup did not take.
+
 ### 5. Integrate
 
 Merge one pull request at a time, in dependency order, re-running tests after each merge. Merge
