@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { agents, factories, repositories } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp } from './helpers';
 
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 describe('factory configuration API', () => {
   it('creates a factory with repositories, default agents, and integrations', async () => {
     const ctx = await makeApp();
@@ -31,6 +33,11 @@ describe('factory configuration API', () => {
 
     const rows = ctx.db.select().from(agents).where(eq(agents.factoryId, created.id)).all();
     expect(rows.map((row) => row.agentType).sort()).toEqual(['FOREMAN', 'IMPLEMENT', 'REVIEW', 'TRIAGE']);
+    // `uid` is exposed to Warp-compatible clients, so every table's uid is UUID v4,
+    // including `agents` — which used to receive a prefixed ULID by mistake.
+    for (const row of rows) {
+      expect(row.uid).toMatch(UUID_V4);
+    }
     expect(ctx.db.select().from(repositories).where(eq(repositories.factoryId, created.id)).all()).toHaveLength(1);
     await closeApp(ctx);
   });

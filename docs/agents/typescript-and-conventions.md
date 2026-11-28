@@ -28,13 +28,16 @@ Two id systems coexist, and using the wrong one breaks Warp compatibility:
 | `factories`, `work_items` | yes | Warp-compatible |
 | `runs`, `artifacts`, `pull_requests` | yes | |
 | `automations`, `automation_schedules`, `webhook_endpoints`, `webhook_deliveries`, `outbox_messages` | yes | |
-| `agents` | **no** | `uid: newId.agent()`, a prefixed ULID |
+| `agents` | yes | fixed; see below |
 
-`agents` is the one exception. It is not covered by the uuid-format assertions in the test suite,
-so it passes CI while breaking the stated convention, and `toAgentDto` spreads the row so the
-ULID is returned to API clients. Tracked as **ENG-134**. Until it is resolved, match the existing
-behaviour (`newId.agent()`) rather than "fixing" it in an unrelated change, and do not extend the
-ULID pattern to new `uid` columns.
+`agents` was the lone exception: it received a prefixed ULID (`uid: newId.agent()`) from a
+copy-paste slip in the row insert, so `toAgentDto`'s `{...row}` spread returned an `agt_…` value
+to API clients while every other `uid` was UUID v4. It went unnoticed because the uuid-format
+assertions covered factories but not agents. All three insert sites (`src/core/defaults.ts`,
+`src/core/definitions/apply.ts`, `src/server/routes/factory-config.ts`) now use `uuid()`, and
+`tests/api/factory-config.test.ts` asserts the shape for each default agent so it cannot regress.
+
+Keep the rule absolute: every `uid` column is UUID v4.
 
 ## Data shapes
 
