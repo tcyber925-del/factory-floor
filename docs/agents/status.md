@@ -26,14 +26,14 @@ shape, not the current state.
 What Phase 4 left in place: `runs` already carries `input_tokens`, `output_tokens`, and
 `cost_cents`, so cost and token metrics have a source.
 
-## OPEN DECISION — audit rule vs. derived writes
+## RESOLVED — audit rule vs. derived writes
 
-Phase 5 Tasks 4 and 5 depend on an unresolved question: whether the `metrics_daily` cache rebuild
-and automatic scorer sampling are exempt from the "every mutation writes an `audit_log` row" rule.
-Either amend the audit rule to name derived/cache writes as exempt, or decide to audit them. This
-is a human decision, recorded as OPEN DECISION in the Phase 5 plan and cross-referenced in
-`domain-invariants.md`. Tracked as **ENG-135** (governance), with a recommendation to adopt a
-named carve-out for derived projections. This blocks Phase 5 Tasks 4-5.
+The open question about whether the `metrics_daily` cache rebuild and automatic scorer sampling
+must write `audit_log` rows is **decided**: derived projections are carved out, with conditions.
+See "Derived projections are exempt" in `domain-invariants.md`. This unblocks Phase 5 Tasks 4-5.
+
+The carve-out is narrow. A projection qualifies only if every value it writes is computed from
+audited rows *and* the rebuild itself is recorded once. User-initiated mutations stay audited.
 
 ## Phase 4 known limits
 

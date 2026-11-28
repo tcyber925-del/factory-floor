@@ -36,16 +36,16 @@ Phase 5 explicitly does **not** own:
 - Node.js 24, TypeScript strict mode, ESM, one `tsconfig.json`. Keep `noUncheckedIndexedAccess` and `noImplicitOverride`. Every indexed access returns `T | undefined`.
 - All API failures use `{ "error": { "code", "message", "details" } }` via `AppError`.
 - Every mutation writes an `audit_log` row in the **same transaction** as the mutation.
-- **OPEN DECISION — needs owner sign-off before Task 4 and Task 5 are implemented.** `AGENTS.md`
-  states unconditionally that "every mutation writes an `audit_log` row in the same transaction".
-  Two Phase 5 writes are derived projections rather than user actions — the `metrics_daily`
-  cache rebuild/upsert and automatic `scorer_results` sampling — and auditing them would write one
-  row per scheduler tick, which is noise that buries real mutations. This plan **does not silently
-  exempt them**. It requires one of two explicit choices, recorded in `AGENTS.md` first:
-  (a) audit them like anything else and accept the volume, or (b) amend `AGENTS.md` to carve out
-  derived projections and name exactly which writes qualify. Until that decision is recorded,
-  implementers should audit everything. Every *user-initiated* mutation (scorer CRUD, on-demand
-  dispatch, benchmark launch and cancel, proposal creation) is audited either way.
+- **RESOLVED — owner signed off; recorded in `domain-invariants.md` before implementation.**
+  The unconditional rule in `AGENTS.md` ("every mutation writes an `audit_log` row in the same
+  transaction") is amended for **derived projections** only. Two Phase 5 writes qualify: the
+  `metrics_daily` cache rebuild/upsert and automatic `scorer_results` sampling. A projection may
+  skip per-value audit rows when every value it writes is computed from audited rows *and* the
+  rebuild itself is recorded once. Auditing them per scheduler tick would bury real mutations.
+  Every *user-initiated* mutation (scorer CRUD, on-demand dispatch, benchmark launch and cancel,
+  proposal creation) is audited regardless — the carve-out never covers a write whose input is a
+  request body. Implementers: name the rebuild row, and add a new entry to the
+  `domain-invariants.md` section for any projection beyond these two.
 - All timestamps are ISO 8601 UTC strings. Internal IDs are prefixed ULIDs (`sc_`, `scr_`, `bm_`, `bmt_`, `bmr_`, `bmtl_`, `sip_`, `md_`); **every** `uid` column (`scorers`, `benchmarks`, `benchmark_runs`, `self_improvement_proposals`)
 is `uuid()` v4, not a prefixed ULID, matching the existing convention. `src/core/ids.ts` already declares `scorer` (`sc_`) and `benchmark` (`bm_`); extend it rather than redefining.
 - **Headline metrics are recomputed, never read from the cache.** `metrics_daily` is written by a rebuild job and read only by charts. A test must assert that a metric endpoint returns correct numbers when `metrics_daily` is empty, and again after a run is added without a cache rebuild.
