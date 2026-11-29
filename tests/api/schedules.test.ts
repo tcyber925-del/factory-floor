@@ -129,10 +129,12 @@ describe('schedule routes', () => {
       method: 'PATCH',
       url: `/api/app/factories/${FACTORY_UID}/automations/${automationUid}/schedule`,
       headers: { cookie: admin },
-      payload: { cron: '*/5 * * * *' },
+      // Not a `*/5` cron: at HH:55-HH:59 its next run is the same top-of-hour
+      // instant as `0 9 * * *`, so the assertion below would fail on the clock.
+      payload: { cron: '30 23 * * *' },
     });
     expect(updated.statusCode).toBe(200);
-    expect(updated.json().schedule.cron).toBe('*/5 * * * *');
+    expect(updated.json().schedule.cron).toBe('30 23 * * *');
     expect(updated.json().schedule.nextRunAt).not.toBe(before);
   });
 
