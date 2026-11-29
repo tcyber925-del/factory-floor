@@ -11,8 +11,10 @@ import {
 import type { ProposalStatus, PullRequestStatus } from '../shared/types';
 import { parseJson } from './json';
 
-type RunRow = typeof runs.$inferSelect;
-type PrRow = typeof pullRequests.$inferSelect;
+export type MetricsRunRow = typeof runs.$inferSelect;
+export type MetricsPullRequestRow = typeof pullRequests.$inferSelect;
+type RunRow = MetricsRunRow;
+type PrRow = MetricsPullRequestRow;
 
 const SCORER_CARD_WINDOW = 20;
 const SELF_IMPROVEMENT_LIMIT = 3;
@@ -180,26 +182,33 @@ export interface MetricsRange {
   to: string;
 }
 
-/**
- * §18.1 headline metrics for a factory and range, always recomputed from
- * `runs`, `pull_requests`, and `scorer_results` — never from `metrics_daily`.
- *
- * Runs are placed in the range by `queued_at`; PRs opened by `created_at` and
- * PRs merged by `merged_at`, counted independently (a range's merged count can
- * exceed its opened count).
- */
-export function computeMetrics(db: Db, range: MetricsRange): FactoryMetrics {
-  const lower = rangeLowerBound(range.from);
-  const upper = rangeUpperBound(range.to);
+export interface MetricsInputs {
+  factoryId: string;
+  /** Non-benchmark runs with their joined agent type, unfiltered by range. */
+  measuredRunRows: { run: RunRow; agentType: string | null }[];
+  measuredRuns: RunRow[];
+  benchmarkRunIds: Set<string>;
+  kickoffByWorkItem: Map<string, string>;
+  countedPrs: PrRow[];
+  costByPrUid: Map<string, number>;
+  scorerCards: MetricsScorerCard[];
+  selfImprovementPrs: MetricsProposal[];
+}
 
+/**
+ * Loads every source row and derived map the metrics projection needs. One call
+ * can serve many ranges through `metricsFromInputs`, which is what lets the
+ * daily series reuse a single scan.
+ */
+export function loadMetricsInputs(db: Db, factoryId: string): MetricsInputs {
   const runRows = db
     .select({ run: runs, agentType: agents.agentType })
     .from(runs)
     .leftJoin(agents, eq(agents.id, runs.agentId))
-    .where(eq(runs.factoryId, range.factoryId))
+    .where(eq(runs.factoryId, factoryId))
     .all();
 
-  const countedRuns: { run: RunRow; agentType: string | null }[] = [];
+  const measuredRunRows: { run: RunRow; agentType: string | null }[] = [];
   const measuredRuns: RunRow[] = [];
   const benchmarkRunIds = new Set<string>();
   for (const row of runRows) {
@@ -207,10 +216,8 @@ export function computeMetrics(db: Db, range: MetricsRange): FactoryMetrics {
       benchmarkRunIds.add(row.run.id);
       continue;
     }
+    measuredRunRows.push({ run: row.run, agentType: row.agentType });
     measuredRuns.push(row.run);
-    if (withinRange(row.run.queuedAt, lower, upper)) {
-      countedRuns.push({ run: row.run, agentType: row.agentType });
-    }
   }
 
   const kickoffByWorkItem = new Map<string, string>();
@@ -224,28 +231,53 @@ export function computeMetrics(db: Db, range: MetricsRange): FactoryMetrics {
   const prRows = db
     .select()
     .from(pullRequests)
-    .where(eq(pullRequests.factoryId, range.factoryId))
+    .where(eq(pullRequests.factoryId, factoryId))
     .all();
   const countedPrs = prRows.filter(
     (pr) => pr.runId === null || !benchmarkRunIds.has(pr.runId),
   );
-  const openedPrs = countedPrs.filter((pr) => withinRange(pr.createdAt, lower, upper));
-  const mergedPrs = countedPrs.filter((pr) => withinRange(pr.mergedAt, lower, upper));
+
+  return {
+    factoryId,
+    measuredRunRows,
+    measuredRuns,
+    benchmarkRunIds,
+    kickoffByWorkItem,
+    countedPrs,
+    costByPrUid: attributeSubtreeCosts(measuredRuns, countedPrs),
+    scorerCards: computeScorerCards(db, factoryId, benchmarkRunIds),
+    selfImprovementPrs: listNewestProposals(db, factoryId),
+  };
+}
+
+/**
+ * §18.1 headline metrics for a factory and range, from preloaded inputs.
+ * `from` and `to` are echoed unchanged; the lower bound is inclusive, and a
+ * date-only upper bound covers that whole day.
+ */
+export function metricsFromInputs(inputs: MetricsInputs, range: MetricsRange): FactoryMetrics {
+  const lower = rangeLowerBound(range.from);
+  const upper = rangeUpperBound(range.to);
+
+  const countedRuns = inputs.measuredRunRows.filter((row) =>
+    withinRange(row.run.queuedAt, lower, upper),
+  );
+  const openedPrs = inputs.countedPrs.filter((pr) => withinRange(pr.createdAt, lower, upper));
+  const mergedPrs = inputs.countedPrs.filter((pr) => withinRange(pr.mergedAt, lower, upper));
 
   const cycle = cycleTime(
     mergedPrs.map((pr) => ({
       createdAt: pr.createdAt,
       firstReviewAt: pr.firstReviewAt,
       mergedAt: pr.mergedAt,
-      kickoffAt: kickoffByWorkItem.get(pr.workItemId) ?? pr.createdAt,
+      kickoffAt: inputs.kickoffByWorkItem.get(pr.workItemId) ?? pr.createdAt,
     })),
   );
 
-  const costByPrUid = attributeSubtreeCosts(measuredRuns, countedPrs);
-  const openedCosts = openedPrs.map((pr) => costByPrUid.get(pr.uid) ?? 0);
+  const openedCosts = openedPrs.map((pr) => inputs.costByPrUid.get(pr.uid) ?? 0);
 
   return {
-    factoryId: range.factoryId,
+    factoryId: inputs.factoryId,
     from: range.from,
     to: range.to,
     totalRuns: countedRuns.length,
@@ -270,12 +302,34 @@ export function computeMetrics(db: Db, range: MetricsRange): FactoryMetrics {
         uid: pr.uid,
         number: pr.number,
         title: pr.title,
-        costCents: costByPrUid.get(pr.uid) ?? 0,
+        costCents: inputs.costByPrUid.get(pr.uid) ?? 0,
       })),
     ),
-    scorerCards: computeScorerCards(db, range.factoryId, benchmarkRunIds),
-    selfImprovementPrs: listNewestProposals(db, range.factoryId),
+    scorerCards: inputs.scorerCards,
+    selfImprovementPrs: inputs.selfImprovementPrs,
   };
+}
+
+/**
+ * §18.1 headline metrics for a factory and range, always recomputed from
+ * `runs`, `pull_requests`, and `scorer_results` — never from `metrics_daily`.
+ *
+ * Runs are placed in the range by `queued_at`; PRs opened by `created_at` and
+ * PRs merged by `merged_at`, counted independently (a range's merged count can
+ * exceed its opened count).
+ */
+export function computeMetrics(db: Db, range: MetricsRange): FactoryMetrics {
+  return metricsFromInputs(loadMetricsInputs(db, range.factoryId), range);
+}
+
+/** One scan for many day-ranges. Each day is exactly `computeMetrics` for it. */
+export function computeMetricsSeries(
+  db: Db,
+  factoryId: string,
+  days: readonly string[],
+): FactoryMetrics[] {
+  const inputs = loadMetricsInputs(db, factoryId);
+  return days.map((day) => metricsFromInputs(inputs, { factoryId, from: day, to: day }));
 }
 
 function rangeLowerBound(from: string): string {

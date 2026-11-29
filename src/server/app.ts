@@ -15,6 +15,7 @@ import { createHealthRoutes } from './routes/health';
 import { createMcpRoutes } from './routes/mcp';
 import { createSecretRoutes } from './routes/secrets';
 import { createAttentionRoutes } from './routes/attention';
+import { createMetricsRoutes } from './routes/metrics';
 import { createRunRoutes } from './routes/runs';
 import { createScheduleRoutes } from './routes/schedules';
 import { createWebhookEndpointRoutes } from './routes/webhooks';
@@ -24,6 +25,8 @@ import { createWebhookIngressRoutes } from './routes/intake-webhooks';
 import { EventBus } from './events';
 import { registerStatic } from './static';
 import { deriveKey } from '../core/crypto';
+import { upsertDailyMetricsForDays } from '../core/metrics-cache';
+import { onRunFinished } from '../core/runs';
 import type { WorkerDeps } from '../core/orchestrator/worker';
 
 export interface AppDeps {
@@ -104,6 +107,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createMcpRoutes({ db: deps.db }));
   await app.register(createWorkItemRoutes({ db: deps.db, events, config: deps.config }));
   await app.register(createRunRoutes({ db: deps.db, events }));
+  await app.register(createMetricsRoutes({ db: deps.db }));
   await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createAutomationRoutes({ db: deps.db }));
   await app.register(createScheduleRoutes({ db: deps.db }));
@@ -126,6 +130,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       definitionsDir: deps.definitionsDir,
     }),
   );
+
+  // Registered here rather than inside `finishRun` so the run lifecycle has no
+  // import cycle into the metrics cache, and a cache failure cannot fail a run:
+  // `onRunFinished` catches and logs listener errors. Detach on close so apps
+  // built repeatedly in one process (tests) do not accumulate listeners.
+  const detachMetricsCache = onRunFinished((run) => {
+    const dates = new Set([run.queuedAt.slice(0, 10)]);
+    if (run.finishedAt) dates.add(run.finishedAt.slice(0, 10));
+    upsertDailyMetricsForDays(deps.db, run.factoryId, [...dates], { trigger: 'run_finished' });
+  });
+  app.addHook('onClose', async () => {
+    detachMetricsCache();
+  });
 
   if (deps.webRoot) await registerStatic(app, deps.webRoot);
 
