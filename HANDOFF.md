@@ -2,7 +2,7 @@
 
 > Auto-generated handoff for cloud agents continuing work on this repository.
 > Repository: https://github.com/tcyber925-del/factory-floor (public, MIT)
-> Default branch: `main` · HEAD: `9321247` (handoff HEAD reference)
+> Default branch: `main` · HEAD: `89efd66` (handoff HEAD reference)
 
 ## 1. Project summary
 - **Name:** `factory-floor` v0.1.0. The GitHub repository is **public** under MIT.
@@ -30,7 +30,7 @@
 ```
 
 ## 3. Branches
-- `main` — default; contains Phases 1–5. HEAD `9321247`. Green CI.
+- `main` — default; contains Phases 1–5. HEAD `89efd66`. Green CI.
 - `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9`. Clean reproducible Phase 1 reference.
 - `feat/phase-2-domain`, `feat/phase-3-orchestrator-core`, `feat/phase-3-orchestrator` — merged
   (PR #1, #3, #4 respectively). Kept on origin as history; do not branch from them.
@@ -83,6 +83,10 @@ npm run dev                   # Vite (5173) + API (3001)
 | `npm run build` | Build SPA + typecheck |
 | `npm run test:e2e` | Playwright E2E |
 
+Last verified for Phase 5 (2026-11-29, `main` @ `89efd66`): typecheck exit 0, lint exit 0,
+tests **838/838 across 66 files**, build exit 0, E2E **40/40** (system-Chromium override), and
+production smoke ✅ (`/api/health` returns `db: ok`, `worker: idle`, `scheduler: idle`).
+
 Last verified locally (2026-11-14, branch `feat/phase-2-domain` @ `74b9a4b`): typecheck ✅, lint ✅,
 tests 117/117 ✅, build ✅, E2E 22/22 ✅, production smoke ✅.
 
@@ -96,7 +100,7 @@ Last verified for Phase 4 (branch `feat/phase-4-intake` @ `226a931`): typecheck 
 (`/api/health` returns `db: ok`, `worker: idle`, `scheduler: idle`). E2E needed the system-Chromium
 workaround below, because this host has no Playwright browser bundle.
 
-Last verified **on `main`** (`9321247`, 2026-11-14): typecheck ✅, lint ✅ (0 problems), tests
+Phase 4-era snapshot (2026-11-14, `main` @ `9321247`): typecheck ✅, lint ✅ (0 problems), tests
 **627/627 across 53 files** ✅, build ✅. GitHub Actions `CI` for `9321247` reported **success**.
 E2E was not re-run on this host during that check (no Playwright browser bundle); the 33/33 figure
 above is the Phase 4 branch record, not a re-measurement of `main`.
