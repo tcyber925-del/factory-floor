@@ -1,5 +1,17 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import { api, type FactoryWithRole } from './api';
+import {
+  api,
+  getBenchmark,
+  getBenchmarkResults,
+  getBenchmarks,
+  getMetrics,
+  getScorer,
+  getScorerMetrics,
+  getScorerResults,
+  getScorers,
+  getSelfImprovement,
+  type FactoryWithRole,
+} from './api';
 import type {
   AccessMember,
   AutomationScheduleSummary,
@@ -26,6 +38,22 @@ export const qk = {
   webhook: (uid: string, webhookUid: string) => ['factory', uid, 'webhooks', webhookUid] as const,
   deliveries: (uid: string, webhookUid: string) =>
     ['factory', uid, 'webhooks', webhookUid, 'deliveries'] as const,
+  metrics: (uid: string, from?: string, to?: string) =>
+    ['factory', uid, 'metrics', from ?? 'default', to ?? 'default'] as const,
+  scorers: (uid: string) => ['factory', uid, 'scorers'] as const,
+  scorer: (uid: string, scorerUid: string) => ['factory', uid, 'scorers', scorerUid] as const,
+  scorerResults: (uid: string, scorerUid: string) =>
+    ['factory', uid, 'scorers', scorerUid, 'results'] as const,
+  scorerMetrics: (uid: string, scorerUid: string) =>
+    ['factory', uid, 'scorers', scorerUid, 'metrics'] as const,
+  benchmarks: (uid: string) => ['factory', uid, 'benchmarks'] as const,
+  benchmark: (uid: string, benchmarkUid: string) =>
+    ['factory', uid, 'benchmarks', benchmarkUid] as const,
+  benchmarkResults: (uid: string, benchmarkUid: string, runUid: string) =>
+    ['factory', uid, 'benchmarks', benchmarkUid, 'runs', runUid, 'results'] as const,
+  selfImprovement: (uid: string) => ['factory', uid, 'self-improvement'] as const,
+  runScorerResults: (uid: string, runId: string) =>
+    ['factory', uid, 'runs', runId, 'scorer-results'] as const,
 };
 
 export function useFactories() {
@@ -128,4 +156,119 @@ export function useDeliveries(uid: string | undefined, webhookUid: string | unde
 export function invalidateIntake(queryClient: QueryClient, uid: string): void {
   void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'automations'] });
   void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'webhooks'] });
+}
+
+/** Refresh the measurement projections after a scorer, benchmark, or proposal mutation. */
+export function invalidateMeasurement(queryClient: QueryClient, uid: string): void {
+  // Prefix keys so every cached date range and detail view refreshes too.
+  void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'metrics'] });
+  void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'scorers'] });
+  void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'benchmarks'] });
+  void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'self-improvement'] });
+}
+
+export function useMetrics(
+  uid: string | undefined,
+  range: { from?: string; to?: string } = {},
+) {
+  return useQuery({
+    queryKey: qk.metrics(uid ?? '', range.from, range.to),
+    queryFn: () => getMetrics(uid ?? '', range),
+    enabled: Boolean(uid),
+  });
+}
+
+export function useScorers(uid: string | undefined) {
+  return useQuery({
+    queryKey: qk.scorers(uid ?? ''),
+    queryFn: () => getScorers(uid ?? ''),
+    enabled: Boolean(uid),
+  });
+}
+
+export function useScorer(uid: string | undefined, scorerUid: string | undefined) {
+  return useQuery({
+    queryKey: qk.scorer(uid ?? '', scorerUid ?? ''),
+    queryFn: () => getScorer(uid ?? '', scorerUid ?? ''),
+    enabled: Boolean(uid && scorerUid),
+  });
+}
+
+export function useScorerResults(uid: string | undefined, scorerUid: string | undefined) {
+  return useQuery({
+    queryKey: qk.scorerResults(uid ?? '', scorerUid ?? ''),
+    queryFn: () => getScorerResults(uid ?? '', scorerUid ?? '', 200),
+    enabled: Boolean(uid && scorerUid),
+  });
+}
+
+export function useScorerMetrics(uid: string | undefined, scorerUid: string | undefined) {
+  return useQuery({
+    queryKey: qk.scorerMetrics(uid ?? '', scorerUid ?? ''),
+    queryFn: () => getScorerMetrics(uid ?? '', scorerUid ?? ''),
+    enabled: Boolean(uid && scorerUid),
+  });
+}
+
+export function useBenchmarks(uid: string | undefined) {
+  return useQuery({
+    queryKey: qk.benchmarks(uid ?? ''),
+    queryFn: () => getBenchmarks(uid ?? ''),
+    enabled: Boolean(uid),
+  });
+}
+
+export function useBenchmark(uid: string | undefined, benchmarkUid: string | undefined) {
+  return useQuery({
+    queryKey: qk.benchmark(uid ?? '', benchmarkUid ?? ''),
+    queryFn: () => getBenchmark(uid ?? '', benchmarkUid ?? ''),
+    enabled: Boolean(uid && benchmarkUid),
+  });
+}
+
+export function useBenchmarkResults(
+  uid: string | undefined,
+  benchmarkUid: string | undefined,
+  runUid: string | undefined,
+) {
+  return useQuery({
+    queryKey: qk.benchmarkResults(uid ?? '', benchmarkUid ?? '', runUid ?? ''),
+    queryFn: () => getBenchmarkResults(uid ?? '', benchmarkUid ?? '', runUid ?? ''),
+    enabled: Boolean(uid && benchmarkUid && runUid),
+  });
+}
+
+export function useSelfImprovement(uid: string | undefined) {
+  return useQuery({
+    queryKey: qk.selfImprovement(uid ?? ''),
+    queryFn: () => getSelfImprovement(uid ?? ''),
+    enabled: Boolean(uid),
+  });
+}
+
+/**
+ * Scorer verdicts for one run. There is no run-scoped results endpoint, so this
+ * reads each scorer's recent results and keeps the ones that belong to the run.
+ * The scorer detail page remains the place for a full history.
+ */
+export function useRunScorerResults(
+  uid: string | undefined,
+  runId: string | undefined,
+) {
+  return useQuery({
+    queryKey: qk.runScorerResults(uid ?? '', runId ?? ''),
+    queryFn: async () => {
+      const { scorers } = await getScorers(uid ?? '');
+      const results = await Promise.all(
+        scorers.map((scorer) => getScorerResults(uid ?? '', scorer.uid, 200)),
+      );
+      return scorers
+        .map((scorer, index) => ({
+          scorer,
+          results: (results[index]?.results ?? []).filter((result) => result.runId === runId),
+        }))
+        .filter((entry) => entry.results.length > 0);
+    },
+    enabled: Boolean(uid && runId),
+  });
 }

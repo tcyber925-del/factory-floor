@@ -7,6 +7,8 @@ import FactoryAutomations from './routes/FactoryAutomations';
 import FactoryWebhook from './routes/FactoryWebhook';
 import FactoryWebhooks from './routes/FactoryWebhooks';
 import FactoryAgents from './routes/FactoryAgents';
+import FactoryBenchmark from './routes/FactoryBenchmark';
+import FactoryBenchmarks from './routes/FactoryBenchmarks';
 import FactoryDefinition from './routes/FactoryDefinition';
 import FactoryEnvironments from './routes/FactoryEnvironments';
 import FactoryIntegrations from './routes/FactoryIntegrations';
@@ -14,7 +16,10 @@ import FactoryMcp from './routes/FactoryMcp';
 import FactoryNew from './routes/FactoryNew';
 import FactoryRouters from './routes/FactoryRouters';
 import FactoryRunners from './routes/FactoryRunners';
+import FactoryScorer from './routes/FactoryScorer';
+import FactoryScorers from './routes/FactoryScorers';
 import FactorySecrets from './routes/FactorySecrets';
+import FactorySelfImprovement from './routes/FactorySelfImprovement';
 import FactorySettings from './routes/FactorySettings';
 import FactorySkills from './routes/FactorySkills';
 import Home from './routes/Home';
@@ -107,6 +112,26 @@ export default function App() {
       <Route
         path="/factories/:uid/settings"
         element={me.signedIn ? <FactorySettings /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/scorers"
+        element={me.signedIn ? <FactoryScorers /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/scorers/:scorerUid"
+        element={me.signedIn ? <FactoryScorer /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/benchmarks"
+        element={me.signedIn ? <FactoryBenchmarks /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/benchmarks/:benchmarkUid"
+        element={me.signedIn ? <FactoryBenchmark /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/factories/:uid/self-improvement"
+        element={me.signedIn ? <FactorySelfImprovement /> : <Navigate to="/login" replace />}
       />
       <Route
         path="/work-items/:uid"

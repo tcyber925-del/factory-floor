@@ -1,13 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  BarChart3,
   BookOpen,
   Boxes,
   Cpu,
   FileCog,
+  Gauge,
   Inbox,
   GitBranch,
   KeyRound,
   Layers,
+  Lightbulb,
   Plug,
   Route,
   Settings,
@@ -16,15 +19,30 @@ import {
   Webhook,
   Wrench,
 } from 'lucide-react';
-import { Navigate, useParams } from 'react-router-dom';
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import AppShell from '../components/AppShell';
+import CycleTimeChart from '../components/CycleTimeChart';
 import IntakeSummary from '../components/IntakeSummary';
+import MetricCards from '../components/MetricCards';
+import RunBreakdownChart from '../components/RunBreakdownChart';
+import ScorerCard from '../components/ScorerCard';
+import TopPrsTable from '../components/TopPrsTable';
 import WorkItemRow from '../components/WorkItemRow';
+import Badge from '../components/ui/Badge';
+import Button from '../components/ui/Button';
+import { inputClass } from '../components/ui/Field';
 import Skeleton from '../components/ui/Skeleton';
 import { ApiError, api, isUnauthorized, roleLabel } from '../lib/api';
 import { formatDateTime } from '../lib/format';
-import { qk, useAutomations, useFactory, useFactoryResource, useWebhooks } from '../lib/queries';
+import {
+  qk,
+  useAutomations,
+  useFactory,
+  useFactoryResource,
+  useMetrics,
+  useWebhooks,
+} from '../lib/queries';
 import type { Agent, ConfigCheck, Repository, Runner, WorkItem, WorkItemStage } from '../lib/types';
 
 const STAGES: WorkItemStage[] = ['TRIAGE', 'SPEC', 'IMPLEMENT', 'REVIEW', 'COMPLETE'];
@@ -46,6 +64,9 @@ const STAGE_BARS: Record<string, string> = {
 const CONFIG_LINKS = [
   ['automations', 'Automations', Inbox],
   ['webhooks', 'Webhooks', Webhook],
+  ['scorers', 'Scorers', Gauge],
+  ['benchmarks', 'Benchmarks', BarChart3],
+  ['self-improvement', 'Self-improvement', Lightbulb],
   ['agents', 'Agents', Users],
   ['routers', 'Routers', Route],
   ['runners', 'Runners', Cpu],
@@ -83,6 +104,15 @@ export default function FactoryPage() {
   });
   const automations = useAutomations(uid);
   const webhooks = useWebhooks(uid);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const fromParam = searchParams.get('from') ?? '';
+  const toParam = searchParams.get('to') ?? '';
+  const [fromDraft, setFromDraft] = useState(fromParam);
+  const [toDraft, setToDraft] = useState(toParam);
+  const metrics = useMetrics(uid, {
+    from: fromParam || undefined,
+    to: toParam || undefined,
+  });
   const definition = useQuery({
     queryKey: qk.resource(uid ?? '', 'definition'),
     queryFn: () =>
@@ -145,6 +175,175 @@ export default function FactoryPage() {
                 {roleLabel(factory.data.role)}
               </span>
             </div>
+
+            <section className="mt-6" aria-labelledby="measurement-heading">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 id="measurement-heading" className="text-lg font-semibold tracking-tight">
+                    Measurement
+                  </h2>
+                  <p className="text-xs text-[var(--muted)]">
+                    Every number below is the metrics endpoint's value for the requested range.
+                  </p>
+                </div>
+                <form
+                  className="flex flex-wrap items-end gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const next = new URLSearchParams(searchParams);
+                    if (fromDraft) next.set('from', fromDraft);
+                    else next.delete('from');
+                    if (toDraft) next.set('to', toDraft);
+                    else next.delete('to');
+                    setSearchParams(next);
+                  }}
+                >
+                  <label className="grid gap-1 text-xs text-[var(--muted)]">
+                    From
+                    <input
+                      type="date"
+                      aria-label="Metrics from date"
+                      className={inputClass}
+                      value={fromDraft}
+                      onChange={(event) => setFromDraft(event.target.value)}
+                    />
+                  </label>
+                  <label className="grid gap-1 text-xs text-[var(--muted)]">
+                    To
+                    <input
+                      type="date"
+                      aria-label="Metrics to date"
+                      className={inputClass}
+                      value={toDraft}
+                      onChange={(event) => setToDraft(event.target.value)}
+                    />
+                  </label>
+                  <Button type="submit" size="sm">
+                    Apply
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setFromDraft('');
+                      setToDraft('');
+                      setSearchParams(new URLSearchParams());
+                    }}
+                  >
+                    Reset
+                  </Button>
+                </form>
+              </div>
+
+              {metrics.isLoading && (
+                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                  <Skeleton height={96} />
+                  <Skeleton height={96} />
+                  <Skeleton height={96} />
+                </div>
+              )}
+              {metrics.isError && !isUnauthorized(metrics.error) && (
+                <p className="mt-3 text-sm text-[var(--danger)]">
+                  {metrics.error instanceof ApiError
+                    ? metrics.error.message
+                    : 'Could not load metrics.'}
+                </p>
+              )}
+              {metrics.data && (
+                <div className="mt-3 grid gap-4">
+                  <MetricCards metrics={metrics.data.metrics} />
+
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
+                      <h3 className="text-sm font-semibold tracking-tight">Run breakdown</h3>
+                      <div className="mt-3">
+                        <RunBreakdownChart breakdown={metrics.data.metrics.runBreakdown} />
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
+                      <h3 className="text-sm font-semibold tracking-tight">Cycle time</h3>
+                      <div className="mt-3">
+                        <CycleTimeChart cycleTime={metrics.data.metrics.cycleTime} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
+                      <h3 className="text-sm font-semibold tracking-tight">Most expensive PRs</h3>
+                      <div className="mt-3">
+                        <TopPrsTable prs={metrics.data.metrics.mostExpensivePrs} />
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h3 className="text-sm font-semibold tracking-tight">Scorers</h3>
+                        <Link
+                          to={`/factories/${uid}/scorers`}
+                          className="text-xs font-medium text-[var(--accent)] hover:underline"
+                        >
+                          All scorers
+                        </Link>
+                      </div>
+                      <div data-testid="dashboard-scorers" className="mt-3 grid gap-3">
+                        {metrics.data.metrics.scorerCards.length === 0 ? (
+                          <p className="text-sm text-[var(--muted)]">No scorer results yet.</p>
+                        ) : (
+                          metrics.data.metrics.scorerCards.map((card) => (
+                            <ScorerCard
+                              key={card.scorerUid}
+                              card={card}
+                              href={`/factories/${uid}/scorers/${card.scorerUid}`}
+                            />
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="text-sm font-semibold tracking-tight">Self-improvement PRs</h3>
+                      <Link
+                        to={`/factories/${uid}/self-improvement`}
+                        className="text-xs font-medium text-[var(--accent)] hover:underline"
+                      >
+                        All proposals
+                      </Link>
+                    </div>
+                    <div data-testid="dashboard-self-improvement" className="mt-3">
+                      {metrics.data.metrics.selfImprovementPrs.length === 0 ? (
+                        <p className="text-sm text-[var(--muted)]">
+                          No self-improvement PRs in this range.
+                        </p>
+                      ) : (
+                        <ul className="grid gap-2">
+                          {metrics.data.metrics.selfImprovementPrs.map((proposal) => (
+                            <li
+                              key={proposal.uid}
+                              className="flex flex-wrap items-center gap-2 text-sm"
+                            >
+                              <Badge>{proposal.status}</Badge>
+                              <span>{proposal.summary}</span>
+                              {proposal.pullRequest && (
+                                <span className="mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
+                                  PR #{proposal.pullRequest.number}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
+                    Series {metrics.data.seriesSource} · {metrics.data.range.from} →{' '}
+                    {metrics.data.range.to}
+                  </p>
+                </div>
+              )}
+            </section>
 
             <section className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard label="Open work items" value={openCount} />
