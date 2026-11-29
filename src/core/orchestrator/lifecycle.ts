@@ -59,16 +59,18 @@ export interface NextDispatchInput {
 }
 
 /**
- * A benchmark trial work item is labelled `benchmark` and carries the benchmark
- * ids in its source ref. It must never dispatch, and it cannot be followed up.
- * The label is the primary signal; the source ref is checked too because a
- * labels edit could drop `benchmark` and silently re-enable dispatch.
+ * A benchmark trial work item carries the benchmark ids in its source ref. It
+ * must never dispatch, and it cannot be followed up.
+ *
+ * Keyed on the source ref, not on the `benchmark` label: labels are editable by
+ * hand, so a label alone would let any item opt out of dispatch, or lose the
+ * guard when someone removes the label.
  */
-export function isBenchmarkWorkItem(labels: string, sourceRef?: string | null): boolean {
-  const parsed = parseJson<unknown>(labels, []);
-  if (Array.isArray(parsed) && parsed.includes('benchmark')) return true;
-  const ref = parseJson<Record<string, unknown>>(sourceRef ?? '', {});
-  return typeof ref.benchmarkRunId === 'string' && ref.benchmarkRunId.length > 0;
+export function isBenchmarkWorkItem(sourceRef: string | null | undefined): boolean {
+  const ref = parseJson<unknown>(sourceRef ?? '', null);
+  if (ref === null || typeof ref !== 'object' || Array.isArray(ref)) return false;
+  const benchmarkRunId = (ref as Record<string, unknown>).benchmarkRunId;
+  return typeof benchmarkRunId === 'string' && benchmarkRunId.length > 0;
 }
 
 /**

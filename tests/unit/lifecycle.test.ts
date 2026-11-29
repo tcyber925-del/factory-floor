@@ -282,18 +282,19 @@ describe('benchmark trial dispatch guard', () => {
     return fixtureResult;
   }
 
-  it('reads the benchmark label from a work item', () => {
-    expect(isBenchmarkWorkItem('["benchmark"]')).toBe(true);
-    expect(isBenchmarkWorkItem('["benchmark","urgent"]')).toBe(true);
+  it('reads the benchmark ids from the source ref, not the label', () => {
+    expect(isBenchmarkWorkItem('{"benchmarkRunId":"bmr_1","trialId":"bmtl_1"}')).toBe(true);
+    expect(isBenchmarkWorkItem('{"trialId":"bmtl_1"}')).toBe(false);
+    expect(isBenchmarkWorkItem('{"benchmarkRunId":""}')).toBe(false);
+    expect(isBenchmarkWorkItem('{"benchmarkRunId":42}')).toBe(false);
+    // A hand-added label must not make an ordinary item non-dispatchable.
+    expect(isBenchmarkWorkItem('["benchmark"]')).toBe(false);
     expect(isBenchmarkWorkItem('[]')).toBe(false);
-    expect(isBenchmarkWorkItem('["bug"]')).toBe(false);
+    expect(isBenchmarkWorkItem('null')).toBe(false);
     expect(isBenchmarkWorkItem('not json')).toBe(false);
-    expect(isBenchmarkWorkItem('{"benchmark":true}')).toBe(false);
-    // The source ref survives a labels edit, so it is checked as well.
-    expect(isBenchmarkWorkItem('[]', '{"benchmarkRunId":"bmr_1","trialId":"bmtl_1"}')).toBe(true);
-    expect(isBenchmarkWorkItem('["bug"]', '{}')).toBe(false);
-    expect(isBenchmarkWorkItem('[]', null)).toBe(false);
-    expect(isBenchmarkWorkItem('[]', 'not json')).toBe(false);
+    expect(isBenchmarkWorkItem('')).toBe(false);
+    expect(isBenchmarkWorkItem(null)).toBe(false);
+    expect(isBenchmarkWorkItem(undefined)).toBe(false);
   });
 
   it('dispatches an ordinary IMPLEMENT item but never a benchmark trial', () => {

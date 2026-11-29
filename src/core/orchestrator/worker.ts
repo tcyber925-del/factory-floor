@@ -763,7 +763,7 @@ export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): Ru
     stage: row.stage as WorkItemDto['stage'],
     checkpoint: row.checkpoint as WorkItemDto['checkpoint'],
     status: row.status,
-    isBenchmark: isBenchmarkWorkItem(row.labels, row.sourceRef),
+    isBenchmark: isBenchmarkWorkItem(row.sourceRef),
   });
   if (!dispatch) return null;
   return enqueueRun(deps.db, deps.events, {

@@ -144,7 +144,7 @@ export function createRunRoutes(deps: { db: Db; events: EventBus }) {
         }
         // A trial item exists only to measure a configuration. A follow-up would
         // run outside the benchmark metadata and count in headline metrics.
-        if (isBenchmarkWorkItem(item.labels, item.sourceRef)) {
+        if (isBenchmarkWorkItem(item.sourceRef)) {
           throw new AppError('conflict', 'Benchmark trial runs cannot be followed up', 409);
         }
         const followup = enqueueRun(db, events, {

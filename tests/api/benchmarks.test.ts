@@ -206,8 +206,25 @@ describe('benchmark API', () => {
     const ctx = await makeApp();
     apps.push(ctx);
     const cookie = await loginAs(ctx.app, 'ada@acme.dev');
-    const suite = await createSuiteApi(ctx, cookie, { agentId: agentNamed(ctx, 'reviewer').id });
+    const reviewer = agentNamed(ctx, 'reviewer');
 
+    // Create refuses it, so the API cannot produce an unlaunchable suite.
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: benchUrl(),
+      headers: { cookie },
+      payload: {
+        name: `Bench ${randomUUID().slice(0, 8)}`,
+        agentId: reviewer.id,
+        tasks: [{ name: 'Refund bug', prompt: 'Fix it.' }],
+      },
+    });
+    expect(created.statusCode).toBe(400);
+    expect(created.json().error.message).toContain('IMPLEMENT');
+
+    // Defence in depth: a row written around the API is still refused at launch.
+    const suite = await createSuiteApi(ctx, cookie);
+    ctx.sqlite.prepare('update benchmarks set agent_id = ? where id = ?').run(reviewer.id, suite.id);
     const launched = await launchApi(ctx, cookie, suite.uid, {
       configurations: [{ harness: 'demo' }, { harness: 'openai' }],
     });
@@ -536,6 +553,36 @@ describe('benchmark API', () => {
     expect(prs).toHaveLength(1);
   });
 
+  it('refuses to cancel a benchmark run as an agent identity', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie);
+    const launched = await launchApi(ctx, cookie, suite.uid, {
+      configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+    });
+
+    const key = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/api-keys',
+      headers: { cookie },
+      payload: { name: 'cancel-bot', actorType: 'AGENT' },
+    });
+    expect(key.statusCode).toBe(201);
+    const agentCookie = `Bearer ${(key.json() as { key: string }).key}`;
+
+    const cancelled = await ctx.app.inject({
+      method: 'POST',
+      url: benchUrl(`/${suite.uid}/runs/${launched.body.run!.uid}/cancel`),
+      headers: { authorization: agentCookie },
+    });
+    expect(cancelled.statusCode).toBe(403);
+    expect(cancelled.json().error.code).toBe('not_authorized');
+
+    const run = ctx.db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, launched.body.run!.id)).get();
+    expect(run?.status).toBe('RUNNING');
+  });
+
   it('refuses to cancel a benchmark run that already finished', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
@@ -705,14 +752,16 @@ describe('benchmark API', () => {
     expect(benchmarkRun?.totalCostCents).toBe(700);
   });
 
-  it('adopts a run whose trial never reached RUNNING', async () => {
+  it('adopts a run whose trial never reached RUNNING, and still scores it', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
     const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const scorer = await createScorerApi(ctx, cookie);
     const suite = await createSuiteApi(ctx, cookie);
 
     const launched = await launchApi(ctx, cookie, suite.uid, {
       configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+      scorerIds: [scorer.id],
     });
     const benchmarkRunId = launched.body.run!.id;
     const inFlight = runningTrial(ctx, benchmarkRunId);
@@ -727,6 +776,16 @@ describe('benchmark API', () => {
     const trial = ctx.db.select().from(benchmarkTrials).where(eq(benchmarkTrials.id, inFlight.id)).get();
     expect(trial?.status).toBe('SUCCEEDED');
     expect(trial?.runId).toBe(inFlight.runId);
+    // The adopted trial must be scored, not just marked successful: the scorer
+    // guard resolves the trial by run id, so the id has to be written first.
+    expect(trial?.score).not.toBeNull();
+    const scored = ctx.db
+      .select()
+      .from(scorerResults)
+      .where(eq(scorerResults.runId, inFlight.runId))
+      .all();
+    expect(scored).toHaveLength(1);
+    expect(scored[0]?.scorerId).toBe(scorer.id);
     const benchmarkRun = ctx.db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, benchmarkRunId)).get();
     expect(benchmarkRun?.status).toBe('SUCCEEDED');
     expect(benchmarkRun?.totalCostCents).toBe(90);

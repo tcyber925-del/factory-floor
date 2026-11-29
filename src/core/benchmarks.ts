@@ -271,6 +271,13 @@ export function createBenchmark(db: Db, input: CreateBenchmarkInput): BenchmarkD
     if (!agent || agent.factoryId !== input.factoryId) {
       throw new AppError('invalid_request', 'Benchmark agent does not belong to this factory', 400);
     }
+    if (agent.agentType !== 'IMPLEMENT') {
+      throw new AppError(
+        'invalid_request',
+        `Benchmark agent type ${agent.agentType} cannot run an IMPLEMENT stage`,
+        400,
+      );
+    }
   }
   for (const task of input.tasks ?? []) {
     assertSourceRun(db, input.factoryId, task.sourceRunId);
@@ -785,6 +792,7 @@ function startTrial(
   }
 
   let itemId: string | null = null;
+  let enqueuedRunId: string | null = null;
   try {
     const item = createWorkItem(db, {
       factoryId: suite.factoryId,
@@ -819,6 +827,7 @@ function startTrial(
         configuration,
       },
     });
+    enqueuedRunId = created.id;
     // Inside the try: a failure here must fail the trial too, or the run would
     // wait on a PENDING trial that nothing will ever finish.
     db.transaction((tx) => {
@@ -838,6 +847,14 @@ function startTrial(
     // Without this the trial stays PENDING and the benchmark run never
     // finalizes, because nothing will ever finish a run for it.
     const detail = error instanceof Error ? error.message : String(error);
+    if (enqueuedRunId) {
+      // The run is already committed and would execute unmeasured; cancel it.
+      try {
+        requestRunCancel(db, enqueuedRunId, null);
+      } catch {
+        // Best effort: the trial failure below is the record that matters.
+      }
+    }
     if (itemId) {
       try {
         // The guard makes the item inert, but leaving it ACTIVE would still
@@ -950,6 +967,24 @@ export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunD
   if (trial.status !== 'RUNNING' && trial.status !== 'PENDING') {
     if (trial.status === 'CANCELLED') recordCancelledTrialCost(db, trial, run);
     return;
+  }
+  if (trial.runId === null) {
+    // Written before scoring: the scorer guard resolves the trial by run id, so
+    // without this the dispatch below would be refused and the trial would end
+    // up SUCCEEDED with no score.
+    db.transaction((tx) => {
+      tx.update(benchmarkTrials)
+        .set({ runId: run.id })
+        .where(eq(benchmarkTrials.id, trial.id))
+        .run();
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'benchmark.trial_adopted',
+        subjectType: 'benchmark_trial',
+        subjectId: trial.id,
+        detail: { benchmarkRunId: trial.benchmarkRunId, runUid: run.uid },
+      });
+    });
   }
   const benchmarkRun = db
     .select()
