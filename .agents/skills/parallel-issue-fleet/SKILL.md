@@ -371,6 +371,10 @@ gh run list --workflow opencode-review.yaml --event issue_comment --limit 5 \
   -q '.[] | "\(.status)/\(.conclusion // "-") \(.displayTitle)"'
 ```
 
+Match the run by its `displayTitle` (the PR title) before asking, so a second pass over the same
+PR does not post again; when titles collide across PRs and the match is ambiguous, wait until
+nothing is running rather than guess.
+
 The command is a literal trigger wherever it appears, including inside backticks. When the sender
 is not a bot, a comment that quotes it starts a run that cancels the push's own. Write "the slash
 command" in prose unless a run is what you want.
