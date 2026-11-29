@@ -1,4 +1,5 @@
 import { and, eq } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Db } from '../db/client';
@@ -7,6 +8,11 @@ import { materializeRepo } from './repo-materialize';
 import {
   agentMcpServers,
   agents,
+  artifacts,
+  benchmarkRuns,
+  benchmarkTasks,
+  benchmarkTrials,
+  benchmarks,
   conversations,
   environments,
   factories,
@@ -16,7 +22,12 @@ import {
   mcpServers,
   pullRequests,
   repositories,
+  runEvents,
+  runs,
+  scorerResults,
+  scorers,
   secrets,
+  selfImprovementProposals,
   teamMemberships,
   teams,
   users,
@@ -24,7 +35,7 @@ import {
   webhookEndpoints,
   workItems,
 } from '../db/schema';
-import type { ConversationRole, Role } from '../shared/types';
+import type { ConversationRole, Role, RunStage } from '../shared/types';
 import { writeAudit } from './audit';
 import { hashUserPassword } from './auth';
 import { encryptSecret } from './crypto';
@@ -874,8 +885,995 @@ function materializeSeededPrBranches(
 }
 
 /**
- * Seeds the demo team, users, factories, memberships, definition trees, and the
- * demo work-item history.
+ * The demo history attached to work items that have no Phase 2 PR of their own.
+ * Each block covers fifteen consecutive days so the work item's earliest run
+ * stays near its PRs and the dashboard's kickoff→merge cycle times are not
+ * stretched across the whole ninety-day window.
+ */
+interface HistoryBlock {
+  workItemId: string;
+  startDay: number;
+  repository: string;
+  stages: RunStage[];
+  agents: string[];
+}
+
+const historyBlocks: HistoryBlock[] = [
+  {
+    workItemId: 'wi_demo_2',
+    startDay: 90,
+    repository: 'payments-api',
+    stages: ['TRIAGE', 'SPEC', 'IMPLEMENT', 'REVIEW'],
+    agents: ['triage', 'spec', 'implementer', 'reviewer'],
+  },
+  {
+    workItemId: 'wi_demo_4',
+    startDay: 75,
+    repository: 'payments-api',
+    stages: ['TRIAGE', 'IMPLEMENT', 'REVIEW'],
+    agents: ['triage', 'implementer', 'reviewer'],
+  },
+  {
+    workItemId: 'wi_demo_5',
+    startDay: 60,
+    repository: 'payments-api',
+    stages: ['TRIAGE', 'IMPLEMENT', 'REVIEW'],
+    agents: ['triage', 'implementer', 'reviewer'],
+  },
+  {
+    workItemId: 'wi_demo_6',
+    startDay: 45,
+    repository: 'webapp',
+    stages: ['IMPLEMENT', 'REVIEW', 'VERIFY'],
+    agents: ['implementer', 'ux-reviewer', 'verifier'],
+  },
+  {
+    workItemId: 'wi_demo_7',
+    startDay: 30,
+    repository: 'docs',
+    stages: ['REVIEW'],
+    agents: ['reviewer'],
+  },
+  {
+    workItemId: 'wi_demo_8',
+    startDay: 15,
+    repository: 'payments-api',
+    stages: ['TRIAGE', 'IMPLEMENT', 'REVIEW', 'VERIFY'],
+    agents: ['triage', 'implementer', 'reviewer', 'verifier'],
+  },
+];
+
+const historyDaySpan = 15;
+const historyMarkerRunId = 'run_hist_2_090';
+const historyModels = ['gpt-5', 'gpt-5-mini', 'claude-4.5-sonnet'] as const;
+
+const historyPrTitles = [
+  'Tighten refund replay window documentation',
+  'Add tenant timezone fallback for invoice dates',
+  'Cache repository lookups during intake',
+  'Handle partial webhook payloads without a 500',
+  'Reduce checkout bundle size',
+  'Add a local development section to the README',
+  'Guard against duplicate refund keys',
+  'Correct invoice rounding for negative amounts',
+  'Surface scheduler failures in diagnostics',
+  'Add keyboard navigation to the settings panel',
+  'Fix broken link in the getting-started guide',
+  'Use the tenant timezone for report headers',
+  'Retry transient provider timeouts',
+  'Add dark-mode tokens to the checkout page',
+  'Document the webhook retry policy',
+  'Normalize currency codes before persisting',
+  'Make the dependency audit report actionable',
+  'Avoid layout shift on the mobile checkout form',
+  'Cap concurrent workspace cleanups',
+  'Show the current branch on the run page',
+] as const;
+
+const historyPrSizes = [
+  { filesChanged: 1, additions: 16, deletions: 4 },
+  { filesChanged: 8, additions: 110, deletions: 40 },
+  { filesChanged: 18, additions: 400, deletions: 150 },
+  { filesChanged: 40, additions: 1000, deletions: 200 },
+] as const;
+
+interface HistoryRun {
+  id: string;
+  workItemId: string;
+  factoryId: string;
+  stage: RunStage;
+  status: 'SUCCEEDED' | 'FAILED';
+  branch: string | null;
+  queuedAt: string;
+  finishedAt: string;
+  costCents: number;
+  error: string | null;
+}
+
+const qualityLabels = [
+  { value: 'poor', description: 'Evidence is missing or failing.', score: 0 },
+  { value: 'fair', description: 'Evidence is partial.', score: 0.4 },
+  { value: 'good', description: 'Evidence is complete.', score: 0.7 },
+  { value: 'excellent', description: 'Evidence is complete and clean.', score: 0.95 },
+] as const;
+
+const reviewLabels = [
+  { value: 'weak', description: 'Review findings are not actionable.', score: 0 },
+  { value: 'adequate', description: 'Review findings are partially actionable.', score: 0.5 },
+  { value: 'strong', description: 'Review findings cite a file and line.', score: 0.8 },
+  { value: 'exemplary', description: 'Review findings cite a file, line, and fix.', score: 1 },
+] as const;
+
+const benchmarkConfigurations = [
+  { harness: 'demo', model: 'gpt-5', runner: 'linux-standard' },
+  { harness: 'demo', model: 'gpt-5-mini', runner: 'linux-standard' },
+  { harness: 'demo', model: 'claude-4.5-sonnet', runner: 'macos-arm' },
+] as const;
+
+const benchmarkTaskSpecs = [
+  {
+    id: 'bmt_seed_task_1',
+    name: 'Refund replay safety',
+    prompt: 'Add idempotency keys to the refund endpoint so a retried request cannot refund twice.',
+    correctnessCriteria: 'A repeated refund request returns the original result and never creates a second refund.',
+  },
+  {
+    id: 'bmt_seed_task_2',
+    name: 'Invoice timezone',
+    prompt: 'Render invoice dates from the tenant timezone rather than the server clock.',
+    correctnessCriteria: 'A UTC+13 tenant sees the tenant-local date across midnight and a regression test covers it.',
+  },
+] as const;
+
+function historyTimestamp(now: Date, daysAgo: number, hour: number): string {
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysAgo, hour, 0, 0, 0),
+  ).toISOString();
+}
+
+function addMinutes(value: string, minutes: number): string {
+  return new Date(new Date(value).getTime() + minutes * MINUTE_MS).toISOString();
+}
+
+function addHours(value: string, hours: number): string {
+  return new Date(new Date(value).getTime() + hours * HOUR_MS).toISOString();
+}
+
+function historyStageFor(block: HistoryBlock, day: number, offset: number): RunStage {
+  if (block.workItemId === 'wi_demo_8' && day === 5) return 'VERIFY';
+  if (block.workItemId === 'wi_demo_8' && day === 2) return 'REVIEW';
+  return block.stages[offset % block.stages.length] ?? block.stages[0] ?? 'REVIEW';
+}
+
+function historyAgentFor(block: HistoryBlock, day: number, offset: number, stage: RunStage): string {
+  if (block.workItemId === 'wi_demo_8' && day === 5) return 'verifier';
+  if (block.workItemId === 'wi_demo_8' && day === 2) return 'reviewer';
+  if (stage === 'VERIFY' && block.agents.includes('verifier')) return 'verifier';
+  return block.agents[offset % block.agents.length] ?? block.agents[0] ?? 'reviewer';
+}
+
+function historyStatusFor(block: HistoryBlock, day: number, offset: number): 'SUCCEEDED' | 'FAILED' {
+  if (block.workItemId === 'wi_demo_8' && day === 5) return 'SUCCEEDED';
+  if (block.workItemId === 'wi_demo_8' && day === 2) return 'FAILED';
+  return offset % 5 === 0 ? 'FAILED' : 'SUCCEEDED';
+}
+
+function historyBranchFor(workItemId: string, day: number, stage: RunStage): string | null {
+  if (stage === 'TRIAGE' || stage === 'SPEC') return null;
+  return `factory/history-${workItemId.replace('wi_demo_', 'wi')}-${day}`;
+}
+
+function insertHistoryRunEvents(
+  tx: SeedTx,
+  input: {
+    runId: string;
+    stage: RunStage;
+    status: 'SUCCEEDED' | 'FAILED';
+    queuedAt: string;
+    startedAt: string;
+    finishedAt: string;
+    error: string | null;
+  },
+): void {
+  const rows: { type: string; title: string; detail: string; at: string }[] = [
+    {
+      type: 'created',
+      title: `Run queued for ${input.stage}`,
+      detail: '',
+      at: input.queuedAt,
+    },
+    {
+      type: 'run.started',
+      title: 'Agent picked up the run',
+      detail: '',
+      at: input.startedAt,
+    },
+  ];
+  if (input.status === 'SUCCEEDED') {
+    rows.push({
+      type: 'run.finished',
+      title: 'Run finished',
+      detail: 'Status: SUCCEEDED',
+      at: input.finishedAt,
+    });
+  } else {
+    rows.push({
+      type: 'error',
+      title: 'Run failed',
+      detail: input.error ?? 'The harness reported an error.',
+      at: input.finishedAt,
+    });
+  }
+  rows.forEach((row, index) => {
+    tx.insert(runEvents)
+      .values({
+        id: newId.runEvent(),
+        runId: input.runId,
+        seq: index + 1,
+        type: row.type,
+        title: row.title,
+        detail: row.detail,
+        payload: '{}',
+        createdAt: row.at,
+      })
+      .run();
+  });
+}
+
+function insertHistoryRun(
+  tx: SeedTx,
+  input: {
+    workItem: typeof workItems.$inferSelect;
+    day: number;
+    stage: RunStage;
+    agentName: string;
+    status: 'SUCCEEDED' | 'FAILED';
+    offset: number;
+    now: Date;
+  },
+): HistoryRun {
+  const agentId = agentIdByName(tx, input.workItem.factoryId, input.agentName);
+  if (!agentId) {
+    throw new Error(
+      `seed: no agent named ${input.agentName} in ${input.workItem.factoryId} for history`,
+    );
+  }
+  const id = `run_hist_${input.workItem.id.replace('wi_demo_', '')}_${String(input.day).padStart(3, '0')}`;
+  const branch = historyBranchFor(input.workItem.id, input.day, input.stage);
+  // Day zero exists so the last thirty calendar days always include a seeded
+  // run even when the seed runs before the demo's own timestamps roll over.
+  const queuedAt = input.day === 0 ? input.now.toISOString() : historyTimestamp(input.now, input.day, 9);
+  const startedAt = input.day === 0 ? queuedAt : addMinutes(queuedAt, 2);
+  const finishedAt =
+    input.day === 0 ? queuedAt : addMinutes(queuedAt, input.status === 'FAILED' ? 18 : 32);
+  const model = historyModels[input.offset % historyModels.length] ?? 'gpt-5';
+  const error =
+    input.status === 'FAILED' ? 'tests failed: 2 assertions did not pass' : null;
+  const inputTokens = 1800 + ((input.offset * 137) % 5000);
+  const outputTokens = 450 + ((input.offset * 71) % 1800);
+  const costCents = 2 + (input.offset % 18);
+
+  tx.insert(runs)
+    .values({
+      id,
+      uid: uuid(),
+      factoryId: input.workItem.factoryId,
+      workItemId: input.workItem.id,
+      parentRunId: null,
+      agentId,
+      title: `${input.workItem.title} — ${input.stage.toLowerCase()}`,
+      prompt: input.workItem.prompt,
+      stage: input.stage,
+      status: input.status,
+      source: input.stage === 'VERIFY' ? 'VERIFY' : 'MANUAL',
+      createdByUserId: input.workItem.requesterUserId,
+      harness: 'demo',
+      model,
+      workerHost: null,
+      branch,
+      baseBranch: branch ? 'main' : null,
+      commitSha: input.status === 'SUCCEEDED' && branch ? '0'.repeat(40) : null,
+      pullRequestId: null,
+      inputTokens,
+      outputTokens,
+      costCents,
+      error,
+      queuedAt,
+      cancelRequested: false,
+      timeoutAt: null,
+      startedAt,
+      finishedAt,
+      metadata: JSON.stringify({ seeded: true, history: true }),
+      createdAt: queuedAt,
+      updatedAt: finishedAt,
+    })
+    .run();
+
+  writeAudit(tx, {
+    actorUserId: input.workItem.requesterUserId,
+    action: 'run.created',
+    subjectType: 'run',
+    subjectId: id,
+    detail: { seeded: true, history: true, stage: input.stage, status: input.status },
+  });
+  insertHistoryRunEvents(tx, {
+    runId: id,
+    stage: input.stage,
+    status: input.status,
+    queuedAt,
+    startedAt,
+    finishedAt,
+    error,
+  });
+
+  return {
+    id,
+    workItemId: input.workItem.id,
+    factoryId: input.workItem.factoryId,
+    stage: input.stage,
+    status: input.status,
+    branch,
+    queuedAt,
+    finishedAt,
+    costCents,
+    error,
+  };
+}
+
+function insertHistoryArtifact(
+  tx: SeedTx,
+  input: {
+    runId: string;
+    workItemId: string;
+    kind: string;
+    name: string;
+    content: string;
+    mime: string;
+    createdAt: string;
+  },
+): void {
+  const id = newId.artifact();
+  tx.insert(artifacts)
+    .values({
+      id,
+      uid: uuid(),
+      runId: input.runId,
+      workItemId: input.workItemId,
+      kind: input.kind,
+      name: input.name,
+      path: null,
+      content: input.content,
+      mime: input.mime,
+      sha256: createHash('sha256').update(input.content).digest('hex'),
+      createdAt: input.createdAt,
+    })
+    .run();
+  writeAudit(tx, {
+    actorUserId: null,
+    action: 'artifact.created',
+    subjectType: 'artifact',
+    subjectId: id,
+    detail: { seeded: true, kind: input.kind, name: input.name, runId: input.runId },
+  });
+}
+
+function insertHistoryPullRequest(
+  tx: SeedTx,
+  input: {
+    id: string;
+    factoryId: string;
+    workItemId: string;
+    runId: string;
+    repositoryId: string;
+    number: number;
+    title: string;
+    branch: string;
+    status: 'OPEN' | 'MERGED' | 'CLOSED';
+    authorType: 'AGENT' | 'HUMAN';
+    humanPushCount: number;
+    filesChanged: number;
+    additions: number;
+    deletions: number;
+    createdAt: string;
+    firstReviewAt: string | null;
+    mergedAt: string | null;
+    closedAt: string | null;
+  },
+): void {
+  tx.insert(pullRequests)
+    .values({
+      id: input.id,
+      uid: uuid(),
+      factoryId: input.factoryId,
+      workItemId: input.workItemId,
+      runId: input.runId,
+      repositoryId: input.repositoryId,
+      number: input.number,
+      title: input.title,
+      body: '',
+      branch: input.branch,
+      baseBranch: 'main',
+      status: input.status,
+      authorType: input.authorType,
+      url: null,
+      diff: '',
+      additions: input.additions,
+      deletions: input.deletions,
+      filesChanged: input.filesChanged,
+      checks: '[]',
+      humanPushCount: input.humanPushCount,
+      createdAt: input.createdAt,
+      firstReviewAt: input.firstReviewAt,
+      mergedAt: input.mergedAt,
+      closedAt: input.closedAt,
+    })
+    .run();
+
+  writeAudit(tx, {
+    actorUserId: null,
+    action: 'pull_request.opened',
+    subjectType: 'pull_request',
+    subjectId: input.id,
+    detail: { seeded: true, history: true, workItemId: input.workItemId },
+  });
+  if (input.status !== 'OPEN') {
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'pull_request.status_changed',
+      subjectType: 'pull_request',
+      subjectId: input.id,
+      detail: { from: 'OPEN', to: input.status, seeded: true, history: true },
+    });
+  }
+
+  tx.update(runs).set({ pullRequestId: input.id }).where(eq(runs.id, input.runId)).run();
+  writeAudit(tx, {
+    actorUserId: null,
+    action: 'run.pull_request_linked',
+    subjectType: 'run',
+    subjectId: input.runId,
+    detail: { pullRequestId: input.id, seeded: true },
+  });
+}
+
+function insertSeedScorerResult(
+  tx: SeedTx,
+  input: {
+    scorerId: string;
+    runId: string;
+    classification: string;
+    score: number;
+    passing: boolean;
+    reasoning: string;
+    createdAt: string;
+  },
+): void {
+  tx.insert(scorerResults)
+    .values({
+      id: newId.scorerResult(),
+      scorerId: input.scorerId,
+      runId: input.runId,
+      classification: input.classification,
+      score: input.score,
+      passing: input.passing,
+      reasoning: input.reasoning,
+      createdAt: input.createdAt,
+    })
+    .onConflictDoNothing()
+    .run();
+}
+
+/**
+ * Seeds ninety days of measurement history: runs, PRs, scorer results, a
+ * benchmark suite, and an open self-improvement proposal. Rows are written
+ * directly rather than through the worker or `launchBenchmark`, so a fresh
+ * install has charts to show without executing a single harness.
+ */
+function seedMeasurementHistory(tx: SeedTx, now: Date): void {
+  const marker = tx.select({ id: runs.id }).from(runs).where(eq(runs.id, historyMarkerRunId)).get();
+  if (marker) return;
+
+  const workItemsById = new Map(
+    tx.select().from(workItems).all().map((row) => [row.id, row] as const),
+  );
+  const repositoryByKey = new Map(
+    tx
+      .select()
+      .from(repositories)
+      .all()
+      .map((row) => [`${row.factoryId}:${row.name}`, row] as const),
+  );
+
+  const historyRuns: HistoryRun[] = [];
+  const runByWorkItemDay = new Map<string, HistoryRun>();
+
+  for (const block of historyBlocks) {
+    const workItem = workItemsById.get(block.workItemId);
+    if (!workItem) continue;
+    for (let offset = 0; offset < historyDaySpan; offset += 1) {
+      const day = block.startDay - offset;
+      const stage = historyStageFor(block, day, offset);
+      const agentName = historyAgentFor(block, day, offset, stage);
+      const status = historyStatusFor(block, day, offset);
+      const run = insertHistoryRun(tx, { workItem, day, stage, agentName, status, offset, now });
+      historyRuns.push(run);
+      runByWorkItemDay.set(`${block.workItemId}:${day}`, run);
+    }
+  }
+
+  const todayWorkItem = workItemsById.get('wi_demo_8');
+  if (todayWorkItem) {
+    const run = insertHistoryRun(tx, {
+      workItem: todayWorkItem,
+      day: 0,
+      stage: 'TRIAGE',
+      agentName: 'triage',
+      status: 'SUCCEEDED',
+      offset: 0,
+      now,
+    });
+    historyRuns.push(run);
+    runByWorkItemDay.set('wi_demo_8:0', run);
+  }
+
+  let prNumber = 200;
+  for (const [blockIndex, block] of historyBlocks.entries()) {
+    const workItem = workItemsById.get(block.workItemId);
+    if (!workItem) continue;
+    const repository = repositoryByKey.get(`${workItem.factoryId}:${block.repository}`);
+    if (!repository) continue;
+
+    for (let index = 0; index < 3; index += 1) {
+      const day = block.startDay - 2 - index * 4;
+      const run = runByWorkItemDay.get(`${block.workItemId}:${day}`);
+      if (!run) continue;
+
+      const status: 'OPEN' | 'MERGED' | 'CLOSED' =
+        (blockIndex === 0 && index === 2) || (blockIndex === 4 && index === 2)
+          ? 'OPEN'
+          : blockIndex === 1 && index === 2
+            ? 'CLOSED'
+            : 'MERGED';
+      const humanPushCount = index === 1 ? 1 + (blockIndex % 2) : 0;
+      const size = historyPrSizes[(blockIndex * 3 + index) % historyPrSizes.length] ?? historyPrSizes[0];
+      const createdAt = addMinutes(run.finishedAt, 10);
+      const firstReviewAt =
+        status === 'MERGED'
+          ? addHours(createdAt, 2 + index)
+          : status === 'OPEN' && index === 0
+            ? addHours(createdAt, 3)
+            : null;
+      const mergedAt =
+        status === 'MERGED' && firstReviewAt ? addHours(firstReviewAt, 6 + index * 2) : null;
+      const closedAt = status === 'CLOSED' ? addHours(createdAt, 24) : null;
+      const branch = run.branch ?? `factory/history-${block.workItemId.replace('wi_demo_', 'wi')}-${day}`;
+
+      insertHistoryPullRequest(tx, {
+        id: `pr_hist_${blockIndex}_${index}`,
+        factoryId: workItem.factoryId,
+        workItemId: workItem.id,
+        runId: run.id,
+        repositoryId: repository.id,
+        number: prNumber,
+        title: historyPrTitles[(blockIndex * 3 + index) % historyPrTitles.length] ?? 'History pull request',
+        branch,
+        status,
+        authorType: humanPushCount > 0 ? 'HUMAN' : 'AGENT',
+        humanPushCount,
+        filesChanged: size.filesChanged,
+        additions: size.additions,
+        deletions: size.deletions,
+        createdAt,
+        firstReviewAt,
+        mergedAt,
+        closedAt,
+      });
+      prNumber += 1;
+    }
+  }
+
+  // A local verification run with screenshot evidence, linked to the PR whose
+  // run produced it. Artifacts point at the run; the PR points at the same run.
+  const verificationRun = runByWorkItemDay.get('wi_demo_8:5');
+  const verificationWorkItem = workItemsById.get('wi_demo_8');
+  const verificationRepository = verificationWorkItem
+    ? repositoryByKey.get(`${verificationWorkItem.factoryId}:payments-api`)
+    : undefined;
+  if (verificationRun && verificationWorkItem && verificationRepository) {
+    insertHistoryArtifact(tx, {
+      runId: verificationRun.id,
+      workItemId: verificationWorkItem.id,
+      kind: 'SCREENSHOT',
+      name: 'checkout-mobile.png',
+      content: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      mime: 'image/png',
+      createdAt: addMinutes(verificationRun.finishedAt, 2),
+    });
+    insertHistoryArtifact(tx, {
+      runId: verificationRun.id,
+      workItemId: verificationWorkItem.id,
+      kind: 'TEST_OUTPUT',
+      name: 'verification.txt',
+      content: 'PASS checkout layout at 390x844\nTests: 1 passed, 1 total',
+      mime: 'text/plain',
+      createdAt: addMinutes(verificationRun.finishedAt, 1),
+    });
+    const createdAt = addMinutes(verificationRun.finishedAt, 10);
+    const firstReviewAt = addHours(createdAt, 2);
+    insertHistoryPullRequest(tx, {
+      id: 'pr_seed_verification',
+      factoryId: verificationWorkItem.factoryId,
+      workItemId: verificationWorkItem.id,
+      runId: verificationRun.id,
+      repositoryId: verificationRepository.id,
+      number: prNumber,
+      title: 'Verify checkout layout on small screens',
+      branch: verificationRun.branch ?? 'factory/history-verification',
+      status: 'MERGED',
+      authorType: 'AGENT',
+      humanPushCount: 0,
+      filesChanged: 2,
+      additions: 42,
+      deletions: 8,
+      createdAt,
+      firstReviewAt,
+      mergedAt: addHours(firstReviewAt, 6),
+      closedAt: null,
+    });
+    prNumber += 1;
+  }
+
+  // One open self-improvement proposal backed by a failing review run and a PR.
+  const proposalRun = runByWorkItemDay.get('wi_demo_8:2');
+  const proposalWorkItem = workItemsById.get('wi_demo_8');
+  const proposalRepository = proposalWorkItem
+    ? repositoryByKey.get(`${proposalWorkItem.factoryId}:payments-api`)
+    : undefined;
+  let proposalPrId: string | null = null;
+  if (proposalRun && proposalWorkItem && proposalRepository) {
+    proposalPrId = 'pr_seed_proposal';
+    const createdAt = addMinutes(proposalRun.finishedAt, 60);
+    insertHistoryPullRequest(tx, {
+      id: proposalPrId,
+      factoryId: proposalWorkItem.factoryId,
+      workItemId: proposalWorkItem.id,
+      runId: proposalRun.id,
+      repositoryId: proposalRepository.id,
+      number: prNumber,
+      title: 'Self-improvement: require a file-and-line finding in review',
+      branch: 'self-improvement/reviewer-scope',
+      status: 'OPEN',
+      authorType: 'AGENT',
+      humanPushCount: 0,
+      filesChanged: 1,
+      additions: 9,
+      deletions: 2,
+      createdAt,
+      firstReviewAt: null,
+      mergedAt: null,
+      closedAt: null,
+    });
+    prNumber += 1;
+
+    const proposalId = 'sip_seed_reviewer_scope';
+    tx.insert(selfImprovementProposals)
+      .values({
+        id: proposalId,
+        uid: uuid(),
+        factoryId: proposalWorkItem.factoryId,
+        status: 'OPEN',
+        summary:
+          'Add an explicit file-and-line requirement to the reviewer prompt: repeated review failures produced findings without a file or line.',
+        analysisModel: 'auto',
+        runId: proposalRun.id,
+        pullRequestId: proposalPrId,
+        createdAt: addMinutes(createdAt, 1),
+        groupKey: 'reviewer:no-file-and-line',
+      })
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'self_improvement_proposal.created',
+      subjectType: 'self_improvement_proposal',
+      subjectId: proposalId,
+      detail: { seeded: true, runId: proposalRun.id, pullRequestId: proposalPrId },
+    });
+  }
+
+  // Two scorers give the dashboard cards and the benchmark grids real labels.
+  const qualityScorerId = 'sc_seed_quality';
+  const reviewScorerId = 'sc_seed_review';
+  const paymentsId = demoFactoryIds.payments;
+  tx.insert(scorers)
+    .values([
+      {
+        id: qualityScorerId,
+        uid: uuid(),
+        factoryId: paymentsId,
+        name: 'Implementation quality',
+        description: 'Grades implementation evidence: tests, review findings, and diff scope.',
+        agentNames: JSON.stringify([]),
+        labels: JSON.stringify(qualityLabels),
+        passingScore: 0.6,
+        samplingRate: 0,
+        model: null,
+        selfImprovement: true,
+        instructions: 'Use the test output, review report, and diff as evidence.',
+        enabled: true,
+        sourcePath: null,
+      },
+      {
+        id: reviewScorerId,
+        uid: uuid(),
+        factoryId: paymentsId,
+        name: 'Review thoroughness',
+        description: 'Grades whether review findings are actionable.',
+        agentNames: JSON.stringify(['reviewer', 'ux-reviewer', 'verifier']),
+        labels: JSON.stringify(reviewLabels),
+        passingScore: 0.6,
+        samplingRate: 0,
+        model: null,
+        selfImprovement: true,
+        instructions: 'A finding must cite a file and line to be actionable.',
+        enabled: true,
+        sourcePath: null,
+      },
+    ])
+    .run();
+  for (const scorerId of [qualityScorerId, reviewScorerId]) {
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'scorer.created',
+      subjectType: 'scorer',
+      subjectId: scorerId,
+      detail: { seeded: true },
+    });
+  }
+
+  // Benchmark suite: two completed runs, three configurations, two tasks.
+  const benchmarkId = 'bm_seed_harness';
+  tx.insert(benchmarks)
+    .values({
+      id: benchmarkId,
+      uid: uuid(),
+      factoryId: paymentsId,
+      name: 'Implementer harness comparison',
+      description: 'Compares the demo implementer across model and runner configurations.',
+      agentId: agentIdByName(tx, paymentsId, 'implementer'),
+      sourcePath: null,
+    })
+    .run();
+  tx.insert(benchmarkTasks)
+    .values(
+      benchmarkTaskSpecs.map((task) => ({
+        id: task.id,
+        benchmarkId,
+        name: task.name,
+        prompt: task.prompt,
+        correctnessCriteria: task.correctnessCriteria,
+        sourceRunId: null,
+      })),
+    )
+    .run();
+  writeAudit(tx, {
+    actorUserId: null,
+    action: 'benchmark.created',
+    subjectType: 'benchmark',
+    subjectId: benchmarkId,
+    detail: { seeded: true, tasks: benchmarkTaskSpecs.length },
+  });
+
+  const benchmarkWorkItem = workItemsById.get('wi_demo_5');
+  for (let benchmarkIndex = 0; benchmarkIndex < 2; benchmarkIndex += 1) {
+    const benchmarkRunId = `bmr_seed_${benchmarkIndex + 1}`;
+    const trialCount = benchmarkTaskSpecs.length * benchmarkConfigurations.length;
+    const trialCosts = Array.from({ length: trialCount }, (_, index) => 4 + ((benchmarkIndex * 7 + index) % 9));
+    const totalCostCents = trialCosts.reduce((sum, value) => sum + value, 0);
+    const startedAt = historyTimestamp(now, 50 - benchmarkIndex * 15, 10);
+    const finishedAt = addHours(startedAt, 2);
+
+    tx.insert(benchmarkRuns)
+      .values({
+        id: benchmarkRunId,
+        uid: uuid(),
+        benchmarkId,
+        status: 'SUCCEEDED',
+        configurations: JSON.stringify(benchmarkConfigurations),
+        scorerIds: JSON.stringify([qualityScorerId, reviewScorerId]),
+        repetitions: 1,
+        totalCostCents,
+        startedAt,
+        finishedAt,
+        concurrency: 1,
+      })
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'benchmark_run.created',
+      subjectType: 'benchmark_run',
+      subjectId: benchmarkRunId,
+      detail: { seeded: true, benchmarkId, status: 'SUCCEEDED' },
+    });
+
+    let trialIndex = 0;
+    for (const [taskIndex, task] of benchmarkTaskSpecs.entries()) {
+      for (const [configIndex, config] of benchmarkConfigurations.entries()) {
+        if (!benchmarkWorkItem) continue;
+        const agentId = agentIdByName(tx, paymentsId, 'implementer');
+        if (!agentId) throw new Error('seed: no implementer for benchmark trials');
+        const trialId = `bmtl_seed_${benchmarkIndex + 1}_${trialIndex}`;
+        const runId = `run_bench_${benchmarkIndex + 1}_${trialIndex}`;
+        const queuedAt = historyTimestamp(now, 50 - benchmarkIndex * 15, 10 + trialIndex);
+        const runStartedAt = addMinutes(queuedAt, 2);
+        const runFinishedAt = addMinutes(queuedAt, 28);
+        const score = Number((0.55 + (taskIndex * 3 + configIndex) * 0.05 + benchmarkIndex * 0.02).toFixed(2));
+        const costCents = trialCosts[trialIndex] ?? 4;
+        const branch = `factory/benchmark-${benchmarkIndex + 1}-${trialIndex}`;
+
+        tx.insert(runs)
+          .values({
+            id: runId,
+            uid: uuid(),
+            factoryId: paymentsId,
+            workItemId: benchmarkWorkItem.id,
+            parentRunId: null,
+            agentId,
+            title: `Benchmark: ${task.name} (${config.model})`,
+            prompt: task.prompt,
+            stage: 'IMPLEMENT',
+            status: 'SUCCEEDED',
+            source: 'MANUAL',
+            createdByUserId: benchmarkWorkItem.requesterUserId,
+            harness: config.harness,
+            model: config.model,
+            workerHost: null,
+            branch,
+            baseBranch: 'main',
+            commitSha: '0'.repeat(40),
+            pullRequestId: null,
+            inputTokens: 2200 + trialIndex * 311,
+            outputTokens: 620 + trialIndex * 97,
+            costCents,
+            error: null,
+            queuedAt,
+            cancelRequested: false,
+            timeoutAt: null,
+            startedAt: runStartedAt,
+            finishedAt: runFinishedAt,
+            metadata: JSON.stringify({ seeded: true, benchmarkRunId, trialId }),
+            createdAt: queuedAt,
+            updatedAt: runFinishedAt,
+          })
+          .run();
+        writeAudit(tx, {
+          actorUserId: benchmarkWorkItem.requesterUserId,
+          action: 'run.created',
+          subjectType: 'run',
+          subjectId: runId,
+          detail: { seeded: true, benchmarkRunId, trialId },
+        });
+        insertHistoryRunEvents(tx, {
+          runId,
+          stage: 'IMPLEMENT',
+          status: 'SUCCEEDED',
+          queuedAt,
+          startedAt: runStartedAt,
+          finishedAt: runFinishedAt,
+          error: null,
+        });
+
+        tx.insert(benchmarkTrials)
+          .values({
+            id: trialId,
+            benchmarkRunId,
+            taskId: task.id,
+            configuration: JSON.stringify(config),
+            runId,
+            status: 'SUCCEEDED',
+            score,
+            costCents,
+            error: null,
+          })
+          .run();
+        writeAudit(tx, {
+          actorUserId: null,
+          action: 'benchmark_trial.created',
+          subjectType: 'benchmark_trial',
+          subjectId: trialId,
+          detail: { seeded: true, benchmarkRunId, runId, score },
+        });
+
+        trialIndex += 1;
+      }
+    }
+  }
+
+  // Twenty history runs carry scorer results. Benchmark trials are excluded
+  // from the dashboard's scorer cards, so their verdicts would not appear there.
+  const scoredRuns: HistoryRun[] = [];
+  const addScoredRun = (run: HistoryRun | undefined): void => {
+    if (run && scoredRuns.length < 20 && !scoredRuns.includes(run)) scoredRuns.push(run);
+  };
+  addScoredRun(runByWorkItemDay.get('wi_demo_8:2'));
+  for (const offset of [2, 6, 10, 0, 4, 8, 12, 1, 3, 5]) {
+    for (const block of historyBlocks) {
+      addScoredRun(runByWorkItemDay.get(`${block.workItemId}:${block.startDay - offset}`));
+    }
+    if (scoredRuns.length >= 20) break;
+  }
+  for (const run of historyRuns) {
+    if (scoredRuns.length >= 20) break;
+    addScoredRun(run);
+  }
+  let resultCount = 0;
+  scoredRuns.forEach((run, index) => {
+    const createdAt = addMinutes(run.finishedAt, 1);
+    const quality =
+      run.status === 'FAILED'
+        ? index % 2 === 0
+          ? { classification: 'poor', score: 0 }
+          : { classification: 'fair', score: 0.4 }
+        : index % 3 === 0
+          ? { classification: 'excellent', score: 0.95 }
+          : { classification: 'good', score: 0.7 };
+    insertSeedScorerResult(tx, {
+      scorerId: qualityScorerId,
+      runId: run.id,
+      classification: quality.classification,
+      score: quality.score,
+      passing: quality.score >= 0.6,
+      reasoning:
+        run.status === 'FAILED'
+          ? `Run ended FAILED: ${run.error ?? 'the harness reported an error'}; no passing test output; the diff spans ${6 + (index % 12)} files.`
+          : `Completed run: test output present and passing; diff is scoped to ${1 + (index % 6)} files; review findings cite a file and line.`,
+      createdAt,
+    });
+    resultCount += 1;
+
+    if (run.stage === 'REVIEW' || run.stage === 'VERIFY') {
+      const review =
+        run.status === 'FAILED'
+          ? { classification: 'weak', score: 0 }
+          : index % 2 === 0
+            ? { classification: 'exemplary', score: 1 }
+            : { classification: 'strong', score: 0.8 };
+      insertSeedScorerResult(tx, {
+        scorerId: reviewScorerId,
+        runId: run.id,
+        classification: review.classification,
+        score: review.score,
+        passing: review.score >= 0.6,
+        reasoning:
+          run.status === 'FAILED'
+            ? 'Run ended FAILED: review present without a file-and-line finding; three advisory notes were not actionable.'
+            : 'Completed run: review findings cite a file and line; no blocking findings were raised.',
+        createdAt,
+      });
+      resultCount += 1;
+    }
+  });
+
+  writeAudit(tx, {
+    actorUserId: null,
+    action: 'scorer.results_seeded',
+    subjectType: 'scorer_results',
+    subjectId: 'seed:measurement-history',
+    detail: {
+      projection: 'scorer_results',
+      trigger: 'seed',
+      results: resultCount,
+      runs: scoredRuns.length,
+      range: {
+        from: historyTimestamp(now, 90, 9),
+        to: historyTimestamp(now, 1, 9),
+      },
+    },
+  });
+}
+
+/**
+ * Seeds the demo team, users, factories, memberships, definition trees, the
+ * demo work-item history, and ninety days of measurement history.
  *
  * The seed is idempotent for the rows it creates: a second run adds nothing and
  * re-audits nothing. The one exception is a demo run that is still in flight —
@@ -1003,6 +2001,7 @@ export function seed(db: Db, options: SeedOptions): void {
 
     const requesterByWorkItem = seedWorkItems(tx, now, canonicalUserIds);
     seedRuns(tx, now, requesterByWorkItem);
+    seedMeasurementHistory(tx, now);
   });
 
   materializeSeededRepos(db, options.dataDir);
