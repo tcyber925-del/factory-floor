@@ -15,6 +15,7 @@ import { createHealthRoutes } from './routes/health';
 import { createMcpRoutes } from './routes/mcp';
 import { createSecretRoutes } from './routes/secrets';
 import { createAttentionRoutes } from './routes/attention';
+import { createBenchmarkRoutes } from './routes/benchmarks';
 import { createMetricsRoutes } from './routes/metrics';
 import { createRunRoutes } from './routes/runs';
 import { createScorerRoutes } from './routes/scorers';
@@ -26,6 +27,7 @@ import { createWebhookIngressRoutes } from './routes/intake-webhooks';
 import { EventBus } from './events';
 import { registerStatic } from './static';
 import { deriveKey } from '../core/crypto';
+import { handleTrialRunFinished } from '../core/benchmarks';
 import { upsertDailyMetricsForDays } from '../core/metrics-cache';
 import { maybeSample } from '../core/scorers';
 import { onRunFinished } from '../core/runs';
@@ -111,6 +113,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createRunRoutes({ db: deps.db, events }));
   await app.register(createMetricsRoutes({ db: deps.db }));
   await app.register(createScorerRoutes({ db: deps.db }));
+  await app.register(createBenchmarkRoutes({ db: deps.db, events }));
   await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createAutomationRoutes({ db: deps.db }));
   await app.register(createScheduleRoutes({ db: deps.db }));
@@ -149,9 +152,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const detachScorerSampling = onRunFinished((run) => {
     maybeSample(deps.db, run);
   });
+  // A finished benchmark trial scores its run with the benchmark's own scorers
+  // and starts the next trial. Like the other listeners it is post-commit, so a
+  // benchmark problem can never fail a completed run.
+  const detachBenchmarkTrials = onRunFinished((run) => {
+    handleTrialRunFinished(deps.db, events, run);
+  });
   app.addHook('onClose', async () => {
     detachMetricsCache();
     detachScorerSampling();
+    detachBenchmarkTrials();
   });
 
   if (deps.webRoot) await registerStatic(app, deps.webRoot);
