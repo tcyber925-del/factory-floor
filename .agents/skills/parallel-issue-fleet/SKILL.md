@@ -329,9 +329,9 @@ means the followup did not take.
 
 #### Draft pull requests and the advisory review
 
-Workers open the pull request as a draft more often than not, and that silently costs the advisory
-review. `opencode-review` triggers on `opened` and `synchronize` only — `ready_for_review` was
-removed on purpose, and its guard denies a draft:
+Workers used to open the pull request as a draft more often than not, and a draft silently costs
+the advisory review. The automatic triggers are `opened` and `synchronize` only (`ready_for_review`
+was removed on purpose), and the automatic path's guard denies a draft:
 
 ```bash
 [ "$DRAFT" = "true" ] && deny "draft PR"
@@ -339,21 +339,37 @@ removed on purpose, and its guard denies a draft:
 
 So a push made while the PR is a draft leaves the `review` check **skipped**, and marking the PR
 ready afterwards starts nothing. A `skipped` review is not a failure and never blocks a merge — the
-deterministic checks are the gate — but it also is not evidence that the diff is clean.
+deterministic checks are the gate — but it is not evidence that the diff is clean either.
 
-After verification, run:
+The briefs now forbid the draft flag, so `synchronize` covers every later push. When a draft still
+slips through, pick one path and never both:
 
 ```bash
+# Path A — the PR was ready when the last push landed: a run exists, do nothing.
+gh api "repos/<owner>/<repo>/actions/runs?head_sha=<sha>" -q '.workflow_runs[].name'
+
+# Path B — no run for this head, or the review was skipped: ask for it explicitly.
 gh pr ready <n>
-gh pr comment <n> --body "/opencode"          # on-demand path: the guard has no draft check here
-gh label create ready-to-review --color 0E8A16 \
-  --description "PR is verified and waiting for human review" 2>/dev/null || true
-gh pr edit <n> --add-label ready-to-review
+gh pr comment <n> --body "/opencode"
 ```
 
-The `/opencode` comment must come from a non-bot collaborator with write access on a non-fork PR.
-Prefer flipping to ready *before* the worker's last push when you control the order: `synchronize`
-on a non-draft PR triggers the review with no extra comment.
+Do not post `/opencode` on top of a `synchronize` run. Both share the `opencode-review-<n>`
+concurrency group with `cancel-in-progress: true`, so the comment cancels the review it was meant
+to supplement.
+
+The comment path has two preconditions the workflow enforces: a non-bot sender and write access on
+a non-fork PR. An agent whose token is a GitHub App or bot is denied — have a human collaborator
+post the comment instead.
+
+`ready-to-review` is a human-facing signal, not a trigger; no workflow reads it. Create it once and
+let a real failure surface:
+
+```bash
+gh label list --search ready-to-review --json name -q '.[].name' | grep -qx ready-to-review ||
+  gh label create ready-to-review --color 0E8A16 \
+    --description "PR is verified and waiting for human review"
+gh pr edit <n> --add-label ready-to-review
+```
 
 ### 5. Integrate
 
