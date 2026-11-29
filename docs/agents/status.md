@@ -10,7 +10,7 @@ Phases 1–5 are merged to `main` and CI-green.
 | 2 Domain + UI | merged (PR #1) | `docs/PHASE_2_ACCEPTANCE.md`, plan `2026-11-14-domain-ui.md` |
 | 3 Orchestrator | merged (PR #3, #4) | `docs/PHASE_3_ACCEPTANCE.md`, plan `2026-11-15-orchestrator.md` |
 | 4 Intake | merged (PR #10 `7881ae6`, PR #11, PR #13 `ea40f67`) | `docs/PHASE_4_ACCEPTANCE.md`, plan `2026-11-24-intake.md` |
-| 5 Measurement | merged (PRs #31–#43) | `docs/PHASE_5_ACCEPTANCE.md`, plan `2026-11-14-measurement.md` |
+| 5 Measurement | merged (PRs #31, #32, #33, #34, #36, #39, #40, #41, #42, #43) | `docs/PHASE_5_ACCEPTANCE.md`, plan `2026-11-14-measurement.md` |
 
 Phase 4's migrations are `0004_intake.sql` and `0005_webhook_source.sql`; Phase 5 adds
 `0006_measurement.sql` and `0007_self_improvement_open_proposal.sql`; `src/db/migrations/` runs
