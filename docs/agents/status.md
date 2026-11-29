@@ -26,8 +26,8 @@ own page, and the run page shows scorer results. Measurement is demo-only: the d
 judge scores, and the demo harness executes benchmark trials.
 
 Gates measured on `main` at `89efd66`: typecheck exit 0, lint exit 0, 838 tests in 66 files,
-build exit 0, 40 E2E tests. The full record, including deviations and known limits, is
-`docs/PHASE_5_ACCEPTANCE.md`.
+build exit 0, 40 E2E tests (system-Chromium override). The full record, including deviations and
+known limits, is `docs/PHASE_5_ACCEPTANCE.md`.
 
 ## RESOLVED — audit rule vs. derived writes
 

@@ -21,7 +21,8 @@ have two parents):
 | #43 | Measurement dashboard | `89efd66` |
 
 Plan: `docs/superpowers/plans/2026-11-14-measurement.md`.
-Spec: `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md` (§18, §19, §20).
+Spec: `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md` (§18.1–§18.4,
+§7.1, §13.2, §16.2, §19.5, §22).
 
 ## Scope delivered
 
@@ -216,9 +217,10 @@ Phase 5's own coverage:
 | Self-improvement routes | `tests/api/self-improvement.test.ts` | 10 |
 | Measurement UI | `tests/e2e/measurement.spec.ts` | 7 |
 
-That is 139 unit tests, 64 API tests, and 7 E2E tests, 210 in total. The seed, lifecycle, and
-schedule suites were extended in Phase 5 and pass with 11, 15, and 8 tests respectively; those
-files also contain earlier-phase tests, so they are not counted above.
+That is 139 unit tests, 64 API tests, and 7 E2E tests, 210 in total. The seed and lifecycle suites
+were extended in Phase 5 and pass with 11 and 15 tests respectively; the 8-test schedule suite
+predates Phase 5 apart from the PR #38 flaky-assertion fix. Those files also contain earlier-phase
+tests, so they are not counted above.
 
 The E2E suite also still covers the Phase 1–4 specs. `tests/e2e/measurement.spec.ts` checks the
 dashboard headline tiles, the autonomy and cost no-data states, the scorers list and detail pages,
