@@ -123,11 +123,36 @@ async function getGroups(ctx: TestContext, cookie: string) {
     proposals: unknown[];
     groups: Array<{
       groupKey: string;
+      scorerUid: string;
       count: number;
       eligible: boolean;
       proposedUid: string | null;
     }>;
   };
+}
+
+/**
+ * The seed ships failing scorer results of its own, so every assertion has to
+ * name the group this test created rather than assume the factory is empty.
+ */
+type GroupsResponse = Awaited<ReturnType<typeof getGroups>>;
+
+function groupFor(groups: GroupsResponse, scorerUid: string) {
+  const group = groups.groups.find((row) => row.scorerUid === scorerUid);
+  if (!group) throw new Error(`no group for scorer ${scorerUid}`);
+  return group;
+}
+
+function proposalCount(ctx: TestContext, groupKey?: string): number {
+  const rows =
+    groupKey === undefined
+      ? ctx.db.select().from(selfImprovementProposals).all()
+      : ctx.db
+          .select()
+          .from(selfImprovementProposals)
+          .where(eq(selfImprovementProposals.groupKey, groupKey))
+          .all();
+  return rows.length;
 }
 
 function finishTriggerRun(ctx: TestContext): string {
@@ -195,19 +220,19 @@ describe('self-improvement API', () => {
   it('lets a viewer list but not create a proposal', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    seedFailures(ctx, 3);
+    const scorer = seedFailures(ctx, 3);
     const cookie = await loginAs(ctx.app, 'vic@acme.dev');
     const groups = await getGroups(ctx, cookie);
     expect(groups.threshold).toBe(3);
-    expect(groups.groups).toHaveLength(1);
-    expect(groups.groups[0]?.count).toBe(3);
-    expect(groups.groups[0]?.eligible).toBe(true);
+    const group = groupFor(groups, scorer.uid);
+    expect(group.count).toBe(3);
+    expect(group.eligible).toBe(true);
 
     const response = await ctx.app.inject({
       method: 'POST',
       url: url('/proposals'),
       headers: { cookie },
-      payload: { groupKey: groups.groups[0]?.groupKey },
+      payload: { groupKey: group.groupKey },
     });
     expect(response.statusCode).toBe(403);
     expect(response.json().error.code).toBe('not_authorized');
@@ -216,10 +241,10 @@ describe('self-improvement API', () => {
   it('creates one proposal for an eligible group and audits the user', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    seedFailures(ctx, 3);
+    const scorer = seedFailures(ctx, 3);
     const cookie = await loginAs(ctx.app, 'sam@acme.dev');
     const groups = await getGroups(ctx, cookie);
-    const group = groups.groups[0]!;
+    const group = groupFor(groups, scorer.uid);
 
     const response = await ctx.app.inject({
       method: 'POST',
@@ -269,12 +294,20 @@ describe('self-improvement API', () => {
   it('creates a proposal when a terminal run finishes and a group is eligible', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    seedFailures(ctx, 3);
+    const scorer = seedFailures(ctx, 3);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const group = groupFor(await getGroups(ctx, cookie), scorer.uid);
+    const before = proposalCount(ctx);
     finishTriggerRun(ctx);
 
-    const proposals = ctx.db.select().from(selfImprovementProposals).all();
+    const proposals = ctx.db
+      .select()
+      .from(selfImprovementProposals)
+      .where(eq(selfImprovementProposals.groupKey, group.groupKey))
+      .all();
     expect(proposals).toHaveLength(1);
     expect(proposals[0]?.status).toBe('OPEN');
+    expect(proposalCount(ctx)).toBeGreaterThan(before);
   });
 
   it('marks the proposal MERGED when its pull request is merged', async () => {
@@ -285,11 +318,12 @@ describe('self-improvement API', () => {
     });
     const cookie = await loginAs(ctx.app, 'sam@acme.dev');
     const groups = await getGroups(ctx, cookie);
+    const group = groupFor(groups, scorer.uid);
     const created = await ctx.app.inject({
       method: 'POST',
       url: url('/proposals'),
       headers: { cookie },
-      payload: { groupKey: groups.groups[0]?.groupKey },
+      payload: { groupKey: group.groupKey },
     });
     expect(created.statusCode).toBe(201);
     const proposal = created.json().proposal as {
@@ -329,23 +363,25 @@ describe('self-improvement API', () => {
     expect(ids).toContain(proposal.id);
 
     const afterMerge = await getGroups(ctx, cookie);
-    expect(afterMerge.groups).toHaveLength(0);
+    expect(afterMerge.groups.find((row) => row.scorerUid === scorer.uid)).toBeUndefined();
 
+    const afterMergeCount = proposalCount(ctx, group.groupKey);
     finishTriggerRun(ctx);
-    expect(ctx.db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+    expect(proposalCount(ctx, group.groupKey)).toBe(afterMergeCount);
 
     seedFailures(ctx, 3, '{}', {
       scorer,
       at: new Date(Date.now() + 60_000).toISOString(),
     });
     const afterNewFailures = await getGroups(ctx, cookie);
-    expect(afterNewFailures.groups[0]?.count).toBe(3);
-    expect(afterNewFailures.groups[0]?.proposedUid).toBeNull();
+    const reopened = groupFor(afterNewFailures, scorer.uid);
+    expect(reopened.count).toBe(3);
+    expect(reopened.proposedUid).toBeNull();
     const again = await ctx.app.inject({
       method: 'POST',
       url: url('/proposals'),
       headers: { cookie },
-      payload: { groupKey: groups.groups[0]?.groupKey },
+      payload: { groupKey: reopened.groupKey },
     });
     expect(again.statusCode).toBe(201);
     const next = again.json().proposal as {
@@ -359,12 +395,13 @@ describe('self-improvement API', () => {
   it('rejects a group below the threshold', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    seedFailures(ctx, 2);
+    const scorer = seedFailures(ctx, 2);
     const cookie = await loginAs(ctx.app, 'sam@acme.dev');
     const groups = await getGroups(ctx, cookie);
-    const group = groups.groups[0]!;
+    const group = groupFor(groups, scorer.uid);
     expect(group.eligible).toBe(false);
 
+    const before = proposalCount(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: url('/proposals'),
@@ -373,7 +410,7 @@ describe('self-improvement API', () => {
     });
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe('invalid_request');
-    expect(ctx.db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+    expect(proposalCount(ctx)).toBe(before);
   });
 
   it('lists proposals by status and validates the status filter', async () => {
@@ -406,11 +443,12 @@ describe('self-improvement API', () => {
       headers: { cookie },
     });
     expect(merged.statusCode).toBe(200);
-    expect(merged.json().proposals).toHaveLength(1);
-    expect(merged.json().proposals[0].status).toBe('MERGED');
+    const mergedIds = (merged.json().proposals as Array<{ id: string }>).map((row) => row.id);
+    expect(mergedIds.filter((id) => id.startsWith('sip_test_'))).toEqual(['sip_test_1']);
 
     const all = await ctx.app.inject({ method: 'GET', url: url(), headers: { cookie } });
-    expect(all.json().proposals).toHaveLength(3);
+    const allIds = (all.json().proposals as Array<{ id: string }>).map((row) => row.id);
+    expect(allIds.filter((id) => id.startsWith('sip_test_'))).toHaveLength(3);
 
     const invalid = await ctx.app.inject({
       method: 'GET',
@@ -424,7 +462,7 @@ describe('self-improvement API', () => {
   it('reports an unavailable repository instead of claiming a PR was created', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    seedFailures(ctx, 3);
+    const scorer = seedFailures(ctx, 3);
     const factory = factoryFor(ctx);
     const repository = ctx.db
       .select()
@@ -438,16 +476,17 @@ describe('self-improvement API', () => {
 
     const cookie = await loginAs(ctx.app, 'sam@acme.dev');
     const groups = await getGroups(ctx, cookie);
+    const before = proposalCount(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: url('/proposals'),
       headers: { cookie },
-      payload: { groupKey: groups.groups[0]?.groupKey },
+      payload: { groupKey: groupFor(groups, scorer.uid).groupKey },
     });
     expect(response.statusCode).toBe(409);
     expect(response.json().error.code).toBe('resource_unavailable');
     expect(response.json().error.details).toMatchObject({ reason: 'repository_unavailable' });
-    expect(ctx.db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+    expect(proposalCount(ctx)).toBe(before);
   });
 
   it('returns 404 for a group key that does not exist', async () => {

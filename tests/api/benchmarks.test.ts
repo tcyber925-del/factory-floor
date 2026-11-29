@@ -12,6 +12,7 @@ import {
   repositories,
   runs,
   scorerResults,
+  selfImprovementProposals,
   workItems,
 } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
@@ -551,6 +552,34 @@ describe('benchmark API', () => {
 
     const prs = ctx.db.select().from(pullRequests).where(eq(pullRequests.runId, trial.runId)).all();
     expect(prs).toHaveLength(1);
+  });
+
+  it('does not create a self-improvement proposal when a trial run finishes', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const before = ctx.db
+      .select()
+      .from(selfImprovementProposals)
+      .where(eq(selfImprovementProposals.factoryId, factoryIdOf(ctx)))
+      .all().length;
+
+    const suite = await createSuiteApi(ctx, cookie);
+    const launched = await launchApi(ctx, cookie, suite.uid, {
+      configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+    });
+    expect(launched.statusCode).toBe(201);
+    const trial = runningTrial(ctx, launched.body.run!.id);
+    completeTrial(ctx, trial.runId, 900);
+
+    // The demo seed already holds eligible failing groups, so a trial that ran
+    // proposal generation would create one here and open its PR.
+    const after = ctx.db
+      .select()
+      .from(selfImprovementProposals)
+      .where(eq(selfImprovementProposals.factoryId, factoryIdOf(ctx)))
+      .all().length;
+    expect(after).toBe(before);
   });
 
   it('refuses to cancel a benchmark run as an agent identity', async () => {
