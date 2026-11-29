@@ -189,16 +189,23 @@ describe('maybeSample', () => {
     sqlite.close();
   });
 
-  it('leaves one result when called twice on the same run', () => {
+  it('reuses the persisted result and writes no second audit when called again', () => {
     const { sqlite, db, addRun } = fixture();
     const scorer = makeScorer(db);
     const runId = addRun({ id: 'run_1' });
 
-    maybeSample(db, getRun(db, runId)!);
-    maybeSample(db, getRun(db, runId)!);
+    const first = maybeSample(db, getRun(db, runId)!);
+    const second = maybeSample(db, getRun(db, runId)!);
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(second[0]?.id).toBe(first[0]?.id);
+    expect(second[0]).toEqual(first[0]);
+
     const { results, total } = listScorerResults(db, scorer.id);
     expect(total).toBe(1);
-    expect(results).toHaveLength(1);
+    expect(results[0]?.id).toBe(first[0]?.id);
+    const audits = db.select().from(auditLog).where(eq(auditLog.action, 'scorer.results_sampled')).all();
+    expect(audits).toHaveLength(1);
     sqlite.close();
   });
 
@@ -209,6 +216,21 @@ describe('maybeSample', () => {
 
     expect(maybeSample(db, getRun(db, runId)!)).toEqual([]);
     expect(listScorerResults(db, scorer.id).total).toBe(0);
+    sqlite.close();
+  });
+
+  it('adds a scorer created after the first sampling pass', () => {
+    const { sqlite, db, addRun } = fixture();
+    makeScorer(db, { name: 'First' });
+    const runId = addRun({ id: 'run_1' });
+
+    expect(maybeSample(db, getRun(db, runId)!)).toHaveLength(1);
+    makeScorer(db, { name: 'Second' });
+    const secondPass = maybeSample(db, getRun(db, runId)!);
+    expect(secondPass).toHaveLength(2);
+    expect(new Set(secondPass.map((result) => result.id)).size).toBe(2);
+    const audits = db.select().from(auditLog).where(eq(auditLog.action, 'scorer.results_sampled')).all();
+    expect(audits).toHaveLength(2);
     sqlite.close();
   });
 
@@ -312,6 +334,26 @@ describe('dispatchScorer', () => {
     const audits = db.select().from(auditLog).where(eq(auditLog.action, 'scorer.dispatched')).all();
     expect(audits).toHaveLength(1);
     expect(audits[0]?.actorUserId).toBe('usr_1');
+    sqlite.close();
+  });
+
+  it('returns the persisted result id on repeated dispatch and audits that id', () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const runId = addRun({ id: 'run_1' });
+
+    const first = dispatchScorer(db, scorer.id, runId, 'usr_1');
+    const second = dispatchScorer(db, scorer.id, runId, 'usr_1');
+    expect(second.id).toBe(first.id);
+
+    const { results, total } = listScorerResults(db, scorer.id);
+    expect(total).toBe(1);
+    expect(results[0]?.id).toBe(first.id);
+
+    const audits = db.select().from(auditLog).where(eq(auditLog.action, 'scorer.dispatched')).all();
+    expect(audits).toHaveLength(2);
+    expect(audits[0]?.subjectId).toBe(first.id);
+    expect(audits[1]?.subjectId).toBe(first.id);
     sqlite.close();
   });
 

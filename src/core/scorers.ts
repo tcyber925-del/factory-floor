@@ -325,6 +325,14 @@ function scorerAppliesToAgent(scorer: ScorerDto, agentName: string | null): bool
   return scorer.agentNames.length === 0 || (agentName !== null && scorer.agentNames.includes(agentName));
 }
 
+function resultForPair(tx: Tx, scorerId: string, runId: string): ScorerResultRow | undefined {
+  return tx
+    .select()
+    .from(scorerResults)
+    .where(and(eq(scorerResults.scorerId, scorerId), eq(scorerResults.runId, runId)))
+    .get();
+}
+
 function upsertResult(
   tx: Tx,
   scorer: ScorerDto,
@@ -332,10 +340,9 @@ function upsertResult(
   verdict: ScorerVerdict,
   createdAt: string,
 ): ScorerResultDto {
-  const id = newId.scorerResult();
   tx.insert(scorerResults)
     .values({
-      id,
+      id: newId.scorerResult(),
       scorerId: scorer.id,
       runId: run.id,
       classification: verdict.classification,
@@ -355,16 +362,11 @@ function upsertResult(
       },
     })
     .run();
-  return {
-    id,
-    scorerId: scorer.id,
-    runId: run.id,
-    classification: verdict.classification,
-    score: verdict.score,
-    passing: verdict.passing,
-    reasoning: verdict.reasoning,
-    createdAt,
-  };
+  // On conflict SQLite keeps the original row id, so the id generated above is
+  // not necessarily the persisted one. Every caller must use this row.
+  const persisted = resultForPair(tx, scorer.id, run.id);
+  if (!persisted) throw new Error('scorer result disappeared during upsert');
+  return toResultDto(persisted);
 }
 
 /**
@@ -393,20 +395,31 @@ export function maybeSample(db: Db, run: RunDto): ScorerResultDto[] {
   const artifacts = listArtifactsForRun(db, run.id);
   const createdAt = new Date().toISOString();
   const results: ScorerResultDto[] = [];
+  let inserted = 0;
   db.transaction((tx) => {
     for (const scorer of eligible) {
       try {
+        // Re-observing the same terminal run is not a new sampling event. Reuse
+        // the persisted row so the id and createdAt stay stable and no second
+        // projection audit row is written.
+        const existing = resultForPair(tx, scorer.id, run.id);
+        if (existing) {
+          results.push(toResultDto(existing));
+          continue;
+        }
         const verdict = judge(scorer, run, artifacts);
         assertScorerVerdict(scorer, verdict);
         results.push(upsertResult(tx, scorer, run, verdict, createdAt));
+        inserted += 1;
       } catch (error) {
         // One malformed scorer must not stop the others, and sampling must never
-        // leave a partial projection: throwing out of the transaction rolls it
-        // back, while the run itself is already committed and stays succeeded.
+        // leave a partial projection: a throw outside this catch would roll the
+        // transaction back, while the run itself is already committed and stays
+        // succeeded.
         console.error(`[scorers] automatic sampling failed for ${scorer.uid}:`, error);
       }
     }
-    if (results.length > 0) {
+    if (inserted > 0) {
       writeAudit(tx, {
         actorUserId: null,
         action: 'scorer.results_sampled',
