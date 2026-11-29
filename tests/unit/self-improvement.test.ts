@@ -31,6 +31,7 @@ import { AppError } from '../../src/shared/errors';
 
 const START = '2026-01-01T00:00:00.000Z';
 const THRESHOLD = 3;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 interface FixtureOptions {
   threshold?: number;
@@ -300,11 +301,13 @@ describe('proposal creation', () => {
     });
 
     expect(proposal.status).toBe('OPEN');
+    expect(proposal.uid).toMatch(UUID_V4);
     expect(proposal.pullRequestId).not.toBeNull();
     expect(proposal.analysisModel).toBe('demo-analyzer');
     expect(proposal.groupKey).toBe(group.groupKey);
     expect(proposal.summary).toContain('Tests must run');
     expect(proposal.summary).toContain(group.pattern);
+    expect(proposal.summary).toContain('Suggestion for human review (not applied)');
 
     const pr = db.select().from(pullRequests).where(eq(pullRequests.id, proposal.pullRequestId!)).get()!;
     expect(pr.status).toBe('DRAFT');
@@ -320,9 +323,18 @@ describe('proposal creation', () => {
 
     expect(git(repoPath, ['rev-parse', 'main'])).toBe(before);
     expect(git(repoPath, ['rev-parse', '--verify', `refs/heads/${pr.branch}`]).trim()).toHaveLength(40);
-    const file = git(repoPath, ['show', `${pr.branch}:factory/prompts/implementer.md`]);
-    expect(file).toContain('Tests must run');
+    const suffix = pr.branch.slice('self-improvement/'.length);
+    const suggestionPath = `self-improvement/proposals/${suffix}.md`;
+    const file = git(repoPath, ['show', `${pr.branch}:${suggestionPath}`]);
+    expect(file).toContain('# Self-improvement suggestion: Tests must run');
+    expect(file).toContain('Status: suggestion only');
+    expect(file).toContain('not applied automatically');
+    expect(file).toContain('implementer');
     expect(file).toContain(group.pattern);
+    expect(file).toContain('Consider adding an explicit step to the implementer prompt');
+    const paths = git(repoPath, ['ls-tree', '-r', '--name-only', pr.branch]);
+    expect(paths).not.toContain('factory/prompts/');
+    expect(paths).not.toContain('agents/implementer/agent.md');
 
     expect(existsSync(join(dataDir, 'workspaces', proposal.id))).toBe(false);
 
@@ -349,6 +361,102 @@ describe('proposal creation', () => {
     expect(second.created).toHaveLength(0);
     expect(second.skipped).toContain(first.created[0]!.groupKey);
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+  });
+
+  it('reuses an already-committed suggestion when a failed attempt is retried', () => {
+    const { db, dataDir, repoPath, addRun, addResult } = fixture();
+    const scorer = makeScorer(db, { name: 'Retry safe' });
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const firstPr = db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.id, first.pullRequestId!))
+      .get()!;
+    const firstBranch = firstPr.branch;
+    const firstWorkItemId = firstPr.workItemId;
+
+    // Simulate a crash after the branch commit but before the proposal row was
+    // written: the branch and its suggestion document survive, the DB rows do not.
+    db.delete(pullRequests).where(eq(pullRequests.id, firstPr.id)).run();
+    db.delete(workItems).where(eq(workItems.id, firstWorkItemId)).run();
+    db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
+
+    const second = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    expect(second.uid).not.toBe(first.uid);
+    expect(second.groupKey).toBe(first.groupKey);
+    const secondPr = db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.id, second.pullRequestId!))
+      .get()!;
+    expect(secondPr.branch).toBe(firstBranch);
+    const suffix = firstBranch.slice('self-improvement/'.length);
+    expect(
+      git(repoPath, ['show', `${firstBranch}:self-improvement/proposals/${suffix}.md`]),
+    ).toContain('Retry safe');
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+  });
+
+  it('rolls back the work item and PR when the proposal insert conflicts', () => {
+    const { db, sqlite, dataDir, addRun, addResult } = fixture();
+    const scorer = makeScorer(db);
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+
+    // The trigger inserts the same (factory_id, group_key) first, so the real
+    // proposal insert hits the unique index and the whole transaction rolls back.
+    sqlite.exec(`
+      create trigger duplicate_proposal before insert on self_improvement_proposals
+      begin
+        insert into self_improvement_proposals
+          (id, uid, factory_id, status, summary, analysis_model, run_id, pull_request_id, created_at, group_key)
+        values
+          ('sip_trigger', 'trigger-uid', NEW.factory_id, NEW.status, NEW.summary,
+           NEW.analysis_model, NEW.run_id, NEW.pull_request_id, NEW.created_at, NEW.group_key);
+      end;
+    `);
+
+    let error: unknown;
+    try {
+      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('conflict');
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+    expect(db.select().from(workItems).all()).toHaveLength(1);
+    expect(db.select().from(pullRequests).all()).toHaveLength(0);
+  });
+
+  it('rejects an empty repository localPath instead of using the process cwd', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    db.update(repositories).set({ localPath: '' }).where(eq(repositories.id, 'repo_1')).run();
+    const scorer = makeScorer(db);
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    let error: unknown;
+    try {
+      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('resource_unavailable');
+    expect((error as AppError).details).toMatchObject({ reason: 'repository_unavailable' });
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+    expect(db.select().from(pullRequests).all()).toHaveLength(0);
   });
 
   it('refuses a group below the threshold and records nothing', () => {

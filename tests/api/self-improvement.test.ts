@@ -15,6 +15,7 @@ import {
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
 const FACTORY_UID = 'demo-payments';
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const apps: TestContext[] = [];
 
 afterEach(async () => {
@@ -175,12 +176,16 @@ describe('self-improvement API', () => {
     expect(response.statusCode).toBe(201);
     const proposal = response.json().proposal as {
       id: string;
+      uid: string;
       status: string;
+      summary: string;
       groupKey: string;
       pullRequestId: string | null;
       pullRequest: { status: string; branch: string; baseBranch: string } | null;
     };
     expect(proposal.status).toBe('OPEN');
+    expect(proposal.uid).toMatch(UUID_V4);
+    expect(proposal.summary).toContain('Suggestion for human review (not applied)');
     expect(proposal.groupKey).toBe(group.groupKey);
     expect(proposal.pullRequestId).not.toBeNull();
     expect(proposal.pullRequest?.status).toBe('DRAFT');

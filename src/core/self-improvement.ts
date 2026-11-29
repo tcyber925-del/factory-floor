@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
@@ -103,42 +104,42 @@ function agentLabel(agentName: string | null): string {
 }
 
 /**
- * The demo analyzer's concrete suggestion. It is deliberately a prompt or
- * criteria change rather than a code patch: a proposal is a draft a human
- * reviews, and the affected agent owns the implementation.
+ * The demo analyzer's concrete suggestion. It recommends a prompt or criteria
+ * change but never edits a definition: a proposal is a suggestion document for
+ * human review, and the affected agent owns the implementation.
  */
 export function proposalChange(pattern: string, agentName: string | null): string {
   const agent = agentLabel(agentName);
   if (pattern.includes('no test output')) {
-    return `Add an explicit step to the ${agent} prompt: run the test suite and attach its output before finishing.`;
+    return `Consider adding an explicit step to the ${agent} prompt: run the test suite and attach its output before finishing.`;
   }
   if (pattern.includes('test output present but reports failures')) {
-    return `Require the ${agent} prompt to fix failing tests before finishing; a run with failing test output must not be reported as complete.`;
+    return `Consider requiring the ${agent} prompt to fix failing tests before finishing; a run with failing test output must not be reported as complete.`;
   }
   if (pattern.includes('review present without a file-and-line finding')) {
-    return `Clarify the ${agent} review criteria so every finding cites a file and line.`;
+    return `Consider clarifying the ${agent} review criteria so every finding cites a file and line.`;
   }
   if (pattern.includes('review contains blocking findings')) {
-    return `Require the ${agent} prompt to resolve blocking review findings before requesting review.`;
+    return `Consider requiring the ${agent} prompt to resolve blocking review findings before requesting review.`;
   }
   if (pattern.includes('no review artifact')) {
-    return `Require the ${agent} prompt to attach a review artifact for every implementation run.`;
+    return `Consider requiring the ${agent} prompt to attach a review artifact for every implementation run.`;
   }
   if (pattern.includes('no diff artifact')) {
-    return `Require the ${agent} prompt to attach the diff as an artifact.`;
+    return `Consider requiring the ${agent} prompt to attach the diff as an artifact.`;
   }
   if (pattern.includes('diff spans')) {
-    return `Narrow the ${agent} prompt to the smallest coherent change so the diff stays reviewable.`;
+    return `Consider narrowing the ${agent} prompt to the smallest coherent change so the diff stays reviewable.`;
   }
   if (pattern.includes('no artifacts were recorded')) {
-    return `Require the ${agent} prompt to attach its evidence artifacts before finishing.`;
+    return `Consider requiring the ${agent} prompt to attach its evidence artifacts before finishing.`;
   }
-  return `Add an instruction to the ${agent} prompt that addresses this failure pattern: ${pattern}.`;
+  return `Consider adding an instruction to the ${agent} prompt that addresses this failure pattern: ${pattern}.`;
 }
 
 export function proposalSummary(input: ProposalSummaryInput): string {
   const change = proposalChange(input.pattern, input.agentName);
-  return `${input.scorerName} failed ${input.count} runs (threshold ${input.threshold}) with pattern "${input.pattern}". Proposed change: ${change}`;
+  return `${input.scorerName} failed ${input.count} runs (threshold ${input.threshold}) with pattern "${input.pattern}". Suggestion for human review (not applied): ${change}`;
 }
 
 /** Reads and validates the free-form `factories.settings` self-improvement block. */
@@ -302,23 +303,77 @@ export function listProposals(
     .map((row) => toProposalDto(db, row));
 }
 
-function writePromptChange(
+function hasWorkingTreeChanges(workspace: string): boolean {
+  return execFileSync('git', ['status', '--porcelain'], {
+    cwd: workspace,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim().length > 0;
+}
+
+function isUniqueProposalConflict(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: string }).code ?? '';
+  const cause = (error as { cause?: unknown }).cause;
+  const causeCode = cause instanceof Error ? ((cause as { code?: string }).code ?? '') : '';
+  const text = `${code} ${causeCode} ${error.message} ${cause instanceof Error ? cause.message : ''}`;
+  return (
+    /SQLITE_CONSTRAINT_UNIQUE|UNIQUE constraint failed/i.test(text) &&
+    /self_improvement_proposals/i.test(text)
+  );
+}
+
+/**
+ * Writes a suggestion document, not a factory definition. The definition tree
+ * lives under `agents/<name>/agent.md` with schema-validated frontmatter, and
+ * the definition source is the factory's definition repository, not the code
+ * repository this proposal targets. Writing a definition-shaped file here would
+ * look mergeable but could not apply. The explicit "not applied" status keeps
+ * the PR honest.
+ */
+function writeSuggestionDocument(
   workspace: string,
-  agentName: string | null,
-  scorerName: string,
-  pattern: string,
-  change: string,
-): void {
-  const file = join('factory', 'prompts', `${slugify(agentName ?? 'factory', 'factory')}.md`);
-  const absolute = join(workspace, file);
-  const header = existsSync(absolute)
-    ? readFileSync(absolute, 'utf8')
-    : `# ${agentName ?? 'Factory'} prompt\n`;
-  const marker = `## Self-improvement: ${scorerName} / ${pattern}`;
-  if (header.includes(marker)) return;
-  const section = `${header.trimEnd()}\n\n${marker}\n\n${change}\n`;
+  input: {
+    scorerName: string;
+    agentName: string | null;
+    pattern: string;
+    count: number;
+    threshold: number;
+    runUids: string[];
+    change: string;
+    suggestionId: string;
+  },
+): string {
+  const relative = join(
+    'self-improvement',
+    'proposals',
+    `${slugify(input.scorerName, 'scorer')}-${input.suggestionId}.md`,
+  );
+  const absolute = join(workspace, relative);
+  if (existsSync(absolute)) return relative;
+  const lines = [
+    `# Self-improvement suggestion: ${input.scorerName}`,
+    '',
+    'Status: suggestion only. This document is not a factory definition and is not applied automatically.',
+    '',
+    `- Scorer: ${input.scorerName}`,
+    `- Agent: ${input.agentName ?? 'unassigned'}`,
+    `- Failure pattern: \`${input.pattern}\``,
+    `- Failed runs: ${input.count} (threshold ${input.threshold})`,
+    '- Analysis model: demo-analyzer',
+    '',
+    '## Suggested guidance',
+    '',
+    input.change,
+    '',
+    '## Evidence',
+    '',
+    ...input.runUids.slice(0, 10).map((uid) => `- ${uid}`),
+    '',
+  ];
   mkdirSync(dirname(absolute), { recursive: true });
-  writeFileSync(absolute, section);
+  writeFileSync(absolute, lines.join('\n'));
+  return relative;
 }
 
 /**
@@ -380,6 +435,18 @@ export function createProposal(
     );
   }
 
+  if (repository.localPath !== null && repository.localPath.trim() === '') {
+    throw new AppError(
+      'resource_unavailable',
+      'The factory repository has no local checkout; no proposal was created',
+      409,
+      { reason: 'repository_unavailable', repositoryId: repository.id },
+    );
+  }
+
+  const factory = db.select().from(factories).where(eq(factories.id, current.factoryId)).get();
+  if (!factory) throw new AppError('resource_not_found', 'Factory not found', 404);
+
   const repoDir = repoPathFor(repository, options.dataDir);
   if (!existsSync(join(repoDir, '.git'))) {
     throw new AppError(
@@ -393,32 +460,46 @@ export function createProposal(
   const proposalId = newId.selfImprovementProposal();
   const proposalUid = uuid();
   const baseBranch = repository.defaultBranch || 'main';
-  const branch = `self-improvement/${slugify(current.scorerName, 'scorer')}-${createHash('sha256')
+  const suggestionId = createHash('sha256')
     .update(current.groupKey)
     .digest('hex')
-    .slice(0, 8)}`;
+    .slice(0, 8);
+  const branch = `self-improvement/${slugify(current.scorerName, 'scorer')}-${suggestionId}`;
   const workspace = workspacePathFor(options.dataDir, proposalId);
   const summary = proposalSummary(current);
   const change = proposalChange(current.pattern, current.agentName);
-  const commitMessage = `chore(self-improvement): propose ${current.scorerName} prompt update`;
+  const commitMessage = `chore(self-improvement): record suggestion for ${current.scorerName}`;
 
   let diff: ReturnType<typeof diffAgainstBase> | null = null;
   try {
     createSeededBranch(repoDir, branch, baseBranch, commitMessage);
     createWorktree(repoDir, workspace, branch, baseBranch);
-    writePromptChange(workspace, current.agentName, current.scorerName, current.pattern, change);
-    try {
+    const suggestionPath = writeSuggestionDocument(workspace, {
+      scorerName: current.scorerName,
+      agentName: current.agentName,
+      pattern: current.pattern,
+      count: current.count,
+      threshold: current.threshold,
+      runUids: current.runUids,
+      change,
+      suggestionId,
+    });
+    if (hasWorkingTreeChanges(workspace)) {
       commitAll(workspace, commitMessage);
-    } catch (error) {
-      // A retry after a failed attempt can find the same change already
-      // committed on the branch. That is not a repository failure: the branch
-      // already carries the proposal.
-      if (!/nothing to commit|working tree clean/i.test(String(error))) throw error;
     }
     // The worktree's HEAD is the proposal branch; the repository root is back on
     // the base branch, so the diff must be read before the worktree is removed.
     diff = diffAgainstBase(workspace, baseBranch);
+    if (diff.filesChanged === 0 || diff.diff.trim() === '') {
+      throw new AppError(
+        'conflict',
+        `The proposal branch has no change to propose (${suggestionPath})`,
+        409,
+        { reason: 'empty_proposal_diff' },
+      );
+    }
   } catch (error) {
+    if (error instanceof AppError) throw error;
     throw new AppError(
       'resource_unavailable',
       `The factory repository could not be written; no proposal was created: ${(error as Error).message}`,
@@ -426,90 +507,126 @@ export function createProposal(
       { reason: 'repository_unavailable', repositoryId: repository.id },
     );
   } finally {
-    removeWorktree(repoDir, workspace);
+    try {
+      removeWorktree(repoDir, workspace);
+    } catch {
+      // A leftover worktree is less useful than the original failure; do not
+      // replace the intended error with a raw 500.
+    }
   }
   if (diff === null) {
     throw new AppError('internal_error', 'The proposal diff was not produced', 500);
   }
-
-  const workItem = createWorkItem(db, {
-    factoryId: current.factoryId,
-    requesterUserId: options.actorUserId ?? null,
-    title: `Self-improvement: ${current.scorerName} — ${current.pattern}`,
-    prompt: summary,
-    sourceType: 'API',
-    sourceRef: { kind: 'self_improvement_proposal', proposalUid, groupKey: current.groupKey },
-    labels: ['self-improvement'],
-  });
+  const diffResult = diff;
 
   const body = [
-    '## Self-improvement proposal',
+    '## Self-improvement suggestion',
     '',
     `- Scorer: **${current.scorerName}**`,
     `- Agent: **${current.agentName ?? 'unassigned'}**`,
     `- Failure pattern: \`${current.pattern}\``,
     `- Failed runs: ${current.count} (threshold ${current.threshold})`,
     '',
-    '### Proposed change',
+    '### Suggested guidance (not applied)',
     '',
     change,
     '',
-    'This proposal was generated from repeated scorer failures. It is a draft for human review and is not applied automatically.',
+    'This is a suggestion document, not a factory definition edit. Merging it does not change any agent prompt, and nothing here is applied automatically.',
   ].join('\n');
 
-  const pr = openLocalPr(db, events, {
-    factoryId: current.factoryId,
-    workItemId: workItem.id,
-    runId: null,
-    repositoryId: repository.id,
-    title: `Self-improvement: ${current.scorerName}`,
-    body,
-    branch,
-    baseBranch,
-    diff: diff.diff,
-    additions: diff.additions,
-    deletions: diff.deletions,
-    filesChanged: diff.filesChanged,
-    authorType: 'AGENT',
-  });
-
+  const silentEvents: EventPublisher = { publish: () => undefined };
+  let created: {
+    workItem: ReturnType<typeof createWorkItem>;
+    pr: ReturnType<typeof openLocalPr>;
+  } | null = null;
   const createdAt = new Date().toISOString();
-  db.transaction((tx) => {
-    tx.insert(selfImprovementProposals)
-      .values({
-        id: proposalId,
-        uid: proposalUid,
+  try {
+    created = db.transaction((tx) => {
+      // Drizzle's transaction handle has the same query surface as the root
+      // database. Passing it to the existing helpers keeps their writes in this
+      // transaction, so a failed proposal insert cannot leave an orphan work
+      // item or PR behind.
+      const txDb = tx as unknown as Db;
+      const workItem = createWorkItem(txDb, {
         factoryId: current.factoryId,
-        status: 'OPEN',
-        summary,
-        // Phase 5 only ships the deterministic demo analyzer; a live model is
-        // Phase 6 work, so recording the factory's configured model here would
-        // claim an analysis that did not happen.
-        analysisModel: 'demo-analyzer',
-        runId: null,
-        pullRequestId: pr.id,
-        createdAt,
-        groupKey: current.groupKey,
-      })
-      .run();
-    writeAudit(tx, {
-      actorUserId: options.actorUserId ?? null,
-      action: 'self_improvement.proposal_created',
-      subjectType: 'self_improvement_proposal',
-      subjectId: proposalId,
-      detail: {
-        uid: proposalUid,
-        groupKey: current.groupKey,
-        scorerId: current.scorerId,
-        agentId: current.agentId,
-        pattern: current.pattern,
-        count: current.count,
-        threshold: current.threshold,
+        requesterUserId: options.actorUserId ?? null,
+        title: `Self-improvement suggestion: ${current.scorerName} — ${current.pattern}`,
+        prompt: summary,
+        sourceType: 'API',
+        sourceRef: { kind: 'self_improvement_proposal', proposalUid, groupKey: current.groupKey },
+        labels: ['self-improvement'],
+      });
+      const pr = openLocalPr(txDb, silentEvents, {
+        factoryId: current.factoryId,
         workItemId: workItem.id,
-        pullRequestId: pr.id,
+        runId: null,
+        repositoryId: repository.id,
+        title: `Self-improvement suggestion: ${current.scorerName}`,
+        body,
         branch,
-      },
+        baseBranch,
+        diff: diffResult.diff,
+        additions: diffResult.additions,
+        deletions: diffResult.deletions,
+        filesChanged: diffResult.filesChanged,
+        authorType: 'AGENT',
+      });
+      tx.insert(selfImprovementProposals)
+        .values({
+          id: proposalId,
+          uid: proposalUid,
+          factoryId: current.factoryId,
+          status: 'OPEN',
+          summary,
+          // Phase 5 only ships the deterministic demo analyzer; a live model is
+          // Phase 6 work, so recording the factory's configured model here would
+          // claim an analysis that did not happen.
+          analysisModel: 'demo-analyzer',
+          runId: null,
+          pullRequestId: pr.id,
+          createdAt,
+          groupKey: current.groupKey,
+        })
+        .run();
+      writeAudit(tx, {
+        actorUserId: options.actorUserId ?? null,
+        action: 'self_improvement.proposal_created',
+        subjectType: 'self_improvement_proposal',
+        subjectId: proposalId,
+        detail: {
+          uid: proposalUid,
+          groupKey: current.groupKey,
+          scorerId: current.scorerId,
+          agentId: current.agentId,
+          pattern: current.pattern,
+          count: current.count,
+          threshold: current.threshold,
+          workItemId: workItem.id,
+          pullRequestId: pr.id,
+          branch,
+        },
+      });
+      return { workItem, pr };
     });
+  } catch (error) {
+    if (isUniqueProposalConflict(error)) {
+      throw new AppError('conflict', 'A proposal already exists for this failure group', 409);
+    }
+    throw error;
+  }
+  if (created === null) {
+    throw new AppError('internal_error', 'The proposal writes did not complete', 500);
+  }
+  events.publish({
+    type: 'pr.updated',
+    factoryId: current.factoryId,
+    factoryUid: factory.uid,
+    workItemUid: created.workItem.uid,
+    data: {
+      prUid: created.pr.uid,
+      number: created.pr.number,
+      status: created.pr.status,
+    },
   });
 
   const row = db
