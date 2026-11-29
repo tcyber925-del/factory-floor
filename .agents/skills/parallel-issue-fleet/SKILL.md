@@ -330,21 +330,24 @@ means the followup did not take.
 #### Draft pull requests and the advisory review
 
 Workers used to open the pull request as a draft more often than not, and a draft silently costs
-the advisory review. The automatic triggers are `opened` and `synchronize` only (`ready_for_review`
-was removed on purpose), and the automatic path's guard denies a draft:
+the advisory review. The automatic triggers are `opened` and `synchronize`; `ready_for_review` was
+removed on purpose, and the automatic path's guard denies a draft:
 
 ```bash
 [ "$DRAFT" = "true" ] && deny "draft PR"
 ```
 
 A draft push still creates a workflow run; only the `review` job is skipped, so "a run exists" is
-not evidence of a review. Ask the check itself:
+not evidence of a review. Ask the check itself — `gh pr checks` exits non-zero for failing or
+pending checks, so keep that from aborting a script:
 
 ```bash
-gh pr checks <n> --json name,state -q '.[] | select(.name=="review") | .state'
+state=$(gh pr checks <n> --json name,state \
+  -q '.[] | select(.name=="review") | .state' || true)
 ```
 
-`SUCCESS` or `FAILURE` means the review ran. `SKIPPED`, or no output, means it did not.
+Only `SUCCESS` or `FAILURE` means the review ran. `SKIPPED`, `CANCELLED`, `TIMED_OUT`, `STALE`, or
+no output means it did not; `cancel-in-progress` makes `CANCELLED` common.
 
 The briefs now forbid the draft flag, so `synchronize` covers every later push. When a draft still
 slips through, the fallback is one comment:
@@ -354,24 +357,30 @@ gh pr ready <n>
 gh pr comment <n> --body "/opencode"
 ```
 
-Never post it while a review is queued or running. Every run for the PR shares the
+Never post it while a review is queued or running: every run for the PR shares the
 `opencode-review-<n>` group with `cancel-in-progress: true`, so the comment cancels the review it
-was meant to supplement. That covers a `synchronize` run started by a push landing between the
-check and the comment, and an in-flight `/opencode` run — an `issue_comment` run carries the base
-branch SHA, so a head-SHA query cannot see it. Re-check `gh pr checks <n>` immediately before
-commenting and wait while the state is `PENDING`.
+was meant to supplement. `gh pr checks` cannot see an in-flight `/opencode` run, because an
+`issue_comment` run carries the base branch SHA, so query the runs by PR instead:
+
+```bash
+gh api "repos/<owner>/<repo>/actions/runs?event=issue_comment&per_page=20" \
+  -q '.workflow_runs[] | select(any(.pull_requests[]; .number == <n>))
+      | "\(.status)/\(.conclusion // "-")"'
+```
+
+Any `in_progress` or `queued` entry means wait. The same applies to a push landing between the
+check and the comment: it starts a `synchronize` run that the comment would cancel.
 
 Both paths also need a non-bot actor: the guard denies `sender.type == 'Bot'` on `pull_request`,
 and the comment path additionally needs write access on a non-fork PR. An agent whose token is a
 GitHub App or bot is denied — have a human collaborator post the comment.
 
-`ready-to-review` is a human-facing signal, not a trigger; no workflow reads it. Create it once and
-let a real failure surface:
+`ready-to-review` is a human-facing signal, not a trigger; no workflow reads it. `--force` upserts,
+so re-running is safe:
 
 ```bash
-gh label list --search ready-to-review --json name -q '.[].name' | grep -qx ready-to-review ||
-  gh label create ready-to-review --color 0E8A16 \
-    --description "PR is verified and waiting for human review"
+gh label create ready-to-review --color 0E8A16 \
+  --description "PR is verified and waiting for human review" --force
 gh pr edit <n> --add-label ready-to-review
 ```
 
