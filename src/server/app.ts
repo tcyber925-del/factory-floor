@@ -29,6 +29,7 @@ import { EventBus } from './events';
 import { registerStatic } from './static';
 import { deriveKey } from '../core/crypto';
 import { handleTrialRunFinished } from '../core/benchmarks';
+import { isBenchmarkRun } from '../core/metrics';
 import { upsertDailyMetricsForDays } from '../core/metrics-cache';
 import { maybeSample } from '../core/scorers';
 import { generateProposals } from '../core/self-improvement';
@@ -165,9 +166,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
   // Self-improvement runs after sampling and benchmark scoring so every new
   // failing result is visible in the same post-commit pass. `generateProposals`
-  // still applies the factory threshold, excludes benchmark trials, and creates
-  // nothing when no group is eligible.
+  // still applies the factory threshold and creates nothing when no group is
+  // eligible.
+  //
+  // A benchmark trial is a measurement sample, not delivery work: letting it
+  // generate proposals would open PRs and move headline metrics, which is
+  // exactly what a trial must never do.
   const detachSelfImprovement = onRunFinished((run) => {
+    if (isBenchmarkRun(run)) return;
     generateProposals(deps.db, events, run.factoryId, {
       dataDir: deps.config.dataDir,
       logger: app.log,
