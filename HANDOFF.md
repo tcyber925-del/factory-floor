@@ -161,8 +161,8 @@ start".
   surface half as merge `ea40f67`. The Phase 4 work was originally implemented and verified on
   `feat/phase-4-intake` @ `226a931`, and that branch is still on origin as history — but `main` is
   now the source of truth and contains all of it.
-- `main`'s `src/db/migrations/` runs `0001`–`0005`; `0004_intake.sql` and `0005_webhook_source.sql`
-  are the Phase 4 migrations.
+- Phase 4 added `0004_intake.sql` and `0005_webhook_source.sql`; `src/db/migrations/` now runs
+  `0001`–`0007` (see §12b).
 - Delivered: the `automations`, `automation_schedules`, `webhook_endpoints`,
   `webhook_deliveries`, and `outbox_messages` tables; the pure §11.3 matcher; the §11.4
   `cron-parser` scheduler with an atomic per-tick claim; §11.5 custom webhook ingress with a
@@ -215,7 +215,7 @@ start".
   used to dispatch; and the seeded benchmark configurations are display-only (all harness `demo`
   with the label omitted, which renders as `demo`) and their trials have no scorer results.
 - Measured gates on `main` @ `89efd66`: typecheck exit 0, lint exit 0, 838 tests in 66 files,
-  build exit 0, 40 E2E tests.
+  build exit 0, 40 E2E tests (system-Chromium override; see `docs/PHASE_5_ACCEPTANCE.md`).
 - Phase 5 known limits: scoring and benchmark execution are demo-only until Phase 6; the
   `metrics_daily` cache has one writer (the run-finished listener), so a fresh seed computes its
   first dashboard request; and there are no cross-factory rollups or baseline comparisons across
