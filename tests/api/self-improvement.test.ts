@@ -135,18 +135,24 @@ async function getGroups(ctx: TestContext, cookie: string) {
  * The seed ships failing scorer results of its own, so every assertion has to
  * name the group this test created rather than assume the factory is empty.
  */
-function groupFor(
-  groups: { groups: Array<{ groupKey: string; scorerUid: string; count: number; eligible: boolean; proposedUid: string | null }> },
-  scorerUid: string,
-) {
+type GroupsResponse = Awaited<ReturnType<typeof getGroups>>;
+
+function groupFor(groups: GroupsResponse, scorerUid: string) {
   const group = groups.groups.find((row) => row.scorerUid === scorerUid);
   if (!group) throw new Error(`no group for scorer ${scorerUid}`);
   return group;
 }
 
 function proposalCount(ctx: TestContext, groupKey?: string): number {
-  const rows = ctx.db.select().from(selfImprovementProposals).all();
-  return groupKey === undefined ? rows.length : rows.filter((row) => row.groupKey === groupKey).length;
+  const rows =
+    groupKey === undefined
+      ? ctx.db.select().from(selfImprovementProposals).all()
+      : ctx.db
+          .select()
+          .from(selfImprovementProposals)
+          .where(eq(selfImprovementProposals.groupKey, groupKey))
+          .all();
+  return rows.length;
 }
 
 function finishTriggerRun(ctx: TestContext): string {

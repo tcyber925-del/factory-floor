@@ -558,7 +558,11 @@ describe('benchmark API', () => {
     const ctx = await makeApp();
     apps.push(ctx);
     const cookie = await loginAs(ctx.app, 'ada@acme.dev');
-    const before = ctx.db.select().from(selfImprovementProposals).all().length;
+    const before = ctx.db
+      .select()
+      .from(selfImprovementProposals)
+      .where(eq(selfImprovementProposals.factoryId, factoryIdOf(ctx)))
+      .all().length;
 
     const suite = await createSuiteApi(ctx, cookie);
     const launched = await launchApi(ctx, cookie, suite.uid, {
@@ -570,7 +574,12 @@ describe('benchmark API', () => {
 
     // The demo seed already holds eligible failing groups, so a trial that ran
     // proposal generation would create one here and open its PR.
-    expect(ctx.db.select().from(selfImprovementProposals).all().length).toBe(before);
+    const after = ctx.db
+      .select()
+      .from(selfImprovementProposals)
+      .where(eq(selfImprovementProposals.factoryId, factoryIdOf(ctx)))
+      .all().length;
+    expect(after).toBe(before);
   });
 
   it('refuses to cancel a benchmark run as an agent identity', async () => {
