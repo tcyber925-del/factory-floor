@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -206,6 +206,14 @@ describe('self-improvement settings', () => {
       parseSelfImprovementSettings(JSON.stringify({ selfImprovement: { failedRunThreshold: 2.5 } }))
         .failedRunThreshold,
     ).toBe(DEFAULT_FAILED_RUN_THRESHOLD);
+  });
+
+  it('falls back to defaults when the settings JSON literal is null', () => {
+    expect(parseSelfImprovementSettings('null')).toEqual({
+      failedRunThreshold: DEFAULT_FAILED_RUN_THRESHOLD,
+      reviewerType: null,
+      reviewerEmails: [],
+    });
   });
 
   it('reads a valid threshold and the reviewer fields', () => {
@@ -427,6 +435,33 @@ describe('proposal creation', () => {
     createWorktree(repoPath, staleWorkspace, firstPr.branch, 'main');
     rmSync(staleWorkspace, { recursive: true, force: true });
     expect(git(repoPath, ['worktree', 'list', '--porcelain'])).toContain(staleWorkspace);
+
+    db.delete(pullRequests).where(eq(pullRequests.id, firstPr.id)).run();
+    db.delete(workItems).where(eq(workItems.id, firstPr.workItemId)).run();
+    db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
+
+    const second = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    expect(second.uid).not.toBe(first.uid);
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+  });
+
+  it('replaces an unregistered leftover workspace directory', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    const scorer = makeScorer(db, { name: 'Leftover dir' });
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const firstPr = db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.id, first.pullRequestId!))
+      .get()!;
+    const staleWorkspace = proposalWorkspacePathFor(dataDir, firstPr.branch);
+    mkdirSync(staleWorkspace, { recursive: true });
+    writeFileSync(join(staleWorkspace, 'leftover.txt'), 'crashed before worktree add');
 
     db.delete(pullRequests).where(eq(pullRequests.id, firstPr.id)).run();
     db.delete(workItems).where(eq(workItems.id, firstPr.workItemId)).run();

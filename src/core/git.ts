@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export interface WorktreeHandle {
@@ -75,6 +75,16 @@ export function createWorktree(
   // Prune that stale entry so `worktree add` can recreate the path.
   if (!existsSync(workspacePath) && registered.includes(workspacePath)) {
     run(repoDir, ['worktree', 'prune']);
+  }
+  // A crash can also leave a plain directory at the target path without a git
+  // registration. A real worktree always has a `.git` link, so only remove the
+  // directory when that link is absent.
+  if (
+    existsSync(workspacePath) &&
+    !registered.includes(workspacePath) &&
+    !existsSync(join(workspacePath, '.git'))
+  ) {
+    rmSync(workspacePath, { recursive: true, force: true });
   }
   mkdirSync(dirname(workspacePath), { recursive: true });
   if (branchExists(repoDir, branch)) {

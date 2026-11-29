@@ -114,7 +114,12 @@ async function getGroups(ctx: TestContext, cookie: string) {
   return response.json() as {
     threshold: number;
     proposals: unknown[];
-    groups: Array<{ groupKey: string; count: number; eligible: boolean }>;
+    groups: Array<{
+      groupKey: string;
+      count: number;
+      eligible: boolean;
+      proposedUid: string | null;
+    }>;
   };
 }
 
@@ -274,7 +279,11 @@ describe('self-improvement API', () => {
       payload: { groupKey: groups.groups[0]?.groupKey },
     });
     expect(created.statusCode).toBe(201);
-    const proposal = created.json().proposal as { id: string; pullRequestId: string | null };
+    const proposal = created.json().proposal as {
+      id: string;
+      pullRequestId: string | null;
+      pullRequest: { branch: string } | null;
+    };
     expect(proposal.pullRequestId).not.toBeNull();
     const pr = ctx.db
       .select()
@@ -305,6 +314,22 @@ describe('self-improvement API', () => {
     expect(listed.statusCode).toBe(200);
     const ids = (listed.json().proposals as Array<{ id: string }>).map((row) => row.id);
     expect(ids).toContain(proposal.id);
+
+    const afterMerge = await getGroups(ctx, cookie);
+    expect(afterMerge.groups[0]?.proposedUid).toBeNull();
+    const again = await ctx.app.inject({
+      method: 'POST',
+      url: url('/proposals'),
+      headers: { cookie },
+      payload: { groupKey: groups.groups[0]?.groupKey },
+    });
+    expect(again.statusCode).toBe(201);
+    const next = again.json().proposal as {
+      id: string;
+      pullRequest: { branch: string } | null;
+    };
+    expect(next.id).not.toBe(proposal.id);
+    expect(next.pullRequest?.branch).not.toBe(proposal.pullRequest?.branch);
   });
 
   it('rejects a group below the threshold', async () => {

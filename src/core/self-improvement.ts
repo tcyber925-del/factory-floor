@@ -144,8 +144,12 @@ export function proposalSummary(input: ProposalSummaryInput): string {
 
 /** Reads and validates the free-form `factories.settings` self-improvement block. */
 export function parseSelfImprovementSettings(settings: string): SelfImprovementSettings {
-  const parsed = parseJson<Record<string, unknown>>(settings, {});
-  const block = parsed.selfImprovement;
+  const parsed = parseJson<unknown>(settings, {});
+  const config =
+    parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  const block = config.selfImprovement;
   if (typeof block !== 'object' || block === null) {
     return { failedRunThreshold: DEFAULT_FAILED_RUN_THRESHOLD, reviewerType: null, reviewerEmails: [] };
   }
@@ -316,6 +320,18 @@ function hasWorkingTreeChanges(workspace: string): boolean {
   }).trim().length > 0;
 }
 
+function fileExistsOnBranch(repoDir: string, branch: string, path: string): boolean {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${branch}:${path.split(sep).join('/')}`], {
+      cwd: repoDir,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isUniqueProposalConflict(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const code = (error as { code?: string }).code ?? '';
@@ -355,7 +371,6 @@ function writeSuggestionDocument(
     `${slugify(input.scorerName, 'scorer')}-${input.suggestionId}.md`,
   );
   const absolute = join(workspace, relative);
-  if (existsSync(absolute)) return relative;
   const lines = [
     `# Self-improvement suggestion: ${input.scorerName}`,
     '',
@@ -480,7 +495,19 @@ export function createProposal(
     .update(current.groupKey)
     .digest('hex')
     .slice(0, 8);
-  const branch = `self-improvement/${slugify(current.scorerName, 'scorer')}-${suggestionId}`;
+  const scorerSlug = slugify(current.scorerName, 'scorer');
+  const baseSuggestion = join(
+    'self-improvement',
+    'proposals',
+    `${scorerSlug}-${suggestionId}.md`,
+  );
+  // A merged proposal puts this file on the base branch. A new proposal for the
+  // same group then needs its own branch and file, or the diff would be empty.
+  const uniqueSuffix = fileExistsOnBranch(repoDir, baseBranch, baseSuggestion)
+    ? `-${proposalUid.replace(/-/g, '').slice(0, 8)}`
+    : '';
+  const suggestionFileId = `${suggestionId}${uniqueSuffix}`;
+  const branch = `self-improvement/${scorerSlug}-${suggestionFileId}`;
   const workspace = proposalWorkspacePathFor(options.dataDir, branch);
   const summary = proposalSummary(current);
   const change = proposalChange(current.pattern, current.agentName);
@@ -498,7 +525,7 @@ export function createProposal(
       threshold: current.threshold,
       runUids: current.runUids,
       change,
-      suggestionId,
+      suggestionId: suggestionFileId,
     });
     if (hasWorkingTreeChanges(workspace)) {
       commitAll(workspace, commitMessage);
