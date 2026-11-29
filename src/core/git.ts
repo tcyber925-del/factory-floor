@@ -67,8 +67,14 @@ export function createWorktree(
   branch: string,
   base: string,
 ): WorktreeHandle {
-  if (existsSync(workspacePath) && worktreeList(repoDir).includes(workspacePath)) {
+  const registered = worktreeList(repoDir);
+  if (existsSync(workspacePath) && registered.includes(workspacePath)) {
     return { path: workspacePath, branch, base, created: false };
+  }
+  // A crash can leave the registration behind after the directory is gone.
+  // Prune that stale entry so `worktree add` can recreate the path.
+  if (!existsSync(workspacePath) && registered.includes(workspacePath)) {
+    run(repoDir, ['worktree', 'prune']);
   }
   mkdirSync(dirname(workspacePath), { recursive: true });
   if (branchExists(repoDir, branch)) {

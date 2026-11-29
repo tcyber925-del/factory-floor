@@ -16,7 +16,10 @@ import {
   proposalSummary,
 } from '../../src/core/self-improvement';
 import { createScorer } from '../../src/core/scorers';
+import { createWorktree } from '../../src/core/git';
+import { updatePrStatus } from '../../src/core/pull-requests';
 import { materializeRepo } from '../../src/core/repo-materialize';
+import { proposalWorkspacePathFor } from '../../src/core/workspaces';
 import { EventBus } from '../../src/server/events';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
@@ -381,7 +384,10 @@ describe('proposal creation', () => {
     const firstWorkItemId = firstPr.workItemId;
 
     // Simulate a crash after the branch commit but before the proposal row was
-    // written: the branch and its suggestion document survive, the DB rows do not.
+    // written: the branch is still checked out at the deterministic worktree
+    // path, while the DB rows are gone.
+    const staleWorkspace = proposalWorkspacePathFor(dataDir, firstBranch);
+    createWorktree(repoPath, staleWorkspace, firstBranch, 'main');
     db.delete(pullRequests).where(eq(pullRequests.id, firstPr.id)).run();
     db.delete(workItems).where(eq(workItems.id, firstWorkItemId)).run();
     db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
@@ -400,6 +406,63 @@ describe('proposal creation', () => {
       git(repoPath, ['show', `${firstBranch}:self-improvement/proposals/${suffix}.md`]),
     ).toContain('Retry safe');
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+    expect(existsSync(staleWorkspace)).toBe(false);
+  });
+
+  it('prunes a stale worktree registration whose directory disappeared', () => {
+    const { db, dataDir, repoPath, addRun, addResult } = fixture();
+    const scorer = makeScorer(db, { name: 'Prune stale' });
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const firstPr = db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.id, first.pullRequestId!))
+      .get()!;
+    const staleWorkspace = proposalWorkspacePathFor(dataDir, firstPr.branch);
+    createWorktree(repoPath, staleWorkspace, firstPr.branch, 'main');
+    rmSync(staleWorkspace, { recursive: true, force: true });
+    expect(git(repoPath, ['worktree', 'list', '--porcelain'])).toContain(staleWorkspace);
+
+    db.delete(pullRequests).where(eq(pullRequests.id, firstPr.id)).run();
+    db.delete(workItems).where(eq(workItems.id, firstPr.workItemId)).run();
+    db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
+
+    const second = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    expect(second.uid).not.toBe(first.uid);
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+  });
+
+  it('lets a closed proposal stop blocking its failure group', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    const scorer = makeScorer(db, { name: 'Closed no block' });
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    updatePrStatus(db, events, first.pullRequestId!, 'CLOSED', 'usr_1');
+    expect(
+      db.select().from(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).get()
+        ?.status,
+    ).toBe('CLOSED');
+
+    const reopened = groupFailures(db, 'fac_1')[0]!;
+    expect(reopened.proposedUid).toBeNull();
+    expect(reopened.eligible).toBe(true);
+
+    const second = createProposal(db, events, reopened, { dataDir, actorUserId: 'usr_1' });
+    expect(second.uid).not.toBe(first.uid);
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(2);
+    expect(
+      db.select().from(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).get()
+        ?.status,
+    ).toBe('CLOSED');
   });
 
   it('rolls back the work item and PR when the proposal insert conflicts', () => {
@@ -437,24 +500,27 @@ describe('proposal creation', () => {
     expect(db.select().from(pullRequests).all()).toHaveLength(0);
   });
 
-  it('rejects an empty repository localPath instead of using the process cwd', () => {
+  it('rejects relative and application-checkout repository paths', () => {
     const { db, dataDir, addRun, addResult } = fixture();
-    db.update(repositories).set({ localPath: '' }).where(eq(repositories.id, 'repo_1')).run();
     const scorer = makeScorer(db);
     for (const id of ['run_1', 'run_2', 'run_3']) {
       addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
     }
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    let error: unknown;
-    try {
-      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
-    } catch (caught) {
-      error = caught;
+
+    for (const localPath of ['', '.', process.cwd()]) {
+      db.update(repositories).set({ localPath }).where(eq(repositories.id, 'repo_1')).run();
+      let error: unknown;
+      try {
+        createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(AppError);
+      expect((error as AppError).code).toBe('resource_unavailable');
+      expect((error as AppError).details).toMatchObject({ reason: 'repository_unavailable' });
     }
-    expect(error).toBeInstanceOf(AppError);
-    expect((error as AppError).code).toBe('resource_unavailable');
-    expect((error as AppError).details).toMatchObject({ reason: 'repository_unavailable' });
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
     expect(db.select().from(pullRequests).all()).toHaveLength(0);
   });
@@ -514,6 +580,47 @@ describe('proposal creation', () => {
     expect((error as AppError).details).toMatchObject({ reason: 'repository_unavailable' });
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
     expect(db.select().from(pullRequests).all()).toHaveLength(0);
+  });
+
+  it('targets the primary repository when a factory has more than one', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    const secondaryPath = join(dataDir, 'repos', 'primary-api');
+    materializeRepo({
+      templateDir: join(dataDir, 'missing-template'),
+      repoPath: secondaryPath,
+      defaultBranch: 'main',
+    });
+    db.update(repositories).set({ isPrimary: false }).where(eq(repositories.id, 'repo_1')).run();
+    db.insert(repositories)
+      .values({
+        id: 'repo_9',
+        factoryId: 'fac_1',
+        owner: 'acme',
+        name: 'primary-api',
+        codeForge: 'GITHUB',
+        defaultBranch: 'main',
+        localPath: secondaryPath,
+        cloneUrl: null,
+        isPrimary: true,
+        createdAt: START,
+      })
+      .run();
+    const scorer = makeScorer(db);
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    const proposal = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const pr = db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.id, proposal.pullRequestId!))
+      .get()!;
+    expect(pr.repositoryId).toBe('repo_9');
+    expect(
+      git(secondaryPath, ['rev-parse', '--verify', `refs/heads/${pr.branch}`]).trim(),
+    ).toHaveLength(40);
   });
 
   it('reports repository_required when the factory has no repository', () => {

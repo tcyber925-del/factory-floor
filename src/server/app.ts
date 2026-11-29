@@ -29,6 +29,7 @@ import { registerStatic } from './static';
 import { deriveKey } from '../core/crypto';
 import { upsertDailyMetricsForDays } from '../core/metrics-cache';
 import { maybeSample } from '../core/scorers';
+import { generateProposals } from '../core/self-improvement';
 import { onRunFinished } from '../core/runs';
 import type { WorkerDeps } from '../core/orchestrator/worker';
 
@@ -153,9 +154,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const detachScorerSampling = onRunFinished((run) => {
     maybeSample(deps.db, run);
   });
+  // Self-improvement runs after sampling so a run's new failing results are
+  // visible in the same post-commit pass. `generateProposals` still applies the
+  // factory threshold and creates nothing when no group is eligible.
+  const detachSelfImprovement = onRunFinished((run) => {
+    generateProposals(deps.db, events, run.factoryId, { dataDir: deps.config.dataDir });
+  });
   app.addHook('onClose', async () => {
     detachMetricsCache();
     detachScorerSampling();
+    detachSelfImprovement();
   });
 
   if (deps.webRoot) await registerStatic(app, deps.webRoot);

@@ -795,7 +795,9 @@ export const selfImprovementProposals = sqliteTable(
   },
   (table) => [
     uniqueIndex('self_improvement_proposals_uid_idx').on(table.uid),
-    uniqueIndex('self_improvement_proposals_group_idx').on(table.factoryId, table.groupKey),
+    uniqueIndex('self_improvement_proposals_group_idx')
+      .on(table.factoryId, table.groupKey)
+      .where(sql`status = 'OPEN'`),
   ],
 );
 

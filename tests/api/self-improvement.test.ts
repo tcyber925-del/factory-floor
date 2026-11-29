@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { finishRun } from '../../src/core/runs';
 import { createScorer } from '../../src/core/scorers';
 import {
   agents,
   auditLog,
   factories,
+  pullRequests,
   repositories,
   selfImprovementProposals,
   users,
@@ -212,6 +214,99 @@ describe('self-improvement API', () => {
     expect(again.json().error.code).toBe('conflict');
   });
 
+  it('creates a proposal when a terminal run finishes and a group is eligible', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    seedFailures(ctx, 3);
+    const factory = factoryFor(ctx);
+    const agent = ctx.db
+      .select()
+      .from(agents)
+      .where(and(eq(agents.factoryId, factory.id), eq(agents.name, 'implementer')))
+      .get()!;
+    const item = ctx.db.select().from(workItems).where(eq(workItems.factoryId, factory.id)).get()!;
+    const runId = `run_${randomUUID()}`;
+    const now = new Date().toISOString();
+    ctx.sqlite
+      .prepare(
+        `insert into runs (id,uid,factory_id,work_item_id,agent_id,title,prompt,stage,status,
+           source,harness,model,cost_cents,queued_at,finished_at,created_at,updated_at,metadata)
+         values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        runId,
+        randomUUID(),
+        factory.id,
+        item.id,
+        agent.id,
+        'Trigger',
+        'no-op',
+        'IMPLEMENT',
+        'INPROGRESS',
+        'MANUAL',
+        'demo',
+        'gpt-5',
+        0,
+        now,
+        null,
+        now,
+        now,
+        '{}',
+      );
+
+    finishRun(ctx.db, ctx.events, runId, { status: 'SUCCEEDED' });
+
+    const proposals = ctx.db.select().from(selfImprovementProposals).all();
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]?.status).toBe('OPEN');
+  });
+
+  it('marks the proposal MERGED when its pull request is merged', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    seedFailures(ctx, 3);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const groups = await getGroups(ctx, cookie);
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: url('/proposals'),
+      headers: { cookie },
+      payload: { groupKey: groups.groups[0]?.groupKey },
+    });
+    expect(created.statusCode).toBe(201);
+    const proposal = created.json().proposal as { id: string; pullRequestId: string | null };
+    expect(proposal.pullRequestId).not.toBeNull();
+    const pr = ctx.db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.id, proposal.pullRequestId!))
+      .get()!;
+    const item = ctx.db.select().from(workItems).where(eq(workItems.id, pr.workItemId)).get()!;
+
+    const merge = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/merge`,
+      headers: { cookie },
+    });
+    expect(merge.statusCode).toBe(200);
+
+    const merged = ctx.db
+      .select()
+      .from(selfImprovementProposals)
+      .where(eq(selfImprovementProposals.id, proposal.id))
+      .get()!;
+    expect(merged.status).toBe('MERGED');
+
+    const listed = await ctx.app.inject({
+      method: 'GET',
+      url: url('?status=MERGED'),
+      headers: { cookie },
+    });
+    expect(listed.statusCode).toBe(200);
+    const ids = (listed.json().proposals as Array<{ id: string }>).map((row) => row.id);
+    expect(ids).toContain(proposal.id);
+  });
+
   it('rejects a group below the threshold', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
@@ -285,10 +380,9 @@ describe('self-improvement API', () => {
     const repository = ctx.db
       .select()
       .from(repositories)
-      .where(eq(repositories.factoryId, factory.id))
-      .orderBy(repositories.id)
+      .where(and(eq(repositories.factoryId, factory.id), eq(repositories.isPrimary, true)))
       .get();
-    if (!repository) throw new Error('seed is missing a repository');
+    if (!repository) throw new Error('seed is missing a primary repository');
     ctx.sqlite
       .prepare('update repositories set local_path=? where id=?')
       .run(join(ctx.dataDir, 'repos', 'missing'), repository.id);

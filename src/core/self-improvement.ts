@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import {
@@ -28,7 +28,7 @@ import { parseJson } from './json';
 import { isBenchmarkRun } from './metrics';
 import { openLocalPr } from './pull-requests';
 import { createWorkItem, type EventPublisher } from './work-items';
-import { repoPathFor, workspacePathFor } from './workspaces';
+import { primaryRepository, proposalWorkspacePathFor, repoPathFor } from './workspaces';
 
 /**
  * Spec §7.1 names `factories.settings.selfImprovement.failedRunThreshold` but
@@ -232,7 +232,12 @@ export function groupFailures(db: Db, factoryId: string): FailureGroupDto[] {
     db
       .select({ uid: selfImprovementProposals.uid, groupKey: selfImprovementProposals.groupKey })
       .from(selfImprovementProposals)
-      .where(eq(selfImprovementProposals.factoryId, factoryId))
+      .where(
+        and(
+          eq(selfImprovementProposals.factoryId, factoryId),
+          eq(selfImprovementProposals.status, 'OPEN'),
+        ),
+      )
       .all()
       .map((row) => [row.groupKey, row.uid] as const),
   );
@@ -409,23 +414,14 @@ export function createProposal(
     throw new AppError('conflict', 'A proposal already exists for this failure group', 409);
   }
 
+  const repoRows = db
+    .select()
+    .from(repositories)
+    .where(eq(repositories.factoryId, current.factoryId))
+    .all();
   const repository = options.repositoryId
-    ? db
-        .select()
-        .from(repositories)
-        .where(
-          and(
-            eq(repositories.factoryId, current.factoryId),
-            eq(repositories.id, options.repositoryId),
-          ),
-        )
-        .get()
-    : db
-        .select()
-        .from(repositories)
-        .where(eq(repositories.factoryId, current.factoryId))
-        .orderBy(repositories.id)
-        .get();
+    ? (repoRows.find((row) => row.id === options.repositoryId) ?? null)
+    : primaryRepository(repoRows);
   if (!repository) {
     throw new AppError(
       'invalid_request',
@@ -435,10 +431,10 @@ export function createProposal(
     );
   }
 
-  if (repository.localPath !== null && repository.localPath.trim() === '') {
+  if (repository.localPath !== null && !isAbsolute(repository.localPath)) {
     throw new AppError(
       'resource_unavailable',
-      'The factory repository has no local checkout; no proposal was created',
+      'The factory repository localPath must be absolute; no proposal was created',
       409,
       { reason: 'repository_unavailable', repositoryId: repository.id },
     );
@@ -456,6 +452,26 @@ export function createProposal(
       { reason: 'repository_unavailable', repositoryId: repository.id },
     );
   }
+  const appRoot = realpathSync(process.cwd());
+  let repoRoot: string;
+  try {
+    repoRoot = realpathSync(repoDir);
+  } catch {
+    throw new AppError(
+      'resource_unavailable',
+      'The factory repository could not be resolved; no proposal was created',
+      409,
+      { reason: 'repository_unavailable', repositoryId: repository.id },
+    );
+  }
+  if (repoRoot === appRoot || appRoot.startsWith(`${repoRoot}${sep}`)) {
+    throw new AppError(
+      'resource_unavailable',
+      'The factory repository resolves to the application checkout; no proposal was created',
+      409,
+      { reason: 'repository_unavailable', repositoryId: repository.id },
+    );
+  }
 
   const proposalId = newId.selfImprovementProposal();
   const proposalUid = uuid();
@@ -465,7 +481,7 @@ export function createProposal(
     .digest('hex')
     .slice(0, 8);
   const branch = `self-improvement/${slugify(current.scorerName, 'scorer')}-${suggestionId}`;
-  const workspace = workspacePathFor(options.dataDir, proposalId);
+  const workspace = proposalWorkspacePathFor(options.dataDir, branch);
   const summary = proposalSummary(current);
   const change = proposalChange(current.pattern, current.agentName);
   const commitMessage = `chore(self-improvement): record suggestion for ${current.scorerName}`;
