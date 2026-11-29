@@ -327,6 +327,34 @@ message queues), then confirms `execution_status: running` — calling the conve
 `/run` endpoint if the server did not start it. Check that field: anything other than `running`
 means the followup did not take.
 
+#### Draft pull requests and the advisory review
+
+Workers open the pull request as a draft more often than not, and that silently costs the advisory
+review. `opencode-review` triggers on `opened` and `synchronize` only — `ready_for_review` was
+removed on purpose, and its guard denies a draft:
+
+```bash
+[ "$DRAFT" = "true" ] && deny "draft PR"
+```
+
+So a push made while the PR is a draft leaves the `review` check **skipped**, and marking the PR
+ready afterwards starts nothing. A `skipped` review is not a failure and never blocks a merge — the
+deterministic checks are the gate — but it also is not evidence that the diff is clean.
+
+After verification, run:
+
+```bash
+gh pr ready <n>
+gh pr comment <n> --body "/opencode"          # on-demand path: the guard has no draft check here
+gh label create ready-to-review --color 0E8A16 \
+  --description "PR is verified and waiting for human review" 2>/dev/null || true
+gh pr edit <n> --add-label ready-to-review
+```
+
+The `/opencode` comment must come from a non-bot collaborator with write access on a non-fork PR.
+Prefer flipping to ready *before* the worker's last push when you control the order: `synchronize`
+on a non-draft PR triggers the review with no extra comment.
+
 ### 5. Integrate
 
 Merge one pull request at a time, in dependency order, re-running tests after each merge. Merge
