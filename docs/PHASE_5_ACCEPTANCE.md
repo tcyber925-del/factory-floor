@@ -4,8 +4,9 @@ Phase 5 makes the factory measurable. It records what runs cost, what they produ
 they did, and puts those numbers on the factory dashboard. This record states what shipped, how it
 is verified, and what is deliberately absent.
 
-Landed on `main` as nine feature PRs and one fix PR, each merged with a merge commit (all ten
-have two parents):
+Landed on `main` as ten measurement PRs, each merged with a merge commit (all ten have two
+parents). The same merge window also contains three non-measurement merges — #35 and #37 are fleet
+fixes, and #38 is the schedule-flake test fix:
 
 | PR | Scope | Merge commit |
 |---|---|---|
@@ -58,9 +59,12 @@ listener exception is logged and swallowed, so it cannot fail a run that succeed
 
 **Scorers and the demo judge.** Scorers support CRUD, a label set with a passing score, an agent
 filter, a sampling rate, an optional judge model, and a self-improvement opt-in. Creation and
-update enforce the vendored scorer schema: 1–20 labels, unique label values, at least one label at
-or above the passing score and one below it. Sampling is deterministic — a stable hash of
-`(scorer_id, run_id)` against the integer percentage — so `0` never samples and `100` always does.
+update enforce the scorer schema's label rules: 1–20 labels, unique label values, at least one
+label at or above the passing score and one below it. The route's own input schema is not the
+vendored file: `samplingRate` must be an integer, the agent list is named `agentNames` rather than
+`agents`, and the vendored `scope_mode` and `output` fields are not accepted. Sampling is
+deterministic — a stable hash of `(scorer_id, run_id)` against the integer percentage — so `0`
+never samples and `100` always does.
 Sampling and dispatch share a unique index, so sampling twice leaves one result and an on-demand
 dispatch replaces the sampled value. Terminal runs only, and disabled scorers never sample.
 Automatic sampling returns early for benchmark trials, so only the scorers selected for a
@@ -163,41 +167,20 @@ the bundled browser. The override is not committed. Recreate it as
 delete the file afterwards:
 
 ```ts
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig } from '@playwright/test';
+import base from './playwright.config';
 
 export default defineConfig({
-  testDir: 'tests/e2e',
-  fullyParallel: false,
-  retries: 0,
-  workers: 1,
-  reporter: [['list']],
+  ...base,
   use: {
-    baseURL: 'http://localhost:5173',
-    trace: 'retain-on-failure',
+    ...base.use,
     launchOptions: { executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] },
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: [
-    {
-      command: 'rm -rf data/e2e && npm run dev:api',
-      url: 'http://127.0.0.1:3001/api/health',
-      reuseExistingServer: false,
-      timeout: 120_000,
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: { DATABASE_URL: 'file:./data/e2e/factory.db' },
-    },
-    {
-      command: 'npm run dev:web',
-      url: 'http://localhost:5173/login',
-      reuseExistingServer: false,
-      timeout: 120_000,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    },
-  ],
 });
 ```
+
+Everything else — test directory, reporter, projects, and web servers — comes from the tracked
+`playwright.config.ts`, which is otherwise unchanged.
 
 Phase 5's own coverage:
 
