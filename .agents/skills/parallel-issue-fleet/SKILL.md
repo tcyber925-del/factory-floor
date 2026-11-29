@@ -337,29 +337,33 @@ was removed on purpose), and the automatic path's guard denies a draft:
 [ "$DRAFT" = "true" ] && deny "draft PR"
 ```
 
-So a push made while the PR is a draft leaves the `review` check **skipped**, and marking the PR
-ready afterwards starts nothing. A `skipped` review is not a failure and never blocks a merge — the
-deterministic checks are the gate — but it is not evidence that the diff is clean either.
-
-The briefs now forbid the draft flag, so `synchronize` covers every later push. When a draft still
-slips through, pick one path and never both:
+A draft push still creates a workflow run; only the `review` job is skipped, so "a run exists" is
+not evidence of a review. Ask the check itself:
 
 ```bash
-# Path A — the PR was ready when the last push landed: a run exists, do nothing.
-gh api "repos/<owner>/<repo>/actions/runs?head_sha=<sha>" -q '.workflow_runs[].name'
+gh pr checks <n> --json name,state -q '.[] | select(.name=="review") | .state'
+```
 
-# Path B — no run for this head, or the review was skipped: ask for it explicitly.
+`SUCCESS` or `FAILURE` means the review ran. `SKIPPED`, or no output, means it did not.
+
+The briefs now forbid the draft flag, so `synchronize` covers every later push. When a draft still
+slips through, the fallback is one comment:
+
+```bash
 gh pr ready <n>
 gh pr comment <n> --body "/opencode"
 ```
 
-Do not post `/opencode` on top of a `synchronize` run. Both share the `opencode-review-<n>`
-concurrency group with `cancel-in-progress: true`, so the comment cancels the review it was meant
-to supplement.
+Never post it while a review is queued or running. Every run for the PR shares the
+`opencode-review-<n>` group with `cancel-in-progress: true`, so the comment cancels the review it
+was meant to supplement. That covers a `synchronize` run started by a push landing between the
+check and the comment, and an in-flight `/opencode` run — an `issue_comment` run carries the base
+branch SHA, so a head-SHA query cannot see it. Re-check `gh pr checks <n>` immediately before
+commenting and wait while the state is `PENDING`.
 
-The comment path has two preconditions the workflow enforces: a non-bot sender and write access on
-a non-fork PR. An agent whose token is a GitHub App or bot is denied — have a human collaborator
-post the comment instead.
+Both paths also need a non-bot actor: the guard denies `sender.type == 'Bot'` on `pull_request`,
+and the comment path additionally needs write access on a non-fork PR. An agent whose token is a
+GitHub App or bot is denied — have a human collaborator post the comment.
 
 `ready-to-review` is a human-facing signal, not a trigger; no workflow reads it. Create it once and
 let a real failure surface:
