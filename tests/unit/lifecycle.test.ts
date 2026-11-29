@@ -7,6 +7,7 @@ import {
 } from '../../src/core/work-items';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
+import { isBenchmarkWorkItem, nextDispatchFor } from '../../src/core/orchestrator/lifecycle';
 import { auditLog, workItems } from '../../src/db/schema';
 import { EventBus } from '../../src/server/events';
 
@@ -265,6 +266,49 @@ describe('work-item transition core', () => {
     expect(() =>
       updateWorkItem(db, item.uid, 'usr_1', { checkpoint: 'NONE' } as never),
     ).toThrowError(/stage|status|checkpoint/i);
+    sqlite.close();
+  });
+});
+
+describe('benchmark trial dispatch guard', () => {
+  function withImplementAgent() {
+    const fixtureResult = fixture();
+    fixtureResult.sqlite
+      .prepare(
+        `insert into agents (id,uid,factory_id,name,display_name,agent_type,enabled,created_at,updated_at)
+         values ('agt_1','a1b2c3d4-0001-4000-8000-000000000001','fac_1','implementer','Implementer','IMPLEMENT',1,'2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`,
+      )
+      .run();
+    return fixtureResult;
+  }
+
+  it('reads the benchmark label from a work item', () => {
+    expect(isBenchmarkWorkItem('["benchmark"]')).toBe(true);
+    expect(isBenchmarkWorkItem('["benchmark","urgent"]')).toBe(true);
+    expect(isBenchmarkWorkItem('[]')).toBe(false);
+    expect(isBenchmarkWorkItem('["bug"]')).toBe(false);
+    expect(isBenchmarkWorkItem('not json')).toBe(false);
+    expect(isBenchmarkWorkItem('{"benchmark":true}')).toBe(false);
+  });
+
+  it('dispatches an ordinary IMPLEMENT item but never a benchmark trial', () => {
+    const { sqlite, db } = withImplementAgent();
+    const ordinary = nextDispatchFor(db, {
+      factoryId: 'fac_1',
+      stage: 'IMPLEMENT',
+      checkpoint: 'NONE',
+      status: 'ACTIVE',
+    });
+    expect(ordinary?.stage).toBe('IMPLEMENT');
+
+    const trial = nextDispatchFor(db, {
+      factoryId: 'fac_1',
+      stage: 'IMPLEMENT',
+      checkpoint: 'NONE',
+      status: 'ACTIVE',
+      isBenchmark: true,
+    });
+    expect(trial).toBeNull();
     sqlite.close();
   });
 });

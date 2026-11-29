@@ -47,14 +47,27 @@ export interface NextDispatchInput {
   stage: WorkItemStage;
   checkpoint: Checkpoint;
   status: string;
+  /**
+   * True for a benchmark trial work item. A trial's run exists to measure a
+   * configuration, so nothing may be dispatched after it: without this guard a
+   * finished trial item is still ACTIVE and would queue a stray stage run.
+   */
+  isBenchmark?: boolean;
+}
+
+/** A benchmark trial work item is labelled `benchmark`; it must never dispatch. */
+export function isBenchmarkWorkItem(labels: string): boolean {
+  const parsed = parseJson<unknown>(labels, []);
+  return Array.isArray(parsed) && parsed.includes('benchmark');
 }
 
 /**
  * §8.5 stage → agent mapping. Returns the stage-advancing run to enqueue, or
- * `null` when the work item sits at a human gate, is terminal, or the factory
- * has no agent of the required type.
+ * `null` when the work item sits at a human gate, is terminal, is a benchmark
+ * trial, or the factory has no agent of the required type.
  */
 export function nextDispatchFor(db: Db, input: NextDispatchInput): Dispatch | null {
+  if (input.isBenchmark) return null;
   if (input.status === 'WAITING_ON_HUMAN' && input.checkpoint !== 'NONE') return null;
   const pool = enabledAgents(db, input.factoryId);
   switch (input.stage) {

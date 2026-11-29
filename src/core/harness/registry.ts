@@ -21,3 +21,13 @@ export function getHarness(id: string | null | undefined): Harness {
   if (label) return createLiveStub(key as 'openai' | 'anthropic' | 'claude-code' | 'codex', label);
   return createLiveStub('openai', `Unknown harness "${key}"`);
 }
+
+/**
+ * Synchronous availability, for a caller that must decide before it enqueues
+ * anything. `isAvailable()` is async so a live harness can probe a CLI or an
+ * endpoint; today only the demo harness actually executes, and every other id
+ * resolves to a stub that reports unavailable.
+ */
+export function isHarnessAvailable(id: string | null | undefined): boolean {
+  return (id ?? 'demo') === 'demo';
+}
