@@ -1,0 +1,431 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_FAILED_RUN_THRESHOLD,
+  createProposal,
+  failurePattern,
+  generateProposals,
+  groupFailures,
+  parseSelfImprovementSettings,
+  proposalChange,
+  proposalSummary,
+} from '../../src/core/self-improvement';
+import { createScorer } from '../../src/core/scorers';
+import { materializeRepo } from '../../src/core/repo-materialize';
+import { EventBus } from '../../src/server/events';
+import { createDb } from '../../src/db/client';
+import { migrate } from '../../src/db/migrate';
+import {
+  auditLog,
+  pullRequests,
+  repositories,
+  selfImprovementProposals,
+  workItems,
+} from '../../src/db/schema';
+import { AppError } from '../../src/shared/errors';
+
+const START = '2026-01-01T00:00:00.000Z';
+const THRESHOLD = 3;
+
+interface FixtureOptions {
+  threshold?: number;
+  settings?: string;
+  repoPath?: string;
+}
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' });
+}
+
+function fixture(options: FixtureOptions = {}) {
+  const { sqlite, db } = createDb(':memory:');
+  migrate(sqlite);
+  const dataDir = mkdtempSync(join(tmpdir(), 'wf-self-improvement-'));
+  const repoPath = options.repoPath ?? join(dataDir, 'repos', 'payments-api');
+  materializeRepo({
+    templateDir: join(dataDir, 'missing-template'),
+    repoPath,
+    defaultBranch: 'main',
+  });
+
+  const settings =
+    options.settings ??
+    JSON.stringify({
+      selfImprovement: { failedRunThreshold: options.threshold ?? THRESHOLD },
+    });
+
+  sqlite.exec(`
+    insert into teams (id,name,slug,created_at) values ('team_demo','Acme','acme','${START}');
+    insert into users (id,name,email,password_hash,avatar_color,created_at)
+      values ('usr_1','Ada','ada@acme.dev','x','#000','${START}');
+    insert into factories (id,uid,team_id,name,alias,settings,created_at,updated_at) values
+      ('fac_1','${randomUUID()}','team_demo','Payments','payments','${settings.replace(/'/g, "''")}','${START}','${START}');
+    insert into agents (id,uid,factory_id,name,display_name,agent_type,created_at,updated_at) values
+      ('agt_impl','${randomUUID()}','fac_1','implementer','Implementer','IMPLEMENT','${START}','${START}'),
+      ('agt_rev','${randomUUID()}','fac_1','reviewer','Reviewer','REVIEW','${START}','${START}');
+    insert into work_items (id,uid,factory_id,title,prompt,created_at,updated_at) values
+      ('wi_1','${randomUUID()}','fac_1','Work','Do the work','${START}','${START}');
+  `);
+  sqlite
+    .prepare(
+      `insert into repositories (id,factory_id,owner,name,code_forge,default_branch,local_path,is_primary,created_at)
+       values (?,?,?,?,?,?,?,?,?)`,
+    )
+    .run('repo_1', 'fac_1', 'acme', 'payments-api', 'GITHUB', 'main', repoPath, 1, START);
+
+  function addRun(input: { id: string; agentId?: string; metadata?: string }): string {
+    sqlite
+      .prepare(
+        `insert into runs (id,uid,factory_id,work_item_id,agent_id,title,prompt,stage,status,
+           source,harness,model,cost_cents,queued_at,created_at,updated_at,metadata)
+         values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        input.id,
+        randomUUID(),
+        'fac_1',
+        'wi_1',
+        input.agentId ?? 'agt_impl',
+        input.id,
+        input.id,
+        'IMPLEMENT',
+        'SUCCEEDED',
+        'MANUAL',
+        'demo',
+        'gpt-5',
+        10,
+        START,
+        START,
+        START,
+        input.metadata ?? '{}',
+      );
+    return input.id;
+  }
+
+  function addResult(input: {
+    scorerId: string;
+    runId: string;
+    reasoning: string;
+    passing?: boolean;
+  }): string {
+    const id = `scr_${randomUUID()}`;
+    sqlite
+      .prepare(
+        `insert into scorer_results (id,scorer_id,run_id,classification,score,passing,reasoning,created_at)
+         values (?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        id,
+        input.scorerId,
+        input.runId,
+        input.passing ? 'good' : 'poor',
+        input.passing ? 1 : 0,
+        input.passing ? 1 : 0,
+        input.reasoning,
+        START,
+      );
+    return id;
+  }
+
+  return { sqlite, db, dataDir, repoPath, addRun, addResult };
+}
+
+const LABELS = [
+  { value: 'poor', description: '', score: 0 },
+  { value: 'good', description: '', score: 1 },
+];
+
+function makeScorer(
+  db: ReturnType<typeof fixture>['db'],
+  overrides: Partial<Parameters<typeof createScorer>[1]> = {},
+) {
+  return createScorer(db, {
+    factoryId: 'fac_1',
+    name: `Quality ${randomUUID()}`,
+    labels: LABELS,
+    passingScore: 0.5,
+    samplingRate: 100,
+    agentNames: ['implementer'],
+    selfImprovement: true,
+    ...overrides,
+  });
+}
+
+const FAILING = 'Completed run: no test output; no diff artifact.';
+
+describe('self-improvement failure pattern', () => {
+  it('extracts failing findings and normalises numbers', () => {
+    expect(failurePattern(FAILING)).toBe('no diff artifact; no test output');
+    expect(failurePattern('Completed run: diff spans 12 files; test output present and passing.')).toBe(
+      'diff spans N files',
+    );
+    expect(failurePattern('Run ended FAILED: no review artifact.')).toBe('no review artifact');
+    expect(failurePattern('')).toBe('unspecified failure');
+  });
+
+  it('groups the same findings in a different order and wording into one pattern', () => {
+    const a = failurePattern('Completed run: no test output; no diff artifact.');
+    const b = failurePattern('Completed run: no diff artifact; no test output.');
+    expect(a).toBe(b);
+  });
+
+  it('proposes a concrete change that names the agent and the pattern', () => {
+    const pattern = failurePattern(FAILING);
+    const change = proposalChange(pattern, 'implementer');
+    expect(change).toMatch(/implementer/i);
+    expect(change).toMatch(/test/i);
+    const summary = proposalSummary({
+      scorerName: 'Quality',
+      pattern,
+      count: 4,
+      agentName: 'implementer',
+      threshold: 3,
+    });
+    expect(summary).toContain('Quality');
+    expect(summary).toContain(pattern);
+  });
+});
+
+describe('self-improvement settings', () => {
+  it('falls back to the documented threshold when the key is absent or invalid', () => {
+    expect(parseSelfImprovementSettings('{}').failedRunThreshold).toBe(DEFAULT_FAILED_RUN_THRESHOLD);
+    expect(
+      parseSelfImprovementSettings(JSON.stringify({ selfImprovement: { failedRunThreshold: 0 } }))
+        .failedRunThreshold,
+    ).toBe(DEFAULT_FAILED_RUN_THRESHOLD);
+    expect(
+      parseSelfImprovementSettings(JSON.stringify({ selfImprovement: { failedRunThreshold: 2.5 } }))
+        .failedRunThreshold,
+    ).toBe(DEFAULT_FAILED_RUN_THRESHOLD);
+  });
+
+  it('reads a valid threshold and the reviewer fields', () => {
+    const settings = parseSelfImprovementSettings(
+      JSON.stringify({
+        selfImprovement: {
+          failedRunThreshold: 2,
+          reviewerType: 'team',
+          reviewerEmails: ['ada@acme.dev'],
+        },
+      }),
+    );
+    expect(settings).toEqual({
+      failedRunThreshold: 2,
+      reviewerType: 'team',
+      reviewerEmails: ['ada@acme.dev'],
+    });
+  });
+});
+
+describe('failure grouping', () => {
+  it('groups by scorer, agent, and pattern and excludes benchmark trials', () => {
+    const { db, addRun, addResult } = fixture();
+    const scorer = makeScorer(db);
+    const other = makeScorer(db);
+
+    const run1 = addRun({ id: 'run_1' });
+    const run2 = addRun({ id: 'run_2' });
+    const run3 = addRun({ id: 'run_3' });
+    const otherAgentRun = addRun({ id: 'run_4', agentId: 'agt_rev' });
+    const benchmarkRun = addRun({
+      id: 'run_5',
+      metadata: JSON.stringify({ benchmarkRunId: 'bmr_1', trialId: 'bmtl_1' }),
+    });
+
+    addResult({ scorerId: scorer.id, runId: run1, reasoning: FAILING });
+    addResult({ scorerId: scorer.id, runId: run2, reasoning: FAILING });
+    addResult({ scorerId: scorer.id, runId: run3, reasoning: FAILING });
+    addResult({ scorerId: scorer.id, runId: otherAgentRun, reasoning: FAILING });
+    addResult({ scorerId: scorer.id, runId: benchmarkRun, reasoning: FAILING });
+    addResult({ scorerId: other.id, runId: run1, reasoning: FAILING });
+
+    const groups = groupFailures(db, 'fac_1');
+    expect(groups).toHaveLength(3);
+    const implementerGroup = groups.find(
+      (group) => group.scorerId === scorer.id && group.agentName === 'implementer',
+    );
+    expect(implementerGroup?.count).toBe(3);
+    expect(implementerGroup?.eligible).toBe(true);
+    expect(implementerGroup?.runUids).toHaveLength(3);
+    expect(groups.some((group) => group.runUids.includes('run_5'))).toBe(false);
+    expect(groups.find((group) => group.agentName === 'reviewer')?.count).toBe(1);
+  });
+
+  it('does not group a scorer with self-improvement disabled or disabled entirely', () => {
+    const { db, addRun, addResult } = fixture();
+    const off = makeScorer(db, { selfImprovement: false });
+    const disabled = makeScorer(db, { enabled: false });
+    const run = addRun({ id: 'run_off' });
+    addResult({ scorerId: off.id, runId: run, reasoning: FAILING });
+    addResult({ scorerId: disabled.id, runId: run, reasoning: FAILING });
+    expect(groupFailures(db, 'fac_1')).toEqual([]);
+  });
+
+  it('honours the factory threshold and marks groups below it ineligible', () => {
+    const { db, addRun, addResult } = fixture({ threshold: 2 });
+    const scorer = makeScorer(db);
+    const run1 = addRun({ id: 'run_a' });
+    const run2 = addRun({ id: 'run_b' });
+    addResult({ scorerId: scorer.id, runId: run1, reasoning: FAILING });
+    const one = groupFailures(db, 'fac_1');
+    expect(one[0]?.count).toBe(1);
+    expect(one[0]?.eligible).toBe(false);
+    expect(one[0]?.threshold).toBe(2);
+    addResult({ scorerId: scorer.id, runId: run2, reasoning: FAILING });
+    const two = groupFailures(db, 'fac_1');
+    expect(two[0]?.count).toBe(2);
+    expect(two[0]?.eligible).toBe(true);
+  });
+});
+
+describe('proposal creation', () => {
+  it('creates a real work item, branch, commit, and draft PR without touching main', () => {
+    const { db, dataDir, repoPath, addRun, addResult } = fixture();
+    const scorer = makeScorer(db, { name: 'Tests must run' });
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const before = git(repoPath, ['rev-parse', 'main']);
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+
+    const proposal = createProposal(db, events, group, {
+      dataDir,
+      actorUserId: 'usr_1',
+    });
+
+    expect(proposal.status).toBe('OPEN');
+    expect(proposal.pullRequestId).not.toBeNull();
+    expect(proposal.analysisModel).toBe('demo-analyzer');
+    expect(proposal.groupKey).toBe(group.groupKey);
+    expect(proposal.summary).toContain('Tests must run');
+    expect(proposal.summary).toContain(group.pattern);
+
+    const pr = db.select().from(pullRequests).where(eq(pullRequests.id, proposal.pullRequestId!)).get()!;
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.baseBranch).toBe('main');
+    expect(pr.branch).toMatch(/^self-improvement\//);
+    expect(pr.filesChanged).toBeGreaterThan(0);
+    expect(pr.additions).toBeGreaterThan(0);
+
+    const item = db.select().from(workItems).where(eq(workItems.id, pr.workItemId)).get()!;
+    expect(item.stage).toBe('TRIAGE');
+    expect(item.sourceType).toBe('API');
+    expect(item.title).toContain('Tests must run');
+
+    expect(git(repoPath, ['rev-parse', 'main'])).toBe(before);
+    expect(git(repoPath, ['rev-parse', '--verify', `refs/heads/${pr.branch}`]).trim()).toHaveLength(40);
+    const file = git(repoPath, ['show', `${pr.branch}:factory/prompts/implementer.md`]);
+    expect(file).toContain('Tests must run');
+    expect(file).toContain(group.pattern);
+
+    expect(existsSync(join(dataDir, 'workspaces', proposal.id))).toBe(false);
+
+    const audit = db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'self_improvement.proposal_created'))
+      .all();
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.actorUserId).toBe('usr_1');
+    expect(audit[0]?.subjectId).toBe(proposal.id);
+  });
+
+  it('creates exactly one proposal per group and skips it on a re-run', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    const scorer = makeScorer(db);
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const events = new EventBus();
+    const first = generateProposals(db, events, 'fac_1', { dataDir, actorUserId: 'usr_1' });
+    expect(first.created).toHaveLength(1);
+    const second = generateProposals(db, events, 'fac_1', { dataDir, actorUserId: 'usr_1' });
+    expect(second.created).toHaveLength(0);
+    expect(second.skipped).toContain(first.created[0]!.groupKey);
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+  });
+
+  it('refuses a group below the threshold and records nothing', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    const scorer = makeScorer(db);
+    addResult({ scorerId: scorer.id, runId: addRun({ id: 'run_1' }), reasoning: FAILING });
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    expect(() => createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' })).toThrow(
+      /threshold/,
+    );
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+    expect(db.select().from(workItems).all()).toHaveLength(1);
+    expect(db.select().from(pullRequests).all()).toHaveLength(0);
+  });
+
+  it('refuses a second proposal for the same group with a conflict', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    const scorer = makeScorer(db);
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    let error: unknown;
+    try {
+      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('conflict');
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+  });
+
+  it('reports repository_unavailable instead of claiming a PR when the repo is missing', () => {
+    const missing = join(mkdtempSync(join(tmpdir(), 'wf-missing-')), 'gone');
+    const { db, dataDir, repoPath, addRun, addResult } = fixture({ repoPath: missing });
+    rmSync(repoPath, { recursive: true, force: true });
+    const scorer = makeScorer(db);
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    let error: unknown;
+    try {
+      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('resource_unavailable');
+    expect((error as AppError).details).toMatchObject({ reason: 'repository_unavailable' });
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+    expect(db.select().from(pullRequests).all()).toHaveLength(0);
+  });
+
+  it('reports repository_required when the factory has no repository', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    db.delete(repositories).where(eq(repositories.id, 'repo_1')).run();
+    const scorer = makeScorer(db);
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    let error: unknown;
+    try {
+      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('invalid_request');
+    expect((error as AppError).details).toMatchObject({ reason: 'repository_required' });
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+  });
+});

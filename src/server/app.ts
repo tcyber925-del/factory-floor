@@ -18,6 +18,7 @@ import { createAttentionRoutes } from './routes/attention';
 import { createMetricsRoutes } from './routes/metrics';
 import { createRunRoutes } from './routes/runs';
 import { createScorerRoutes } from './routes/scorers';
+import { createSelfImprovementRoutes } from './routes/self-improvement';
 import { createScheduleRoutes } from './routes/schedules';
 import { createWebhookEndpointRoutes } from './routes/webhooks';
 import { createWorkItemRoutes } from './routes/work-items';
@@ -111,6 +112,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createRunRoutes({ db: deps.db, events }));
   await app.register(createMetricsRoutes({ db: deps.db }));
   await app.register(createScorerRoutes({ db: deps.db }));
+  await app.register(
+    createSelfImprovementRoutes({ db: deps.db, dataDir: deps.config.dataDir }),
+  );
   await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createAutomationRoutes({ db: deps.db }));
   await app.register(createScheduleRoutes({ db: deps.db }));

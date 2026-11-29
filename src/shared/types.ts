@@ -363,6 +363,44 @@ export type BenchmarkTrialStatus = (typeof BENCHMARK_TRIAL_STATUSES)[number];
 export const PROPOSAL_STATUSES = ['OPEN', 'MERGED', 'CLOSED'] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
+export interface SelfImprovementProposalDto {
+  id: string;
+  uid: string;
+  factoryId: string;
+  status: ProposalStatus;
+  summary: string;
+  analysisModel: string | null;
+  runId: string | null;
+  pullRequestId: string | null;
+  createdAt: string;
+  groupKey: string;
+  pullRequest: {
+    uid: string;
+    number: number;
+    url: string | null;
+    status: PullRequestStatus;
+    branch: string;
+    baseBranch: string;
+  } | null;
+}
+
+/** One repeated scorer failure pattern, grouped by scorer, agent, and pattern. */
+export interface FailureGroupDto {
+  factoryId: string;
+  groupKey: string;
+  scorerId: string;
+  scorerUid: string;
+  scorerName: string;
+  agentId: string | null;
+  agentName: string | null;
+  pattern: string;
+  count: number;
+  threshold: number;
+  eligible: boolean;
+  proposedUid: string | null;
+  runUids: string[];
+}
+
 /** §11.2. The envelope every intake path produces before matching. */
 export interface FactoryEvent {
   id: string;

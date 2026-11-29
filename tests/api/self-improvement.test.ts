@@ -1,0 +1,318 @@
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { and, eq } from 'drizzle-orm';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createScorer } from '../../src/core/scorers';
+import {
+  agents,
+  auditLog,
+  factories,
+  repositories,
+  selfImprovementProposals,
+  users,
+  workItems,
+} from '../../src/db/schema';
+import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+
+const FACTORY_UID = 'demo-payments';
+const apps: TestContext[] = [];
+
+afterEach(async () => {
+  while (apps.length) {
+    const ctx = apps.pop();
+    if (ctx) await closeApp(ctx);
+  }
+});
+
+const LABELS = [
+  { value: 'poor', description: '', score: 0 },
+  { value: 'good', description: '', score: 1 },
+];
+
+function factoryFor(ctx: TestContext) {
+  const factory = ctx.db.select().from(factories).where(eq(factories.uid, FACTORY_UID)).get();
+  if (!factory) throw new Error('seed is missing the demo factory');
+  return factory;
+}
+
+function seedFailures(ctx: TestContext, count: number, metadata = '{}') {
+  const factory = factoryFor(ctx);
+  const agent = ctx.db
+    .select()
+    .from(agents)
+    .where(and(eq(agents.factoryId, factory.id), eq(agents.name, 'implementer')))
+    .get();
+  const item = ctx.db.select().from(workItems).where(eq(workItems.factoryId, factory.id)).get();
+  if (!agent || !item) throw new Error('seed is missing an implementer or work item');
+  const scorer = createScorer(ctx.db, {
+    factoryId: factory.id,
+    name: `Quality ${randomUUID().slice(0, 8)}`,
+    labels: LABELS,
+    passingScore: 0.5,
+    samplingRate: 100,
+    agentNames: ['implementer'],
+    selfImprovement: true,
+  });
+  const now = new Date().toISOString();
+  for (let index = 0; index < count; index += 1) {
+    const runId = `run_${randomUUID()}`;
+    ctx.sqlite
+      .prepare(
+        `insert into runs (id,uid,factory_id,work_item_id,agent_id,title,prompt,stage,status,
+           source,harness,model,cost_cents,queued_at,finished_at,created_at,updated_at,metadata)
+         values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        runId,
+        randomUUID(),
+        factory.id,
+        item.id,
+        agent.id,
+        'Failing run',
+        'no-op',
+        'IMPLEMENT',
+        'SUCCEEDED',
+        'MANUAL',
+        'demo',
+        'gpt-5',
+        0,
+        now,
+        now,
+        now,
+        now,
+        metadata,
+      );
+    ctx.sqlite
+      .prepare(
+        `insert into scorer_results (id,scorer_id,run_id,classification,score,passing,reasoning,created_at)
+         values (?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        `scr_${randomUUID()}`,
+        scorer.id,
+        runId,
+        'poor',
+        0,
+        0,
+        'Completed run: no test output; no diff artifact.',
+        now,
+      );
+  }
+  return scorer;
+}
+
+function url(suffix = ''): string {
+  return `/api/app/factories/${FACTORY_UID}/self-improvement${suffix}`;
+}
+
+async function getGroups(ctx: TestContext, cookie: string) {
+  const response = await ctx.app.inject({ method: 'GET', url: url(), headers: { cookie } });
+  expect(response.statusCode).toBe(200);
+  return response.json() as {
+    threshold: number;
+    proposals: unknown[];
+    groups: Array<{ groupKey: string; count: number; eligible: boolean }>;
+  };
+}
+
+describe('self-improvement API', () => {
+  it('requires authentication', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const response = await ctx.app.inject({ method: 'GET', url: url() });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe('authentication_required');
+  });
+
+  it('returns 404 for an unknown factory', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/app/factories/nope/self-improvement',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json().error.code).toBe('resource_not_found');
+  });
+
+  it('lets a viewer list but not create a proposal', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    seedFailures(ctx, 3);
+    const cookie = await loginAs(ctx.app, 'vic@acme.dev');
+    const groups = await getGroups(ctx, cookie);
+    expect(groups.threshold).toBe(3);
+    expect(groups.groups).toHaveLength(1);
+    expect(groups.groups[0]?.count).toBe(3);
+    expect(groups.groups[0]?.eligible).toBe(true);
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: url('/proposals'),
+      headers: { cookie },
+      payload: { groupKey: groups.groups[0]?.groupKey },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.code).toBe('not_authorized');
+  });
+
+  it('creates one proposal for an eligible group and audits the user', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    seedFailures(ctx, 3);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const groups = await getGroups(ctx, cookie);
+    const group = groups.groups[0]!;
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: url('/proposals'),
+      headers: { cookie },
+      payload: { groupKey: group.groupKey },
+    });
+    expect(response.statusCode).toBe(201);
+    const proposal = response.json().proposal as {
+      id: string;
+      status: string;
+      groupKey: string;
+      pullRequestId: string | null;
+      pullRequest: { status: string; branch: string; baseBranch: string } | null;
+    };
+    expect(proposal.status).toBe('OPEN');
+    expect(proposal.groupKey).toBe(group.groupKey);
+    expect(proposal.pullRequestId).not.toBeNull();
+    expect(proposal.pullRequest?.status).toBe('DRAFT');
+    expect(proposal.pullRequest?.baseBranch).toBe('main');
+    expect(proposal.pullRequest?.branch).toMatch(/^self-improvement\//);
+
+    const sam = ctx.db.select().from(users).where(eq(users.email, 'sam@acme.dev')).get()!;
+    const audit = ctx.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'self_improvement.proposal_created'))
+      .all();
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.actorUserId).toBe(sam.id);
+    expect(audit[0]?.subjectId).toBe(proposal.id);
+
+    const again = await ctx.app.inject({
+      method: 'POST',
+      url: url('/proposals'),
+      headers: { cookie },
+      payload: { groupKey: group.groupKey },
+    });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().error.code).toBe('conflict');
+  });
+
+  it('rejects a group below the threshold', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    seedFailures(ctx, 2);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const groups = await getGroups(ctx, cookie);
+    const group = groups.groups[0]!;
+    expect(group.eligible).toBe(false);
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: url('/proposals'),
+      headers: { cookie },
+      payload: { groupKey: group.groupKey },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('invalid_request');
+    expect(ctx.db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+  });
+
+  it('lists proposals by status and validates the status filter', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const factory = factoryFor(ctx);
+    const now = new Date().toISOString();
+    for (const [index, status] of ['OPEN', 'MERGED', 'CLOSED'].entries()) {
+      ctx.db
+        .insert(selfImprovementProposals)
+        .values({
+          id: `sip_test_${index}`,
+          uid: randomUUID(),
+          factoryId: factory.id,
+          status,
+          summary: `${status} proposal`,
+          analysisModel: 'demo-analyzer',
+          runId: null,
+          pullRequestId: null,
+          createdAt: now,
+          groupKey: `group_${index}`,
+        })
+        .run();
+    }
+    const cookie = await loginAs(ctx.app, 'vic@acme.dev');
+
+    const merged = await ctx.app.inject({
+      method: 'GET',
+      url: url('?status=MERGED'),
+      headers: { cookie },
+    });
+    expect(merged.statusCode).toBe(200);
+    expect(merged.json().proposals).toHaveLength(1);
+    expect(merged.json().proposals[0].status).toBe('MERGED');
+
+    const all = await ctx.app.inject({ method: 'GET', url: url(), headers: { cookie } });
+    expect(all.json().proposals).toHaveLength(3);
+
+    const invalid = await ctx.app.inject({
+      method: 'GET',
+      url: url('?status=NOPE'),
+      headers: { cookie },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().error.code).toBe('invalid_request');
+  });
+
+  it('reports an unavailable repository instead of claiming a PR was created', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    seedFailures(ctx, 3);
+    const factory = factoryFor(ctx);
+    const repository = ctx.db
+      .select()
+      .from(repositories)
+      .where(eq(repositories.factoryId, factory.id))
+      .orderBy(repositories.id)
+      .get();
+    if (!repository) throw new Error('seed is missing a repository');
+    ctx.sqlite
+      .prepare('update repositories set local_path=? where id=?')
+      .run(join(ctx.dataDir, 'repos', 'missing'), repository.id);
+
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const groups = await getGroups(ctx, cookie);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: url('/proposals'),
+      headers: { cookie },
+      payload: { groupKey: groups.groups[0]?.groupKey },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('resource_unavailable');
+    expect(response.json().error.details).toMatchObject({ reason: 'repository_unavailable' });
+    expect(ctx.db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+  });
+
+  it('returns 404 for a group key that does not exist', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: url('/proposals'),
+      headers: { cookie },
+      payload: { groupKey: 'missing-group' },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json().error.code).toBe('resource_not_found');
+  });
+});
