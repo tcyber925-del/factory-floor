@@ -1,8 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { computeMetrics, type MetricsRunBreakdown } from '../../src/core/metrics';
 import {
+  computeMetrics,
+  computeMetricsSeries,
+  type MetricsRunBreakdown,
+} from '../../src/core/metrics';
+import {
+  emptyBreakdown,
+  readDailyMetrics,
   rebuildDailyMetrics,
   upsertDailyMetrics,
 } from '../../src/core/metrics-cache';
@@ -172,6 +178,20 @@ describe('rebuildDailyMetrics', () => {
     sqlite.close();
   });
 
+  it('deletes a cached row when the day loses all activity', () => {
+    const { sqlite, db, addWorkItem, addRun } = fixture();
+    const item = addWorkItem('wi_1');
+    addRun({ id: 'run_a', workItemId: item, queuedAt: '2026-01-02T09:00:00.000Z' });
+
+    rebuildDailyMetrics(db, 'fac_1', 3, { now: new Date('2026-01-03T12:00:00.000Z') });
+    expect(cacheRows(db).map((row) => row.date)).toEqual(['2026-01-02']);
+
+    db.delete(runsTable).run();
+    rebuildDailyMetrics(db, 'fac_1', 3, { now: new Date('2026-01-03T12:00:00.000Z') });
+    expect(cacheRows(db)).toHaveLength(0);
+    sqlite.close();
+  });
+
   it('rejects a non-integer day count', () => {
     const { sqlite, db } = fixture();
     expect(() => rebuildDailyMetrics(db, 'fac_1', 2.7)).toThrow(/positive integer/);
@@ -197,6 +217,60 @@ describe('upsertDailyMetrics', () => {
       trigger: 'run_finished',
       rows: 1,
     });
+    sqlite.close();
+  });
+});
+
+describe('computeMetricsSeries', () => {
+  it('matches computeMetrics for each day on the same data', () => {
+    const { sqlite, db, addWorkItem, addRun, addPr } = fixture();
+    const item = addWorkItem('wi_1');
+    addRun({ id: 'run_a', workItemId: item, queuedAt: '2026-01-02T09:00:00.000Z' });
+    addRun({ id: 'run_b', workItemId: item, queuedAt: '2026-01-03T09:00:00.000Z' });
+    addPr({
+      id: 'pr_a',
+      workItemId: item,
+      createdAt: '2026-01-04T09:00:00.000Z',
+      mergedAt: '2026-01-06T09:00:00.000Z',
+    });
+
+    const days = [
+      '2026-01-01',
+      '2026-01-02',
+      '2026-01-03',
+      '2026-01-04',
+      '2026-01-05',
+      '2026-01-06',
+    ];
+    expect(computeMetricsSeries(db, 'fac_1', days)).toEqual(
+      days.map((day) => computeMetrics(db, { factoryId: 'fac_1', from: day, to: day })),
+    );
+    sqlite.close();
+  });
+});
+
+describe('readDailyMetrics', () => {
+  it('merges a legacy empty run_breakdown over the full shape', () => {
+    const { sqlite, db } = fixture();
+    db.insert(metricsDaily)
+      .values({
+        id: 'md_legacy',
+        factoryId: 'fac_1',
+        date: '2026-01-02',
+        runs: 1,
+        runBreakdown: '{}',
+        prsOpened: 0,
+        prsMerged: 0,
+        autonomyMerged: 0,
+        autonomyTotal: 0,
+        medianCycleMinutes: null,
+        medianCostCents: null,
+        updatedAt: START,
+      })
+      .run();
+
+    const rows = readDailyMetrics(db, 'fac_1', '2026-01-02', '2026-01-02');
+    expect(rows[0]?.runBreakdown).toEqual(emptyBreakdown());
     sqlite.close();
   });
 });
@@ -270,8 +344,8 @@ describe('onRunFinished isolation', () => {
       });
       expect(finished.status).toBe('SUCCEEDED');
 
-      // The work-item transition committed before the listener ran, so a
-      // throwing listener cannot roll it back.
+      // The listener ran before the transition; its exception was swallowed, so
+      // the transition still committed.
       const moved = db.select().from(workItems).where(eq(workItems.id, item)).get();
       expect(moved?.stage).toBe('REVIEW');
       expect(db.select().from(metricsDaily).all()).toHaveLength(0);

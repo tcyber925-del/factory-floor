@@ -31,9 +31,12 @@ const runFinishedListeners = new Set<RunFinishedListener>();
 
 /**
  * Registers a post-commit listener for a completed run. Returns an unsubscribe
- * function so a server instance can detach its listeners when it closes. A
- * listener runs after the run's transaction has committed and cannot fail the
- * run: an exception is logged and swallowed.
+ * function so a server instance can detach its listeners when it closes.
+ *
+ * Ordering: the run row and its audit row are committed, `run.updated` is
+ * published, then the listener runs, then work-item transition/attention side
+ * effects. A listener must not assume those transitions have run. An exception
+ * is logged and swallowed, so a listener can never fail a durable run.
  */
 export function onRunFinished(listener: RunFinishedListener): () => void {
   runFinishedListeners.add(listener);
@@ -509,12 +512,6 @@ export function finishRun(
     });
   });
 
-  // The run update and its audit row are committed. Emit the completion hook
-  // before the optional work-item side effects below: a side-effect failure
-  // must not suppress a hook for a run that is already durable. Listener
-  // exceptions are caught and logged inside `emitRunFinished`.
-  emitRunFinished(getRun(db, runId)!);
-
   const factory = db.select().from(factories).where(eq(factories.id, row.factoryId)).get()!;
   events.publish({
     type: 'run.updated',
@@ -533,6 +530,10 @@ export function finishRun(
     },
     events,
   );
+
+  // Both lifecycle events are out and the run is durable. The hook runs before
+  // the work-item side effects so a side-effect failure cannot suppress it.
+  emitRunFinished(getRun(db, runId)!);
 
   // §8.6: a successful run advances, and a blocked review advances too — a
   // blocking review sends the item back to IMPLEMENT so a revision can run.
@@ -647,6 +648,13 @@ export function recoverStaleRuns(
         detail: { uid: row.uid, stage: row.stage, reason: 'stale_timeout' },
       });
     });
+    const factory = db.select().from(factories).where(eq(factories.id, row.factoryId)).get()!;
+    events.publish({
+      type: 'run.updated',
+      factoryId: row.factoryId,
+      factoryUid: factory.uid,
+      data: { runUid: row.uid, status: 'FAILED', recovered: true },
+    });
     recordRunEvent(
       db,
       row.id,
@@ -657,6 +665,9 @@ export function recoverStaleRuns(
       },
       events,
     );
+    // The FAILED row is durable and the lifecycle events are out. Refresh the
+    // cache before the work-item side effects, which may fail independently.
+    emitRunFinished(getRun(db, row.id)!);
     // A recovered run is dead: the work item must not stay ACTIVE in its stage
     // with nothing runnable, or it silently looks healthy forever.
     if (shouldFailWorkItem(db, row.workItemId, workItemStageForRunStage(row.stage))) {
@@ -679,13 +690,6 @@ export function recoverStaleRuns(
         metadata: { runUid: row.uid, recovered: true },
       });
     }
-    const factory = db.select().from(factories).where(eq(factories.id, row.factoryId)).get()!;
-    events.publish({
-      type: 'run.updated',
-      factoryId: row.factoryId,
-      factoryUid: factory.uid,
-      data: { runUid: row.uid, status: 'FAILED', recovered: true },
-    });
     recovered.push(getRun(db, row.id)!);
   }
   return recovered;

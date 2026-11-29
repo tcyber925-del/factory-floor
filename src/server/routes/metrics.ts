@@ -9,6 +9,7 @@ import {
   DAY_MS,
   emptyBreakdown,
   readDailyMetrics,
+  type DailyMetrics,
   type DailyMetricsValues,
 } from '../../core/metrics-cache';
 import type { Db } from '../../db/client';
@@ -29,17 +30,22 @@ const MAX_RANGE_DAYS = 3660;
  * Headline numbers always come from `computeMetrics`, which reads the base
  * tables; no cached row can move one.
  *
- * The chart series is correct by construction and the route is read-only. For
- * every day in `[from, to]` it uses the cached `metrics_daily` row only when
- * that day is present and its `updatedAt` is at least that day's freshness
- * floor: the latest activity timestamp at or before the end of the day, over
- * `runs.queued_at`, `runs.finished_at`, `pull_requests.created_at`,
+ * The route is read-only and the series is complete by construction: exactly
+ * one entry per requested day. Freshness is checked per day. A cached row is
+ * used only when the factory has activity timestamps, the day is present, and
+ * its `updatedAt` is at least that day's freshness floor: the latest activity
+ * timestamp at or before the end of the day, over `runs.queued_at`,
+ * `runs.started_at`, `runs.finished_at`, `pull_requests.created_at`,
  * `pull_requests.first_review_at`, and `pull_requests.merged_at`. Activity on a
  * later day therefore does not invalidate an older cached day, while a run
  * finishing later, a merge, or a first review invalidates the affected day
- * until it is rebuilt. Missing or stale days are computed in place with no
+ * until it is rebuilt. Missing or stale days are computed in one pass with no
  * cache or audit writes, so a partially populated cache can never shorten the
  * series.
+ *
+ * Cost attribution spans a run's whole subtree, so a day's cost can still
+ * change when a later run in that same subtree finishes. The per-day floor does
+ * not see that cross-day dependency; the next rebuild/upsert corrects it.
  *
  * `pull_requests` has no `updated_at` column, and `human_push_count` carries no
  * timestamp, so an update that changes only those fields cannot invalidate a
@@ -96,8 +102,9 @@ export function createMetricsRoutes(deps: { db: Db }) {
           readDailyMetrics(deps.db, factory.id, from, to).map((row) => [row.date, row]),
         );
         const activity = collectActivityTimestamps(deps.db, factory.id);
-        const daily: SeriesDay[] = [];
-        let fromCache = 0;
+        const hasActivity = activity.length > 0;
+        const decisions: { date: string; cached?: DailyMetrics }[] = [];
+        let needsCompute = false;
         let through = 0;
         for (let date = from; date <= to; date = addDays(date, 1)) {
           const endOfDay = `${date}T23:59:59.999Z`;
@@ -106,12 +113,28 @@ export function createMetricsRoutes(deps: { db: Db }) {
           }
           const floor = through > 0 ? activity[through - 1] ?? null : null;
           const cached = cachedByDate.get(date);
-          if (cached && (floor === null || cached.updatedAt >= floor)) {
-            daily.push({ ...cached, source: 'cache' });
+          const usable =
+            hasActivity && cached !== undefined && (floor === null || cached.updatedAt >= floor);
+          decisions.push({ date, cached: usable ? cached : undefined });
+          if (!usable) needsCompute = true;
+        }
+
+        // One scan covers every missing or stale day in the request.
+        const computedByDate = needsCompute
+          ? new Map(
+              computeDailyMetrics(deps.db, factory.id, from, to).map((row) => [row.date, row]),
+            )
+          : new Map<string, DailyMetricsValues>();
+
+        const daily: SeriesDay[] = [];
+        let fromCache = 0;
+        for (const decision of decisions) {
+          if (decision.cached) {
+            daily.push({ ...decision.cached, source: 'cache' });
             fromCache += 1;
             continue;
           }
-          const computed = computeDailyMetrics(deps.db, factory.id, date, date)[0] ?? zeroDay(date);
+          const computed = computedByDate.get(decision.date) ?? zeroDay(decision.date);
           daily.push({ ...computed, updatedAt: null, source: 'computed' });
         }
         const seriesSource =
@@ -139,12 +162,17 @@ interface SeriesDay extends DailyMetricsValues {
 function collectActivityTimestamps(db: Db, factoryId: string): string[] {
   const timestamps: string[] = [];
   const runRows = db
-    .select({ queuedAt: runs.queuedAt, finishedAt: runs.finishedAt })
+    .select({
+      queuedAt: runs.queuedAt,
+      startedAt: runs.startedAt,
+      finishedAt: runs.finishedAt,
+    })
     .from(runs)
     .where(eq(runs.factoryId, factoryId))
     .all();
   for (const row of runRows) {
     timestamps.push(row.queuedAt);
+    if (row.startedAt) timestamps.push(row.startedAt);
     if (row.finishedAt) timestamps.push(row.finishedAt);
   }
   const prRows = db

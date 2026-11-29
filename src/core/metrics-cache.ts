@@ -1,10 +1,14 @@
-import { and, eq, gte, lte } from 'drizzle-orm';
+import { and, eq, gte, inArray, lte } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { metricsDaily } from '../db/schema';
 import { writeAudit } from './audit';
 import { newId } from './ids';
 import { parseJson } from './json';
-import { computeMetrics, type MetricsRunBreakdown } from './metrics';
+import {
+  computeMetricsSeries,
+  type FactoryMetrics,
+  type MetricsRunBreakdown,
+} from './metrics';
 
 export type MetricsCacheTrigger = 'rebuild' | 'run_finished';
 
@@ -59,8 +63,7 @@ function auditRebuild(
   });
 }
 
-function computeDailyRow(db: Db, factoryId: string, date: string): DailyMetricsValues {
-  const metrics = computeMetrics(db, { factoryId, from: date, to: date });
+function dailyRowFromMetrics(metrics: FactoryMetrics, date: string): DailyMetricsValues {
   return {
     date,
     runs: metrics.totalRuns,
@@ -132,7 +135,10 @@ export function upsertDailyMetrics(
   const trigger = options.trigger ?? 'rebuild';
   const actorUserId = options.actorUserId ?? null;
   const timestamp = new Date().toISOString();
-  const row = computeDailyRow(db, factoryId, normalizeDate(date));
+  const day = normalizeDate(date);
+  const metrics = computeMetricsSeries(db, factoryId, [day])[0];
+  if (!metrics) throw new Error('metrics series returned no row for the requested day');
+  const row = dailyRowFromMetrics(metrics, day);
   db.transaction((tx) => {
     persistDailyRow(tx, factoryId, row, timestamp);
     auditRebuild(tx, factoryId, { from: row.date, to: row.date }, trigger, { rows: 1 }, actorUserId);
@@ -156,23 +162,88 @@ export function rebuildDailyMetrics(
   const count = days;
   const end = utcDate(options.now ?? new Date());
   const start = addDays(end, -(count - 1));
-
-  const rows: DailyMetricsValues[] = [];
+  const allDays: string[] = [];
   for (let offset = 0; offset < count; offset += 1) {
-    const row = computeDailyRow(db, factoryId, addDays(start, offset));
-    if (hasActivity(row)) rows.push(row);
+    allDays.push(addDays(start, offset));
   }
+
+  const series = computeMetricsSeries(db, factoryId, allDays);
+  const rows = series
+    .map((metrics, index) => dailyRowFromMetrics(metrics, allDays[index] ?? metrics.from))
+    .filter(hasActivity);
+  const activeDates = new Set(rows.map((row) => row.date));
+  const inactiveDates = allDays.filter((day) => !activeDates.has(day));
 
   const timestamp = new Date().toISOString();
   db.transaction((tx) => {
     for (const row of rows) persistDailyRow(tx, factoryId, row, timestamp);
+    if (inactiveDates.length > 0) {
+      tx.delete(metricsDaily)
+        .where(
+          and(
+            eq(metricsDaily.factoryId, factoryId),
+            inArray(metricsDaily.date, inactiveDates),
+          ),
+        )
+        .run();
+    }
     auditRebuild(
       tx,
       factoryId,
       { from: start, to: end },
       'rebuild',
-      { days: count, rows: rows.length },
+      { days: count, rows: rows.length, deleted: inactiveDates.length },
       options.actorUserId ?? null,
+    );
+  });
+  return rows.length;
+}
+
+/**
+ * Refreshes the supplied days from one scan. A day with no activity deletes its
+ * cached row instead of writing a zero row. One audit row covers the operation.
+ */
+export function upsertDailyMetricsForDays(
+  db: Db,
+  factoryId: string,
+  dates: string[],
+  options: UpsertDailyMetricsOptions = {},
+): number {
+  const days = [...new Set(dates.map(normalizeDate))].sort();
+  if (days.length === 0) return 0;
+
+  const trigger = options.trigger ?? 'run_finished';
+  const actorUserId = options.actorUserId ?? null;
+  const timestamp = new Date().toISOString();
+  const series = computeMetricsSeries(db, factoryId, days);
+  const rows: DailyMetricsValues[] = [];
+  const inactiveDates: string[] = [];
+  series.forEach((metrics, index) => {
+    const day = days[index] ?? metrics.from;
+    const row = dailyRowFromMetrics(metrics, day);
+    if (hasActivity(row)) rows.push(row);
+    else inactiveDates.push(day);
+  });
+
+  db.transaction((tx) => {
+    for (const row of rows) persistDailyRow(tx, factoryId, row, timestamp);
+    if (inactiveDates.length > 0) {
+      tx.delete(metricsDaily)
+        .where(
+          and(
+            eq(metricsDaily.factoryId, factoryId),
+            inArray(metricsDaily.date, inactiveDates),
+          ),
+        )
+        .run();
+    }
+    auditRebuild(
+      tx,
+      factoryId,
+      { from: days[0] ?? '', to: days[days.length - 1] ?? '' },
+      trigger,
+      { days: days.length, rows: rows.length, deleted: inactiveDates.length },
+      actorUserId,
     );
   });
   return rows.length;
@@ -200,7 +271,7 @@ export function readDailyMetrics(
     .map((row) => ({
       date: row.date,
       runs: row.runs,
-      runBreakdown: parseJson<MetricsRunBreakdown>(row.runBreakdown, emptyBreakdown()),
+      runBreakdown: mergeBreakdown(row.runBreakdown),
       prsOpened: row.prsOpened,
       prsMerged: row.prsMerged,
       autonomyMerged: row.autonomyMerged,
@@ -224,16 +295,35 @@ export function computeDailyMetrics(
   const lower = normalizeDate(from);
   const upper = normalizeDate(to);
   if (lower > upper) return [];
-  const rows: DailyMetricsValues[] = [];
-  for (let date = lower; date <= upper; date = addDays(date, 1)) {
-    const row = computeDailyRow(db, factoryId, date);
-    if (hasActivity(row)) rows.push(row);
-  }
-  return rows;
+  const days: string[] = [];
+  for (let date = lower; date <= upper; date = addDays(date, 1)) days.push(date);
+  return computeMetricsSeries(db, factoryId, days)
+    .map((metrics, index) => dailyRowFromMetrics(metrics, days[index] ?? metrics.from))
+    .filter(hasActivity);
 }
 
 export function emptyBreakdown(): MetricsRunBreakdown {
   return { byAgentType: {}, byStatus: {}, bySource: {}, byModel: {}, byHarness: {} };
+}
+
+/**
+ * A legacy row can carry `'{}'` (or a partial object) because the column default
+ * predates the full shape. Merge key by key so readers always see every bucket.
+ */
+function mergeBreakdown(raw: string): MetricsRunBreakdown {
+  const parsed = parseJson<Record<string, unknown>>(raw, {});
+  const empty = emptyBreakdown();
+  const bucket = (value: unknown): Record<string, number> =>
+    value !== null && typeof value === 'object'
+      ? { ...(value as Record<string, number>) }
+      : {};
+  return {
+    byAgentType: { ...empty.byAgentType, ...bucket(parsed.byAgentType) },
+    byStatus: { ...empty.byStatus, ...bucket(parsed.byStatus) },
+    bySource: { ...empty.bySource, ...bucket(parsed.bySource) },
+    byModel: { ...empty.byModel, ...bucket(parsed.byModel) },
+    byHarness: { ...empty.byHarness, ...bucket(parsed.byHarness) },
+  };
 }
 
 /** `YYYY-MM-DD` from a full ISO timestamp or a date already in that form. */

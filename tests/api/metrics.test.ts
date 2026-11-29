@@ -203,27 +203,6 @@ function insertPr(
     );
 }
 
-function insertCacheRange(
-  ctx: TestContext,
-  factoryId: string,
-  from: string,
-  days: number,
-  updatedAt: string,
-): void {
-  const statement = ctx.sqlite.prepare(
-    `insert into metrics_daily
-       (id,factory_id,date,runs,run_breakdown,prs_opened,prs_merged,autonomy_merged,
-        autonomy_total,median_cycle_minutes,median_cost_cents,updated_at)
-     values (?,?,?,?,?,?,?,?,?,?,?,?)`,
-  );
-  ctx.sqlite.transaction(() => {
-    for (let offset = 0; offset < days; offset += 1) {
-      const date = isoAddDays(from, offset);
-      statement.run(`md_${factoryId}_${date}`, factoryId, date, 0, '{}', 0, 0, 0, 0, null, null, updatedAt);
-    }
-  })();
-}
-
 function insertMergedPr(ctx: TestContext): void {
   const workItem = ctx.db
     .select()
@@ -553,10 +532,9 @@ describe('metrics API', () => {
     apps.push(ctx);
     const cookie = await loginAs(ctx.app, 'ada@acme.dev');
     const uid = 'demo-range';
-    const factoryId = createEmptyFactory(ctx, uid);
+    createEmptyFactory(ctx, uid);
     const from = '2020-01-01';
     const to3660 = isoAddDays(from, 3659);
-    insertCacheRange(ctx, factoryId, from, 3660, FRESH);
 
     const accepted = await ctx.app.inject({
       method: 'GET',
@@ -565,6 +543,7 @@ describe('metrics API', () => {
     });
     expect(accepted.statusCode).toBe(200);
     expect(accepted.json().daily).toHaveLength(3660);
+    expect(accepted.json().seriesSource).toBe('computed');
 
     const rejected = await ctx.app.inject({
       method: 'GET',
@@ -608,7 +587,11 @@ describe('metrics API', () => {
     const { from, to } = range();
     const today = utcDate(0);
 
-    insertCache(ctx, factoryId, today, STALE, { runs: 999999 });
+    insertRun(ctx, factoryId, {
+      queuedAt: '2020-01-01T00:00:00.000Z',
+      finishedAt: '2020-01-01T00:00:00.000Z',
+    });
+    insertCache(ctx, factoryId, today, '2026-01-01T00:00:00.000Z', { runs: 999999 });
     const before = await ctx.app.inject({
       method: 'GET',
       url: `/api/app/factories/${uid}/metrics?from=${from}&to=${to}`,

@@ -25,7 +25,7 @@ import { createWebhookIngressRoutes } from './routes/intake-webhooks';
 import { EventBus } from './events';
 import { registerStatic } from './static';
 import { deriveKey } from '../core/crypto';
-import { upsertDailyMetrics } from '../core/metrics-cache';
+import { upsertDailyMetricsForDays } from '../core/metrics-cache';
 import { onRunFinished } from '../core/runs';
 import type { WorkerDeps } from '../core/orchestrator/worker';
 
@@ -138,9 +138,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const detachMetricsCache = onRunFinished((run) => {
     const dates = new Set([run.queuedAt.slice(0, 10)]);
     if (run.finishedAt) dates.add(run.finishedAt.slice(0, 10));
-    for (const date of dates) {
-      upsertDailyMetrics(deps.db, run.factoryId, date, { trigger: 'run_finished' });
-    }
+    upsertDailyMetricsForDays(deps.db, run.factoryId, [...dates], { trigger: 'run_finished' });
   });
   app.addHook('onClose', async () => {
     detachMetricsCache();
