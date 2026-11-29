@@ -144,7 +144,7 @@ unless stated otherwise.
 ## Automated checks
 
 All commands run from the repository root. Every number below was measured on 2026-11-29 against
-`main` at `89efd66`.
+`main` at `89efd66`; the E2E figure was measured on this branch, see ¹.
 
 | Check | Command | Result |
 |---|---|---|
@@ -225,10 +225,10 @@ dashboard headline tiles, the autonomy and cost no-data states, the scorers list
 benchmark results and launch, self-improvement, and scorer CRUD.
 
 If Playwright's bundled browser is unavailable on a host that has a system Chromium, point the
-runner at it rather than skipping the suite:
+runner at it rather than skipping the suite. Recreate the config from the snippet in ¹ above, then:
 
 ```bash
-npx playwright test --config <config with use.launchOptions.executablePath = /usr/bin/chromium>
+npx playwright test --config playwright.local.config.ts
 ```
 
 ## Manual checks
