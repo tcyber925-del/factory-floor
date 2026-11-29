@@ -338,42 +338,44 @@ removed on purpose, and the automatic path's guard denies a draft:
 ```
 
 A draft push still creates a run; only the `review` job is skipped, so "a run exists" proves
-nothing. Read the check (`gh pr checks` exits non-zero for failing or pending checks, so keep that
-from aborting a script):
+nothing. Walk the states in this order — `gh pr checks` exits non-zero for failing or pending
+checks, so keep that from aborting a script:
 
 ```bash
 state=$(gh pr checks <n> --json name,state \
   -q '.[] | select(.name=="review") | .state' || true)
 ```
 
-Only `SUCCESS` means a review was posted. `PENDING` means a run is in flight — wait, do not ask for
-another. Everything else, `FAILURE` included, means no findings were posted: a failed review job is
-allowed by design and says nothing about the diff.
+- `SUCCESS`: a review was posted. Done.
+- `PENDING`: a run is in flight. Wait; do not ask for another.
+- Anything else, `FAILURE` included: no findings were posted. A failed review job is allowed by
+  design and says nothing about the diff.
 
-The briefs now forbid the draft flag, so `synchronize` covers every later push. When a draft still
-slips through, flip it ready and ask once. Both paths need a non-bot actor — the guard denies
-`sender.type == 'Bot'`, and the comment path also needs write access on a non-fork PR — so an agent
-whose token is a GitHub App or bot must have a human post it.
+Before asking, rule out an on-demand review that already ran. Those are attached to the base
+branch, so they never change the PR's `review` check, and `gh pr checks` cannot see them:
+
+```bash
+gh run list --workflow opencode-review.yaml --event issue_comment --limit 10 \
+  --json status,conclusion,displayTitle \
+  -q '.[] | "\(.status)/\(.conclusion // "-") \(.displayTitle)"'
+```
+
+A `completed/success` entry whose `displayTitle` is this PR's title means the review already ran;
+stop. The list cannot be scoped to one PR from the CLI, so when titles collide and the match is
+ambiguous, wait until nothing is running rather than guess.
+
+Otherwise the briefs' draft ban is what prevents this; flip the PR and ask once. Both paths need a
+non-bot actor — the guard denies `sender.type == 'Bot'`, and the comment path also needs write
+access on a non-fork PR — so an agent whose token is a GitHub App or bot must have a human post it.
 
 ```bash
 gh pr ready <n> || true                 # already ready exits non-zero
 gh pr comment <n> --body "/opencode"
 ```
 
-Post it once and then wait. Every run for the PR shares the `opencode-review-<n>` group with
+Ask once and wait. Every run for the PR shares the `opencode-review-<n>` group with
 `cancel-in-progress: true`, so a second request cancels the first, and a push landing in between
-cancels it too. An on-demand run is attached to the base branch, so the PR's `review` check never
-changes and cannot confirm it; check runs instead:
-
-```bash
-gh run list --workflow opencode-review.yaml --event issue_comment --limit 5 \
-  --json status,conclusion,displayTitle \
-  -q '.[] | "\(.status)/\(.conclusion // "-") \(.displayTitle)"'
-```
-
-Match the run by its `displayTitle` (the PR title) before asking, so a second pass over the same
-PR does not post again; when titles collide across PRs and the match is ambiguous, wait until
-nothing is running rather than guess.
+cancels it too.
 
 The command is a literal trigger wherever it appears, including inside backticks. When the sender
 is not a bot, a comment that quotes it starts a run that cancels the push's own. Write "the slash
