@@ -4,7 +4,8 @@ Phase 5 makes the factory measurable. It records what runs cost, what they produ
 they did, and puts those numbers on the factory dashboard. This record states what shipped, how it
 is verified, and what is deliberately absent.
 
-Landed on `main` as nine feature PRs and one fix PR, each squash-merged:
+Landed on `main` as nine feature PRs and one fix PR, each merged with a merge commit (all ten
+have two parents):
 
 | PR | Scope | Merge commit |
 |---|---|---|
@@ -60,11 +61,15 @@ update enforce the vendored scorer schema: 1–20 labels, unique label values, a
 or above the passing score and one below it. Sampling is deterministic — a stable hash of
 `(scorer_id, run_id)` against the integer percentage — so `0` never samples and `100` always does.
 Sampling and dispatch share a unique index, so sampling twice leaves one result and an on-demand
-dispatch replaces the sampled value. Terminal runs only, disabled scorers never sample, and
-benchmark trial work items never dispatch. The judge is pure and deterministic: it reads artifact
-kinds and content (test outcome, review findings naming a file and line, diff scope) and maps the
-result onto the scorer's labels. Results and per-scorer metrics are exposed through the API and
-shown on the run page.
+dispatch replaces the sampled value. Terminal runs only, and disabled scorers never sample.
+Automatic sampling returns early for benchmark trials, so only the scorers selected for a
+benchmark grade its trials; an on-demand dispatch on a trial run is allowed for a selected
+scorer, and no follow-up work-item run is dispatched from a trial. The judge is deterministic: the
+same `(scorer, run, artifacts)` input produces the same verdict twice. It is not side-effect-free
+— it may read an artifact file from disk when the artifact row has no inline content — but it
+never writes. It reads artifact kinds and content (test outcome, review findings naming a file
+and line, diff scope) and maps the result onto the scorer's labels. Results and per-scorer
+metrics are exposed through the API and shown on the run page.
 
 **Benchmarks.** A suite is bound to an implementing agent and carries tasks. Launch requires at
 least two configurations that differ by harness, distinct labels, 1–20 repetitions, and 1–8
@@ -147,7 +152,7 @@ All commands run from the repository root. Every number below was measured on 20
 | Lint | `npm run lint` | exit 0, 0 problems |
 | Unit + API tests | `npm test` | 66 files, 838 tests passing |
 | Production build | `npm run build` | exit 0; 2,636 modules; `dist/web/index.html` 0.39 kB, CSS 25.42 kB (gzip 6.01 kB), JS 1,576.61 kB (gzip 493.77 kB) |
-| E2E | `npm run test:e2e` | 40 tests passing |
+| E2E | `npx playwright test --config playwright.local.config.ts` (system Chromium; `npm run test:e2e` is the bundled-browser equivalent) | 40 tests passing |
 | Production smoke | `PORT=3000 APP_URL=http://localhost:3000 npm start`, then `curl -fsS http://localhost:3000/api/health` | `{"status":"ok","db":"ok","worker":"idle","scheduler":"idle","demoMode":true,...}` |
 
 Phase 5's own coverage:
@@ -256,6 +261,3 @@ Run `npm run dev` and open `http://localhost:5173`. Log in as `ada@acme.dev` / `
   across runs.** Benchmarks compare configurations within one run only.
 - **The build emits a chunk-size warning.** The SPA bundle is one 1.58 MB chunk (493.77 kB gzip),
   above Vite's 500 kB warning threshold. It is a warning, not a failure.
-- **`docs/agents/status.md` still describes Phase 5 as planned.** That file was not updated by
-  this task; this record and the code on `main` are the current state. Updating it is a separate
-  documentation change.
