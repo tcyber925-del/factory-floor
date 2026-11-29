@@ -641,6 +641,106 @@ describe('benchmark API', () => {
     expect(response.json().error.message).toContain('agent');
   });
 
+  it('refuses a follow-up on a benchmark trial run', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie);
+
+    const launched = await launchApi(ctx, cookie, suite.uid, {
+      configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+    });
+    const trial = runningTrial(ctx, launched.body.run!.id);
+    const run = ctx.db.select().from(runs).where(eq(runs.id, trial.runId)).get()!;
+
+    const followup = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/runs/${run.uid}/followups`,
+      headers: { cookie },
+      payload: { prompt: 'Try again with more care.' },
+    });
+    expect(followup.statusCode).toBe(409);
+    expect(followup.json().error.message).toContain('Benchmark trial');
+
+    const runsForItem = ctx.db.select().from(runs).where(eq(runs.workItemId, run.workItemId)).all();
+    expect(runsForItem).toHaveLength(1);
+  });
+
+  it('keeps an in-flight trial cost when a benchmark run is cancelled', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie, {
+      tasks: [
+        { name: 'Refund bug', prompt: 'Fix the refund rounding bug.' },
+        { name: 'Docs typo', prompt: 'Fix the typo in the docs.' },
+      ],
+    });
+
+    const launched = await launchApi(ctx, cookie, suite.uid, {
+      configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+    });
+    const benchmarkRunId = launched.body.run!.id;
+    const inFlight = runningTrial(ctx, benchmarkRunId);
+
+    const cancelled = await ctx.app.inject({
+      method: 'POST',
+      url: benchUrl(`/${suite.uid}/runs/${launched.body.run!.uid}/cancel`),
+      headers: { cookie },
+    });
+    expect(cancelled.statusCode).toBe(200);
+
+    // The worker stops the run and reports what it spent; the trial is already
+    // CANCELLED, so that cost has to be recorded by the hook itself.
+    finishRun(ctx.db, ctx.events, inFlight.runId, {
+      status: 'CANCELLED',
+      costCents: 700,
+      error: 'cancelled by request',
+    });
+
+    const trial = ctx.db.select().from(benchmarkTrials).where(eq(benchmarkTrials.id, inFlight.id)).get();
+    expect(trial?.status).toBe('CANCELLED');
+    expect(trial?.costCents).toBe(700);
+    const benchmarkRun = ctx.db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, benchmarkRunId)).get();
+    expect(benchmarkRun?.totalCostCents).toBe(700);
+  });
+
+  it('refuses a non-IMPLEMENT agent and an agent change mid-run', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie);
+
+    const wrongType = await ctx.app.inject({
+      method: 'PATCH',
+      url: benchUrl(`/${suite.uid}`),
+      headers: { cookie },
+      payload: { agentId: agentNamed(ctx, 'reviewer').id },
+    });
+    expect(wrongType.statusCode).toBe(400);
+    expect(wrongType.json().error.message).toContain('IMPLEMENT');
+
+    const now = new Date().toISOString();
+    ctx.sqlite
+      .prepare(
+        `insert into agents (id,uid,factory_id,name,display_name,agent_type,enabled,created_at,updated_at)
+         values ('agt_second_impl',?,?,'implementer-2','Implementer Two','IMPLEMENT',1,?,?)`,
+      )
+      .run(randomUUID(), factoryIdOf(ctx), now, now);
+
+    await launchApi(ctx, cookie, suite.uid, {
+      configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+    });
+    const midRun = await ctx.app.inject({
+      method: 'PATCH',
+      url: benchUrl(`/${suite.uid}`),
+      headers: { cookie },
+      payload: { agentId: 'agt_second_impl' },
+    });
+    expect(midRun.statusCode).toBe(409);
+    expect(midRun.json().error.message).toContain('active');
+  });
+
   it('lets a viewer read results but not launch or cancel', async () => {
     const ctx = await makeApp();
     apps.push(ctx);

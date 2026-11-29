@@ -289,6 +289,11 @@ describe('benchmark trial dispatch guard', () => {
     expect(isBenchmarkWorkItem('["bug"]')).toBe(false);
     expect(isBenchmarkWorkItem('not json')).toBe(false);
     expect(isBenchmarkWorkItem('{"benchmark":true}')).toBe(false);
+    // The source ref survives a labels edit, so it is checked as well.
+    expect(isBenchmarkWorkItem('[]', '{"benchmarkRunId":"bmr_1","trialId":"bmtl_1"}')).toBe(true);
+    expect(isBenchmarkWorkItem('["bug"]', '{}')).toBe(false);
+    expect(isBenchmarkWorkItem('[]', null)).toBe(false);
+    expect(isBenchmarkWorkItem('[]', 'not json')).toBe(false);
   });
 
   it('dispatches an ordinary IMPLEMENT item but never a benchmark trial', () => {

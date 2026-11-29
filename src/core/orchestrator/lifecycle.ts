@@ -58,10 +58,17 @@ export interface NextDispatchInput {
   isBenchmark: boolean;
 }
 
-/** A benchmark trial work item is labelled `benchmark`; it must never dispatch. */
-export function isBenchmarkWorkItem(labels: string): boolean {
+/**
+ * A benchmark trial work item is labelled `benchmark` and carries the benchmark
+ * ids in its source ref. It must never dispatch, and it cannot be followed up.
+ * The label is the primary signal; the source ref is checked too because a
+ * labels edit could drop `benchmark` and silently re-enable dispatch.
+ */
+export function isBenchmarkWorkItem(labels: string, sourceRef?: string | null): boolean {
   const parsed = parseJson<unknown>(labels, []);
-  return Array.isArray(parsed) && parsed.includes('benchmark');
+  if (Array.isArray(parsed) && parsed.includes('benchmark')) return true;
+  const ref = parseJson<Record<string, unknown>>(sourceRef ?? '', {});
+  return typeof ref.benchmarkRunId === 'string' && ref.benchmarkRunId.length > 0;
 }
 
 /**

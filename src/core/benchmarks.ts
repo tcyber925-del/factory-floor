@@ -331,6 +331,30 @@ export function updateBenchmark(db: Db, benchmarkId: string, patch: UpdateBenchm
     if (!agent || agent.factoryId !== existing.factoryId) {
       throw new AppError('invalid_request', 'Benchmark agent does not belong to this factory', 400);
     }
+    if (agent.agentType !== 'IMPLEMENT') {
+      throw new AppError(
+        'invalid_request',
+        `Benchmark agent type ${agent.agentType} cannot run an IMPLEMENT stage`,
+        400,
+      );
+    }
+    // Trials read the suite's agent as they start, so a change mid-run would
+    // compare two different agents under one configuration.
+    if (patch.agentId !== existing.agentId) {
+      const active = db
+        .select({ id: benchmarkRuns.id })
+        .from(benchmarkRuns)
+        .where(
+          and(
+            eq(benchmarkRuns.benchmarkId, benchmarkId),
+            inArray(benchmarkRuns.status, ['QUEUED', 'RUNNING']),
+          ),
+        )
+        .get();
+      if (active) {
+        throw new AppError('conflict', 'The agent cannot change while a benchmark run is active', 409);
+      }
+    }
   }
   const name = (patch.name ?? existing.name).trim();
   if (name.length === 0) {
@@ -761,6 +785,7 @@ function startTrial(
   }
 
   let created: ReturnType<typeof enqueueRun>;
+  let itemId: string | null = null;
   try {
     const item = createWorkItem(db, {
       factoryId: suite.factoryId,
@@ -771,6 +796,7 @@ function startTrial(
       labels: ['benchmark'],
       sourceRef: { benchmarkRunId: run.id, trialId: trial.id },
     });
+    itemId = item.id;
     transitionWorkItem(db, events, {
       workItemId: item.id,
       actorUserId: null,
@@ -798,6 +824,22 @@ function startTrial(
     // Without this the trial stays PENDING and the benchmark run never
     // finalizes, because nothing will ever finish a run for it.
     const detail = error instanceof Error ? error.message : String(error);
+    if (itemId) {
+      try {
+        // The guard makes the item inert, but leaving it ACTIVE would still
+        // clutter the work list, so settle it here.
+        transitionWorkItem(db, events, {
+          workItemId: itemId,
+          actorUserId: null,
+          toStage: 'CANCELLED',
+          toStatus: 'CANCELLED',
+          toCheckpoint: 'NONE',
+          reason: `benchmark trial ${trial.id} could not start`,
+        });
+      } catch {
+        // The trial failure is the record that matters; the item is inert.
+      }
+    }
     markTrialFailed(db, trial.id, `could not start trial: ${detail}`);
     return false;
   }
@@ -861,6 +903,36 @@ function mean(values: readonly number[]): number | null {
 }
 
 /**
+ * A cancel marks a trial CANCELLED before its run stops, so the normal path
+ * never copies the run's cost. It is still real spend, and a cancelled
+ * benchmark must not under-report it.
+ */
+function recordCancelledTrialCost(db: Db, trial: BenchmarkTrialRow, run: RunDto): void {
+  const costCents = run.costCents ?? 0;
+  if (costCents <= 0) return;
+  db.transaction((tx) => {
+    tx.update(benchmarkTrials)
+      .set({ costCents })
+      .where(eq(benchmarkTrials.id, trial.id))
+      .run();
+    const spent = trialsOf(db, trial.benchmarkRunId)
+      .map((row) => (row.id === trial.id ? costCents : row.costCents))
+      .reduce((sum, value) => sum + value, 0);
+    tx.update(benchmarkRuns)
+      .set({ totalCostCents: spent })
+      .where(eq(benchmarkRuns.id, trial.benchmarkRunId))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'benchmark.trial_cost_recorded',
+      subjectType: 'benchmark_trial',
+      subjectId: trial.id,
+      detail: { benchmarkRunId: trial.benchmarkRunId, runUid: run.uid, costCents },
+    });
+  });
+}
+
+/**
  * The run-finished hook. Scores a completed trial with the benchmark's selected
  * scorers, records the outcome, and starts the next trial. Idempotent: a trial
  * that is no longer RUNNING is ignored, so re-observing a run cannot double-score.
@@ -869,7 +941,14 @@ export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunD
   const trialId = run.metadata.trialId;
   if (typeof trialId !== 'string' || trialId.length === 0) return;
   const trial = db.select().from(benchmarkTrials).where(eq(benchmarkTrials.id, trialId)).get();
-  if (!trial || trial.status !== 'RUNNING' || trial.runId !== run.id) return;
+  // The run id match is the real guard: a terminal trial, or a trial whose run
+  // is not this one, is never re-scored. PENDING is included so a crash between
+  // enqueueing the run and marking the trial RUNNING is still recovered.
+  if (!trial || trial.runId !== run.id) return;
+  if (trial.status !== 'RUNNING' && trial.status !== 'PENDING') {
+    if (trial.status === 'CANCELLED') recordCancelledTrialCost(db, trial, run);
+    return;
+  }
   const benchmarkRun = db
     .select()
     .from(benchmarkRuns)
