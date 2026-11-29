@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { judge } from '../../src/core/scorer-judge';
 import type { ArtifactDto, ArtifactKind, ScorerDto } from '../../src/shared/types';
@@ -61,6 +64,14 @@ const actionableReview = artifact(
 );
 const cleanReview = artifact('REVIEW', 'review.md', '# Review\n\n## Findings\n- None.');
 
+function diffWithFiles(count: number): string {
+  return Array.from(
+    { length: count },
+    (_, index) =>
+      `diff --git a/src/f${index}.ts b/src/f${index}.ts\n+++ b/src/f${index}.ts\n@@ -1 +1 @@`,
+  ).join('\n');
+}
+
 describe('demo judge', () => {
   it('is a pure function of the scorer, run, and artifacts', () => {
     const input = { scorer: scorer(), run: { status: 'SUCCEEDED' as const }, artifacts: [passedTests, scopedDiff, actionableReview] };
@@ -118,5 +129,59 @@ describe('demo judge', () => {
     const first = judge(scorer(), { status: 'SUCCEEDED' }, [passedTests]);
     const second = judge(scorer(), { status: 'SUCCEEDED' }, [passedTests]);
     expect(first).toEqual(second);
+  });
+
+  it('counts a 10-file diff once per file and keeps the scoped band', () => {
+    const verdict = judge(scorer(), { status: 'SUCCEEDED' }, [
+      artifact('DIFF', 'ten.diff', diffWithFiles(10)),
+    ]);
+    expect(verdict.reasoning).toMatch(/diff is scoped to 10 files/i);
+  });
+
+  it('counts a 13-file diff once per file and does not apply the >25 penalty', () => {
+    const verdict = judge(scorer(), { status: 'SUCCEEDED' }, [
+      artifact('DIFF', 'thirteen.diff', diffWithFiles(13)),
+    ]);
+    expect(verdict.reasoning).toMatch(/diff spans 13 files/i);
+    expect(verdict.reasoning).not.toMatch(/26/);
+  });
+
+  it('hydrates a disk-backed artifact above the inline threshold', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scorer-judge-'));
+    try {
+      const file = join(dir, 'test-output.txt');
+      writeFileSync(file, `$ npm test\nAll tests passed\n${'x'.repeat(300 * 1024)}`);
+      const large: ArtifactDto = {
+        ...artifact('TEST_OUTPUT', 'test-output.txt', ''),
+        content: null,
+        path: file,
+      };
+      const verdict = judge(scorer(), { status: 'SUCCEEDED' }, [large]);
+      expect(verdict.reasoning).toMatch(/test output present and passing/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('treats noun-first zero counts as passing', () => {
+    const output = artifact('TEST_OUTPUT', 'test-output.txt', '$ npm test\nErrors: 0\nFailures: 0');
+    expect(judge(scorer(), { status: 'SUCCEEDED' }, [output]).reasoning).toMatch(
+      /test output present and passing/i,
+    );
+  });
+
+  it('treats noun-first nonzero counts as failing', () => {
+    const output = artifact('TEST_OUTPUT', 'test-output.txt', '$ npm test\nErrors: 2\nFailures: 2');
+    expect(judge(scorer(), { status: 'SUCCEEDED' }, [output]).reasoning).toMatch(
+      /reports failures/i,
+    );
+  });
+
+  it('sorts mixed-case artifact names independently of input order', () => {
+    const upper = artifact('TEST_OUTPUT', 'Zeta.TXT', '$ npm test\nAll tests passed');
+    const lower = artifact('DIFF', 'alpha.diff', diffWithFiles(1));
+    expect(judge(scorer(), { status: 'SUCCEEDED' }, [upper, lower])).toEqual(
+      judge(scorer(), { status: 'SUCCEEDED' }, [lower, upper]),
+    );
   });
 });

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import type { ArtifactDto, RunDto, ScorerDto, ScorerLabelDto } from '../shared/types';
 
 export interface ScorerVerdict {
@@ -17,7 +18,24 @@ const PASS_PATTERN =
 const FAIL_PATTERN =
   /\b(?:fail(?:ed|ing|ures?)?|error(?:s)?|not\s+ok|broken)\b|\b[1-9]\d*\s+(?:failed|failures?|failing)\b|exit(?:ed)?\s+(?:with\s+)?(?:code\s+)?[1-9]/i;
 const ACTIONABLE_FINDING = /(?:^|[\s`(])(?:[\w.@/-]+\.[A-Za-z0-9]+):\d+(?::\d+)?/m;
-const DIFF_FILE = /^(?:diff --git |\+\+\+ b\/)/gm;
+const DIFF_HEADER = /^diff --git a\/(.+?) b\/(.+)$/gm;
+const MAX_HYDRATED_ARTIFACT_BYTES = 1_000_000;
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function hydratedContent(artifact: ArtifactDto): string {
+  if (artifact.content !== null) return artifact.content;
+  if (!artifact.path) return '';
+  try {
+    const info = statSync(artifact.path);
+    if (!info.isFile() || info.size > MAX_HYDRATED_ARTIFACT_BYTES) return '';
+    return readFileSync(artifact.path, 'utf8');
+  } catch {
+    return '';
+  }
+}
 
 function contentOf(artifact: ArtifactDto): string {
   return artifact.content ?? '';
@@ -36,13 +54,16 @@ function evidenceDrift(artifacts: readonly ArtifactDto[]): number {
   const digest = createHash('sha256');
   for (const artifact of [...artifacts].sort(
     (a, b) =>
-      a.kind.localeCompare(b.kind) ||
-      a.name.localeCompare(b.name) ||
-      contentOf(a).localeCompare(contentOf(b)),
+      compareText(a.kind, b.kind) ||
+      compareText(a.name, b.name) ||
+      compareText(contentOf(a), contentOf(b)) ||
+      compareText(a.sha256, b.sha256),
   )) {
     digest.update(artifact.kind);
     digest.update('\0');
     digest.update(artifact.name);
+    digest.update('\0');
+    digest.update(artifact.sha256);
     digest.update('\0');
     digest.update(contentOf(artifact));
     digest.update('\0');
@@ -51,8 +72,11 @@ function evidenceDrift(artifacts: readonly ArtifactDto[]): number {
 }
 
 function countChangedFiles(diff: string): number {
-  const matches = diff.match(DIFF_FILE);
-  return matches ? matches.length : 0;
+  const paths = new Set<string>();
+  for (const match of diff.matchAll(DIFF_HEADER)) {
+    paths.add(`${match[1] ?? ''}\0${match[2] ?? ''}`);
+  }
+  return paths.size;
 }
 
 function clamp(value: number): number {
@@ -64,9 +88,17 @@ function clamp(value: number): number {
  * run that failed even though the word "passed" also appears.
  */
 function testOutcome(output: string): 'pass' | 'fail' | 'unknown' {
-  const nonzeroFailures = /\b[1-9]\d*\s+(?:failed|failures?|failing|errors?)\b/i.test(output);
+  const nonzeroFailures =
+    /\b(?:[1-9]\d*\s+(?:failed|failures?|failing|errors?)|(?:failed|failures?|failing|errors?)\s*[:=]?\s*[1-9]\d*)\b/i.test(
+      output,
+    );
+  const zeroFailures =
+    /\b(?:0\s+(?:failed|failures?|errors?)|(?:failed|failures?|errors?)\s*[:=]?\s*0|no\s+(?:failures?|errors?))\b/i.test(
+      output,
+    );
+  if (nonzeroFailures) return 'fail';
+  if (zeroFailures) return 'pass';
   if (
-    nonzeroFailures ||
     /\bnot\s+ok\b/i.test(output) ||
     /exit(?:ed)?\s+(?:with\s+)?(?:code\s+)?[1-9]/i.test(output)
   ) {
@@ -111,8 +143,12 @@ export function judge(
 ): ScorerVerdict {
   const findings: string[] = [];
   let raw = 0;
+  const hydrated = artifacts.map((artifact) => ({
+    ...artifact,
+    content: hydratedContent(artifact),
+  }));
 
-  const testArtifacts = artifactsOf(artifacts, 'TEST_OUTPUT');
+  const testArtifacts = artifactsOf(hydrated, 'TEST_OUTPUT');
   if (testArtifacts.length > 0) {
     const output = testArtifacts.map(contentOf).join('\n');
     const outcome = testOutcome(output);
@@ -128,7 +164,7 @@ export function judge(
     findings.push('no test output');
   }
 
-  const reviewArtifacts = artifactsOf(artifacts, 'REVIEW');
+  const reviewArtifacts = artifactsOf(hydrated, 'REVIEW');
   if (reviewArtifacts.length > 0) {
     const review = reviewArtifacts.map(contentOf).join('\n');
     raw += 0.15;
@@ -146,7 +182,7 @@ export function judge(
     findings.push('no review artifact');
   }
 
-  const diffArtifacts = artifactsOf(artifacts, 'DIFF');
+  const diffArtifacts = artifactsOf(hydrated, 'DIFF');
   if (diffArtifacts.length > 0) {
     const changedFiles = countChangedFiles(diffArtifacts.map(contentOf).join('\n'));
     raw += 0.15;
@@ -165,16 +201,16 @@ export function judge(
     findings.push('no diff artifact');
   }
 
-  if (artifactsOf(artifacts, 'FINDINGS').length > 0) {
+  if (artifactsOf(hydrated, 'FINDINGS').length > 0) {
     raw += 0.05;
     findings.push('findings artifact present');
   }
 
-  if (artifacts.length === 0) {
+  if (hydrated.length === 0) {
     findings.length = 0;
     findings.push('no artifacts were recorded, so there is no evidence to score');
   } else {
-    raw += (evidenceDrift(artifacts) - 0.5) * 0.06;
+    raw += (evidenceDrift(hydrated) - 0.5) * 0.06;
   }
 
   const score = clamp(raw);

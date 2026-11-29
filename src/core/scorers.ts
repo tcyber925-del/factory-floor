@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
-import { agents, runs as runsTable, scorerResults, scorers } from '../db/schema';
+import {
+  agents,
+  benchmarkRuns,
+  benchmarkTrials,
+  runs as runsTable,
+  scorerResults,
+  scorers,
+} from '../db/schema';
 import type {
   RunDto,
   ScorerDto,
@@ -222,6 +229,13 @@ export function createScorer(db: Db, input: CreateScorerInput): ScorerDto {
 export function updateScorer(db: Db, scorerId: string, patch: UpdateScorerInput): ScorerDto {
   const existing = db.select().from(scorers).where(eq(scorers.id, scorerId)).get();
   if (!existing) throw new AppError('resource_not_found', 'Scorer not found', 404);
+  if (existing.sourcePath) {
+    throw new AppError(
+      'conflict',
+      'Definition-backed scorers are read-only; edit the definition file instead',
+      409,
+    );
+  }
   const labels = validateScorerLabels(
     labelSet(patch.labels ?? parseJson<ScorerLabelDto[]>(existing.labels, [])),
     patch.passingScore ?? existing.passingScore,
@@ -269,6 +283,13 @@ export function updateScorer(db: Db, scorerId: string, patch: UpdateScorerInput)
 export function deleteScorer(db: Db, scorerId: string, actorUserId: string | null = null): void {
   const existing = db.select().from(scorers).where(eq(scorers.id, scorerId)).get();
   if (!existing) throw new AppError('resource_not_found', 'Scorer not found', 404);
+  if (existing.sourcePath) {
+    throw new AppError(
+      'conflict',
+      'Definition-backed scorers are read-only; edit the definition file instead',
+      409,
+    );
+  }
   db.transaction((tx) => {
     tx.delete(scorers).where(eq(scorers.id, scorerId)).run();
     writeAudit(tx, {
@@ -381,24 +402,27 @@ export function maybeSample(db: Db, run: RunDto): ScorerResultDto[] {
   if (!isTerminalRunStatus(run.status)) return [];
   if (isBenchmarkRun(run)) return [];
 
-  const agentName = agentNameForRun(db, run);
-  const eligible = db
-    .select()
-    .from(scorers)
-    .where(eq(scorers.factoryId, run.factoryId))
-    .all()
-    .map(toScorerDto)
-    .filter((scorer) => scorer.enabled && scorerAppliesToAgent(scorer, agentName))
-    .filter((scorer) => shouldSample(scorer.id, run.id, scorer.samplingRate));
-  if (eligible.length === 0) return [];
+  const rows = db.select().from(scorers).where(eq(scorers.factoryId, run.factoryId)).all();
+  if (rows.length === 0) return [];
 
+  const agentName = agentNameForRun(db, run);
   const artifacts = listArtifactsForRun(db, run.id);
   const createdAt = new Date().toISOString();
   const results: ScorerResultDto[] = [];
-  let inserted = 0;
+  const insertedIds: string[] = [];
   db.transaction((tx) => {
-    for (const scorer of eligible) {
+    for (const row of rows) {
+      let scorerUid = row.uid;
       try {
+        const scorer = toScorerDto(row);
+        scorerUid = scorer.uid;
+        if (
+          !scorer.enabled ||
+          !scorerAppliesToAgent(scorer, agentName) ||
+          !shouldSample(scorer.id, run.id, scorer.samplingRate)
+        ) {
+          continue;
+        }
         // Re-observing the same terminal run is not a new sampling event. Reuse
         // the persisted row so the id and createdAt stay stable and no second
         // projection audit row is written.
@@ -409,17 +433,18 @@ export function maybeSample(db: Db, run: RunDto): ScorerResultDto[] {
         }
         const verdict = judge(scorer, run, artifacts);
         assertScorerVerdict(scorer, verdict);
-        results.push(upsertResult(tx, scorer, run, verdict, createdAt));
-        inserted += 1;
+        const inserted = upsertResult(tx, scorer, run, verdict, createdAt);
+        results.push(inserted);
+        insertedIds.push(inserted.scorerId);
       } catch (error) {
         // One malformed scorer must not stop the others, and sampling must never
         // leave a partial projection: a throw outside this catch would roll the
         // transaction back, while the run itself is already committed and stays
         // succeeded.
-        console.error(`[scorers] automatic sampling failed for ${scorer.uid}:`, error);
+        console.error(`[scorers] automatic sampling failed for ${scorerUid}:`, error);
       }
     }
-    if (inserted > 0) {
+    if (insertedIds.length > 0) {
       writeAudit(tx, {
         actorUserId: null,
         action: 'scorer.results_sampled',
@@ -429,12 +454,37 @@ export function maybeSample(db: Db, run: RunDto): ScorerResultDto[] {
           projection: 'scorer_results',
           trigger: 'run_finished',
           runUid: run.uid,
-          scorerIds: results.map((result) => result.scorerId),
+          scorerIds: insertedIds,
         },
       });
     }
   });
   return results;
+}
+
+function assertBenchmarkDispatchAllowed(db: Db, scorer: ScorerDto, run: RunDto): void {
+  if (!isBenchmarkRun(run)) return;
+  const trial = db.select().from(benchmarkTrials).where(eq(benchmarkTrials.runId, run.id)).get();
+  if (!trial) {
+    throw new AppError(
+      'conflict',
+      'Benchmark trial run is not linked to a benchmark run; on-demand dispatch is unavailable',
+      409,
+    );
+  }
+  const benchmark = db
+    .select()
+    .from(benchmarkRuns)
+    .where(eq(benchmarkRuns.id, trial.benchmarkRunId))
+    .get();
+  const selected = benchmark ? parseJson<string[]>(benchmark.scorerIds, []) : [];
+  if (!selected.includes(scorer.id)) {
+    throw new AppError(
+      'conflict',
+      'This scorer was not selected for the benchmark run, so on-demand dispatch is unavailable',
+      409,
+    );
+  }
 }
 
 /**
@@ -455,6 +505,7 @@ export function dispatchScorer(db: Db, scorerId: string, runId: string, actorUse
   if (!isTerminalRunStatus(runDto.status)) {
     throw new AppError('conflict', 'Only a terminal run can be scored', 409);
   }
+  assertBenchmarkDispatchAllowed(db, scorer, runDto);
 
   const artifacts = listArtifactsForRun(db, runDto.id);
   const verdict = judge(scorer, runDto, artifacts);
@@ -496,10 +547,10 @@ export function listScorerResults(
     .offset(offset)
     .all();
   const total = db
-    .select({ id: scorerResults.id })
+    .select({ value: count() })
     .from(scorerResults)
     .where(eq(scorerResults.scorerId, scorerId))
-    .all().length;
+    .get()?.value ?? 0;
   return { results: rows.map(toResultDto), total };
 }
 
@@ -517,7 +568,7 @@ export function computeScorerMetrics(db: Db, scorer: ScorerDto): ScorerMetricsDt
     .all()
     .filter((row) => !isBenchmarkRun({ metadata: row.runMetadata }));
 
-  const classifications: Record<string, number> = {};
+  const classifications: Record<string, number> = Object.create(null) as Record<string, number>;
   for (const row of rows) {
     const value = row.result.classification;
     classifications[value] = (classifications[value] ?? 0) + 1;

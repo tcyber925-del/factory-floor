@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   computeScorerMetrics,
   createScorer,
+  deleteScorer,
   dispatchScorer,
   listScorerResults,
   maybeSample,
   samplingBucket,
   shouldSample,
+  updateScorer,
   validateScorerLabels,
 } from '../../src/core/scorers';
 import { getRun } from '../../src/core/runs';
@@ -162,6 +164,30 @@ describe('scorer label validation', () => {
   });
 });
 
+describe('scorer persistence', () => {
+  it('assigns a UUID v4 uid', () => {
+    const { sqlite, db } = fixture();
+    const scorer = makeScorer(db);
+    expect(scorer.uid).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    sqlite.close();
+  });
+
+  it('refuses to update or delete a definition-backed scorer', () => {
+    const { sqlite, db } = fixture();
+    const scorer = makeScorer(db, { sourcePath: 'scorers/quality/scorer.md' });
+
+    expect(() => updateScorer(db, scorer.id, { description: 'changed' })).toThrow(
+      expect.objectContaining({ statusCode: 409, code: 'conflict' }),
+    );
+    expect(() => deleteScorer(db, scorer.id)).toThrow(
+      expect.objectContaining({ statusCode: 409, code: 'conflict' }),
+    );
+    sqlite.close();
+  });
+});
+
 describe('deterministic sampling', () => {
   it('never selects at 0 and always selects at 100', () => {
     expect(shouldSample('sc_1', 'run_1', 0)).toBe(false);
@@ -225,12 +251,13 @@ describe('maybeSample', () => {
     const runId = addRun({ id: 'run_1' });
 
     expect(maybeSample(db, getRun(db, runId)!)).toHaveLength(1);
-    makeScorer(db, { name: 'Second' });
+    const secondScorer = makeScorer(db, { name: 'Second' });
     const secondPass = maybeSample(db, getRun(db, runId)!);
     expect(secondPass).toHaveLength(2);
     expect(new Set(secondPass.map((result) => result.id)).size).toBe(2);
     const audits = db.select().from(auditLog).where(eq(auditLog.action, 'scorer.results_sampled')).all();
     expect(audits).toHaveLength(2);
+    expect(JSON.parse(audits[1]?.detail ?? '{}').scorerIds).toEqual([secondScorer.id]);
     sqlite.close();
   });
 
@@ -290,6 +317,33 @@ describe('maybeSample', () => {
     expect(listScorerResults(db, good.id).total).toBe(1);
     expect(listScorerResults(db, 'sc_bad').total).toBe(0);
     expect(getRun(db, runId)?.status).toBe('SUCCEEDED');
+    sqlite.close();
+  });
+
+  it('keeps sampling when another row has malformed agent_names', () => {
+    const { sqlite, db, addRun } = fixture();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const good = makeScorer(db);
+    sqlite
+      .prepare(
+        `insert into scorers (id,uid,factory_id,name,labels,passing_score,sampling_rate,agent_names)
+         values (?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        'sc_bad_agent',
+        randomUUID(),
+        'fac_1',
+        'Bad agent names',
+        JSON.stringify(LABELS),
+        0.5,
+        100,
+        '{}',
+      );
+    const runId = addRun({ id: 'run_1' });
+
+    const results = maybeSample(db, getRun(db, runId)!);
+    expect(results).toHaveLength(1);
+    expect(listScorerResults(db, good.id).total).toBe(1);
     sqlite.close();
   });
 });
@@ -368,6 +422,44 @@ describe('dispatchScorer', () => {
   });
 });
 
+describe('benchmark dispatch guard', () => {
+  function benchmarkRun(sqlite: ReturnType<typeof fixture>['sqlite'], scorer: ScorerDto, runId: string) {
+    sqlite.exec(`
+      insert into benchmarks (id,uid,factory_id,name) values ('bm_1','${randomUUID()}','fac_1','Bench');
+      insert into benchmark_tasks (id,benchmark_id,name,prompt) values ('bmt_1','bm_1','Task','Do it');
+    `);
+    sqlite
+      .prepare('insert into benchmark_runs (id,uid,benchmark_id,scorer_ids) values (?,?,?,?)')
+      .run('bmr_1', randomUUID(), 'bm_1', JSON.stringify([scorer.id]));
+    sqlite
+      .prepare('insert into benchmark_trials (id,benchmark_run_id,task_id,run_id) values (?,?,?,?)')
+      .run('bmtl_1', 'bmr_1', 'bmt_1', runId);
+  }
+
+  it('allows a benchmark-selected scorer and rejects an unselected one', () => {
+    const { sqlite, db, addRun } = fixture();
+    const selected = makeScorer(db, { name: 'Selected' });
+    const other = makeScorer(db, { name: 'Not selected' });
+    const runId = addRun({ id: 'run_1', metadata: JSON.stringify({ benchmarkRunId: 'bmr_1' }) });
+    benchmarkRun(sqlite, selected, runId);
+
+    expect(dispatchScorer(db, selected.id, runId).scorerId).toBe(selected.id);
+    expect(() => dispatchScorer(db, other.id, runId)).toThrow(
+      expect.objectContaining({ statusCode: 409, code: 'conflict' }),
+    );
+    sqlite.close();
+  });
+
+  it('rejects a benchmark-marked run with no linked trial', () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const runId = addRun({ id: 'run_1', metadata: JSON.stringify({ benchmarkRunId: 'bmr_missing' }) });
+
+    expect(() => dispatchScorer(db, scorer.id, runId)).toThrow(/not linked to a benchmark run/);
+    sqlite.close();
+  });
+});
+
 describe('computeScorerMetrics', () => {
   it('aggregates classifications and excludes benchmark trial runs', () => {
     const { sqlite, db, addRun } = fixture();
@@ -376,13 +468,36 @@ describe('computeScorerMetrics', () => {
     addRun({ id: 'run_2' });
     addRun({ id: 'run_trial', metadata: JSON.stringify({ benchmarkRunId: 'bmr_1' }) });
 
-    for (const id of ['run_1', 'run_2', 'run_trial']) {
-      dispatchScorer(db, scorer.id, id);
-    }
+    dispatchScorer(db, scorer.id, 'run_1');
+    dispatchScorer(db, scorer.id, 'run_2');
+    sqlite
+      .prepare(
+        `insert into scorer_results (id,scorer_id,run_id,classification,score,passing,reasoning,created_at)
+         values (?,?,?,?,?,?,?,?)`,
+      )
+      .run('sr_trial', scorer.id, 'run_trial', 'poor', 0, 0, '', START);
     const metrics = computeScorerMetrics(db, scorer);
     expect(metrics.total).toBe(2);
-    expect(metrics.classifications).toEqual({ poor: 2 });
+    expect({ ...metrics.classifications }).toEqual({ poor: 2 });
     expect(metrics.medianScore).toBe(0);
+    sqlite.close();
+  });
+
+  it('keeps a label named __proto__ as an own classification key', () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db, {
+      labels: [
+        { value: '__proto__', description: '', score: 0 },
+        { value: 'good', description: '', score: 1 },
+      ],
+      passingScore: 0.5,
+    });
+    const runId = addRun({ id: 'run_1' });
+
+    dispatchScorer(db, scorer.id, runId);
+    const metrics = computeScorerMetrics(db, scorer);
+    expect(Object.prototype.hasOwnProperty.call(metrics.classifications, '__proto__')).toBe(true);
+    expect(metrics.classifications['__proto__']).toBe(1);
     sqlite.close();
   });
 });
