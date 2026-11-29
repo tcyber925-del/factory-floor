@@ -119,12 +119,12 @@ unless stated otherwise.
   back. `dispatchScorer` always runs the deterministic demo judge, `scorer.model` is never read,
   and no `unavailable` response exists for a scorer model. The `unavailable` messages that do
   exist belong to benchmark-trial dispatch, not to models.
-- **Run-finished listeners fire before the work-item side effects, not after.** Plan Task 5 Step 3
-  says after `transitionWorkItem`, so a listener observes the settled work item. `finishRun`
-  emits after the transaction commits and the lifecycle events are published, but before the stage
-  advance, with a comment that a side-effect failure must not suppress the hook. A test asserts
-  the listener still runs when the side effect throws. Scorers and the metrics cache read the run,
-  not the item's stage, so the ordering is safe for them.
+- **Run-finished listeners fire before the work-item side effects, not after.** Plan Task 5's
+  “How the hook works” item 2 says after `transitionWorkItem`, so a listener observes the settled
+  work item. `finishRun` emits after the transaction commits and the lifecycle events are
+  published, but before the stage advance, with a comment that a side-effect failure must not
+  suppress the hook. A test asserts the listener still runs when the side effect throws. Scorers
+  and the metrics cache read the run, not the item's stage, so the ordering is safe for them.
 - **Seeded benchmark configurations are display-only.** The seed writes three configurations that
   all use harness `demo`, varying only model and runner, to give the grid three columns, and omits
   `label`. `launchBenchmark` requires configurations to differ by harness and to carry distinct

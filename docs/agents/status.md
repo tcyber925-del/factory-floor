@@ -55,8 +55,8 @@ A suggestion to move these five files to `docs/phases/` was considered and **rej
 - 30+ references exist, of which 9 files are immutable historical records (`.superpowers/sdd/…`
   progress logs and task briefs, `docs/superpowers/plans/…`). They record paths as they were at
   the time; rewriting them would falsify a historical record.
-- 7 live references outside this file (`README.md` x2, `HANDOFF.md` x5), plus the two in this
-  file and the table above, would need editing.
+- 8 live references outside this file (`README.md` x2, `HANDOFF.md` x6), plus the table above,
+  would need editing.
 - The Phase 5 plan instructed creating `docs/PHASE_5_ACCEPTANCE.md`, so a move would also have
   required amending that plan.
 
