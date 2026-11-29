@@ -327,6 +327,70 @@ message queues), then confirms `execution_status: running` — calling the conve
 `/run` endpoint if the server did not start it. Check that field: anything other than `running`
 means the followup did not take.
 
+#### Draft pull requests and the advisory review
+
+Workers used to open the pull request as a draft more often than not, and a draft silently costs
+the advisory review. The automatic triggers are `opened` and `synchronize`; `ready_for_review` was
+removed on purpose, and the automatic path's guard denies a draft:
+
+```bash
+[ "$DRAFT" = "true" ] && deny "draft PR"
+```
+
+A draft push still creates a run; only the `review` job is skipped, so "a run exists" proves
+nothing. Walk the states in this order — `gh pr checks` exits non-zero for failing or pending
+checks, so keep that from aborting a script:
+
+```bash
+state=$(gh pr checks <n> --json name,state \
+  -q '.[] | select(.name=="review") | .state' || true)
+```
+
+- `SUCCESS`: a review was posted. Done.
+- `PENDING`: a run is in flight. Wait; do not ask for another.
+- Anything else, `FAILURE` included: no findings were posted. A failed review job is allowed by
+  design and says nothing about the diff.
+
+Before asking, rule out an on-demand review that already ran. Those are attached to the base
+branch, so they never change the PR's `review` check and `gh pr checks` cannot see them. Their
+output is an issue comment from `github-actions[bot]` that links the run, so compare the newest one
+with the head commit:
+
+```bash
+gh api "repos/<owner>/<repo>/issues/<n>/comments" \
+  -q '[.[] | select(.user.login=="github-actions[bot]") | .created_at] | max'
+gh api "repos/<owner>/<repo>/commits/<head-sha>" -q '.commit.committer.date'
+```
+
+A bot comment newer than the head commit means this commit was reviewed; stop. A push after it
+reopens the question, and a `max` of `null` means no review ever ran.
+
+Otherwise the briefs' draft ban is what prevents this; flip the PR and ask once. Both paths need a
+non-bot actor — the guard denies `sender.type == 'Bot'`, and the comment path also needs write
+access on a non-fork PR — so an agent whose token is a GitHub App or bot must have a human post it.
+
+```bash
+gh pr ready <n> || true                 # already ready exits non-zero
+gh pr comment <n> --body "/opencode"
+```
+
+Ask once and wait. Every run for the PR shares the `opencode-review-<n>` group with
+`cancel-in-progress: true`, so a second request cancels the first, and a push landing in between
+cancels it too.
+
+The command is a literal trigger wherever it appears, including inside backticks. When the sender
+is not a bot, a comment that quotes it starts a run that cancels the push's own. Write "the slash
+command" in prose unless a run is what you want.
+
+`ready-to-review` is a human-facing signal, not a trigger; no workflow reads it. `--force` upserts,
+so re-running is safe:
+
+```bash
+gh label create ready-to-review --color 0E8A16 \
+  --description "PR is verified and waiting for human review" --force
+gh pr edit <n> --add-label ready-to-review
+```
+
 ### 5. Integrate
 
 Merge one pull request at a time, in dependency order, re-running tests after each merge. Merge

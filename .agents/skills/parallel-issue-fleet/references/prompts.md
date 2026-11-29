@@ -61,10 +61,13 @@ Workflow:
 4. Implement only this issue's requirements. Do not touch unrelated code.
 5. Add or update tests and run the relevant verification commands.
 6. Review `git diff` for unrelated changes, regressions, and accidental secrets.
-7. Commit and push only `issue/<n>-<slug>`. Open a pull request against `<base>`.
+7. Commit and push only `issue/<n>-<slug>`. Open a pull request against `<base>` without
+   the draft flag: the advisory review skips drafts and `ready_for_review` does not
+   re-trigger it.
 
 Constraints:
 - Do not merge the pull request. Do not push to `<base>`. Do not force-push.
+- Do not open the pull request as a draft.
 - Do not work on any other issue.
 
 Final report: summary, changed files, branch, commit SHA, test commands and results,
