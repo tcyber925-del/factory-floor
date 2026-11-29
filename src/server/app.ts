@@ -17,6 +17,7 @@ import { createSecretRoutes } from './routes/secrets';
 import { createAttentionRoutes } from './routes/attention';
 import { createMetricsRoutes } from './routes/metrics';
 import { createRunRoutes } from './routes/runs';
+import { createScorerRoutes } from './routes/scorers';
 import { createScheduleRoutes } from './routes/schedules';
 import { createWebhookEndpointRoutes } from './routes/webhooks';
 import { createWorkItemRoutes } from './routes/work-items';
@@ -26,6 +27,7 @@ import { EventBus } from './events';
 import { registerStatic } from './static';
 import { deriveKey } from '../core/crypto';
 import { upsertDailyMetricsForDays } from '../core/metrics-cache';
+import { maybeSample } from '../core/scorers';
 import { onRunFinished } from '../core/runs';
 import type { WorkerDeps } from '../core/orchestrator/worker';
 
@@ -108,6 +110,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createWorkItemRoutes({ db: deps.db, events, config: deps.config }));
   await app.register(createRunRoutes({ db: deps.db, events }));
   await app.register(createMetricsRoutes({ db: deps.db }));
+  await app.register(createScorerRoutes({ db: deps.db }));
   await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createAutomationRoutes({ db: deps.db }));
   await app.register(createScheduleRoutes({ db: deps.db }));
@@ -140,8 +143,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (run.finishedAt) dates.add(run.finishedAt.slice(0, 10));
     upsertDailyMetricsForDays(deps.db, run.factoryId, [...dates], { trigger: 'run_finished' });
   });
+  // Automatic scorer sampling is another independent post-commit projection. It
+  // runs only after the terminal run is durable, and `onRunFinished` swallows a
+  // listener exception so a judge problem can never fail a completed run.
+  const detachScorerSampling = onRunFinished((run) => {
+    maybeSample(deps.db, run);
+  });
   app.addHook('onClose', async () => {
     detachMetricsCache();
+    detachScorerSampling();
   });
 
   if (deps.webRoot) await registerStatic(app, deps.webRoot);

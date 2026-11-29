@@ -301,6 +301,49 @@ export const DELIVERY_OUTCOMES = [
 export type DeliveryOutcome = (typeof DELIVERY_OUTCOMES)[number];
 export const OUTBOX_STATUSES = ['SIMULATED','SENT','FAILED'] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
+export interface ScorerLabelDto {
+  value: string;
+  description: string;
+  score: number;
+}
+
+export interface ScorerDto {
+  id: string;
+  uid: string;
+  factoryId: string;
+  name: string;
+  description: string;
+  agentNames: string[];
+  labels: ScorerLabelDto[];
+  passingScore: number;
+  samplingRate: number;
+  model: string | null;
+  selfImprovement: boolean;
+  instructions: string;
+  enabled: boolean;
+  sourcePath: string | null;
+}
+
+export interface ScorerResultDto {
+  id: string;
+  scorerId: string;
+  runId: string;
+  classification: string;
+  score: number;
+  passing: boolean;
+  reasoning: string;
+  createdAt: string;
+}
+
+export interface ScorerMetricsDto {
+  scorerUid: string;
+  total: number;
+  passing: number;
+  classifications: Record<string, number>;
+  medianScore: number | null;
+  latestAt: string | null;
+}
+
 export const BENCHMARK_RUN_STATUSES = [
   'QUEUED',
   'RUNNING',
