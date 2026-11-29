@@ -38,7 +38,12 @@ function factoryFor(ctx: TestContext) {
   return factory;
 }
 
-function seedFailures(ctx: TestContext, count: number, metadata = '{}') {
+function seedFailures(
+  ctx: TestContext,
+  count: number,
+  metadata = '{}',
+  options: { scorer?: ReturnType<typeof createScorer>; at?: string } = {},
+) {
   const factory = factoryFor(ctx);
   const agent = ctx.db
     .select()
@@ -47,16 +52,18 @@ function seedFailures(ctx: TestContext, count: number, metadata = '{}') {
     .get();
   const item = ctx.db.select().from(workItems).where(eq(workItems.factoryId, factory.id)).get();
   if (!agent || !item) throw new Error('seed is missing an implementer or work item');
-  const scorer = createScorer(ctx.db, {
-    factoryId: factory.id,
-    name: `Quality ${randomUUID().slice(0, 8)}`,
-    labels: LABELS,
-    passingScore: 0.5,
-    samplingRate: 100,
-    agentNames: ['implementer'],
-    selfImprovement: true,
-  });
-  const now = new Date().toISOString();
+  const scorer =
+    options.scorer ??
+    createScorer(ctx.db, {
+      factoryId: factory.id,
+      name: `Quality ${randomUUID().slice(0, 8)}`,
+      labels: LABELS,
+      passingScore: 0.5,
+      samplingRate: 100,
+      agentNames: ['implementer'],
+      selfImprovement: true,
+    });
+  const now = options.at ?? new Date().toISOString();
   for (let index = 0; index < count; index += 1) {
     const runId = `run_${randomUUID()}`;
     ctx.sqlite
@@ -121,6 +128,46 @@ async function getGroups(ctx: TestContext, cookie: string) {
       proposedUid: string | null;
     }>;
   };
+}
+
+function finishTriggerRun(ctx: TestContext): string {
+  const factory = factoryFor(ctx);
+  const agent = ctx.db
+    .select()
+    .from(agents)
+    .where(and(eq(agents.factoryId, factory.id), eq(agents.name, 'implementer')))
+    .get()!;
+  const item = ctx.db.select().from(workItems).where(eq(workItems.factoryId, factory.id)).get()!;
+  const runId = `run_${randomUUID()}`;
+  const now = new Date().toISOString();
+  ctx.sqlite
+    .prepare(
+      `insert into runs (id,uid,factory_id,work_item_id,agent_id,title,prompt,stage,status,
+         source,harness,model,cost_cents,queued_at,finished_at,created_at,updated_at,metadata)
+       values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      runId,
+      randomUUID(),
+      factory.id,
+      item.id,
+      agent.id,
+      'Trigger',
+      'no-op',
+      'IMPLEMENT',
+      'INPROGRESS',
+      'MANUAL',
+      'demo',
+      'gpt-5',
+      0,
+      now,
+      null,
+      now,
+      now,
+      '{}',
+    );
+  finishRun(ctx.db, ctx.events, runId, { status: 'SUCCEEDED' });
+  return runId;
 }
 
 describe('self-improvement API', () => {
@@ -223,43 +270,7 @@ describe('self-improvement API', () => {
     const ctx = await makeApp();
     apps.push(ctx);
     seedFailures(ctx, 3);
-    const factory = factoryFor(ctx);
-    const agent = ctx.db
-      .select()
-      .from(agents)
-      .where(and(eq(agents.factoryId, factory.id), eq(agents.name, 'implementer')))
-      .get()!;
-    const item = ctx.db.select().from(workItems).where(eq(workItems.factoryId, factory.id)).get()!;
-    const runId = `run_${randomUUID()}`;
-    const now = new Date().toISOString();
-    ctx.sqlite
-      .prepare(
-        `insert into runs (id,uid,factory_id,work_item_id,agent_id,title,prompt,stage,status,
-           source,harness,model,cost_cents,queued_at,finished_at,created_at,updated_at,metadata)
-         values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        runId,
-        randomUUID(),
-        factory.id,
-        item.id,
-        agent.id,
-        'Trigger',
-        'no-op',
-        'IMPLEMENT',
-        'INPROGRESS',
-        'MANUAL',
-        'demo',
-        'gpt-5',
-        0,
-        now,
-        null,
-        now,
-        now,
-        '{}',
-      );
-
-    finishRun(ctx.db, ctx.events, runId, { status: 'SUCCEEDED' });
+    finishTriggerRun(ctx);
 
     const proposals = ctx.db.select().from(selfImprovementProposals).all();
     expect(proposals).toHaveLength(1);
@@ -269,7 +280,9 @@ describe('self-improvement API', () => {
   it('marks the proposal MERGED when its pull request is merged', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    seedFailures(ctx, 3);
+    const scorer = seedFailures(ctx, 3, '{}', {
+      at: new Date(Date.now() - 60_000).toISOString(),
+    });
     const cookie = await loginAs(ctx.app, 'sam@acme.dev');
     const groups = await getGroups(ctx, cookie);
     const created = await ctx.app.inject({
@@ -316,7 +329,18 @@ describe('self-improvement API', () => {
     expect(ids).toContain(proposal.id);
 
     const afterMerge = await getGroups(ctx, cookie);
-    expect(afterMerge.groups[0]?.proposedUid).toBeNull();
+    expect(afterMerge.groups).toHaveLength(0);
+
+    finishTriggerRun(ctx);
+    expect(ctx.db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+
+    seedFailures(ctx, 3, '{}', {
+      scorer,
+      at: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const afterNewFailures = await getGroups(ctx, cookie);
+    expect(afterNewFailures.groups[0]?.count).toBe(3);
+    expect(afterNewFailures.groups[0]?.proposedUid).toBeNull();
     const again = await ctx.app.inject({
       method: 'POST',
       url: url('/proposals'),

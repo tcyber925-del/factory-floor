@@ -88,6 +88,11 @@ export function createWorktree(
   }
   mkdirSync(dirname(workspacePath), { recursive: true });
   if (branchExists(repoDir, branch)) {
+    // An older failed attempt may have left the main worktree on this branch;
+    // git refuses to check the same branch out twice.
+    if (run(repoDir, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() === branch) {
+      run(repoDir, ['checkout', base]);
+    }
     run(repoDir, ['worktree', 'add', workspacePath, branch]);
   } else {
     run(repoDir, ['worktree', 'add', '-b', branch, workspacePath, base]);

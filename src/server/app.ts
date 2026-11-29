@@ -158,7 +158,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // visible in the same post-commit pass. `generateProposals` still applies the
   // factory threshold and creates nothing when no group is eligible.
   const detachSelfImprovement = onRunFinished((run) => {
-    generateProposals(deps.db, events, run.factoryId, { dataDir: deps.config.dataDir });
+    generateProposals(deps.db, events, run.factoryId, {
+      dataDir: deps.config.dataDir,
+      logger: app.log,
+    });
   });
   app.addHook('onClose', async () => {
     detachMetricsCache();

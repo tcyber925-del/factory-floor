@@ -116,6 +116,7 @@ function fixture(options: FixtureOptions = {}) {
     runId: string;
     reasoning: string;
     passing?: boolean;
+    createdAt?: string;
   }): string {
     const id = `scr_${randomUUID()}`;
     sqlite
@@ -131,7 +132,7 @@ function fixture(options: FixtureOptions = {}) {
         input.passing ? 1 : 0,
         input.passing ? 1 : 0,
         input.reasoning,
-        START,
+        input.createdAt ?? START,
       );
     return id;
   }
@@ -417,6 +418,32 @@ describe('proposal creation', () => {
     expect(existsSync(staleWorkspace)).toBe(false);
   });
 
+  it('recovers when the main repo is left on the proposal branch', () => {
+    const { db, dataDir, repoPath, addRun, addResult } = fixture();
+    const scorer = makeScorer(db, { name: 'Main branch left' });
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const firstPr = db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.id, first.pullRequestId!))
+      .get()!;
+    git(repoPath, ['checkout', firstPr.branch]);
+    expect(git(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe(firstPr.branch);
+
+    db.delete(pullRequests).where(eq(pullRequests.id, firstPr.id)).run();
+    db.delete(workItems).where(eq(workItems.id, firstPr.workItemId)).run();
+    db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
+
+    const second = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    expect(second.uid).not.toBe(first.uid);
+    expect(git(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('main');
+  });
+
   it('prunes a stale worktree registration whose directory disappeared', () => {
     const { db, dataDir, repoPath, addRun, addResult } = fixture();
     const scorer = makeScorer(db, { name: 'Prune stale' });
@@ -486,8 +513,19 @@ describe('proposal creation', () => {
       db.select().from(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).get()
         ?.status,
     ).toBe('CLOSED');
+    expect(groupFailures(db, 'fac_1')).toHaveLength(0);
 
+    const later = new Date(Date.now() + 60_000).toISOString();
+    for (const id of ['run_4', 'run_5', 'run_6']) {
+      addResult({
+        scorerId: scorer.id,
+        runId: addRun({ id }),
+        reasoning: FAILING,
+        createdAt: later,
+      });
+    }
     const reopened = groupFailures(db, 'fac_1')[0]!;
+    expect(reopened.count).toBe(3);
     expect(reopened.proposedUid).toBeNull();
     expect(reopened.eligible).toBe(true);
 
@@ -498,6 +536,39 @@ describe('proposal creation', () => {
       db.select().from(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).get()
         ?.status,
     ).toBe('CLOSED');
+  });
+
+  it('logs and skips a conflicting group without aborting the others', () => {
+    const { db, sqlite, dataDir, addRun, addResult } = fixture();
+    const firstScorer = makeScorer(db, { name: 'Conflict A' });
+    const secondScorer = makeScorer(db, { name: 'Conflict B' });
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: firstScorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    for (const id of ['run_4', 'run_5', 'run_6']) {
+      addResult({ scorerId: secondScorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const conflicting = groupFailures(db, 'fac_1')[0]!;
+    sqlite.exec(`
+      create trigger duplicate_logged_proposal before insert on self_improvement_proposals
+      when NEW.group_key = '${conflicting.groupKey.replace(/'/g, "''")}'
+      begin
+        insert into self_improvement_proposals
+          (id, uid, factory_id, status, summary, analysis_model, run_id, pull_request_id, created_at, group_key)
+        values
+          ('sip_logged', 'logged-uid', NEW.factory_id, NEW.status, NEW.summary,
+           NEW.analysis_model, NEW.run_id, NEW.pull_request_id, NEW.created_at, NEW.group_key);
+      end;
+    `);
+    const warnings: Array<{ obj: unknown; msg: string }> = [];
+    const result = generateProposals(db, new EventBus(), 'fac_1', {
+      dataDir,
+      logger: { warn: (obj, msg) => warnings.push({ obj, msg }) },
+    });
+    expect(result.created).toHaveLength(1);
+    expect(result.skipped).toContain(conflicting.groupKey);
+    expect(warnings).toHaveLength(1);
+    expect((warnings[0]?.obj as { code?: string }).code).toBe('conflict');
   });
 
   it('rolls back the work item and PR when the proposal insert conflicts', () => {

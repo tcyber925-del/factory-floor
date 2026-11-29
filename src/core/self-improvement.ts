@@ -22,7 +22,7 @@ import type {
 } from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
-import { commitAll, createSeededBranch, createWorktree, diffAgainstBase, removeWorktree } from './git';
+import { commitAll, createWorktree, diffAgainstBase, removeWorktree } from './git';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { isBenchmarkRun } from './metrics';
@@ -49,6 +49,10 @@ export interface CreateProposalOptions {
   actorUserId?: string | null;
   /** Overrides the default first-repository selection. */
   repositoryId?: string;
+}
+
+export interface GenerateProposalsOptions extends CreateProposalOptions {
+  logger?: { warn: (obj: unknown, msg: string) => void };
 }
 
 export interface GenerateProposalsResult {
@@ -95,7 +99,7 @@ export function failurePattern(reasoning: string): string {
   const chosen = negatives.length > 0 ? negatives : findings;
   const normalized = chosen
     .map((finding) => finding.replace(/\d+/g, 'N'))
-    .sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return normalized.length > 0 ? normalized.join('; ') : 'unspecified failure';
 }
 
@@ -232,19 +236,28 @@ export function groupFailures(db: Db, factoryId: string): FailureGroupDto[] {
     .where(and(eq(scorers.factoryId, factoryId), eq(scorerResults.passing, false)))
     .all();
 
+  const proposalRows = db
+    .select({
+      uid: selfImprovementProposals.uid,
+      groupKey: selfImprovementProposals.groupKey,
+      status: selfImprovementProposals.status,
+      createdAt: selfImprovementProposals.createdAt,
+    })
+    .from(selfImprovementProposals)
+    .where(eq(selfImprovementProposals.factoryId, factoryId))
+    .all();
   const proposed = new Map(
-    db
-      .select({ uid: selfImprovementProposals.uid, groupKey: selfImprovementProposals.groupKey })
-      .from(selfImprovementProposals)
-      .where(
-        and(
-          eq(selfImprovementProposals.factoryId, factoryId),
-          eq(selfImprovementProposals.status, 'OPEN'),
-        ),
-      )
-      .all()
+    proposalRows
+      .filter((row) => row.status === 'OPEN')
       .map((row) => [row.groupKey, row.uid] as const),
   );
+  const latestProposal = new Map<string, { status: string; createdAt: string }>();
+  for (const row of proposalRows) {
+    const current = latestProposal.get(row.groupKey);
+    if (!current || row.createdAt > current.createdAt) {
+      latestProposal.set(row.groupKey, { status: row.status, createdAt: row.createdAt });
+    }
+  }
 
   const groups = new Map<string, FailureGroupDto>();
   for (const row of rows) {
@@ -252,6 +265,11 @@ export function groupFailures(db: Db, factoryId: string): FailureGroupDto[] {
     if (isBenchmarkRun({ metadata: row.run.metadata })) continue;
     const pattern = failurePattern(row.result.reasoning);
     const groupKey = groupKeyFor(row.scorer.id, row.agent?.id ?? null, pattern);
+    // A resolved proposal closes the window: only failures after it can make
+    // the group eligible again. An OPEN proposal already blocks the group, so
+    // its historical failures stay visible.
+    const latest = latestProposal.get(groupKey);
+    if (latest && latest.status !== 'OPEN' && row.result.createdAt <= latest.createdAt) continue;
     const existing = groups.get(groupKey);
     if (existing) {
       existing.count += 1;
@@ -515,7 +533,8 @@ export function createProposal(
 
   let diff: ReturnType<typeof diffAgainstBase> | null = null;
   try {
-    createSeededBranch(repoDir, branch, baseBranch, commitMessage);
+    // `createWorktree` creates the branch from base when it is missing, so no
+    // separate checkout of the main repository is needed.
     createWorktree(repoDir, workspace, branch, baseBranch);
     const suggestionPath = writeSuggestionDocument(workspace, {
       scorerName: current.scorerName,
@@ -684,13 +703,14 @@ export function createProposal(
 /**
  * Creates a proposal for every eligible group that does not have one yet. A
  * conflict from a concurrent creator is treated as a skip, because the unique
- * `(factory_id, group_key)` index is the real guard.
+ * `(factory_id, group_key)` index is the real guard. Per-group operational
+ * errors are logged and skipped so one bad repository cannot block the rest.
  */
 export function generateProposals(
   db: Db,
   events: EventPublisher,
   factoryId: string,
-  options: CreateProposalOptions,
+  options: GenerateProposalsOptions,
 ): GenerateProposalsResult {
   const created: SelfImprovementProposalDto[] = [];
   const skipped: string[] = [];
@@ -702,11 +722,18 @@ export function generateProposals(
     try {
       created.push(createProposal(db, events, group, options));
     } catch (error) {
-      if (error instanceof AppError && error.code === 'conflict') {
-        skipped.push(group.groupKey);
-        continue;
-      }
-      throw error;
+      if (!(error instanceof AppError)) throw error;
+      // An internal error is a bug, not a per-group operational failure.
+      if (error.code === 'internal_error') throw error;
+      options.logger?.warn(
+        {
+          groupKey: group.groupKey,
+          code: error.code,
+          reason: (error.details as { reason?: string } | null)?.reason,
+        },
+        'self-improvement proposal skipped',
+      );
+      skipped.push(group.groupKey);
     }
   }
   return { created, skipped };
