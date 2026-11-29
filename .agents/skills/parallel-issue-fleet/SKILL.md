@@ -371,6 +371,10 @@ gh api "repos/<owner>/<repo>/actions/runs?event=issue_comment&per_page=20" \
 Any `in_progress` or `queued` entry means wait. The same applies to a push landing between the
 check and the comment: it starts a `synchronize` run that the comment would cancel.
 
+The command is a literal trigger wherever it appears, including inside backticks. A review response
+that quotes it starts a run, which then cancels the push's own run. Write "the slash command" in
+prose unless a run is what you want.
+
 Both paths also need a non-bot actor: the guard denies `sender.type == 'Bot'` on `pull_request`,
 and the comment path additionally needs write access on a non-fork PR. An agent whose token is a
 GitHub App or bot is denied — have a human collaborator post the comment.
