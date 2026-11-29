@@ -347,7 +347,8 @@ state=$(gh pr checks <n> --json name,state \
 ```
 
 `SUCCESS` and `FAILURE` mean the review ran. `PENDING` means a run is in flight — wait, do not ask
-for another. `SKIPPED`, `CANCELLED`, `TIMED_OUT`, `STALE`, or no output mean it did not run;
+for another. Everything else, including `SKIPPED`, `CANCELLED`, `TIMED_OUT`, `STALE`, `NEUTRAL`,
+`STARTUP_FAILURE`, `ACTION_REQUIRED` and no output at all, means it did not run;
 `cancel-in-progress` makes `CANCELLED` common.
 
 The briefs now forbid the draft flag, so `synchronize` covers every later push. When a draft still
@@ -369,11 +370,13 @@ see it; treat any queued or in-progress `opencode-review` run as yours if you ha
 
 ```bash
 gh run list --workflow opencode-review.yaml --limit 5 \
-  --json event,status -q '.[] | select(.status != "completed") | .status'
+  --json event,status,conclusion,displayTitle \
+  -q '.[] | "\(.event) \(.status)/\(.conclusion // "-") \(.displayTitle)"'
 ```
 
-An on-demand review does not update the `review` check on the head SHA either, so confirm it from
-that run list rather than from `gh pr checks`.
+The query is repository-wide, so read `displayTitle` to find the PR when several are in flight. An
+on-demand review does not update the `review` check on the head SHA either, so confirm its outcome
+from this list rather than from `gh pr checks`.
 
 The command is a literal trigger wherever it appears, including inside backticks. When the sender
 is not a bot, a comment that quotes it starts a run, which cancels the push's own run. Write "the
