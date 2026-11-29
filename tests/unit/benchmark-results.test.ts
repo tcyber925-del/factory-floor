@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { summarizeOutcomes, type TrialOutcome } from '../../src/core/benchmark-results';
+import { summarizeOutcomes, trialPassing, type TrialOutcome } from '../../src/core/benchmark-results';
 import type { BenchmarkConfiguration } from '../../src/core/benchmarks';
 
 function config(harness: string, overrides: Partial<BenchmarkConfiguration> = {}): BenchmarkConfiguration {
@@ -35,6 +35,37 @@ function scored(
   );
 }
 
+describe('trialPassing', () => {
+  it('is not measured when a selected scorer produced no result', () => {
+    // One of two scorers never dispatched: an infrastructure gap, not a fail.
+    expect(trialPassing('SUCCEEDED', ['s1', 's2'], [{ scorerId: 's1', passing: true }])).toBeNull();
+  });
+
+  it('fails only when every selected scorer reported and one failed', () => {
+    expect(
+      trialPassing('SUCCEEDED', ['s1', 's2'], [
+        { scorerId: 's1', passing: true },
+        { scorerId: 's2', passing: false },
+      ]),
+    ).toBe(false);
+  });
+
+  it('passes when every selected scorer reported a pass', () => {
+    expect(
+      trialPassing('SUCCEEDED', ['s1', 's2'], [
+        { scorerId: 's1', passing: true },
+        { scorerId: 's2', passing: true },
+      ]),
+    ).toBe(true);
+  });
+
+  it('is not measured without selected scorers or without a successful run', () => {
+    expect(trialPassing('SUCCEEDED', [], [])).toBeNull();
+    expect(trialPassing('FAILED', ['s1'], [{ scorerId: 's1', passing: true }])).toBeNull();
+    expect(trialPassing('CANCELLED', ['s1'], [])).toBeNull();
+  });
+});
+
 describe('benchmark result summary', () => {
   it('recommends the configuration with the highest mean score', () => {
     const summary = summarizeOutcomes([
@@ -44,6 +75,15 @@ describe('benchmark result summary', () => {
     ]);
     expect(summary.recommendation?.label).toBe('anthropic');
     expect(summary.recommendation?.meanScore).toBeCloseTo(0.825);
+  });
+
+  it('keeps tasks in the order their trials were created', () => {
+    // Ids are prefixed ULIDs, so a lexical sort would reorder them.
+    const summary = summarizeOutcomes([
+      outcome({ taskId: 'bmt_z', taskName: 'Second task' }),
+      outcome({ taskId: 'bmt_a', taskName: 'First task' }),
+    ]);
+    expect(summary.tasks.map((task) => task.taskId)).toEqual(['bmt_z', 'bmt_a']);
   });
 
   it('does not let a one-of-ten configuration outrank one that completes all ten', () => {

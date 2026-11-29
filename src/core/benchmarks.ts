@@ -338,22 +338,22 @@ export function updateBenchmark(db: Db, benchmarkId: string, patch: UpdateBenchm
         400,
       );
     }
-    // Trials read the suite's agent as they start, so a change mid-run would
-    // compare two different agents under one configuration.
-    if (patch.agentId !== existing.agentId) {
-      const active = db
-        .select({ id: benchmarkRuns.id })
-        .from(benchmarkRuns)
-        .where(
-          and(
-            eq(benchmarkRuns.benchmarkId, benchmarkId),
-            inArray(benchmarkRuns.status, ['QUEUED', 'RUNNING']),
-          ),
-        )
-        .get();
-      if (active) {
-        throw new AppError('conflict', 'The agent cannot change while a benchmark run is active', 409);
-      }
+  }
+  // Clearing the agent is a change too: later trials would fail with "suite has
+  // no agent", so it is blocked mid-run exactly like swapping it.
+  if (patch.agentId !== undefined && patch.agentId !== existing.agentId) {
+    const active = db
+      .select({ id: benchmarkRuns.id })
+      .from(benchmarkRuns)
+      .where(
+        and(
+          eq(benchmarkRuns.benchmarkId, benchmarkId),
+          inArray(benchmarkRuns.status, ['QUEUED', 'RUNNING']),
+        ),
+      )
+      .get();
+    if (active) {
+      throw new AppError('conflict', 'The agent cannot change while a benchmark run is active', 409);
     }
   }
   const name = (patch.name ?? existing.name).trim();
@@ -784,7 +784,6 @@ function startTrial(
     return false;
   }
 
-  let created: ReturnType<typeof enqueueRun>;
   let itemId: string | null = null;
   try {
     const item = createWorkItem(db, {
@@ -803,7 +802,7 @@ function startTrial(
       toStage: 'IMPLEMENT',
       reason: `benchmark trial ${trial.id} started`,
     });
-    created = enqueueRun(db, events, {
+    const created = enqueueRun(db, events, {
       factoryId: suite.factoryId,
       workItemId: item.id,
       agentId: agent.id,
@@ -819,6 +818,21 @@ function startTrial(
         trialId: trial.id,
         configuration,
       },
+    });
+    // Inside the try: a failure here must fail the trial too, or the run would
+    // wait on a PENDING trial that nothing will ever finish.
+    db.transaction((tx) => {
+      tx.update(benchmarkTrials)
+        .set({ status: 'RUNNING', runId: created.id })
+        .where(eq(benchmarkTrials.id, trial.id))
+        .run();
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'benchmark.trial_started',
+        subjectType: 'benchmark_trial',
+        subjectId: trial.id,
+        detail: { benchmarkRunId: run.id, runUid: created.uid, harness: configuration.harness },
+      });
     });
   } catch (error) {
     // Without this the trial stays PENDING and the benchmark run never
@@ -843,20 +857,6 @@ function startTrial(
     markTrialFailed(db, trial.id, `could not start trial: ${detail}`);
     return false;
   }
-
-  db.transaction((tx) => {
-    tx.update(benchmarkTrials)
-      .set({ status: 'RUNNING', runId: created.id })
-      .where(eq(benchmarkTrials.id, trial.id))
-      .run();
-    writeAudit(tx, {
-      actorUserId: null,
-      action: 'benchmark.trial_started',
-      subjectType: 'benchmark_trial',
-      subjectId: trial.id,
-      detail: { benchmarkRunId: run.id, runUid: created.uid, harness: configuration.harness },
-    });
-  });
   return true;
 }
 
@@ -941,10 +941,12 @@ export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunD
   const trialId = run.metadata.trialId;
   if (typeof trialId !== 'string' || trialId.length === 0) return;
   const trial = db.select().from(benchmarkTrials).where(eq(benchmarkTrials.id, trialId)).get();
-  // The run id match is the real guard: a terminal trial, or a trial whose run
-  // is not this one, is never re-scored. PENDING is included so a crash between
-  // enqueueing the run and marking the trial RUNNING is still recovered.
-  if (!trial || trial.runId !== run.id) return;
+  // The run carries this trial's id, so a PENDING trial with no runId yet is
+  // this trial's own run: adopting it recovers a crash between enqueueing the
+  // run and marking the trial RUNNING. Any other mismatch is not ours to score.
+  if (!trial) return;
+  const ownsRun = trial.runId === run.id || (trial.runId === null && trial.status === 'PENDING');
+  if (!ownsRun) return;
   if (trial.status !== 'RUNNING' && trial.status !== 'PENDING') {
     if (trial.status === 'CANCELLED') recordCancelledTrialCost(db, trial, run);
     return;
@@ -978,6 +980,7 @@ export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunD
     tx.update(benchmarkTrials)
       .set({
         status,
+        runId: run.id,
         score: mean(scores),
         costCents: run.costCents ?? 0,
         error: succeeded ? null : (run.error ?? `run ${run.status.toLowerCase()}`),

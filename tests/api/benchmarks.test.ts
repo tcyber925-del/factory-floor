@@ -705,6 +705,33 @@ describe('benchmark API', () => {
     expect(benchmarkRun?.totalCostCents).toBe(700);
   });
 
+  it('adopts a run whose trial never reached RUNNING', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie);
+
+    const launched = await launchApi(ctx, cookie, suite.uid, {
+      configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+    });
+    const benchmarkRunId = launched.body.run!.id;
+    const inFlight = runningTrial(ctx, benchmarkRunId);
+
+    // A crash between enqueueing the run and marking the trial RUNNING leaves
+    // the trial PENDING with no runId; the run still finishes.
+    ctx.sqlite
+      .prepare(`update benchmark_trials set status = 'PENDING', run_id = null where id = ?`)
+      .run(inFlight.id);
+    completeTrial(ctx, inFlight.runId, 90);
+
+    const trial = ctx.db.select().from(benchmarkTrials).where(eq(benchmarkTrials.id, inFlight.id)).get();
+    expect(trial?.status).toBe('SUCCEEDED');
+    expect(trial?.runId).toBe(inFlight.runId);
+    const benchmarkRun = ctx.db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, benchmarkRunId)).get();
+    expect(benchmarkRun?.status).toBe('SUCCEEDED');
+    expect(benchmarkRun?.totalCostCents).toBe(90);
+  });
+
   it('refuses a non-IMPLEMENT agent and an agent change mid-run', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
@@ -739,6 +766,27 @@ describe('benchmark API', () => {
     });
     expect(midRun.statusCode).toBe(409);
     expect(midRun.json().error.message).toContain('active');
+
+    // Clearing the agent mid-run is just as bad: later trials would fail.
+    const cleared = await ctx.app.inject({
+      method: 'PATCH',
+      url: benchUrl(`/${suite.uid}`),
+      headers: { cookie },
+      payload: { agentId: null },
+    });
+    expect(cleared.statusCode).toBe(409);
+    expect(cleared.json().error.message).toContain('active');
+
+    // With no active run the same patch is allowed.
+    const idle = await createSuiteApi(ctx, cookie);
+    const clearedIdle = await ctx.app.inject({
+      method: 'PATCH',
+      url: benchUrl(`/${idle.uid}`),
+      headers: { cookie },
+      payload: { agentId: null },
+    });
+    expect(clearedIdle.statusCode).toBe(200);
+    expect(clearedIdle.json().benchmark.agentId).toBeNull();
   });
 
   it('lets a viewer read results but not launch or cancel', async () => {

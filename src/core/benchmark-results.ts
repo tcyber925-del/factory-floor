@@ -220,34 +220,35 @@ export function summarizeOutcomes(outcomes: readonly TrialOutcome[]): {
         bucket: [outcome],
       });
   }
-  const tasks: TaskConfigurationGrid[] = [...taskGroups.values()]
-    .sort((a, b) => a.taskId.localeCompare(b.taskId))
-    .map((group) => {
-      const byConfiguration = new Map<string, TrialOutcome[]>();
-      for (const outcome of group.bucket) {
-        const key = groupKey(outcome.configuration);
-        const bucket = byConfiguration.get(key);
-        if (bucket) bucket.push(outcome);
-        else byConfiguration.set(key, [outcome]);
-      }
-      const cells = [...byConfiguration.values()]
-        .map((bucket) => {
-          const first = bucket[0];
-          if (!first) return null;
-          const scores = bucket
-            .map((outcome) => outcome.score)
-            .filter((score): score is number => score !== null);
-          return {
-            label: first.configuration.label,
-            meanScore: mean(scores),
-            trials: bucket.length,
-            completed: bucket.filter((outcome) => outcome.status === 'SUCCEEDED').length,
-          };
-        })
-        .filter((cell): cell is NonNullable<typeof cell> => cell !== null)
-        .sort((a, b) => a.label.localeCompare(b.label));
-      return { taskId: group.taskId, taskName: group.taskName, configurations: cells };
-    });
+  // Task ids are prefixed ULIDs, so sorting them is not creation order. The
+  // caller supplies trials in creation order (`listTrials` orders by rowid) and
+  // the grid keeps that order.
+  const tasks: TaskConfigurationGrid[] = [...taskGroups.values()].map((group) => {
+    const byConfiguration = new Map<string, TrialOutcome[]>();
+    for (const outcome of group.bucket) {
+      const key = groupKey(outcome.configuration);
+      const bucket = byConfiguration.get(key);
+      if (bucket) bucket.push(outcome);
+      else byConfiguration.set(key, [outcome]);
+    }
+    const cells = [...byConfiguration.values()]
+      .map((bucket) => {
+        const first = bucket[0];
+        if (!first) return null;
+        const scores = bucket
+          .map((outcome) => outcome.score)
+          .filter((score): score is number => score !== null);
+        return {
+          label: first.configuration.label,
+          meanScore: mean(scores),
+          trials: bucket.length,
+          completed: bucket.filter((outcome) => outcome.status === 'SUCCEEDED').length,
+        };
+      })
+      .filter((cell): cell is NonNullable<typeof cell> => cell !== null)
+      .sort((a, b) => a.label.localeCompare(b.label));
+    return { taskId: group.taskId, taskName: group.taskName, configurations: cells };
+  });
 
   return {
     recommendation,
@@ -262,6 +263,26 @@ export function summarizeOutcomes(outcomes: readonly TrialOutcome[]): {
       totalCostCents: outcomes.reduce((sum, outcome) => sum + outcome.costCents, 0),
     },
   };
+}
+
+/**
+ * Whether a trial passed. `null` means "not measured": the trial did not
+ * succeed, no scorer was selected, or a selected scorer produced no result at
+ * all. That last case matters — a scorer that never dispatched is an
+ * infrastructure gap, and counting it as a failure would understate passRate.
+ */
+export function trialPassing(
+  status: BenchmarkTrialStatus,
+  selectedScorerIds: readonly string[],
+  results: readonly { scorerId: string; passing: boolean }[],
+): boolean | null {
+  if (status !== 'SUCCEEDED' || selectedScorerIds.length === 0) return null;
+  const present = new Set(results.map((result) => result.scorerId));
+  if (selectedScorerIds.some((scorerId) => !present.has(scorerId))) return null;
+  const passingScorers = new Set(
+    results.filter((result) => result.passing).map((result) => result.scorerId),
+  );
+  return selectedScorerIds.every((scorerId) => passingScorers.has(scorerId));
 }
 
 /**
@@ -311,13 +332,7 @@ export function summarizeResults(db: Db, benchmarkRunId: string): BenchmarkResul
   const outcomes: TrialOutcome[] = trialRows.map((row) => {
     const configuration = trialConfiguration(row.configuration);
     const results = row.runId ? (resultsByRun.get(row.runId) ?? []) : [];
-    // No scorer result means "not measured", which is not the same as failing.
-    const passing =
-      row.status !== 'SUCCEEDED' || results.length === 0
-        ? null
-        : selectedScorers.every((scorerId) =>
-            results.some((r) => r.scorerId === scorerId && r.passing),
-          );
+    const passing = trialPassing(row.status as BenchmarkTrialStatus, selectedScorers, results);
     return {
       trialId: row.id,
       taskId: row.taskId,
