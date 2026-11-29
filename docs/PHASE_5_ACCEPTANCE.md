@@ -33,15 +33,15 @@ benchmarks, proposals, and daily metrics carry a factory id; tasks, runs, trials
 results are scoped through their parent rows. IDs use the `sc_`, `scr_`, `bm_`, `bmt_`, `bmr_`,
 `bmtl_`, `sip_`, and `md_` prefixes; Drizzle models sit in `src/db/schema.ts`.
 
-**Headline metrics (§18.1).** `computeMetrics` reads runs, pull requests, work items, and scorer
-results. It returns total runs with the five breakdowns §18.1 names (agent type, status, source,
-model, harness); PRs opened by `created_at` and merged by `merged_at`; autonomy as
-autonomous/merged with `null` when nothing merged; four cycle-time medians (kickoff→PR,
-PR→first review, first review→merge, kickoff→merge) where kickoff is the work item's earliest run
-`queued_at`; the median cost per opened PR; the ten most expensive PRs; recent scorer cards; and
-the three newest self-improvement proposals regardless of the requested range. Benchmark trials
-are real runs that exist to measure the factory, so one predicate, `isBenchmarkRun`, removes them
-and the PRs their runs produced from every headline query.
+**Headline metrics (§18.1).** `computeMetrics` reads runs (with their work-item IDs), pull
+requests, scorer results, and proposals. It returns total runs with the five breakdowns §18.1
+names (agent type, status, source, model, harness); PRs opened by `created_at` and merged by
+`merged_at`; autonomy as autonomous/merged with `null` when nothing merged; four cycle-time
+medians (kickoff→PR, PR→first review, first review→merge, kickoff→merge) where kickoff is the
+work item's earliest run `queued_at`; the median cost per opened PR; the ten most expensive PRs;
+recent scorer cards; and the three newest self-improvement proposals regardless of the requested
+range. Benchmark trials are real runs that exist to measure the factory, so one predicate,
+`isBenchmarkRun`, removes them and the PRs their runs produced from every headline query.
 
 **Cost attribution.** `attributeSubtreeCosts` in `metrics.ts` walks root runs, sums the stored
 `cost_cents` of each root's whole subtree, and splits that amount evenly across every PR produced
@@ -152,11 +152,11 @@ All commands run from the repository root. Every number below was measured on 20
 | Lint | `npm run lint` | exit 0, 0 problems |
 | Unit + API tests | `npm test` | 66 files, 838 tests passing |
 | Production build | `npm run build` | exit 0; 2,636 modules; `dist/web/index.html` 0.39 kB, CSS 25.42 kB (gzip 6.01 kB), JS 1,576.61 kB (gzip 493.77 kB) |
-| E2E | `npm run test:e2e` | 40 tests passing |
+| E2E | `npm run test:e2e`¹ | 40 tests passing |
 | Production smoke | `PORT=3000 APP_URL=http://localhost:3000 npm start`, then `curl -fsS http://localhost:3000/api/health` | `{"status":"ok","db":"ok","worker":"idle","scheduler":"idle","demoMode":true,...}` |
 
-The 40-test figure was measured on a host without Playwright's bundled browser, using the system
-Chromium. That run used a local override that is not committed. Recreate it as
+¹ Measured with the system-Chromium override below; `npm run test:e2e` runs the same suite with
+the bundled browser. The override is not committed. Recreate it as
 `playwright.local.config.ts`, run `npx playwright test --config playwright.local.config.ts`, and
 delete the file afterwards:
 

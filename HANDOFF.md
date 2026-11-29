@@ -212,8 +212,8 @@ start".
 - Deviations worth knowing before touching this code are listed in the acceptance record. The
   three that bite: `src/core/cost.ts` is implemented and tested but not imported by the metrics
   path, which uses stored `runs.cost_cents`; a scorer's `model` is stored and displayed but never
-  used to dispatch; and the seeded benchmark configurations are display-only (all harness `demo`,
-  no labels) and their trials have no scorer results.
+  used to dispatch; and the seeded benchmark configurations are display-only (all harness `demo`
+  with the label omitted, which renders as `demo`) and their trials have no scorer results.
 - Measured gates on `main` @ `89efd66`: typecheck exit 0, lint exit 0, 838 tests in 66 files,
   build exit 0, 40 E2E tests.
 - Phase 5 known limits: scoring and benchmark execution are demo-only until Phase 6; the
