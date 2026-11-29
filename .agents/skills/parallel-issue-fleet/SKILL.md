@@ -352,17 +352,18 @@ state=$(gh pr checks <n> --json name,state \
   design and says nothing about the diff.
 
 Before asking, rule out an on-demand review that already ran. Those are attached to the base
-branch, so they never change the PR's `review` check, and `gh pr checks` cannot see them:
+branch, so they never change the PR's `review` check and `gh pr checks` cannot see them. Their
+output is an issue comment from `github-actions[bot]` that links the run, so compare the newest one
+with the head commit:
 
 ```bash
-gh run list --workflow opencode-review.yaml --event issue_comment --limit 10 \
-  --json status,conclusion,displayTitle \
-  -q '.[] | "\(.status)/\(.conclusion // "-") \(.displayTitle)"'
+gh api "repos/<owner>/<repo>/issues/<n>/comments" \
+  -q '[.[] | select(.user.login=="github-actions[bot]") | .created_at] | max'
+gh api "repos/<owner>/<repo>/commits/<head-sha>" -q '.commit.committer.date'
 ```
 
-A `completed/success` entry whose `displayTitle` is this PR's title means the review already ran;
-stop. The list cannot be scoped to one PR from the CLI, so when titles collide and the match is
-ambiguous, wait until nothing is running rather than guess.
+A bot comment newer than the head commit means this commit was reviewed; stop. A push after it
+reopens the question, and a `max` of `null` means no review ever ran.
 
 Otherwise the briefs' draft ban is what prevents this; flip the PR and ask once. Both paths need a
 non-bot actor — the guard denies `sender.type == 'Bot'`, and the comment path also needs write
