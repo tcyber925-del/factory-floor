@@ -74,12 +74,13 @@ metrics are exposed through the API and shown on the run page.
 
 **Benchmarks.** A suite is bound to an implementing agent and carries tasks. Launch requires at
 least two configurations that differ by harness, distinct labels, 1–20 repetitions, and 1–8
-concurrency. Each trial is a real work item and a real run, created through `enqueueRun`, so it
-passes through the normal queue and lifecycle; the work item's `source_ref` marks it as a
-benchmark trial, and `nextDispatchFor` refuses to follow it up. Trials run sequentially by
-default; an unavailable harness fails the trial with `harness unavailable: <name>` and creates no
-run. Cancelling a run leaves finished trials alone and marks the rest cancelled. Results rank
-configurations by effective score (mean score × coverage), report the most efficient
+concurrency. Each trial is a real work item, created with `createWorkItem` and advanced to
+`IMPLEMENT`, plus a real run enqueued through `enqueueRun`, so the run passes through the normal
+queue and lifecycle; the work item's `source_ref` marks it as a benchmark trial, and
+`nextDispatchFor` refuses to follow it up. Trials run sequentially by default; an unavailable
+harness fails the trial with `harness unavailable: <name>` and creates no run. Cancelling a run
+leaves finished trials alone and marks the rest cancelled. Results rank configurations by
+effective score (mean score × coverage), report the most efficient
 (score per cent), the lowest-cost configuration with a passing trial, and a per-task grid.
 
 **Self-improvement.** The feature is opt-in per scorer. Failing, non-benchmark runs are grouped by
