@@ -10,6 +10,7 @@ import {
   isTerminalRunStatus,
   requestRunCancel,
 } from '../../core/runs';
+import { isBenchmarkWorkItem } from '../../core/orchestrator/lifecycle';
 import { abortRun } from '../../core/orchestrator/worker';
 import { listRunEvents } from '../../core/run-events';
 import type { Db } from '../../db/client';
@@ -140,6 +141,11 @@ export function createRunRoutes(deps: { db: Db; events: EventBus }) {
             `Work item has moved to ${item.stage}; a follow-up on ${run.stage} would not apply`,
             409,
           );
+        }
+        // A trial item exists only to measure a configuration. A follow-up would
+        // run outside the benchmark metadata and count in headline metrics.
+        if (isBenchmarkWorkItem(item.sourceRef)) {
+          throw new AppError('conflict', 'Benchmark trial runs cannot be followed up', 409);
         }
         const followup = enqueueRun(db, events, {
           factoryId: run.factoryId,

@@ -15,6 +15,7 @@ import { createHealthRoutes } from './routes/health';
 import { createMcpRoutes } from './routes/mcp';
 import { createSecretRoutes } from './routes/secrets';
 import { createAttentionRoutes } from './routes/attention';
+import { createBenchmarkRoutes } from './routes/benchmarks';
 import { createMetricsRoutes } from './routes/metrics';
 import { createRunRoutes } from './routes/runs';
 import { createScorerRoutes } from './routes/scorers';
@@ -27,6 +28,7 @@ import { createWebhookIngressRoutes } from './routes/intake-webhooks';
 import { EventBus } from './events';
 import { registerStatic } from './static';
 import { deriveKey } from '../core/crypto';
+import { handleTrialRunFinished } from '../core/benchmarks';
 import { upsertDailyMetricsForDays } from '../core/metrics-cache';
 import { maybeSample } from '../core/scorers';
 import { generateProposals } from '../core/self-improvement';
@@ -113,6 +115,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createRunRoutes({ db: deps.db, events }));
   await app.register(createMetricsRoutes({ db: deps.db }));
   await app.register(createScorerRoutes({ db: deps.db }));
+  await app.register(createBenchmarkRoutes({ db: deps.db, events }));
   await app.register(
     createSelfImprovementRoutes({ db: deps.db, dataDir: deps.config.dataDir }),
   );
@@ -154,9 +157,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const detachScorerSampling = onRunFinished((run) => {
     maybeSample(deps.db, run);
   });
-  // Self-improvement runs after sampling so a run's new failing results are
-  // visible in the same post-commit pass. `generateProposals` still applies the
-  // factory threshold and creates nothing when no group is eligible.
+  // A finished benchmark trial scores its run with the benchmark's own scorers
+  // and starts the next trial. Like the other listeners it is post-commit, so a
+  // benchmark problem can never fail a completed run.
+  const detachBenchmarkTrials = onRunFinished((run) => {
+    handleTrialRunFinished(deps.db, events, run);
+  });
+  // Self-improvement runs after sampling and benchmark scoring so every new
+  // failing result is visible in the same post-commit pass. `generateProposals`
+  // still applies the factory threshold, excludes benchmark trials, and creates
+  // nothing when no group is eligible.
   const detachSelfImprovement = onRunFinished((run) => {
     generateProposals(deps.db, events, run.factoryId, {
       dataDir: deps.config.dataDir,
@@ -166,6 +176,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.addHook('onClose', async () => {
     detachMetricsCache();
     detachScorerSampling();
+    detachBenchmarkTrials();
     detachSelfImprovement();
   });
 

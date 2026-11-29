@@ -23,7 +23,7 @@ import { branchNameFor, primaryRepository, repoPathFor, workspacePathFor } from 
 import { createAttention } from '../attention';
 import { bumpRevision, transitionWorkItem, type EventPublisher } from '../work-items';
 import { createSpecReview, requireSpecApproval } from './gates';
-import { hasVerifyAgent, nextDispatchFor } from './lifecycle';
+import { hasVerifyAgent, isBenchmarkWorkItem, nextDispatchFor } from './lifecycle';
 
 export interface WorkerDeps {
   db: Db;
@@ -752,6 +752,7 @@ export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): Ru
     stage: row.stage as WorkItemDto['stage'],
     checkpoint: row.checkpoint as WorkItemDto['checkpoint'],
     status: row.status,
+    isBenchmark: isBenchmarkWorkItem(row.sourceRef),
   });
   if (!dispatch) return null;
   return enqueueRun(deps.db, deps.events, {

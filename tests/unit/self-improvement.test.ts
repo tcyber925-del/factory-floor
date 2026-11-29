@@ -269,6 +269,31 @@ describe('failure grouping', () => {
     expect(groups.find((group) => group.agentName === 'reviewer')?.count).toBe(1);
   });
 
+  it('does not create a group or proposal from benchmark trial failures', () => {
+    const { db, dataDir, addRun, addResult } = fixture();
+    const scorer = makeScorer(db, { name: 'Benchmark only' });
+    for (const id of ['run_bm_1', 'run_bm_2', 'run_bm_3']) {
+      addResult({
+        scorerId: scorer.id,
+        runId: addRun({
+          id,
+          metadata: JSON.stringify({ benchmarkRunId: 'bmr_1', trialId: `bmtl_${id}` }),
+        }),
+        reasoning: FAILING,
+      });
+    }
+
+    expect(groupFailures(db, 'fac_1')).toEqual([]);
+    const generated = generateProposals(db, new EventBus(), 'fac_1', {
+      dataDir,
+      actorUserId: 'usr_1',
+    });
+    expect(generated).toEqual({ created: [], skipped: [] });
+    expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
+    expect(db.select().from(pullRequests).all()).toHaveLength(0);
+    expect(db.select().from(workItems).all()).toHaveLength(1);
+  });
+
   it('does not group a scorer with self-improvement disabled or disabled entirely', () => {
     const { db, addRun, addResult } = fixture();
     const off = makeScorer(db, { selfImprovement: false });
