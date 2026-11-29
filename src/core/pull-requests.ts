@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
-import { factories, pullRequests, workItems } from '../db/schema';
+import { factories, pullRequests, selfImprovementProposals, workItems } from '../db/schema';
 import type { PullRequestAuthor, PullRequestDto, PullRequestStatus } from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
@@ -203,6 +203,27 @@ export function updatePrStatus(
       subjectId: id,
       detail: { uid: row.uid, from: row.status, to: status },
     });
+    if (status === 'MERGED' || status === 'CLOSED') {
+      const proposals = tx
+        .select()
+        .from(selfImprovementProposals)
+        .where(eq(selfImprovementProposals.pullRequestId, id))
+        .all();
+      for (const proposal of proposals) {
+        if (proposal.status === status) continue;
+        tx.update(selfImprovementProposals)
+          .set({ status })
+          .where(eq(selfImprovementProposals.id, proposal.id))
+          .run();
+        writeAudit(tx, {
+          actorUserId,
+          action: 'self_improvement.proposal_status_changed',
+          subjectType: 'self_improvement_proposal',
+          subjectId: proposal.id,
+          detail: { uid: proposal.uid, from: proposal.status, to: status, pullRequestUid: row.uid },
+        });
+      }
+    }
   });
   const factory = db.select().from(factories).where(eq(factories.id, row.factoryId)).get()!;
   const workItem = db.select().from(workItems).where(eq(workItems.id, row.workItemId)).get()!;

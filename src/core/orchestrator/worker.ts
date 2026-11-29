@@ -19,7 +19,7 @@ import type { HarnessContext, HarnessEvent, HarnessResult } from '../harness/typ
 import { openLocalPr } from '../pull-requests';
 import { claimNextRun, enqueueRun, finishRun, getRun, recordRunEvent, startRun } from '../runs';
 import { revealSecret } from '../secrets';
-import { branchNameFor, repoPathFor, workspacePathFor } from '../workspaces';
+import { branchNameFor, primaryRepository, repoPathFor, workspacePathFor } from '../workspaces';
 import { createAttention } from '../attention';
 import { bumpRevision, transitionWorkItem, type EventPublisher } from '../work-items';
 import { createSpecReview, requireSpecApproval } from './gates';
@@ -61,17 +61,6 @@ function toFactorySummary(row: typeof factories.$inferSelect): FactorySummary {
     avatar: row.avatar,
     definitionMode: row.definitionMode,
   };
-}
-
-/**
- * One primary repository per factory drives the workspace, base branch and the
- * PR's repository. `isPrimary` is the declared choice; fall back to creation
- * order so multi-repository factories are still deterministic.
- */
-function primaryRepository<T extends { isPrimary: boolean; createdAt: string }>(rows: T[]): T | null {
-  const primary = rows.find((row) => row.isPrimary);
-  if (primary) return primary;
-  return [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null;
 }
 
 function toWorkItemDto(row: typeof workItems.$inferSelect, factory: FactorySummary): WorkItemDto {

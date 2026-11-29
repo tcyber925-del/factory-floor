@@ -19,6 +19,7 @@ import { createBenchmarkRoutes } from './routes/benchmarks';
 import { createMetricsRoutes } from './routes/metrics';
 import { createRunRoutes } from './routes/runs';
 import { createScorerRoutes } from './routes/scorers';
+import { createSelfImprovementRoutes } from './routes/self-improvement';
 import { createScheduleRoutes } from './routes/schedules';
 import { createWebhookEndpointRoutes } from './routes/webhooks';
 import { createWorkItemRoutes } from './routes/work-items';
@@ -30,6 +31,7 @@ import { deriveKey } from '../core/crypto';
 import { handleTrialRunFinished } from '../core/benchmarks';
 import { upsertDailyMetricsForDays } from '../core/metrics-cache';
 import { maybeSample } from '../core/scorers';
+import { generateProposals } from '../core/self-improvement';
 import { onRunFinished } from '../core/runs';
 import type { WorkerDeps } from '../core/orchestrator/worker';
 
@@ -114,6 +116,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createMetricsRoutes({ db: deps.db }));
   await app.register(createScorerRoutes({ db: deps.db }));
   await app.register(createBenchmarkRoutes({ db: deps.db, events }));
+  await app.register(
+    createSelfImprovementRoutes({ db: deps.db, dataDir: deps.config.dataDir }),
+  );
   await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createAutomationRoutes({ db: deps.db }));
   await app.register(createScheduleRoutes({ db: deps.db }));
@@ -158,10 +163,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const detachBenchmarkTrials = onRunFinished((run) => {
     handleTrialRunFinished(deps.db, events, run);
   });
+  // Self-improvement runs after sampling and benchmark scoring so every new
+  // failing result is visible in the same post-commit pass. `generateProposals`
+  // still applies the factory threshold, excludes benchmark trials, and creates
+  // nothing when no group is eligible.
+  const detachSelfImprovement = onRunFinished((run) => {
+    generateProposals(deps.db, events, run.factoryId, {
+      dataDir: deps.config.dataDir,
+      logger: app.log,
+    });
+  });
   app.addHook('onClose', async () => {
     detachMetricsCache();
     detachScorerSampling();
     detachBenchmarkTrials();
+    detachSelfImprovement();
   });
 
   if (deps.webRoot) await registerStatic(app, deps.webRoot);
