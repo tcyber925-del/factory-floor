@@ -17,6 +17,7 @@ export default function ConfirmDialog({
   tone = 'default',
   onConfirm,
   pending = false,
+  error,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -26,6 +27,7 @@ export default function ConfirmDialog({
   tone?: 'danger' | 'default';
   onConfirm: () => void;
   pending?: boolean;
+  error?: string | null;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -62,7 +64,11 @@ export default function ConfirmDialog({
           </>
         }
       >
-        {null}
+        {error && (
+          <p role="alert" className="text-sm text-[var(--danger)]">
+            {error}
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );

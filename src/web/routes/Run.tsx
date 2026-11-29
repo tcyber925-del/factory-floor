@@ -1,16 +1,20 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Gauge } from 'lucide-react';
+import { useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import AppShell from '../components/AppShell';
 import ArtifactView from '../components/ArtifactView';
 import RunStatusPill from '../components/RunStatusPill';
 import RunTimeline from '../components/RunTimeline';
 import Badge from '../components/ui/Badge';
+import Button from '../components/ui/Button';
 import Skeleton from '../components/ui/Skeleton';
-import { ApiError, api, isUnauthorized } from '../lib/api';
+import { useToast } from '../components/ui/Toast';
+import { ApiError, api, dispatchScorerOnRun, isUnauthorized } from '../lib/api';
 import { useFactoryEvents } from '../lib/events';
-import { titleCase } from '../lib/format';
-import { qk } from '../lib/queries';
+import { formatScore, titleCase } from '../lib/format';
+import { atLeast } from '../lib/permissions';
+import { qk, useFactory, useRunScorerResults, useScorers } from '../lib/queries';
 import type { Artifact, Run, RunEvent } from '../lib/types';
 
 interface RunResponse {
@@ -36,6 +40,32 @@ export default function RunPage() {
       void queryClient.invalidateQueries({ queryKey: qk.run(uid ?? '') });
     },
   );
+
+  const factoryUid = query.data?.factoryUid ?? undefined;
+  const runId = query.data?.run.id;
+  const factory = useFactory(factoryUid);
+  const scorers = useScorers(factoryUid);
+  const scorerResults = useRunScorerResults(factoryUid, runId);
+  const { toast } = useToast();
+  const [dispatchScorerId, setDispatchScorerId] = useState('');
+
+  const dispatch = useMutation({
+    mutationFn: (input: { scorerUid: string; runUid: string }) =>
+      dispatchScorerOnRun(factoryUid ?? '', input.runUid, input.scorerUid),
+    onSuccess: (_data, input) => {
+      if (factoryUid) {
+        void queryClient.invalidateQueries({
+          queryKey: qk.runScorerResults(factoryUid, runId ?? ''),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: qk.scorerResults(factoryUid, input.scorerUid),
+        });
+        void queryClient.invalidateQueries({ queryKey: qk.scorerMetrics(factoryUid, input.scorerUid) });
+        void queryClient.invalidateQueries({ queryKey: ['factory', factoryUid, 'metrics'] });
+      }
+      toast('Scorer dispatched');
+    },
+  });
 
   if (query.isError && isUnauthorized(query.error)) {
     return <Navigate to="/login" replace />;
@@ -70,6 +100,11 @@ export default function RunPage() {
   }
 
   const { run, events, artifacts, workItemUid } = query.data;
+  const canScore = atLeast(factory.data?.role ?? 'VIEWER', 'FACTORY_USER');
+  const scorerList = scorers.data?.scorers ?? [];
+  const chosenScorerId = dispatchScorerId || scorerList[0]?.uid || '';
+  const dispatchError =
+    dispatch.error instanceof ApiError ? dispatch.error.message : null;
 
   return (
     <AppShell>
@@ -131,6 +166,89 @@ export default function RunPage() {
           <div className="mt-3">
             <ArtifactView artifacts={artifacts} />
           </div>
+        </section>
+
+        <section className="mt-6 rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
+          <div className="flex items-center gap-2">
+            <Gauge size={16} aria-hidden="true" />
+            <h2 className="text-lg font-semibold tracking-tight">Scorer results</h2>
+          </div>
+          {scorerResults.isLoading && <Skeleton height={64} className="mt-3" />}
+          {scorerResults.isError && !isUnauthorized(scorerResults.error) && (
+            <p className="mt-3 text-sm text-[var(--danger)]">Could not load scorer results.</p>
+          )}
+          {scorerResults.data && scorerResults.data.length === 0 && (
+            <p className="mt-3 text-sm text-[var(--muted)]">This run has not been scored.</p>
+          )}
+          {scorerResults.data && scorerResults.data.length > 0 && (
+            <ul data-testid="run-scorer-results" className="mt-3 grid gap-2">
+              {scorerResults.data.map((entry) =>
+                entry.results.map((result) => (
+                  <li
+                    key={result.id}
+                    className="rounded-lg border border-[var(--hairline)] p-3 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge>{entry.scorer.name}</Badge>
+                      <Badge>{result.classification}</Badge>
+                      <span className="mono text-xs text-[var(--muted)]">
+                        score {formatScore(result.score)}
+                      </span>
+                      <span
+                        className={`mono text-[10px] uppercase tracking-[0.12em] ${
+                          result.passing ? 'text-[var(--success)]' : 'text-[var(--danger)]'
+                        }`}
+                      >
+                        {result.passing ? 'Passing' : 'Failing'}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[var(--muted)]">{result.reasoning}</p>
+                  </li>
+                )),
+              )}
+            </ul>
+          )}
+
+          {canScore && scorerList.length > 0 && (
+            <form
+              className="mt-4 flex flex-wrap items-end gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (chosenScorerId) {
+                  dispatch.mutate({ scorerUid: chosenScorerId, runUid: run.uid });
+                }
+              }}
+            >
+              <label className="grid gap-1 text-xs text-[var(--muted)]">
+                Score this run with
+                <select
+                  aria-label="Scorer to dispatch"
+                  className="rounded-lg border border-[var(--hairline)] bg-[var(--panel)] px-2 py-1.5 text-sm text-[var(--ink)]"
+                  value={chosenScorerId}
+                  onChange={(event) => setDispatchScorerId(event.target.value)}
+                >
+                  {scorerList.map((scorer) => (
+                    <option key={scorer.uid} value={scorer.uid}>
+                      {scorer.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button type="submit" size="sm" disabled={dispatch.isPending}>
+                {dispatch.isPending ? 'Scoring…' : 'Score run'}
+              </Button>
+              {dispatchError && (
+                <p role="alert" className="text-sm text-[var(--danger)]">
+                  {dispatchError}
+                </p>
+              )}
+            </form>
+          )}
+          {canScore && scorerList.length === 0 && (
+            <p className="mt-3 text-sm text-[var(--muted)]">
+              No scorers are defined for this factory yet.
+            </p>
+          )}
         </section>
       </main>
     </AppShell>
