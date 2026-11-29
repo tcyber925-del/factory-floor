@@ -248,8 +248,8 @@ export function useSelfImprovement(uid: string | undefined) {
 
 /**
  * Scorer verdicts for one run. There is no run-scoped results endpoint, so this
- * reads each scorer's recent results and keeps the ones that belong to the run.
- * The scorer detail page remains the place for a full history.
+ * pages each scorer's results until the run's verdict is found or the history
+ * is exhausted. A fixed newest-N read would miss older runs.
  */
 export function useRunScorerResults(
   uid: string | undefined,
@@ -259,16 +259,28 @@ export function useRunScorerResults(
     queryKey: qk.runScorerResults(uid ?? '', runId ?? ''),
     queryFn: async () => {
       const { scorers } = await getScorers(uid ?? '');
-      const results = await Promise.all(
-        scorers.map((scorer) => getScorerResults(uid ?? '', scorer.uid, 200)),
-      );
-      return scorers
-        .map((scorer, index) => ({
+      const entries = await Promise.all(
+        scorers.map(async (scorer) => ({
           scorer,
-          results: (results[index]?.results ?? []).filter((result) => result.runId === runId),
-        }))
-        .filter((entry) => entry.results.length > 0);
+          results: await findRunResults(uid ?? '', scorer.uid, runId ?? ''),
+        })),
+      );
+      return entries.filter((entry) => entry.results.length > 0);
     },
     enabled: Boolean(uid && runId),
   });
+}
+
+const RUN_RESULT_PAGE_SIZE = 200;
+
+async function findRunResults(uid: string, scorerUid: string, runId: string) {
+  let offset = 0;
+  for (;;) {
+    const page = await getScorerResults(uid, scorerUid, RUN_RESULT_PAGE_SIZE, offset);
+    const matches = page.results.filter((result) => result.runId === runId);
+    offset += page.results.length;
+    if (matches.length > 0 || offset >= page.total || page.results.length === 0) {
+      return matches;
+    }
+  }
 }

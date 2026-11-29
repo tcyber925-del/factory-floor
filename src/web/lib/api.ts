@@ -309,9 +309,9 @@ export function getScorer(uid: string, scorerUid: string) {
   return api<{ scorer: Scorer }>(`/api/app/factories/${uid}/scorers/${scorerUid}`);
 }
 
-export function getScorerResults(uid: string, scorerUid: string, limit = 50) {
+export function getScorerResults(uid: string, scorerUid: string, limit = 50, offset = 0) {
   return api<{ results: ScorerResult[]; total: number; limit: number; offset: number }>(
-    `/api/app/factories/${uid}/scorers/${scorerUid}/results?limit=${limit}`,
+    `/api/app/factories/${uid}/scorers/${scorerUid}/results?limit=${limit}&offset=${offset}`,
   );
 }
 
@@ -364,6 +364,7 @@ export function getBenchmarkResults(uid: string, benchmarkUid: string, runUid: s
 
 export interface LaunchBenchmarkInput {
   configurations: BenchmarkConfiguration[];
+  /** Scorer row ids (`Scorer.id`), not uids. */
   scorerIds: string[];
   repetitions?: number;
   concurrency?: number;

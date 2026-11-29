@@ -19,7 +19,7 @@ import {
   Webhook,
   Wrench,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import AppShell from '../components/AppShell';
 import CycleTimeChart from '../components/CycleTimeChart';
@@ -109,6 +109,10 @@ export default function FactoryPage() {
   const toParam = searchParams.get('to') ?? '';
   const [fromDraft, setFromDraft] = useState(fromParam);
   const [toDraft, setToDraft] = useState(toParam);
+  useEffect(() => {
+    setFromDraft(fromParam);
+    setToDraft(toParam);
+  }, [fromParam, toParam]);
   const metrics = useMetrics(uid, {
     from: fromParam || undefined,
     to: toParam || undefined,
@@ -257,7 +261,10 @@ export default function FactoryPage() {
                     <div className="rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
                       <h3 className="text-sm font-semibold tracking-tight">Run breakdown</h3>
                       <div className="mt-3">
-                        <RunBreakdownChart breakdown={metrics.data.metrics.runBreakdown} />
+                        <RunBreakdownChart
+                          breakdown={metrics.data.metrics.runBreakdown}
+                          totalRuns={metrics.data.metrics.totalRuns}
+                        />
                       </div>
                     </div>
                     <div className="rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
@@ -314,7 +321,7 @@ export default function FactoryPage() {
                     <div data-testid="dashboard-self-improvement" className="mt-3">
                       {metrics.data.metrics.selfImprovementPrs.length === 0 ? (
                         <p className="text-sm text-[var(--muted)]">
-                          No self-improvement PRs in this range.
+                          No self-improvement PRs.
                         </p>
                       ) : (
                         <ul className="grid gap-2">

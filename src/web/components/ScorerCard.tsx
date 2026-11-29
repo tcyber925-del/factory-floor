@@ -11,7 +11,17 @@ export interface ScorerCardData {
   latestAt: string | null;
 }
 
-const COLORS = ['var(--accent)', 'var(--violet)', 'var(--success)', 'var(--amber)', 'var(--danger)'];
+const COLORS = [
+  'var(--accent)',
+  'var(--violet)',
+  'var(--success)',
+  'var(--amber)',
+  'var(--danger)',
+] as const;
+
+function colorAt(index: number): string {
+  return COLORS[index % COLORS.length] ?? COLORS[0];
+}
 
 /** Recent classification distribution for one scorer. */
 export default function ScorerCard({ card, href }: { card: ScorerCardData; href?: string }) {
@@ -66,7 +76,7 @@ export default function ScorerCard({ card, href }: { card: ScorerCardData; href?
                   y={0}
                   width={card.total > 0 ? (count / card.total) * 100 : 0}
                   height={6}
-                  fill={COLORS[index % COLORS.length]}
+                  fill={colorAt(index)}
                 />
               </svg>
             </li>

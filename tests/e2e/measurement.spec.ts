@@ -109,6 +109,7 @@ test('benchmark results render and a launch adds a run', async ({ page }) => {
   await expect(runs.first()).toBeVisible();
   const before = await runs.count();
 
+  await page.getByLabel('Implementation quality').check();
   await page.getByRole('button', { name: 'Launch benchmark' }).click();
   await expect(page.getByText('Benchmark launched')).toBeVisible();
   await expect(runs).toHaveCount(before + 1);

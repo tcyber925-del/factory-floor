@@ -44,10 +44,7 @@ export default function FactoryScorer() {
     mutationFn: (input: Partial<ScorerInput>) =>
       updateScorer(uid ?? '', scorerUid ?? '', input),
     onSuccess: () => {
-      if (uid && scorerUid) {
-        void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'scorers', scorerUid] });
-        void queryClient.invalidateQueries({ queryKey: ['factory', uid, 'scorers'] });
-      }
+      if (uid) invalidateMeasurement(queryClient, uid);
       setEditOpen(false);
       toast('Scorer saved');
     },
@@ -75,6 +72,7 @@ export default function FactoryScorer() {
   const stats = metrics.data?.metrics;
   const rows = results.data?.results ?? [];
   const updateError = update.error instanceof ApiError ? update.error.message : null;
+  const removeError = remove.error instanceof ApiError ? remove.error.message : null;
 
   return (
     <AppShell>
@@ -231,6 +229,7 @@ export default function FactoryScorer() {
           confirmLabel="Delete scorer"
           tone="danger"
           pending={remove.isPending}
+          error={removeError}
           onConfirm={() => remove.mutate()}
         />
       </main>

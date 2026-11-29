@@ -76,7 +76,10 @@ export default function BenchmarkResults({ results }: { results: BenchmarkResult
         ) : (
           <div data-testid="benchmark-comparison" className="mt-3 grid gap-3">
             {results.configurations.map((config) => (
-              <div key={config.label} className="grid gap-1">
+              <div
+                key={`${config.label}|${config.configuration.harness}|${config.configuration.model ?? ''}|${config.configuration.runner ?? ''}`}
+                className="grid gap-1"
+              >
                 <div className="flex items-baseline justify-between gap-3 text-xs">
                   <span>{configurationLabel(config.configuration)}</span>
                   <span className="mono text-[var(--muted)]">

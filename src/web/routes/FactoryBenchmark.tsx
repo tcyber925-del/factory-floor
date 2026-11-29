@@ -79,6 +79,7 @@ export default function FactoryBenchmark() {
   const benchmark = detail.data?.benchmark;
   const tasks = detail.data?.tasks ?? [];
   const launchError = launch.error instanceof ApiError ? launch.error.message : null;
+  const cancelError = cancel.error instanceof ApiError ? cancel.error.message : null;
 
   return (
     <AppShell>
@@ -148,6 +149,11 @@ export default function FactoryBenchmark() {
 
             <section className="mt-6 rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-5">
               <h2 className="text-sm font-semibold tracking-tight">Runs</h2>
+              {cancelError && (
+                <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+                  {cancelError}
+                </p>
+              )}
               {runs.length === 0 ? (
                 <p className="mt-3 text-sm text-[var(--muted)]">No benchmark runs yet.</p>
               ) : (

@@ -15,7 +15,11 @@ const COLORS = [
   'var(--amber)',
   'var(--danger)',
   'var(--muted)',
-];
+] as const;
+
+function colorAt(index: number): string {
+  return COLORS[index % COLORS.length] ?? COLORS[0];
+}
 
 function entriesOf(buckets: Record<string, number>): [string, number][] {
   return Object.entries(buckets).sort(
@@ -24,21 +28,28 @@ function entriesOf(buckets: Record<string, number>): [string, number][] {
 }
 
 /** One stacked bar per §18.1 breakdown dimension, with a text legend beside it. */
-export default function RunBreakdownChart({ breakdown }: { breakdown: MetricsRunBreakdown }) {
+export default function RunBreakdownChart({
+  breakdown,
+  totalRuns,
+}: {
+  breakdown: MetricsRunBreakdown;
+  totalRuns: number;
+}) {
   return (
     <div className="grid gap-4">
       {DIMENSIONS.map(({ key, label }) => {
         const entries = entriesOf(breakdown[key]);
-        const total = entries.reduce((sum, [, count]) => sum + count, 0);
         let offset = 0;
         return (
           <div key={key} data-testid={`run-breakdown-${key}`} className="grid gap-2">
             <div className="flex items-baseline justify-between gap-3">
               <h3 className="text-sm font-medium">{label}</h3>
-              <span className="mono text-xs text-[var(--muted)]">{total} runs</span>
+              <span className="mono text-xs text-[var(--muted)]">{totalRuns} runs</span>
             </div>
-            {total === 0 ? (
+            {totalRuns === 0 ? (
               <p className="text-xs text-[var(--muted)]">No runs in range.</p>
+            ) : entries.length === 0 ? (
+              <p className="text-xs text-[var(--muted)]">No values recorded.</p>
             ) : (
               <>
                 <svg
@@ -49,7 +60,7 @@ export default function RunBreakdownChart({ breakdown }: { breakdown: MetricsRun
                   className="h-2.5 w-full overflow-hidden rounded-full"
                 >
                   {entries.map(([name, count], index) => {
-                    const width = (count / total) * 100;
+                    const width = totalRuns > 0 ? (count / totalRuns) * 100 : 0;
                     const x = offset;
                     offset += width;
                     return (
@@ -59,7 +70,7 @@ export default function RunBreakdownChart({ breakdown }: { breakdown: MetricsRun
                         y={0}
                         width={width}
                         height={8}
-                        fill={COLORS[index % COLORS.length]}
+                        fill={colorAt(index)}
                       />
                     );
                   })}
@@ -73,7 +84,7 @@ export default function RunBreakdownChart({ breakdown }: { breakdown: MetricsRun
                       <span
                         aria-hidden="true"
                         className="h-2 w-2 rounded-full"
-                        style={{ background: COLORS[index % COLORS.length] }}
+                        style={{ background: colorAt(index) }}
                       />
                       <span>
                         {name} · {count}

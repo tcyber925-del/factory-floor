@@ -151,12 +151,12 @@ export default function BenchmarkLaunch({
               <label key={scorer.uid} className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
-                  checked={scorerIds.includes(scorer.uid)}
+                  checked={scorerIds.includes(scorer.id)}
                   onChange={(event) =>
                     setScorerIds((current) =>
                       event.target.checked
-                        ? [...current, scorer.uid]
-                        : current.filter((id) => id !== scorer.uid),
+                        ? [...current, scorer.id]
+                        : current.filter((id) => id !== scorer.id),
                     )
                   }
                 />
