@@ -10,14 +10,14 @@
   `npm publish` and is unrelated to GitHub visibility. Do not "fix" it when going public.
 - **Purpose:** Local-first reconstruction of "Warp Factories" (not affiliated with Warp; no copied assets). Fastify 5 + SQLite + React 19/Vite SPA.
 - **Runtime:** Node.js ≥ 24 (declared in `package.json` `engines`).
-- **Status:** Phases 1–4 are merged to `main` and CI-green. Phase 5 (measurement) is planned only;
-  see §12a. Branch all new work from `main`.
+- **Status:** Phases 1–5 are merged to `main` and CI-green. See §12b. Branch all new work from
+  `main`.
 
 ## 2. Repository layout
 ```
 .
 ├── src/                 # server, core, shared, web
-│   ├── db/migrations/    # 0001_foundation … 0005_webhook_source
+│   ├── db/migrations/    # 0001_foundation … 0007_self_improvement_open_proposal
 │   └── web/             # React SPA (routes, components, lib)
 ├── tests/               # unit, api, e2e
 ├── docs/                # acceptance, specs, plans
@@ -30,7 +30,7 @@
 ```
 
 ## 3. Branches
-- `main` — default; contains Phases 1–4. HEAD `9321247`. Green CI.
+- `main` — default; contains Phases 1–5. HEAD `9321247`. Green CI.
 - `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9`. Clean reproducible Phase 1 reference.
 - `feat/phase-2-domain`, `feat/phase-3-orchestrator-core`, `feat/phase-3-orchestrator` — merged
   (PR #1, #3, #4 respectively). Kept on origin as history; do not branch from them.
@@ -40,7 +40,7 @@
   all of Phase 4. Note the shapes differ: `feat/phase-4-intake-core` *is* an ancestor of `main`,
   while `feat/phase-4-intake` and `feat/phase-4-intake-surface` are **not** (their commits were
   squash- and merge-committed), so a branch cut from either would diverge from `main`.
-- Phase 5 branches from `main`.
+- Phase 5 work is merged to `main` (see §12b). Do not branch from the merged `issue/*` branches.
 
 ## 4. Migration status (GitHub)
 - Remote `origin` → `https://github.com/tcyber925-del/factory-floor.git` (HTTPS, auth via `gh`).
@@ -188,23 +188,34 @@ start".
   records the attempt. `openai` and `anthropic` report `unavailable` without credentials, and
   `claude-code` and `codex` report `unknown` until their CLIs are probed.
 
-## 12a. Next work — Phase 5 (Measurement)
-- **Phase 4 is merged; branch Phase 5 from `main`.** The plan exists:
-  `docs/superpowers/plans/2026-11-14-measurement.md` (merged via PR #14). Nothing in it is
-  implemented yet.
-- Scope (spec §22): **dashboard metrics and charts, scorers, benchmarks, self-improvement.**
-  Detail lives in spec §11 and the metrics/scorer/benchmark tables in §10 (`metrics_daily`,
-  `scorers`, `scorer_results`, `benchmarks`, `benchmark_tasks`, `benchmark_runs`,
-  `benchmark_trials`, `self_improvement_proposals`).
-- Phase 4 left one thing in place for it: `runs` already carries `input_tokens`, `output_tokens`,
-  and `cost_cents` per run (`src/db/schema.ts`), so cost and token metrics have a source.
-  `metrics_daily` and the scorer/benchmark tables named in spec §10 **do not exist yet** — Phase 5
-  adds them. The spec's §10 table list is the target shape, not the current schema.
-- The plan doc already exists (see above); the next step is implementation, task by task.
-- One open decision blocks Tasks 4 and 5 of that plan: whether the `metrics_daily` cache rebuild
-  and automatic scorer sampling are exempt from the "every mutation writes an `audit_log` row"
-  rule. That needs an `AGENTS.md` amendment or a decision to audit them; it is recorded as an OPEN
-  DECISION in the plan.
+## 12b. Phase 5 acceptance (complete, merged)
+- Recorded in `docs/PHASE_5_ACCEPTANCE.md`. Plan: `docs/superpowers/plans/2026-11-14-measurement.md`.
+- **State: merged to `main`.** Ten PRs: #31, #32, #33, #34, #36, #39, #40, #41, #42, #43.
+- `main`'s `src/db/migrations/` runs `0001`–`0007`; `0006_measurement.sql` adds the eight
+  measurement tables and `0007_self_improvement_open_proposal.sql` narrows the proposal group
+  index to open proposals.
+- Delivered: §18.1 headline metrics and the `metrics_daily` cache; §18.2 scorers with a
+  deterministic demo judge, deterministic sampling, and on-demand dispatch; §18.3 benchmark suites,
+  trials, and results; self-improvement proposals written as local suggestion documents and PR
+  rows; the Measurement dashboard and the scorer, benchmark, and self-improvement screens; and
+  seeded history for days 90 to 1 plus a day-0 run.
+- Invariants established here: benchmark trials are excluded from headline metrics, scorer cards,
+  and self-improvement groups through one `isBenchmarkRun` predicate; the `metrics_daily` rebuild
+  and automatic scorer sampling record one audit row each (the derived-projection carve-out);
+  sampling is deterministic and skips benchmark trials, while on-demand dispatch on a trial is
+  allowed only for a scorer selected for that benchmark; and a viewer can read every measurement
+  screen but cannot mutate.
+- Deviations worth knowing before touching this code are listed in the acceptance record. The
+  three that bite: `src/core/cost.ts` is implemented and tested but not imported by the metrics
+  path, which uses stored `runs.cost_cents`; a scorer's `model` is stored and displayed but never
+  used to dispatch; and the seeded benchmark configurations are display-only (all harness `demo`,
+  no labels) and their trials have no scorer results.
+- Measured gates on `main` @ `89efd66`: typecheck exit 0, lint exit 0, 838 tests in 66 files,
+  build exit 0, 40 E2E tests.
+- Phase 5 known limits: scoring and benchmark execution are demo-only until Phase 6; the
+  `metrics_daily` cache has one writer (the run-finished listener), so a fresh seed computes its
+  first dashboard request; and there are no cross-factory rollups or baseline comparisons across
+  benchmark runs.
 
 ## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).

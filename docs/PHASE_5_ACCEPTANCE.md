@@ -94,7 +94,7 @@ self-improvement PRs. Scorers have list and detail pages, benchmarks have a list
 with launch and results, and self-improvement has its own page. The run page shows that run's
 scorer results. Navigation links all of it. A viewer sees every measurement screen read-only.
 
-**Seed.** The demo seed writes 90 days of measurement history (day 90 to day 0), a `by-task`
+**Seed.** The demo seed writes measurement history for days 90 to 1 plus a day-0 run, a `by-task`
 router, and one local verification run with a `SCREENSHOT` artifact on its PR. Seeded scorers have
 a sampling rate of `0`, so seeding cannot trigger sampling.
 
@@ -152,8 +152,50 @@ All commands run from the repository root. Every number below was measured on 20
 | Lint | `npm run lint` | exit 0, 0 problems |
 | Unit + API tests | `npm test` | 66 files, 838 tests passing |
 | Production build | `npm run build` | exit 0; 2,636 modules; `dist/web/index.html` 0.39 kB, CSS 25.42 kB (gzip 6.01 kB), JS 1,576.61 kB (gzip 493.77 kB) |
-| E2E | `npx playwright test --config playwright.local.config.ts` (system Chromium; `npm run test:e2e` is the bundled-browser equivalent) | 40 tests passing |
+| E2E | `npm run test:e2e` | 40 tests passing |
 | Production smoke | `PORT=3000 APP_URL=http://localhost:3000 npm start`, then `curl -fsS http://localhost:3000/api/health` | `{"status":"ok","db":"ok","worker":"idle","scheduler":"idle","demoMode":true,...}` |
+
+The 40-test figure was measured on a host without Playwright's bundled browser, using the system
+Chromium. That run used a local override that is not committed. Recreate it as
+`playwright.local.config.ts`, run `npx playwright test --config playwright.local.config.ts`, and
+delete the file afterwards:
+
+```ts
+import { defineConfig, devices } from '@playwright/test';
+
+export default defineConfig({
+  testDir: 'tests/e2e',
+  fullyParallel: false,
+  retries: 0,
+  workers: 1,
+  reporter: [['list']],
+  use: {
+    baseURL: 'http://localhost:5173',
+    trace: 'retain-on-failure',
+    launchOptions: { executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] },
+  },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  webServer: [
+    {
+      command: 'rm -rf data/e2e && npm run dev:api',
+      url: 'http://127.0.0.1:3001/api/health',
+      reuseExistingServer: false,
+      timeout: 120_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { DATABASE_URL: 'file:./data/e2e/factory.db' },
+    },
+    {
+      command: 'npm run dev:web',
+      url: 'http://localhost:5173/login',
+      reuseExistingServer: false,
+      timeout: 120_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  ],
+});
+```
 
 Phase 5's own coverage:
 
@@ -224,9 +266,9 @@ Run `npm run dev` and open `http://localhost:5173`. Log in as `ada@acme.dev` / `
 9. **Confirm a viewer is read-only.** As Vic, open the measurement screens. Everything is visible;
    no create, edit, dispatch, launch, or cancel control is shown. A direct write through the API
    returns `403`.
-10. **Inspect the seed.** A fresh demo database contains 90 days of history, 113 runs, 22 PRs
-    (17 merged), 31 scorer results over 20 runs, 2 completed benchmark runs with 6 trials each, 1
-    open proposal, and a `by-task` router.
+10. **Inspect the seed.** A fresh demo database contains history for days 90 to 1 plus a day-0
+    run, 113 runs, 22 PRs (17 merged), 31 scorer results over 20 runs, 2 completed benchmark runs
+    with 6 trials each, 1 open proposal, and a `by-task` router.
 
 ## Known limits
 
