@@ -46,6 +46,30 @@ describe('benchmark result summary', () => {
     expect(summary.recommendation?.meanScore).toBeCloseTo(0.825);
   });
 
+  it('does not let a one-of-ten configuration outrank one that completes all ten', () => {
+    const flaky = [
+      outcome({ configuration: config('flaky'), score: 1, passing: true }),
+      ...Array.from({ length: 9 }, () =>
+        outcome({ configuration: config('flaky'), status: 'FAILED', score: null, passing: null }),
+      ),
+    ];
+    const steady = Array.from({ length: 10 }, () =>
+      outcome({ configuration: config('steady'), score: 0.8, passing: true }),
+    );
+
+    const summary = summarizeOutcomes([...flaky, ...steady]);
+    expect(summary.recommendation?.label).toBe('steady');
+
+    const flakySummary = summary.configurations.find((entry) => entry.label === 'flaky');
+    expect(flakySummary?.coverage).toBeCloseTo(0.1);
+    expect(flakySummary?.meanScore).toBe(1);
+    expect(flakySummary?.effectiveScore).toBeCloseTo(0.1);
+
+    const steadySummary = summary.configurations.find((entry) => entry.label === 'steady');
+    expect(steadySummary?.coverage).toBe(1);
+    expect(steadySummary?.effectiveScore).toBeCloseTo(0.8);
+  });
+
   it('breaks a mean-score tie in favour of the cheaper configuration', () => {
     const summary = summarizeOutcomes([
       ...scored('expensive', [0.8], 400),
@@ -122,6 +146,24 @@ describe('benchmark result summary', () => {
     expect(demo?.meanScore).toBeCloseTo(0.6);
     expect(demo?.completed).toBe(1);
     expect(demo?.trials).toBe(2);
+  });
+
+  it('reports no pass rate when no trial was measured', () => {
+    const summary = summarizeOutcomes([
+      outcome({ configuration: config('demo'), status: 'SUCCEEDED', score: null, passing: null }),
+    ]);
+    const demo = summary.configurations[0];
+    expect(demo?.completed).toBe(1);
+    expect(demo?.passing).toBe(0);
+    expect(demo?.passRate).toBeNull();
+  });
+
+  it('computes the pass rate over measured trials only', () => {
+    const summary = summarizeOutcomes([
+      outcome({ configuration: config('demo'), passing: true }),
+      outcome({ configuration: config('demo'), status: 'SUCCEEDED', score: null, passing: null }),
+    ]);
+    expect(summary.configurations[0]?.passRate).toBe(1);
   });
 
   it('reports a per-task grid of mean scores per configuration', () => {

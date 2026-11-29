@@ -51,8 +51,11 @@ export interface NextDispatchInput {
    * True for a benchmark trial work item. A trial's run exists to measure a
    * configuration, so nothing may be dispatched after it: without this guard a
    * finished trial item is still ACTIVE and would queue a stray stage run.
+   *
+   * Required on purpose: an optional guard is silently lost by the next caller
+   * that forgets it, and the failure would only show up as a stray run.
    */
-  isBenchmark?: boolean;
+  isBenchmark: boolean;
 }
 
 /** A benchmark trial work item is labelled `benchmark`; it must never dispatch. */

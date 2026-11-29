@@ -5,6 +5,7 @@ import { dispatchNextRun } from '../../src/core/orchestrator/worker';
 import { finishRun } from '../../src/core/runs';
 import {
   agents,
+  benchmarkRuns,
   benchmarkTrials,
   factories,
   pullRequests,
@@ -533,6 +534,111 @@ describe('benchmark API', () => {
 
     const prs = ctx.db.select().from(pullRequests).where(eq(pullRequests.runId, trial.runId)).all();
     expect(prs).toHaveLength(1);
+  });
+
+  it('refuses to cancel a benchmark run that already finished', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie);
+
+    const launched = await launchApi(ctx, cookie, suite.uid, {
+      configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+    });
+    const benchmarkRunId = launched.body.run!.id;
+    // Finish the demo trial; the openai trial fails at once, so the run finalizes.
+    completeTrial(ctx, runningTrial(ctx, benchmarkRunId).runId);
+    const finished = ctx.db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, benchmarkRunId)).get();
+    expect(finished?.status).toBe('SUCCEEDED');
+
+    const cancel = await ctx.app.inject({
+      method: 'POST',
+      url: benchUrl(`/${suite.uid}/runs/${launched.body.run!.uid}/cancel`),
+      headers: { cookie },
+    });
+    expect(cancel.statusCode).toBe(409);
+    const unchanged = ctx.db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, benchmarkRunId)).get();
+    expect(unchanged?.status).toBe('SUCCEEDED');
+  });
+
+  it('refuses to delete a task or a suite that already has results', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie);
+
+    const launched = await launchApi(ctx, cookie, suite.uid, {
+      configurations: [{ harness: 'demo' }, { harness: 'openai' }],
+    });
+    const taskId = suite.tasks[0]!.id;
+
+    const deleteTask = await ctx.app.inject({
+      method: 'DELETE',
+      url: benchUrl(`/${suite.uid}/tasks/${taskId}`),
+      headers: { cookie },
+    });
+    expect(deleteTask.statusCode).toBe(409);
+    expect(deleteTask.json().error.message).toContain('trials');
+
+    const deleteSuite = await ctx.app.inject({
+      method: 'DELETE',
+      url: benchUrl(`/${suite.uid}`),
+      headers: { cookie },
+    });
+    expect(deleteSuite.statusCode).toBe(409);
+    expect(deleteSuite.json().error.message).toContain('runs');
+    expect(launched.statusCode).toBe(201);
+  });
+
+  it('rejects a task whose sourceRunId is not a run in this factory', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: benchUrl(),
+      headers: { cookie },
+      payload: {
+        name: `Bench ${randomUUID().slice(0, 8)}`,
+        agentId: agentNamed(ctx, 'implementer').id,
+        tasks: [{ name: 'Refund bug', prompt: 'Fix it.', sourceRunId: 'run_missing' }],
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain('sourceRunId');
+  });
+
+  it('rejects two configurations that share a label', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie);
+
+    const launched = await launchApi(ctx, cookie, suite.uid, {
+      configurations: [
+        { harness: 'demo', label: 'same' },
+        { harness: 'openai', label: 'same' },
+      ],
+    });
+    expect(launched.statusCode).toBe(400);
+    expect(launched.body.error?.message).toContain('distinct label');
+  });
+
+  it('rejects an update that names an agent from outside the factory', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const suite = await createSuiteApi(ctx, cookie);
+
+    const response = await ctx.app.inject({
+      method: 'PATCH',
+      url: benchUrl(`/${suite.uid}`),
+      headers: { cookie },
+      payload: { agentId: 'agt_does_not_exist' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain('agent');
   });
 
   it('lets a viewer read results but not launch or cancel', async () => {

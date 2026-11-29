@@ -11,6 +11,7 @@ import { AppError } from '../shared/errors';
 import {
   listTrials,
   toRunDto,
+  trialConfiguration,
   type BenchmarkConfiguration,
   type BenchmarkTrialDto,
 } from './benchmarks';
@@ -39,12 +40,21 @@ export interface ConfigurationSummary {
   completed: number;
   passing: number;
   failed: number;
+  /** `completed / trials`: the share of this configuration's trials that ran to completion. */
+  coverage: number;
+  /** Mean score across completed trials, or `null` when nothing was scored. */
   meanScore: number | null;
+  /**
+   * `meanScore x coverage`, the key both rankings use. A configuration that
+   * finished one trial of ten cannot outrank one that finished all ten, however
+   * high that single score was.
+   */
+  effectiveScore: number | null;
   passRate: number | null;
   totalCostCents: number;
   /**
-   * Mean score per cent spent; `null` when nothing was scored or nothing was
-   * spent. The ranking still treats a free configuration as the most efficient.
+   * Effective score per cent spent; `null` when nothing was scored or nothing
+   * was spent. The ranking still treats a free configuration as the most efficient.
    */
   scorePerCent: number | null;
 }
@@ -59,9 +69,12 @@ export interface BenchmarkResults {
   benchmarkRunId: string;
   benchmarkUid: string;
   status: BenchmarkRunStatus;
-  /** Highest mean score; ties go to the cheaper configuration, then the label. */
+  /**
+   * Highest effective score (mean x coverage); ties go to the cheaper
+   * configuration, then the label.
+   */
   recommendation: ConfigurationSummary | null;
-  /** Highest mean score per cent; a free configuration never divides by zero. */
+  /** Highest effective score per cent; a free configuration never divides by zero. */
   mostEfficient: ConfigurationSummary | null;
   /** Cheapest configuration with at least one passing trial. */
   lowestCost: ConfigurationSummary | null;
@@ -80,24 +93,28 @@ function compareLabels(a: ConfigurationSummary, b: ConfigurationSummary): number
   return a.label.localeCompare(b.label) || a.configuration.harness.localeCompare(b.configuration.harness);
 }
 
-/** Deterministic, documented tie-breaks: higher score, then cheaper, then label. */
+/**
+ * Deterministic, documented tie-breaks: higher effective score, then cheaper,
+ * then label. Coverage is part of the key, so a configuration that completed a
+ * tenth of its trials loses to one that completed all of them.
+ */
 function compareRecommendation(a: ConfigurationSummary, b: ConfigurationSummary): number {
   return (
-    (b.meanScore ?? 0) - (a.meanScore ?? 0) ||
+    (b.effectiveScore ?? 0) - (a.effectiveScore ?? 0) ||
     a.totalCostCents - b.totalCostCents ||
     compareLabels(a, b)
   );
 }
 
 function efficiency(summary: ConfigurationSummary): number | null {
-  if (summary.meanScore === null) return null;
+  if (summary.effectiveScore === null) return null;
   if (summary.totalCostCents <= 0) {
     // A free configuration is infinitely efficient, but a zero score is still
     // not a recommendation; rank it above any paid configuration instead of
     // dividing by zero.
-    return summary.meanScore > 0 ? Number.POSITIVE_INFINITY : 0;
+    return summary.effectiveScore > 0 ? Number.POSITIVE_INFINITY : 0;
   }
-  return (summary.meanScore * 100) / summary.totalCostCents;
+  return (summary.effectiveScore * 100) / summary.totalCostCents;
 }
 
 function compareEfficiency(a: ConfigurationSummary, b: ConfigurationSummary): number {
@@ -110,7 +127,7 @@ function compareEfficiency(a: ConfigurationSummary, b: ConfigurationSummary): nu
 function compareCost(a: ConfigurationSummary, b: ConfigurationSummary): number {
   return (
     a.totalCostCents - b.totalCostCents ||
-    (b.meanScore ?? 0) - (a.meanScore ?? 0) ||
+    (b.effectiveScore ?? 0) - (a.effectiveScore ?? 0) ||
     compareLabels(a, b)
   );
 }
@@ -127,6 +144,10 @@ function groupKey(configuration: BenchmarkConfiguration): string {
  * recommended; it still appears in `configurations` so the UI can show that it
  * failed or was cancelled. When no configuration produced a scored trial all
  * three recommendations are `null` rather than throwing.
+ *
+ * Ranking uses `effectiveScore` (mean x coverage), not the bare mean: a
+ * configuration that succeeded once out of ten is not a better recommendation
+ * than one that succeeded ten times out of ten.
  */
 export function summarizeOutcomes(outcomes: readonly TrialOutcome[]): {
   recommendation: ConfigurationSummary | null;
@@ -152,10 +173,13 @@ export function summarizeOutcomes(outcomes: readonly TrialOutcome[]): {
       .map((outcome) => outcome.score)
       .filter((score): score is number => score !== null);
     const completed = bucket.filter((outcome) => outcome.status === 'SUCCEEDED').length;
+    const measured = bucket.filter((outcome) => outcome.passing !== null).length;
     const passing = bucket.filter((outcome) => outcome.passing === true).length;
     const failed = bucket.filter((outcome) => outcome.status === 'FAILED').length;
     const totalCostCents = bucket.reduce((sum, outcome) => sum + outcome.costCents, 0);
     const meanScore = mean(scores);
+    const coverage = bucket.length === 0 ? 0 : completed / bucket.length;
+    const effectiveScore = meanScore === null ? null : meanScore * coverage;
     const summary: ConfigurationSummary = {
       label: first.configuration.label,
       configuration: first.configuration,
@@ -163,20 +187,22 @@ export function summarizeOutcomes(outcomes: readonly TrialOutcome[]): {
       completed,
       passing,
       failed,
+      coverage,
       meanScore,
-      passRate: completed === 0 ? null : passing / completed,
+      effectiveScore,
+      // The denominator is trials a scorer actually judged, so an unscored
+      // configuration reports "not measured" instead of a zero pass rate.
+      passRate: measured === 0 ? null : passing / measured,
       totalCostCents,
       scorePerCent: null,
     };
     summary.scorePerCent =
-      summary.meanScore !== null && totalCostCents > 0
-        ? (summary.meanScore * 100) / totalCostCents
-        : null;
+      effectiveScore !== null && totalCostCents > 0 ? (effectiveScore * 100) / totalCostCents : null;
     configurations.push(summary);
   }
   configurations.sort(compareLabels);
 
-  const scored = configurations.filter((summary) => summary.meanScore !== null);
+  const scored = configurations.filter((summary) => summary.effectiveScore !== null);
   const recommendation = scored.length > 0 ? [...scored].sort(compareRecommendation)[0] ?? null : null;
   const mostEfficient = scored.length > 0 ? [...scored].sort(compareEfficiency)[0] ?? null : null;
   const lowestCostCandidates = configurations.filter((summary) => summary.passing > 0);
@@ -283,17 +309,15 @@ export function summarizeResults(db: Db, benchmarkRunId: string): BenchmarkResul
   }
 
   const outcomes: TrialOutcome[] = trialRows.map((row) => {
-    const configuration = parseJson<BenchmarkConfiguration>(row.configuration, {
-      harness: 'demo',
-      model: null,
-      runner: null,
-      label: 'demo',
-    });
+    const configuration = trialConfiguration(row.configuration);
     const results = row.runId ? (resultsByRun.get(row.runId) ?? []) : [];
+    // No scorer result means "not measured", which is not the same as failing.
     const passing =
-      row.status === 'SUCCEEDED' && selectedScorers.length > 0
-        ? selectedScorers.every((scorerId) => results.some((r) => r.scorerId === scorerId && r.passing))
-        : null;
+      row.status !== 'SUCCEEDED' || results.length === 0
+        ? null
+        : selectedScorers.every((scorerId) =>
+            results.some((r) => r.scorerId === scorerId && r.passing),
+          );
     return {
       trialId: row.id,
       taskId: row.taskId,

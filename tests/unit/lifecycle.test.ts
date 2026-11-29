@@ -298,6 +298,7 @@ describe('benchmark trial dispatch guard', () => {
       stage: 'IMPLEMENT',
       checkpoint: 'NONE',
       status: 'ACTIVE',
+      isBenchmark: false,
     });
     expect(ordinary?.stage).toBe('IMPLEMENT');
 

@@ -18,6 +18,7 @@ import {
   updateBenchmark,
   type BenchmarkConfiguration,
 } from '../../core/benchmarks';
+import { assertHumanActor, type Actor } from '../../core/rbac';
 import type { EventPublisher } from '../../core/work-items';
 import type { Db } from '../../db/client';
 import { AppError } from '../../shared/errors';
@@ -55,6 +56,13 @@ const LaunchBody = z.object({
   repetitions: z.number().int().min(1).max(20).optional(),
   concurrency: z.number().int().min(1).max(8).optional(),
 });
+
+function actorOf(request: { auth: Actor | null }): Actor {
+  if (!request.auth) {
+    throw new AppError('authentication_required', 'Sign in to continue', 401);
+  }
+  return request.auth;
+}
 
 function toConfigurations(
   body: z.infer<typeof LaunchBody>['configurations'],
@@ -254,6 +262,8 @@ export function createBenchmarkRoutes(deps: { db: Db; events: EventPublisher }) 
       { preHandler: app.authenticate },
       async (request) => {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'FACTORY_USER');
+        // Stopping work is a human decision, the same as cancelling a work item.
+        assertHumanActor(actorOf(request), 'cancel a benchmark run');
         const benchmark = suiteOr404(factory.id, request.params.suiteUid);
         const run = runOr404(benchmark.id, request.params.runUid);
         const cancelled = cancelBenchmarkRun(db, run.id, request.auth?.id ?? null);

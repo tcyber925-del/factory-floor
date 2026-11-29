@@ -131,14 +131,15 @@ export function toRunDto(row: BenchmarkRunRow): BenchmarkRunDto {
   };
 }
 
-function trialConfiguration(row: BenchmarkTrialRow): BenchmarkConfiguration {
-  const raw = parseJson<Partial<BenchmarkConfiguration>>(row.configuration, {});
+/** Normalizes a stored configuration, tolerating a row written before a field existed. */
+export function trialConfiguration(stored: string): BenchmarkConfiguration {
+  const raw = parseJson<Partial<BenchmarkConfiguration>>(stored, {});
   const harness = typeof raw.harness === 'string' && raw.harness.length > 0 ? raw.harness : 'demo';
   return {
     harness,
-    model: raw.model ?? null,
-    runner: raw.runner ?? null,
-    label: raw.label ?? harness,
+    model: typeof raw.model === 'string' ? raw.model : null,
+    runner: typeof raw.runner === 'string' ? raw.runner : null,
+    label: typeof raw.label === 'string' && raw.label.length > 0 ? raw.label : harness,
   };
 }
 
@@ -148,7 +149,7 @@ function toTrialDto(row: BenchmarkTrialRow, taskName: string | null, runUid: str
     benchmarkRunId: row.benchmarkRunId,
     taskId: row.taskId,
     taskName,
-    configuration: trialConfiguration(row),
+    configuration: trialConfiguration(row.configuration),
     runId: row.runId,
     runUid,
     status: row.status as BenchmarkTrialStatus,
@@ -208,6 +209,11 @@ export function normalizeConfigurations(input: readonly BenchmarkConfiguration[]
       400,
     );
   }
+  // The per-task grid keys on the label, so duplicates would merge two columns.
+  const labels = new Set(normalized.map((config) => config.label));
+  if (labels.size !== normalized.length) {
+    throw new AppError('invalid_request', 'Every configuration needs a distinct label', 400);
+  }
   return normalized;
 }
 
@@ -225,6 +231,19 @@ export interface CreateBenchmarkInput {
   agentId?: string | null;
   tasks?: CreateBenchmarkTaskInput[];
   actorUserId?: string | null;
+}
+
+/**
+ * A task may point at the run it was distilled from, but only one of this
+ * factory's runs: an unknown id would surface as a foreign-key 500 and a foreign
+ * run would leak into the task DTO.
+ */
+function assertSourceRun(db: Db, factoryId: string, sourceRunId: string | null | undefined): void {
+  if (!sourceRunId) return;
+  const run = db.select().from(runs).where(eq(runs.id, sourceRunId)).get();
+  if (!run || run.factoryId !== factoryId) {
+    throw new AppError('invalid_request', 'sourceRunId must name a run in this factory', 400);
+  }
 }
 
 function insertTask(tx: Tx, benchmarkId: string, input: CreateBenchmarkTaskInput): string {
@@ -252,6 +271,9 @@ export function createBenchmark(db: Db, input: CreateBenchmarkInput): BenchmarkD
     if (!agent || agent.factoryId !== input.factoryId) {
       throw new AppError('invalid_request', 'Benchmark agent does not belong to this factory', 400);
     }
+  }
+  for (const task of input.tasks ?? []) {
+    assertSourceRun(db, input.factoryId, task.sourceRunId);
   }
   const id = newId.benchmark();
   try {
@@ -304,6 +326,12 @@ export function updateBenchmark(db: Db, benchmarkId: string, patch: UpdateBenchm
       409,
     );
   }
+  if (patch.agentId) {
+    const agent = db.select().from(agents).where(eq(agents.id, patch.agentId)).get();
+    if (!agent || agent.factoryId !== existing.factoryId) {
+      throw new AppError('invalid_request', 'Benchmark agent does not belong to this factory', 400);
+    }
+  }
   const name = (patch.name ?? existing.name).trim();
   if (name.length === 0) {
     throw new AppError('invalid_request', 'A benchmark must have a name', 400);
@@ -345,6 +373,14 @@ export function deleteBenchmark(db: Db, benchmarkId: string, actorUserId: string
       409,
     );
   }
+  const run = db
+    .select({ id: benchmarkRuns.id })
+    .from(benchmarkRuns)
+    .where(eq(benchmarkRuns.benchmarkId, benchmarkId))
+    .get();
+  if (run) {
+    throw new AppError('conflict', 'This benchmark has runs; delete would destroy their results', 409);
+  }
   db.transaction((tx) => {
     tx.delete(benchmarks).where(eq(benchmarks.id, benchmarkId)).run();
     writeAudit(tx, {
@@ -365,9 +401,17 @@ export function addBenchmarkTask(
 ): BenchmarkTaskDto {
   const existing = db.select().from(benchmarks).where(eq(benchmarks.id, benchmarkId)).get();
   if (!existing) throw new AppError('resource_not_found', 'Benchmark not found', 404);
+  if (existing.sourcePath) {
+    throw new AppError(
+      'conflict',
+      'Definition-backed benchmarks are read-only; edit the definition file instead',
+      409,
+    );
+  }
   if (input.name.trim().length === 0 || input.prompt.trim().length === 0) {
     throw new AppError('invalid_request', 'A benchmark task needs a name and a prompt', 400);
   }
+  assertSourceRun(db, existing.factoryId, input.sourceRunId);
   let id = '';
   db.transaction((tx) => {
     id = insertTask(tx, benchmarkId, input);
@@ -388,12 +432,30 @@ export function deleteBenchmarkTask(
   taskId: string,
   actorUserId: string | null = null,
 ): void {
+  const suite = db.select().from(benchmarks).where(eq(benchmarks.id, benchmarkId)).get();
+  if (!suite) throw new AppError('resource_not_found', 'Benchmark not found', 404);
+  if (suite.sourcePath) {
+    throw new AppError(
+      'conflict',
+      'Definition-backed benchmarks are read-only; edit the definition file instead',
+      409,
+    );
+  }
   const task = db
     .select()
     .from(benchmarkTasks)
     .where(and(eq(benchmarkTasks.id, taskId), eq(benchmarkTasks.benchmarkId, benchmarkId)))
     .get();
   if (!task) throw new AppError('resource_not_found', 'Benchmark task not found', 404);
+  // Trials cascade from the task, so deleting one that ran would erase results.
+  const trial = db
+    .select({ id: benchmarkTrials.id })
+    .from(benchmarkTrials)
+    .where(eq(benchmarkTrials.taskId, taskId))
+    .get();
+  if (trial) {
+    throw new AppError('conflict', 'This task has trials; delete would destroy their results', 409);
+  }
   db.transaction((tx) => {
     tx.delete(benchmarkTasks).where(eq(benchmarkTasks.id, taskId)).run();
     writeAudit(tx, {
@@ -690,7 +752,7 @@ function startTrial(
     markTrialFailed(db, trial.id, 'benchmark agent no longer exists');
     return false;
   }
-  const configuration = trialConfiguration(trial);
+  const configuration = trialConfiguration(trial.configuration);
   if (!isHarnessAvailable(configuration.harness)) {
     // No run row is created: the trial fails with the honest reason instead of
     // producing a score for work that never executed.
@@ -698,38 +760,47 @@ function startTrial(
     return false;
   }
 
-  const item = createWorkItem(db, {
-    factoryId: suite.factoryId,
-    requesterUserId: null,
-    title: `${suite.name}: ${task.name}`,
-    prompt: task.prompt,
-    sourceType: 'API',
-    labels: ['benchmark'],
-    sourceRef: { benchmarkRunId: run.id, trialId: trial.id },
-  });
-  transitionWorkItem(db, events, {
-    workItemId: item.id,
-    actorUserId: null,
-    toStage: 'IMPLEMENT',
-    reason: `benchmark trial ${trial.id} started`,
-  });
-  const created = enqueueRun(db, events, {
-    factoryId: suite.factoryId,
-    workItemId: item.id,
-    agentId: agent.id,
-    stage: 'IMPLEMENT',
-    title: task.name,
-    prompt: task.prompt,
-    source: 'MANUAL',
-    createdByUserId: null,
-    harness: configuration.harness,
-    metadata: {
-      benchmarkRunId: run.id,
-      benchmarkRunUid: run.uid,
-      trialId: trial.id,
-      configuration,
-    },
-  });
+  let created: ReturnType<typeof enqueueRun>;
+  try {
+    const item = createWorkItem(db, {
+      factoryId: suite.factoryId,
+      requesterUserId: null,
+      title: `${suite.name}: ${task.name}`,
+      prompt: task.prompt,
+      sourceType: 'API',
+      labels: ['benchmark'],
+      sourceRef: { benchmarkRunId: run.id, trialId: trial.id },
+    });
+    transitionWorkItem(db, events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'IMPLEMENT',
+      reason: `benchmark trial ${trial.id} started`,
+    });
+    created = enqueueRun(db, events, {
+      factoryId: suite.factoryId,
+      workItemId: item.id,
+      agentId: agent.id,
+      stage: 'IMPLEMENT',
+      title: task.name,
+      prompt: task.prompt,
+      source: 'MANUAL',
+      createdByUserId: null,
+      harness: configuration.harness,
+      metadata: {
+        benchmarkRunId: run.id,
+        benchmarkRunUid: run.uid,
+        trialId: trial.id,
+        configuration,
+      },
+    });
+  } catch (error) {
+    // Without this the trial stays PENDING and the benchmark run never
+    // finalizes, because nothing will ever finish a run for it.
+    const detail = error instanceof Error ? error.message : String(error);
+    markTrialFailed(db, trial.id, `could not start trial: ${detail}`);
+    return false;
+  }
 
   db.transaction((tx) => {
     tx.update(benchmarkTrials)
@@ -834,6 +905,15 @@ export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunD
       })
       .where(eq(benchmarkTrials.id, trial.id))
       .run();
+    // A derived projection, so it shares the trial's audit row rather than
+    // earning one of its own.
+    const spent = trialsOf(db, trial.benchmarkRunId)
+      .map((row) => (row.id === trial.id ? (run.costCents ?? 0) : row.costCents))
+      .reduce((sum, value) => sum + value, 0);
+    tx.update(benchmarkRuns)
+      .set({ totalCostCents: spent })
+      .where(eq(benchmarkRuns.id, benchmarkRun.id))
+      .run();
     writeAudit(tx, {
       actorUserId: null,
       action: 'benchmark.trial_finished',
@@ -867,6 +947,9 @@ export function cancelBenchmarkRun(
   const run = db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, benchmarkRunId)).get();
   if (!run) throw new AppError('resource_not_found', 'Benchmark run not found', 404);
   if (run.status === 'CANCELLED') return toRunDto(run);
+  if (run.status === 'SUCCEEDED' || run.status === 'FAILED') {
+    throw new AppError('conflict', `Benchmark run is already ${run.status}`, 409);
+  }
 
   const trials = trialsOf(db, run.id);
   const totalCostCents = trials.reduce((sum, trial) => sum + trial.costCents, 0);
