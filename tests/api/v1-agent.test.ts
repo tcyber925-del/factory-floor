@@ -1,0 +1,365 @@
+import { and, eq } from 'drizzle-orm';
+import { afterEach, describe, expect, it } from 'vitest';
+import { uuid } from '../../src/core/ids';
+import { agents, environments, factories, runs, teams, workItems } from '../../src/db/schema';
+import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+
+const apps: TestContext[] = [];
+
+afterEach(async () => {
+  while (apps.length) {
+    const ctx = apps.pop();
+    if (ctx) await closeApp(ctx);
+  }
+});
+
+async function setup(): Promise<TestContext> {
+  const ctx = await makeApp();
+  apps.push(ctx);
+  return ctx;
+}
+
+interface CreatedRun {
+  run: { id: string; uid: string; stage: string; status: string; source: string; parentRunId: string | null };
+  work_item_uid: string;
+}
+
+async function createRun(
+  ctx: TestContext,
+  cookie: string,
+  payload: Record<string, unknown> = {},
+): Promise<CreatedRun> {
+  const response = await ctx.app.inject({
+    method: 'POST',
+    url: '/api/v1/agent/runs',
+    headers: { cookie },
+    payload: { factory_uid: 'demo-payments', prompt: 'Add a health check endpoint', ...payload },
+  });
+  expect(response.statusCode).toBe(201);
+  return response.json() as CreatedRun;
+}
+
+/** A factory the seeded users cannot see, plus one run inside it. */
+function insertHiddenRun(ctx: TestContext): string {
+  const now = new Date().toISOString();
+  const runUid = uuid();
+  ctx.db
+    .insert(teams)
+    .values({ id: 'team_hidden', name: 'Hidden Team', slug: 'hidden-team', createdAt: now })
+    .run();
+  ctx.db
+    .insert(factories)
+    .values({
+      id: 'fac_hidden',
+      uid: 'hidden-factory',
+      teamId: 'team_hidden',
+      name: 'Hidden',
+      alias: 'hidden',
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  ctx.db
+    .insert(agents)
+    .values({
+      id: 'agt_hidden',
+      uid: uuid(),
+      factoryId: 'fac_hidden',
+      name: 'hidden-triage',
+      displayName: 'Hidden Triage',
+      agentType: 'TRIAGE',
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  ctx.db
+    .insert(workItems)
+    .values({
+      id: 'wi_hidden',
+      uid: uuid(),
+      factoryId: 'fac_hidden',
+      title: 'Hidden task',
+      prompt: 'Hidden task',
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  ctx.db
+    .insert(runs)
+    .values({
+      id: 'run_hidden',
+      uid: runUid,
+      factoryId: 'fac_hidden',
+      workItemId: 'wi_hidden',
+      agentId: 'agt_hidden',
+      title: 'Hidden run',
+      prompt: 'Hidden run',
+      stage: 'TRIAGE',
+      status: 'SUCCEEDED',
+      source: 'MANUAL',
+      harness: 'demo',
+      queuedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  return runUid;
+}
+
+describe('v1 agent runs', () => {
+  it('filters the run list by state', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const all = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?limit=100',
+      headers: { cookie },
+    });
+    expect(all.statusCode).toBe(200);
+    const allBody = all.json() as { data: Array<{ status: string }>; next_cursor: string | null };
+    expect(allBody.data.length).toBeGreaterThan(0);
+
+    const succeeded = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?state=SUCCEEDED&limit=100',
+      headers: { cookie },
+    });
+    expect(succeeded.statusCode).toBe(200);
+    const succeededBody = succeeded.json() as {
+      data: Array<{ status: string }>;
+      next_cursor: string | null;
+    };
+    expect(succeededBody.data.length).toBeGreaterThan(0);
+    expect(succeededBody.data.every((run) => run.status === 'SUCCEEDED')).toBe(true);
+    expect(succeededBody.data.length).toBeLessThan(allBody.data.length);
+  });
+
+  it('pages the run list with a cursor', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const first = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?limit=2',
+      headers: { cookie },
+    });
+    expect(first.statusCode).toBe(200);
+    const page1 = first.json() as { data: Array<{ id: string }>; next_cursor: string | null };
+    expect(page1.data).toHaveLength(2);
+    expect(page1.next_cursor).not.toBeNull();
+
+    const second = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs?limit=2&cursor=${page1.next_cursor}`,
+      headers: { cookie },
+    });
+    expect(second.statusCode).toBe(200);
+    const page2 = second.json() as { data: Array<{ id: string }> };
+    expect(page2.data).toHaveLength(2);
+    const firstIds = new Set(page1.data.map((run) => run.id));
+    expect(page2.data.some((run) => firstIds.has(run.id))).toBe(false);
+  });
+
+  it('rejects an unknown state instead of returning an empty list', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?state=NOT_A_STATE',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_request' } });
+  });
+
+  it('answers 404 for a run in a factory the caller cannot see', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const hiddenRunUid = insertHiddenRun(ctx);
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs/${hiddenRunUid}`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ error: { code: 'resource_not_found' } });
+
+    const list = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?limit=100',
+      headers: { cookie },
+    });
+    const listBody = list.json() as { data: Array<{ uid: string }> };
+    expect(listBody.data.some((run) => run.uid === hiddenRunUid)).toBe(false);
+  });
+
+  it('returns a visible run with its work item uid and timeline', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const created = await createRun(ctx, cookie);
+
+    const detail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs/${created.run.uid}`,
+      headers: { cookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    const detailBody = detail.json() as {
+      run: { uid: string };
+      work_item_uid: string;
+    };
+    expect(detailBody.run.uid).toBe(created.run.uid);
+    expect(detailBody.work_item_uid).toBe(created.work_item_uid);
+
+    const timeline = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs/${created.run.uid}/timeline`,
+      headers: { cookie },
+    });
+    expect(timeline.statusCode).toBe(200);
+    const timelineBody = timeline.json() as { data: Array<{ type: string }> };
+    expect(timelineBody.data.some((event) => event.type === 'created')).toBe(true);
+  });
+
+  it('creates a TRIAGE run and the task appears in the factory task list', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const created = await createRun(ctx, cookie);
+    expect(created.run.stage).toBe('TRIAGE');
+    expect(typeof created.work_item_uid).toBe('string');
+
+    const tasks = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/app/work-items?factory=demo-payments',
+      headers: { cookie },
+    });
+    expect(tasks.statusCode).toBe(200);
+    const taskBody = tasks.json() as { workItems: Array<{ uid: string }> };
+    expect(taskBody.workItems.some((item) => item.uid === created.work_item_uid)).toBe(true);
+  });
+
+  it('still starts at TRIAGE when the body names an IMPLEMENT agent', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const implementer = ctx.db
+      .select()
+      .from(agents)
+      .where(and(eq(agents.factoryId, 'fac_demo_payments'), eq(agents.agentType, 'IMPLEMENT')))
+      .get();
+    if (!implementer) throw new Error('demo payments factory has no implementer agent');
+
+    const created = await createRun(ctx, cookie, {
+      prompt: 'Implement the change',
+      agent_uid: implementer.uid,
+    });
+    expect(created.run.stage).toBe('TRIAGE');
+
+    const detail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${created.work_item_uid}`,
+      headers: { cookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    const detailBody = detail.json() as { runs: Array<{ stage: string }> };
+    expect(detailBody.runs.some((run) => run.stage === 'IMPLEMENT')).toBe(false);
+  });
+
+  it('refuses a follow-up on a running run and enqueues one on a finished run', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const running = await createRun(ctx, cookie);
+
+    const refused = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/runs/${running.run.uid}/followups`,
+      headers: { cookie },
+      payload: { prompt: 'Please continue' },
+    });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: { code: 'conflict' } });
+
+    // A finished run that still owns its item's stage is the follow-up case.
+    const finished = await createRun(ctx, cookie);
+    ctx.db
+      .update(runs)
+      .set({ status: 'FAILED', finishedAt: new Date().toISOString() })
+      .where(eq(runs.id, finished.run.id))
+      .run();
+
+    const followup = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/runs/${finished.run.uid}/followups`,
+      headers: { cookie },
+      payload: { prompt: 'Please continue' },
+    });
+    expect(followup.statusCode).toBe(201);
+    const followupBody = followup.json() as {
+      run: { stage: string; source: string; parentRunId: string | null; status: string };
+    };
+    expect(followupBody.run.stage).toBe('TRIAGE');
+    expect(followupBody.run.source).toBe('FOLLOWUP');
+    expect(followupBody.run.parentRunId).toBe(finished.run.id);
+    expect(followupBody.run.status).toBe('QUEUED');
+  });
+
+  it('cancels and interrupts runs through the same core paths', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const toCancel = await createRun(ctx, cookie);
+    const cancelled = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/runs/${toCancel.run.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(cancelled.statusCode).toBe(200);
+    expect(cancelled.json()).toMatchObject({ run: { status: 'CANCELLED' } });
+
+    const toInterrupt = await createRun(ctx, cookie);
+    const interrupted = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/runs/${toInterrupt.run.uid}/interrupt`,
+      headers: { cookie },
+    });
+    expect(interrupted.statusCode).toBe(200);
+    expect(interrupted.json()).toMatchObject({ run: { status: 'INTERRUPTED' } });
+  });
+
+  it('lists the model catalog and the caller-visible environments', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    insertHiddenRun(ctx);
+    ctx.db
+      .insert(environments)
+      .values({ id: 'env_hidden', factoryId: 'fac_hidden', name: 'hidden' })
+      .run();
+
+    const models = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/models',
+      headers: { cookie },
+    });
+    expect(models.statusCode).toBe(200);
+    const modelBody = models.json() as { data: string[] };
+    expect(Array.isArray(modelBody.data)).toBe(true);
+    expect(modelBody.data).toContain('auto');
+
+    const environmentsResponse = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/environments',
+      headers: { cookie },
+    });
+    expect(environmentsResponse.statusCode).toBe(200);
+    const environmentBody = environmentsResponse.json() as {
+      data: Array<{ factoryId: string; name: string }>;
+    };
+    expect(environmentBody.data.length).toBeGreaterThan(0);
+    expect(environmentBody.data.every((environment) => environment.factoryId !== 'fac_hidden')).toBe(
+      true,
+    );
+  });
+});
