@@ -204,6 +204,14 @@ describe('v1 agent runs', () => {
     expect(page2.data).toHaveLength(2);
     const firstIds = new Set(page1.data.map((run) => run.id));
     expect(page2.data.some((run) => firstIds.has(run.id))).toBe(false);
+
+    const badCursor = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?cursor=not-a-cursor',
+      headers: { cookie },
+    });
+    expect(badCursor.statusCode).toBe(400);
+    expect(badCursor.json()).toMatchObject({ error: { code: 'invalid_request' } });
   });
 
   it('rejects an unknown state instead of returning an empty list', async () => {
@@ -231,6 +239,14 @@ describe('v1 agent runs', () => {
     });
     expect(response.statusCode).toBe(404);
     expect(response.json()).toMatchObject({ error: { code: 'resource_not_found' } });
+
+    const timeline = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs/${hiddenRunUid}/timeline`,
+      headers: { cookie },
+    });
+    expect(timeline.statusCode).toBe(404);
+    expect(timeline.json()).toMatchObject({ error: { code: 'resource_not_found' } });
 
     const list = await ctx.app.inject({
       method: 'GET',
@@ -365,6 +381,55 @@ describe('v1 agent runs', () => {
     expect(cancelled.json()).toMatchObject({ run: { status: 'CANCELLED' } });
 
     const toInterrupt = await createRun(ctx, cookie);
+    const interrupted = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/runs/${toInterrupt.run.uid}/interrupt`,
+      headers: { cookie },
+    });
+    expect(interrupted.statusCode).toBe(200);
+    expect(interrupted.json()).toMatchObject({ run: { status: 'INTERRUPTED' } });
+  });
+
+  it('flags a running run for cancel and interrupts a running run', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const running = await createRun(ctx, cookie);
+    ctx.db
+      .update(runs)
+      .set({ status: 'INPROGRESS', startedAt: new Date().toISOString() })
+      .where(eq(runs.id, running.run.id))
+      .run();
+
+    // No in-process controller exists, so the route must publish the flag and
+    // leave the run for the poll watcher instead of finishing it itself.
+    const cancelled = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/runs/${running.run.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(cancelled.statusCode).toBe(200);
+    const cancelBody = cancelled.json() as {
+      run: { status: string; cancelRequested: boolean };
+    };
+    expect(cancelBody.run.status).toBe('INPROGRESS');
+    expect(cancelBody.run.cancelRequested).toBe(true);
+    const flagged = ctx.db.select().from(runs).where(eq(runs.id, running.run.id)).get();
+    expect(flagged?.cancelRequested).toBe(true);
+
+    // Clear the active run so the next dispatch is not capped, then interrupt.
+    ctx.db
+      .update(runs)
+      .set({ status: 'CANCELLED', finishedAt: new Date().toISOString() })
+      .where(eq(runs.id, running.run.id))
+      .run();
+    const toInterrupt = await createRun(ctx, cookie);
+    ctx.db
+      .update(runs)
+      .set({ status: 'INPROGRESS', startedAt: new Date().toISOString() })
+      .where(eq(runs.id, toInterrupt.run.id))
+      .run();
+
     const interrupted = await ctx.app.inject({
       method: 'POST',
       url: `/api/v1/agent/runs/${toInterrupt.run.uid}/interrupt`,
