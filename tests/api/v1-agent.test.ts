@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { FILTERABLE_HARNESSES } from '../../src/core/defaults';
 import { uuid } from '../../src/core/ids';
 import { buildWorkerDeps, startWorker, stopWorker } from '../../src/core/orchestrator/worker';
 import { agents, environments, factories, runs, teams, workItems } from '../../src/db/schema';
@@ -484,6 +487,20 @@ describe('v1 agent runs', () => {
     } finally {
       stopWorker();
     }
+  });
+
+  it('accepts every harness the vendored schema declares', () => {
+    const schemaPath = fileURLToPath(
+      new URL('../../schemas/warp/v1alpha1/common.schema.json', import.meta.url),
+    );
+    const schema = JSON.parse(readFileSync(schemaPath, 'utf8')) as {
+      $defs: { harnessCommonProperties: { properties: { type: { enum: Array<string | null> } } } };
+    };
+    const declared = schema.$defs.harnessCommonProperties.properties.type.enum.filter(
+      (value): value is string => value !== null,
+    );
+    expect(declared.length).toBeGreaterThan(0);
+    for (const harness of declared) expect(FILTERABLE_HARNESSES).toContain(harness);
   });
 
   it('filters by source and harness, and rejects an unknown harness or date', async () => {
