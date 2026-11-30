@@ -97,8 +97,8 @@ function assertMutableSource(source: string): void {
 }
 
 /**
- * The pre-insert check is the friendly path; this catches the race where two
- * creates pass it and the unique index rejects the loser.
+ * The unique index on `automation_id` is the guard: two creates that both pass
+ * authorization cannot both insert, and the loser gets the documented conflict.
  */
 function isUniqueViolation(error: unknown): boolean {
   return (
@@ -179,15 +179,6 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
       assertMutableSource(automation.source);
       const nextRunAt = nextRunFor(body.cron);
 
-      const existing = db
-        .select({ id: automationSchedules.id })
-        .from(automationSchedules)
-        .where(eq(automationSchedules.automationId, automation.id))
-        .get();
-      if (existing !== undefined) {
-        throw new AppError('conflict', 'This automation already has a schedule', 409);
-      }
-
       const id = newId.schedule();
       const now = new Date().toISOString();
       try {
@@ -247,7 +238,7 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
             action: 'schedule.update',
             subjectType: 'automation_schedule',
             subjectId: existing.id,
-            detail: { fields: ['cron'] },
+            detail: { fields: ['cron'], nextRunAt },
           });
         });
 
@@ -279,7 +270,9 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
           action: 'schedule.update',
           subjectType: 'automation_schedule',
           subjectId: existing.id,
-          detail: { fields: ['paused'] },
+          detail: paused
+            ? { fields: ['paused'] }
+            : { fields: ['paused'], nextRunAt: patch.nextRunAt },
         });
       });
 

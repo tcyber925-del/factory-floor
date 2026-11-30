@@ -143,6 +143,8 @@ describe('v1 schedules', () => {
   });
 
   it('rejects a second schedule for the same automation with 409 conflict', async () => {
+    // The unique index on automation_id is the only guard, so this exercises
+    // the constraint-error mapping rather than a pre-insert check.
     const automationUid = await createScheduledAutomation();
     await createSchedule(automationUid);
 
@@ -261,7 +263,7 @@ describe('v1 schedules', () => {
     ctx.sqlite
       .prepare(
         `insert into automation_schedules (id, uid, automation_id, cron, next_run_at, paused, created_at, updated_at)
-         values ('sched_hidden_v1', 'sched-hidden-v1-uid', 'auto_hidden_v1', '0 9 * * *', ?, 0, ?, ?)`,
+         values ('sched_hidden_v1', '00000000-0000-4000-8000-000000000001', 'auto_hidden_v1', '0 9 * * *', ?, 0, ?, ?)`,
       )
       .run(now, now, now);
 
@@ -331,7 +333,7 @@ describe('v1 schedules', () => {
     }
   });
 
-  it('refuses to schedule an automation declared in the definition tree', async () => {
+  it('refuses every mutation on an automation declared in the definition tree', async () => {
     const factoryId = (
       ctx.sqlite.prepare('select id from factories where uid = ?').get(FACTORY_UID) as {
         id: string;
@@ -344,15 +346,34 @@ describe('v1 schedules', () => {
          values ('auto_sched_def_v1', 'auto-sched-def-v1', ?, 'From file', 'schedule', 'scheduled', '{}', 'Do it.', 1, 'DEFINITION', ?, ?)`,
       )
       .run(factoryId, now, now);
+    // The definition apply path would have created the schedule row.
+    ctx.sqlite
+      .prepare(
+        `insert into automation_schedules (id, uid, automation_id, cron, next_run_at, paused, created_at, updated_at)
+         values ('sched_def_v1', '00000000-0000-4000-8000-000000000002', 'auto_sched_def_v1', '0 9 * * *', ?, 0, ?, ?)`,
+      )
+      .run(now, now, now);
 
-    const response = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/v1/agent/schedules',
-      headers: { cookie: editor },
-      payload: { automation_uid: 'auto-sched-def-v1', cron: '0 9 * * *' },
-    });
-    expect(response.statusCode).toBe(409);
-    expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
+    const attempts = [
+      {
+        method: 'POST' as const,
+        url: '/api/v1/agent/schedules',
+        payload: { automation_uid: 'auto-sched-def-v1', cron: '0 9 * * *' },
+      },
+      {
+        method: 'PUT' as const,
+        url: '/api/v1/agent/schedules/sched_def_v1',
+        payload: { cron: '*/5 * * * *' },
+      },
+      { method: 'POST' as const, url: '/api/v1/agent/schedules/sched_def_v1/pause' },
+      { method: 'POST' as const, url: '/api/v1/agent/schedules/sched_def_v1/resume' },
+      { method: 'DELETE' as const, url: '/api/v1/agent/schedules/sched_def_v1' },
+    ];
+    for (const attempt of attempts) {
+      const response = await ctx.app.inject({ ...attempt, headers: { cookie: editor } });
+      expect(response.statusCode).toBe(409);
+      expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
+    }
   });
 
   it('deletes a schedule and audits the delete', async () => {
