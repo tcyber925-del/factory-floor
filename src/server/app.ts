@@ -11,6 +11,7 @@ import { createAutomationRoutes } from './routes/automations';
 import { createDefinitionRoutes } from './routes/definitions';
 import { createFactoryConfigRoutes } from './routes/factory-config';
 import { createFactoryRoutes } from './routes/factories';
+import { createV1AgentRoutes } from './routes/v1/agent';
 import { createV1FactoryRoutes } from './routes/v1/factory';
 import { createV1TaskRoutes } from './routes/v1/tasks';
 import { createHealthRoutes } from './routes/health';
@@ -107,6 +108,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   );
   await app.register(
     createV1TaskRoutes({ db: deps.db, events, config: deps.config }),
+  );
+  await app.register(
+    createV1AgentRoutes({ db: deps.db, events, config: deps.config }),
   );
   await app.register(createFactoryConfigRoutes({ db: deps.db, config: deps.config }));
   await app.register(createSecretRoutes({ db: deps.db, config: deps.config }));
