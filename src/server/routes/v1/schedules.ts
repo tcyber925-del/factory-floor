@@ -9,7 +9,7 @@ import { parseCron } from '../../../core/scheduler';
 import type { Db } from '../../../db/client';
 import { automationSchedules, automations, factories } from '../../../db/schema';
 import { AppError } from '../../../shared/errors';
-import type { AuthUser } from '../../../shared/types';
+import type { AuthUser, AutomationSource } from '../../../shared/types';
 import { compareDesc, listResponse, parseListQuery, type Cursor } from './envelope';
 
 const CreateBody = z.object({
@@ -33,7 +33,7 @@ const SCHEDULE_COLUMNS = {
   factoryUid: factories.uid,
 };
 
-interface ScheduleRow {
+interface ScheduleRowBase {
   id: string;
   uid: string;
   automationId: string;
@@ -44,8 +44,11 @@ interface ScheduleRow {
   createdAt: string;
   updatedAt: string;
   automationUid: string;
-  automationSource: string;
   factoryUid: string;
+}
+
+interface ScheduleRow extends ScheduleRowBase {
+  automationSource: AutomationSource;
 }
 
 type ScheduleParams = { Params: { scheduleId: string } };
@@ -54,7 +57,7 @@ type ScheduleParams = { Params: { scheduleId: string } };
  * `enabled` is the v1 name for the stored `paused` flag: the spec's schedule
  * resource has `enabled`, the table has `paused`, and the two are inverses.
  */
-function toDto(row: ScheduleRow) {
+function toDto(row: ScheduleRowBase) {
   return {
     id: row.id,
     uid: row.uid,
@@ -86,7 +89,7 @@ function nextRunFor(cron: string): string {
 }
 
 /** The definition rule: a job with `source = DEFINITION` is read-only through the API. */
-function assertMutableSource(source: string): void {
+function assertMutableSource(source: AutomationSource): void {
   if (source === 'DEFINITION') {
     throw new AppError(
       'conflict',
@@ -128,10 +131,15 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
   function findSchedule(id: string): ScheduleRow {
     const row = selectSchedules().where(eq(automationSchedules.id, id)).get();
     if (row === undefined) throw new AppError('resource_not_found', 'Schedule not found', 404);
-    return row;
+    // SQLite CHECKs `automations.source` against AUTOMATION_SOURCES; Drizzle types it as string.
+    return { ...row, automationSource: row.automationSource as AutomationSource };
   }
 
-  function findAutomation(uid: string): { id: string; source: string; factoryUid: string } {
+  function findAutomation(uid: string): {
+    id: string;
+    source: AutomationSource;
+    factoryUid: string;
+  } {
     const row = db
       .select({ id: automations.id, source: automations.source, factoryUid: factories.uid })
       .from(automations)
@@ -139,7 +147,7 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
       .where(eq(automations.uid, uid))
       .get();
     if (row === undefined) throw new AppError('resource_not_found', 'Automation not found', 404);
-    return row;
+    return { ...row, source: row.source as AutomationSource };
   }
 
   return async function v1ScheduleRoutes(app: FastifyInstance): Promise<void> {
