@@ -1,7 +1,6 @@
 # Status, phases, and where the detail lives
 
-Phases 1–4 are merged to `main` and CI-green. Phase 5 (measurement) is **planned, not
-implemented**.
+Phases 1–5 are merged to `main` and CI-green.
 
 ## Phase history
 
@@ -11,26 +10,31 @@ implemented**.
 | 2 Domain + UI | merged (PR #1) | `docs/PHASE_2_ACCEPTANCE.md`, plan `2026-11-14-domain-ui.md` |
 | 3 Orchestrator | merged (PR #3, #4) | `docs/PHASE_3_ACCEPTANCE.md`, plan `2026-11-15-orchestrator.md` |
 | 4 Intake | merged (PR #10 `7881ae6`, PR #11, PR #13 `ea40f67`) | `docs/PHASE_4_ACCEPTANCE.md`, plan `2026-11-24-intake.md` |
-| 5 Measurement | **planned only** | plan `2026-11-14-measurement.md` |
+| 5 Measurement | merged (PRs #31, #32, #33, #34, #36, #39, #40, #41, #42, #43) | `docs/PHASE_5_ACCEPTANCE.md`, plan `2026-11-14-measurement.md` |
 
-Phase 4's migrations are `0004_intake.sql` and `0005_webhook_source.sql`; `src/db/migrations/`
-runs `0001`–`0005`.
+Phase 4's migrations are `0004_intake.sql` and `0005_webhook_source.sql`; Phase 5 adds
+`0006_measurement.sql` and `0007_self_improvement_open_proposal.sql`; `src/db/migrations/` runs
+`0001`–`0007`.
 
-## Phase 5 is not built
+## Phase 5 is built
 
-No Phase 5 code, migration, or table exists. `metrics_daily`, `scorers`, `scorer_results`,
-`benchmarks`, `benchmark_tasks`, `benchmark_runs`, `benchmark_trials`, and
-`self_improvement_proposals` are **absent from the schema** — the spec §10 list is the target
-shape, not the current state.
+Migration `0006` adds `metrics_daily`, `scorers`, `scorer_results`, `benchmarks`,
+`benchmark_tasks`, `benchmark_runs`, `benchmark_trials`, and `self_improvement_proposals`;
+`0007` narrows the proposal group index to open proposals. The factory overview has a
+Measurement group, scorers and benchmarks have list and detail pages, self-improvement has its
+own page, and the run page shows scorer results. Measurement is demo-only: the deterministic demo
+judge scores, and the demo harness executes benchmark trials.
 
-What Phase 4 left in place: `runs` already carries `input_tokens`, `output_tokens`, and
-`cost_cents`, so cost and token metrics have a source.
+Gates measured on `main` at `89efd66`: typecheck exit 0, lint exit 0, 838 tests in 66 files,
+build exit 0, 40 E2E tests (system-Chromium override). The full record, including deviations and
+known limits, is `docs/PHASE_5_ACCEPTANCE.md`.
 
 ## RESOLVED — audit rule vs. derived writes
 
 The open question about whether the `metrics_daily` cache rebuild and automatic scorer sampling
 must write `audit_log` rows is **decided**: derived projections are carved out, with conditions.
-See "Derived projections are exempt" in `domain-invariants.md`. This unblocks Phase 5 Tasks 4-5.
+See "Derived projections are exempt" in `domain-invariants.md`. Phase 5 applied it: the
+`metrics_daily` rebuild and automatic scorer sampling each record one audit row.
 
 The carve-out is narrow. A projection qualifies only if every value it writes is computed from
 audited rows *and* the rebuild itself is recorded once. User-initiated mutations stay audited.
@@ -46,16 +50,17 @@ audited rows *and* the rebuild itself is recorded once. User-initiated mutations
 
 ## Doc layout decision — `docs/PHASE_*_ACCEPTANCE.md` stays put
 
-A suggestion to move these four files to `docs/phases/` was considered and **rejected**:
+A suggestion to move these five files to `docs/phases/` was considered and **rejected**:
 
 - 30+ references exist, of which 9 files are immutable historical records (`.superpowers/sdd/…`
   progress logs and task briefs, `docs/superpowers/plans/…`). They record paths as they were at
   the time; rewriting them would falsify a historical record.
-- 6 live references (`README.md` x2, `HANDOFF.md` x4) plus the table above would need editing.
-- The Phase 5 plan instructs creating `docs/PHASE_5_ACCEPTANCE.md`, so a move must also amend the
-  plan before it is executed.
+- 8 live references outside this file (`README.md` x2, `HANDOFF.md` x6), plus the two pointers and
+  the table in this file, would need editing.
+- The Phase 5 plan instructed creating `docs/PHASE_5_ACCEPTANCE.md`, so a move would also have
+  required amending that plan.
 
-The gain is cosmetic ordering; the cost is churned history and a stale path in a future plan.
+The gain is cosmetic ordering; the cost is churned history and a stale path in a plan.
 `docs/agents/` is deliberately separate: it is task-facing guidance, while `docs/PHASE_*` are
 per-phase acceptance records.
 

@@ -248,8 +248,9 @@ factory list. Phase 2 adds the domain, definition pipeline, internal app API, an
 adds the orchestrator: runs, the run queue, the demo harness, local Git worktrees, human gates,
 and the run and attention surface. Phase 4 adds intake: automations and the matcher, the cron
 scheduler, webhook ingress with a delivery log, follow-up continuation, the outbox, and the
-automation and webhook admin UI. Later phases add measurement, the developer surface, and proof
-artifacts.
+automation and webhook admin UI. Phase 5 adds measurement: headline metrics and cost attribution,
+scorers, benchmarks, self-improvement proposals, and the measurement dashboard. Later phases add
+the developer surface and proof artifacts.
 
 ## License
 
