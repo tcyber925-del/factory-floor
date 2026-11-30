@@ -5,7 +5,6 @@ import {
   computeMetrics,
   loadMetricsInputs,
   median,
-  type MetricsPrCost,
 } from '../../../core/metrics';
 import { addDays, DAY_MS } from '../../../core/metrics-cache';
 import { getRun, getRunByUid } from '../../../core/runs';
@@ -181,7 +180,12 @@ export function createV1MeasurementRoutes(deps: { db: Db }) {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'VIEWER');
         const range = parseRange(request.query);
         const metrics = computeMetrics(db, { factoryId: factory.id, ...range });
-        const data: MetricsPrCost[] = metrics.mostExpensivePrs;
+        const data = metrics.mostExpensivePrs.map((pr) => ({
+          pr_uid: pr.uid,
+          number: pr.number,
+          title: pr.title,
+          cost_cents: pr.costCents,
+        }));
         return { factory_uid: factory.uid, range, data };
       },
     );

@@ -43,12 +43,82 @@ describe('v1 factory inbox', () => {
       headers: { cookie },
     });
     expect(response.statusCode).toBe(200);
-    const body = response.json() as { data: Array<{ id: string; userId: string }> };
-    // The envelope is exactly `{ data }`; a cursor is not part of this list.
-    expect(Object.keys(body)).toEqual(['data']);
+    const body = response.json() as {
+      data: Array<{ id: string; userId: string }>;
+      next_cursor: string | null;
+    };
+    expect(Object.keys(body).sort()).toEqual(['data', 'next_cursor']);
+    expect(body.next_cursor).toBeNull();
     expect(body.data.every((item) => item.userId === 'usr_sam')).toBe(true);
     expect(body.data.map((item) => item.id)).toContain(mine.id);
     expect(body.data.map((item) => item.id)).not.toContain(theirs.id);
+  });
+
+  it('pages the inbox with a cursor instead of repeating a row', async () => {
+    seedAttention('usr_sam');
+    seedAttention('usr_sam', 'FAILED');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+
+    const first = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory-inbox?limit=1',
+      headers: { cookie },
+    });
+    expect(first.statusCode).toBe(200);
+    const page1 = first.json() as {
+      data: Array<{ id: string; userId: string }>;
+      next_cursor: string | null;
+    };
+    expect(page1.data).toHaveLength(1);
+    expect(page1.next_cursor).not.toBeNull();
+
+    const second = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/factory-inbox?limit=1&cursor=${page1.next_cursor}`,
+      headers: { cookie },
+    });
+    expect(second.statusCode).toBe(200);
+    const page2 = second.json() as {
+      data: Array<{ id: string; userId: string }>;
+      next_cursor: string | null;
+    };
+    expect(page2.data).toHaveLength(1);
+    expect(page2.data[0]?.id).not.toBe(page1.data[0]?.id);
+    expect(page2.data.every((item) => item.userId === 'usr_sam')).toBe(true);
+  });
+
+  it('keeps the status filter while paging', async () => {
+    const open = seedAttention('usr_sam');
+    const resolved = seedAttention('usr_sam', 'FAILED');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/factory-inbox/notifications/read',
+      headers: { cookie },
+      payload: { ids: [resolved.id] },
+    });
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory-inbox?status=OPEN&limit=100',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as { data: Array<{ id: string; status: string }> };
+    expect(body.data.every((item) => item.status === 'OPEN')).toBe(true);
+    expect(body.data.map((item) => item.id)).toContain(open.id);
+    expect(body.data.map((item) => item.id)).not.toContain(resolved.id);
+  });
+
+  it('answers 400 invalid_request for a malformed inbox cursor', async () => {
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory-inbox?cursor=not-a-cursor',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_request' } });
   });
 
   it('marks two notifications read in one call', async () => {
