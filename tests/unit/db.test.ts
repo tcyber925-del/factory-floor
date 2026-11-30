@@ -26,4 +26,18 @@ describe('migrations', () => {
     expect(sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
     sqlite.close();
   });
+
+  it('applies the v1 pull-request factory index migration', () => {
+    const { sqlite } = createDb(':memory:');
+    migrate(sqlite);
+    const applied = sqlite
+      .prepare('select 1 from _migrations where name = ?')
+      .get('0008_v1_pull_requests_factory_idx.sql');
+    expect(applied).toBeTruthy();
+    const index = sqlite
+      .prepare("select name from sqlite_master where type = 'index' and name = ?")
+      .get('pull_requests_factory_created_idx');
+    expect(index).toBeTruthy();
+    sqlite.close();
+  });
 });

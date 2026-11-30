@@ -11,7 +11,7 @@ import {
   requireMerge,
   resolveSpecReview,
 } from '../../core/orchestrator/gates';
-import { abortRun, dispatchNextRun, type WorkerDeps } from '../../core/orchestrator/worker';
+import { abortRun, buildWorkerDeps, dispatchNextRun } from '../../core/orchestrator/worker';
 import { listPrsForWorkItem, updatePrStatus } from '../../core/pull-requests';
 import {
   activeRunsForWorkItem,
@@ -80,16 +80,7 @@ export function createWorkItemRoutes(deps: {
   const { db, events, config } = deps;
   // Gate handlers queue the next stage through the same dispatcher the worker
   // uses, so a route never enqueues a run the worker would have refused.
-  const workerDeps: WorkerDeps = {
-    db,
-    events,
-    dataDir: config.dataDir,
-    secretKey: config.secretKey ?? '',
-    allowCommands: config.allowAgentCommands,
-    demoSpeed: config.demoSpeed,
-    keepWorkspaces: config.keepWorkspaces,
-    runTimeoutMs: config.runTimeoutMs,
-  };
+  const workerDeps = buildWorkerDeps({ db, events, config });
 
   // The gate handlers mutate a review/question and then dispatch, which can
   // refuse. Checking the conflict first keeps a refused dispatch from leaving a

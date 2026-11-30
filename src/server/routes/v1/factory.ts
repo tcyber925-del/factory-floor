@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { listFactoryAccess } from '../../../core/access';
-import { dispatchNextRun, type WorkerDeps } from '../../../core/orchestrator/worker';
+import { buildWorkerDeps, dispatchNextRun } from '../../../core/orchestrator/worker';
 import { listPrsForFactory } from '../../../core/pull-requests';
 import { createWorkItem } from '../../../core/work-items';
 import type { Db } from '../../../db/client';
@@ -19,6 +19,8 @@ const CreateRunBody = z.object({
 
 /** The v1 factory resource: public summary fields plus the caller's role. */
 function toV1Factory(factory: FactorySummary, role: Role): FactorySummary & { role: Role } {
+  // Idempotent: the list passes a FactoryRow and the single route passes an
+  // already-summarized FactorySummary; both rebuild the same public fields.
   return { ...toFactorySummary(factory), role };
 }
 
@@ -47,16 +49,7 @@ export function createV1FactoryRoutes(deps: {
   const { db, events, config } = deps;
   // Runs start through the same dispatcher as the SPA's intake route, so the
   // spec-approval gate and the concurrency guard apply to API callers too.
-  const workerDeps: WorkerDeps = {
-    db,
-    events,
-    dataDir: config.dataDir,
-    secretKey: config.secretKey ?? '',
-    allowCommands: config.allowAgentCommands,
-    demoSpeed: config.demoSpeed,
-    keepWorkspaces: config.keepWorkspaces,
-    runTimeoutMs: config.runTimeoutMs,
-  };
+  const workerDeps = buildWorkerDeps({ db, events, config });
 
   return async function v1FactoryRoutes(app: FastifyInstance): Promise<void> {
     app.get('/api/v1/factory', { preHandler: app.authenticate }, async (request) => {
@@ -148,7 +141,7 @@ export function createV1FactoryRoutes(deps: {
         }
 
         reply.code(201);
-        return { run };
+        return { run, work_item_uid: item.uid };
       },
     );
   };

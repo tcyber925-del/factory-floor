@@ -86,11 +86,9 @@ export function parseListQuery(query: unknown): ListQuery {
   if (Object.prototype.hasOwnProperty.call(record, 'cursor') && typeof rawCursor !== 'string') {
     throw invalidCursor();
   }
-  // An empty `?cursor=` is treated as absent, mirroring `?limit=` falling back
-  // to the default.
   return {
     limit: clampLimit(record.limit),
-    cursor: typeof rawCursor === 'string' && rawCursor !== '' ? decodeCursor(rawCursor) : null,
+    cursor: typeof rawCursor === 'string' ? decodeCursor(rawCursor) : null,
   };
 }
 

@@ -66,10 +66,11 @@ describe('v1 envelope', () => {
     expect(whole.next_cursor).toBeNull();
   });
 
-  it('rejects a present-but-non-string cursor and treats an empty one as absent', () => {
+  it('rejects a present-but-non-string cursor and an empty one', () => {
     expect(() => parseListQuery({ cursor: ['a', 'b'] })).toThrow(AppError);
     expect(() => parseListQuery({ cursor: { 0: 'x' } })).toThrow(AppError);
-    expect(parseListQuery({ cursor: '' }).cursor).toBeNull();
+    // An empty value is a client bug, not "page 1": a cursor has no default.
+    expect(() => parseListQuery({ cursor: '' })).toThrow(AppError);
     expect(parseListQuery({}).cursor).toBeNull();
   });
 

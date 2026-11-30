@@ -484,6 +484,7 @@ export const pullRequests = sqliteTable(
   (table) => [
     uniqueIndex('pull_requests_uid_idx').on(table.uid),
     uniqueIndex('pull_requests_repo_number_idx').on(table.repositoryId, table.number),
+    index('pull_requests_factory_created_idx').on(table.factoryId, table.createdAt),
   ],
 );
 

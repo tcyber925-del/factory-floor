@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { decodeCursor, encodeCursor } from '../../src/server/routes/v1/envelope';
+import { compareDesc, decodeCursor, encodeCursor } from '../../src/server/routes/v1/envelope';
 import { agents, factories, teams } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
@@ -67,17 +67,55 @@ describe('v1 factory surface', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json() as {
-      data: Array<{ uid: string; role: string; createdAt: string }>;
+      data: Array<{ uid: string; role: string }>;
       next_cursor: string | null;
     };
     expect(body.next_cursor).toBeNull();
-    expect(body.data.map((factory) => factory.uid).sort()).toEqual([
-      'demo-docs',
-      'demo-payments',
-      'demo-web',
-    ]);
+    // Assert the actual order, not a sorted copy: the list is (createdAt, id)
+    // descending and the seed's createdAt values are what define it.
+    const expected = ctx.db
+      .select()
+      .from(factories)
+      .all()
+      .filter((factory) => factory.uid !== 'hidden-factory')
+      .sort(compareDesc)
+      .map((factory) => factory.uid);
+    expect(body.data.map((factory) => factory.uid)).toEqual(expected);
     expect(body.data.every((factory) => factory.role === 'EDITOR')).toBe(true);
     expect(body.data.some((factory) => factory.uid === 'hidden-factory')).toBe(false);
+  });
+
+  it('pages the factory list with a cursor instead of repeating a row', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const expected = ctx.db
+      .select()
+      .from(factories)
+      .all()
+      .filter((factory) => factory.uid !== 'hidden-factory')
+      .sort(compareDesc)
+      .map((factory) => factory.uid);
+    expect(expected.length).toBeGreaterThanOrEqual(2);
+
+    const first = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory?limit=1',
+      headers: { cookie },
+    });
+    expect(first.statusCode).toBe(200);
+    const page1 = first.json() as { data: Array<{ uid: string }>; next_cursor: string | null };
+    expect(page1.data.map((factory) => factory.uid)).toEqual([expected[0]]);
+    expect(page1.next_cursor).not.toBeNull();
+
+    const second = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/factory?limit=1&cursor=${page1.next_cursor}`,
+      headers: { cookie },
+    });
+    expect(second.statusCode).toBe(200);
+    const page2 = second.json() as { data: Array<{ uid: string }> };
+    expect(page2.data.map((factory) => factory.uid)).toEqual([expected[1]]);
   });
 
   it('returns 404 resource_not_found for a factory the caller cannot see', async () => {
@@ -167,8 +205,16 @@ describe('v1 factory surface', () => {
       url: '/api/v1/factory?cursor=',
       headers: { cookie },
     });
-    expect(empty.statusCode).toBe(200);
-    expect((empty.json() as { data: unknown[] }).data).toHaveLength(3);
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json()).toMatchObject({ error: { code: 'invalid_request' } });
+
+    const omitted = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory',
+      headers: { cookie },
+    });
+    expect(omitted.statusCode).toBe(200);
+    expect((omitted.json() as { data: unknown[] }).data).toHaveLength(3);
   });
 
   it('paginates pull requests by cursor without repeating a row', async () => {
@@ -181,9 +227,20 @@ describe('v1 factory surface', () => {
       headers: { cookie },
     });
     expect(first.statusCode).toBe(200);
-    const page1 = first.json() as { data: Array<{ id: string }>; next_cursor: string | null };
+    const page1 = first.json() as {
+      data: Array<Record<string, unknown>>;
+      next_cursor: string | null;
+    };
     expect(page1.data).toHaveLength(1);
     expect(page1.next_cursor).not.toBeNull();
+    // A list row is a projection: no whole patch, body, or checks payload.
+    const row = page1.data[0] ?? {};
+    expect(row).not.toHaveProperty('diff');
+    expect(row).not.toHaveProperty('body');
+    expect(row).not.toHaveProperty('checks');
+    expect(row).toHaveProperty('branch');
+    expect(row).toHaveProperty('status');
+    expect(row).toHaveProperty('createdAt');
 
     const second = await ctx.app.inject({
       method: 'GET',
@@ -239,17 +296,19 @@ describe('v1 factory surface', () => {
       payload: { prompt: 'Add a health check endpoint' },
     });
     expect(created.statusCode).toBe(201);
-    const run = (created.json() as { run: { id: string; workItemId: string; stage: string } }).run;
-    expect(run.stage).toBe('TRIAGE');
+    const body = created.json() as {
+      run: { id: string; workItemId: string; stage: string };
+      work_item_uid: string;
+    };
+    expect(body.run.stage).toBe('TRIAGE');
+    expect(typeof body.work_item_uid).toBe('string');
 
-    const tasks = await ctx.app.inject({
+    const task = await ctx.app.inject({
       method: 'GET',
-      url: '/api/app/work-items?factory=demo-payments',
+      url: `/api/app/work-items/${body.work_item_uid}`,
       headers: { cookie },
     });
-    expect(tasks.statusCode).toBe(200);
-    const workItems = (tasks.json() as { workItems: Array<{ id: string }> }).workItems;
-    expect(workItems.some((item) => item.id === run.workItemId)).toBe(true);
+    expect(task.statusCode).toBe(200);
 
     const viewerCookie = await loginAs(ctx.app, 'vic@acme.dev');
     const forbidden = await ctx.app.inject({
@@ -283,23 +342,15 @@ describe('v1 factory surface', () => {
       payload: { prompt: 'Implement the change', agent_uid: implementer.uid },
     });
     expect(created.statusCode).toBe(201);
-    const run = (
-      created.json() as { run: { stage: string; workItemId: string } }
-    ).run;
-    expect(run.stage).toBe('TRIAGE');
-
-    const tasks = await ctx.app.inject({
-      method: 'GET',
-      url: '/api/app/work-items?factory=demo-payments',
-      headers: { cookie },
-    });
-    const workItems = (tasks.json() as { workItems: Array<{ id: string; uid: string }> }).workItems;
-    const task = workItems.find((item) => item.id === run.workItemId);
-    if (!task) throw new Error('created task is missing from the task list');
+    const body = created.json() as {
+      run: { stage: string };
+      work_item_uid: string;
+    };
+    expect(body.run.stage).toBe('TRIAGE');
 
     const detail = await ctx.app.inject({
       method: 'GET',
-      url: `/api/app/work-items/${task.uid}`,
+      url: `/api/app/work-items/${body.work_item_uid}`,
       headers: { cookie },
     });
     expect(detail.statusCode).toBe(200);

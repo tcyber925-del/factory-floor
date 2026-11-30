@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import { agents, factories, repositories, runs, skills, workItems } from '../../db/schema';
+import type { RuntimeConfig } from '../../shared/config';
 import type {
   AgentDto,
   FactorySummary,
@@ -37,6 +38,24 @@ export interface WorkerDeps {
   runTimeoutMs: number;
   /** How often to re-read the run row while the harness executes. */
   cancelPollMs?: number;
+}
+
+/** One construction of `WorkerDeps` for every caller that starts runs. */
+export function buildWorkerDeps(input: {
+  db: Db;
+  events: EventPublisher;
+  config: RuntimeConfig;
+}): WorkerDeps {
+  return {
+    db: input.db,
+    events: input.events,
+    dataDir: input.config.dataDir,
+    secretKey: input.config.secretKey ?? '',
+    allowCommands: input.config.allowAgentCommands,
+    demoSpeed: input.config.demoSpeed,
+    keepWorkspaces: input.config.keepWorkspaces,
+    runTimeoutMs: input.config.runTimeoutMs,
+  };
 }
 
 function toAgentDto(row: typeof agents.$inferSelect): AgentDto {
