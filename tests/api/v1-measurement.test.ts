@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { newId, uuid } from '../../src/core/ids';
 import { median, type FactoryMetrics } from '../../src/core/metrics';
 import { agents, auditLog, factories, scorers, workItems } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
@@ -37,8 +37,8 @@ function insertTerminalRun(ctx: TestContext): { id: string; uid: string } {
     .get();
   const item = ctx.db.select().from(workItems).where(eq(workItems.factoryId, factory.id)).get();
   if (!agent || !item) throw new Error('seed is missing an implementer or work item');
-  const id = `run_${randomUUID()}`;
-  const uid = randomUUID();
+  const id = newId.run();
+  const uid = uuid();
   const now = new Date().toISOString();
   ctx.sqlite
     .prepare(
@@ -163,7 +163,14 @@ describe('v1 measurement routes', () => {
       cookie,
     );
     expect(top.status).toBe(200);
-    expect(top.body.data).toEqual(metrics.mostExpensivePrs);
+    expect(top.body.data).toEqual(
+      metrics.mostExpensivePrs.map((pr) => ({
+        pr_uid: pr.uid,
+        number: pr.number,
+        title: pr.title,
+        cost_cents: pr.costCents,
+      })),
+    );
 
     const breakdown = await getJson(
       ctx,
@@ -171,11 +178,19 @@ describe('v1 measurement routes', () => {
       cookie,
     );
     expect(breakdown.status).toBe(200);
-    const rows = breakdown.body.data as Array<{ cost_cents: number }>;
+    const rows = breakdown.body.data as Array<{
+      pr_uid: string;
+      number: number;
+      title: string;
+      cost_cents: number;
+    }>;
     expect(rows).toHaveLength(metrics.prsOpened);
     const total = rows.reduce((sum, row) => sum + row.cost_cents, 0);
     expect(breakdown.body.total_cost_cents).toBe(total);
     expect(median(rows.map((row) => row.cost_cents))).toBe(metrics.costPerPr);
+    // `top` and `breakdown` share one row shape, so `top` is the first page of
+    // the same ordering rather than a second, differently-shaped projection.
+    expect(top.body.data).toEqual(rows.slice(0, 10));
 
     const bySize = await getJson(
       ctx,

@@ -10,6 +10,12 @@ import type { Db } from '../../../db/client';
 import { AppError } from '../../../shared/errors';
 import { ATTENTION_STATUSES, type AttentionDto, type AuthUser } from '../../../shared/types';
 import type { EventBus } from '../../events';
+import {
+  compareDesc,
+  listResponse,
+  parseListQuery,
+  type Cursor,
+} from './envelope';
 
 const InboxQuery = z.object({
   status: z.enum(ATTENTION_STATUSES).optional(),
@@ -29,6 +35,15 @@ const IdsBody = z
     { message: 'ids is required' },
   );
 
+/** Drops rows at or before `cursor` in the `(createdAt, id)` descending order. */
+function afterCursor<T extends { createdAt: string; id: string }>(
+  rows: T[],
+  cursor: Cursor | null,
+): T[] {
+  if (!cursor) return rows;
+  return rows.filter((row) => compareDesc(row, cursor) > 0);
+}
+
 export function createV1InboxRoutes(deps: { db: Db; events: EventBus }) {
   const { db, events } = deps;
 
@@ -44,8 +59,10 @@ export function createV1InboxRoutes(deps: { db: Db; events: EventBus }) {
     ];
 
     /**
-     * Every id is checked before anything changes. A batch that names another
-     * user's item answers 404 and leaves the caller's own items untouched.
+     * Every id is checked before anything changes, so a batch that names
+     * another user's item answers 404 and leaves the caller's own items
+     * untouched. The writes are not one transaction: a storage error partway
+     * through the loop can leave earlier items marked.
      */
     const applyAll = (
       request: FastifyRequest,
@@ -68,9 +85,12 @@ export function createV1InboxRoutes(deps: { db: Db; events: EventBus }) {
     app.get('/api/v1/factory-inbox', { preHandler: app.authenticate }, async (request) => {
       const user = requireUser(request);
       const query = InboxQuery.parse(request.query);
+      const { limit, cursor } = parseListQuery(request.query);
       // Attention items are addressed to one user, so the caller's own id is
       // the whole scope: another user's item can never appear here.
-      return { data: listAttention(db, user.id, query.status) };
+      const rows = listAttention(db, user.id, query.status).sort(compareDesc);
+      const page = listResponse(afterCursor(rows, cursor).slice(0, limit + 1), limit);
+      return { data: page.data, next_cursor: page.next_cursor };
     });
 
     app.post(
