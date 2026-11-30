@@ -35,9 +35,9 @@ Phase 6 explicitly does **not** own:
 - All API failures use `{ "error": { "code", "message", "details" } }` through `AppError`, with the §13.3 code names (`invalid_request`, `authentication_required`, `not_authorized`, `resource_not_found`, `conflict`, `feature_not_available`, `internal_error`, …).
 - **v1 reads and writes authorize exactly like `/api/app`**: `app.authenticate`, then `app.authorizeFactory(request, factoryUid, minimumRole)`. A tool or CLI command must never reach a factory the caller cannot see.
 - Every mutation writes an `audit_log` row in the same transaction as the mutation. Adapters reuse core functions, so the audit rows come from the core; an adapter that writes a row directly must add its own.
-- `transitionWorkItem` stays the only writer of `stage`, `status`, and `checkpoint`; `enqueueRun` stays the only creator of runs.
+- `transitionWorkItem` stays the only writer of `stage`, `status`, and `checkpoint`. **A route or tool that starts a stage-advancing run calls `dispatchNextRun`, never `enqueueRun`** — only the dispatcher applies factory policy and the spec-approval gate (§8.4). `enqueueRun` remains correct where no stage advance is involved: the follow-up route (`src/server/routes/runs.ts`) and benchmark trial creation (`src/core/benchmarks.ts`) keep calling it directly, and this phase does not change either.
 - Pagination cursors are opaque to clients and must be rejected with `invalid_request` when malformed — never silently ignored.
-- No new database tables, no migrations, no changes to `/api/app` response shapes.
+- No new database tables and no changes to `/api/app` response shapes. Migrations are allowed **only** to add an index the new access path needs; the first is `pull_requests(factory_id, created_at)` for v1 list paging.
 - **Demo mode needs no credentials.** Every task's tests run against the seeded demo database.
 
 ## Review Focus
@@ -102,7 +102,7 @@ The five failure modes most likely to bite a real caller, most likely first. Eac
 - Test: `tests/api/v1-envelope.test.ts`, `tests/api/v1-factory.test.ts`
 
 **Interfaces:**
-- Consumes: `app.authenticate`, `app.authorizeFactory(request, uid, role)` (`src/server/plugins/auth.ts`); `listFactoryAccess`, `resolveFactoryAccess`, `requireFactoryAccess` (`src/core/access.ts`); `toFactorySummary`, `toFactoryDetail` (`src/server/plugins/auth.ts`); `enqueueRun` (`src/core/runs.ts`); `createWorkItem` (`src/core/work-items.ts`); `listPrsForWorkItem` (`src/core/pull-requests.ts`); `validateApiKey` (`src/core/auth.ts`).
+- Consumes: `app.authenticate`, `app.authorizeFactory(request, uid, role)` (`src/server/plugins/auth.ts`); `listFactoryAccess`, `resolveFactoryAccess`, `requireFactoryAccess` (`src/core/access.ts`); `toFactorySummary`, `toFactoryDetail` (`src/server/plugins/auth.ts`); **`dispatchNextRun(deps: WorkerDeps, input: { factoryId, workItemId, title, prompt, requesterUserId, baseBranch? }): RunDto | null` (`src/core/orchestrator/worker.ts`) — the only way a route may start a run**; `createWorkItem` (`src/core/work-items.ts`); `listPrsForWorkItem` (`src/core/pull-requests.ts`); `validateApiKey` (`src/core/auth.ts`).
 - Produces: `encodeCursor(value: { createdAt: string; id: string }): string`, `decodeCursor(raw: string): { createdAt: string; id: string }` (throws `AppError('invalid_request', …)`), `listResponse<T>(rows: T[], limit: number): { data: T[]; next_cursor: string | null }`, `parseListQuery(query: unknown): { limit: number; cursor: { createdAt: string; id: string } | null }`. Later tasks import these four from `./v1/envelope`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -115,6 +115,9 @@ The five failure modes most likely to bite a real caller, most likely first. Eac
 - The same two calls with `authorization: Bearer <key>` from a key minted by `POST /api/app/api-keys` return the same bodies (auth parity).
 - A bearer key that was revoked returns 401 `authentication_required`.
 - `GET /api/v1/factory/:uid/pull-requests?limit=1` returns one row and a non-null `next_cursor` when more exist.
+- `POST /api/v1/factory/:uid/runs` with `{ prompt }` returns 201, and the run's `stage` is `TRIAGE`.
+- **Gate regression (§8.4, §26):** a body that tries to choose the agent — `{ prompt, agent_uid: <the factory's IMPLEMENT agent uid>, stage: 'IMPLEMENT' }` — must not produce a run whose `stage` is `IMPLEMENT`. Assert that no run in the response has `stage: 'IMPLEMENT'`, and that a later `GET` of the task shows no IMPLEMENT run. This is the test that would have caught the pilot defect; do not weaken it to "the extra keys are ignored" without also asserting the stage. A new item is always `TRIAGE`, so this body must still answer 201 — if a strict schema makes it 400, say so in the test name and keep a second case for the 201 path.
+- **The 409 branch needs its own case**, because a fresh item can never reach it: `requireSpecApproval` is only consulted when the item is already at `IMPLEMENT`. Drive an item to `IMPLEMENT` with no approved spec (or use a factory with no eligible agent for that stage), then `POST /factory/:uid/runs` and assert 409 `feature_not_available` with `details.work_item_uid` pointing at the work item that was created.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -123,12 +126,18 @@ Expected: FAIL — `Cannot find module '../../src/server/routes/v1/envelope'`, a
 
 - [ ] **Step 3: Implement `v1/envelope.ts` and `v1/factory.ts`**
 
-`envelope.ts`: base64url of `JSON.stringify({ createdAt, id })`; `decodeCursor` catches `JSON.parse` and shape errors and rethrows `new AppError('invalid_request', 'Invalid cursor', 400)`; `limit` defaults to 50 and clamps to `[1, 100]`. `factory.ts`: `createV1FactoryRoutes({ db, events })`, each route `{ preHandler: app.authenticate }` then `app.authorizeFactory(...)`, returning `{ factory }` for a single resource and `listResponse(...)` for lists. `POST /api/v1/factory/:uid/runs` maps the documented body (`prompt`, optional `title`, optional `agent_uid`) onto `createWorkItem` + `enqueueRun` and returns `{ run }` with 201.
+`envelope.ts`: base64url of `JSON.stringify({ createdAt, id })`; `decodeCursor` catches `JSON.parse` and shape errors and rethrows `new AppError('invalid_request', 'Invalid cursor', 400)`; `limit` defaults to 50 and clamps to `[1, 100]`. `factory.ts`: `createV1FactoryRoutes({ db, events, config })` — `config` is needed because `WorkerDeps` requires `db`, `events`, `dataDir`, `secretKey`, `allowCommands`, `demoSpeed`, `keepWorkspaces`, and `runTimeoutMs` (`cancelPollMs` is optional); register it in `app.ts` the way `createWorkItemRoutes({ db, events, config })` is registered. `GET /api/v1/factory/:uid/pull-requests` returns a **list projection**, not `PullRequestDto`: `PullRequestDto` carries `diff`, `body`, and `checks`, so returning it per row would ship whole patches in a paginated list. Project `{ id, uid, workItemId, repositoryId, number, title, branch, baseBranch, status, authorType, url, additions, deletions, filesChanged, createdAt }` and keep the full DTO for the single-resource route Task 2 adds. Add migration `0008_v1_pull_requests_factory_idx.sql` with `CREATE INDEX pull_requests_factory_created_idx ON pull_requests (factory_id, created_at DESC)` and the matching `index(...)` entry in `src/db/schema.ts`; without it the query scans and sorts the table.
+
+Every route sets `{ preHandler: app.authenticate }` then calls `app.authorizeFactory(request, uid, role)` — the shared decorator, never `resolveFactoryAccess` by hand. Minimum role: `VIEWER` for `GET /factory`, `GET /factory/:uid`, and `GET /factory/:uid/pull-requests`; `FACTORY_USER` for `POST /factory/:uid/runs`, matching `/api/app/factories/:uid/work-items`. The decorator defaults to `VIEWER`, so the write route must pass the role explicitly. Return `{ factory }` for a single resource and `listResponse(...)` for lists.
+
+`POST /api/v1/factory/:uid/runs` **must not name an agent**. Spec §26: "`POST /factory/:uid/runs` resolves the foreman server-side, as documented." The body is `{ prompt, title? }` only; an omitted `title` is the prompt's first non-empty line truncated to 200 characters, because `createWorkItem` requires a non-empty title. Create the work item with `createWorkItem`, publish `work_item.created` exactly as `/api/app` does (`src/server/routes/work-items.ts`), then start the run with `dispatchNextRun(workerDeps, { factoryId, workItemId, title, prompt, requesterUserId: user.id })` — the same call `/api/app/factories/:uid/work-items` makes. `dispatchNextRun` applies `nextDispatchFor` (factory policy) and returns `null` when `requireSpecApproval` refuses to IMPLEMENT, which is why a route must never call `enqueueRun` directly: doing so lets an API caller start an IMPLEMENT run on a work item with no approved spec.
+
+When `dispatchNextRun` returns `null`, answer 409 `feature_not_available` with `details.work_item_uid` — the work item is legitimately created, and the caller must be able to find it. Otherwise answer 201 with `{ run, work_item_uid }`: the success body must be able to address the new task the same way the 409 body does, because `run.workItemId` is an internal id, not the uid callers use.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `npx vitest run tests/api/v1-envelope.test.ts tests/api/v1-factory.test.ts`
-Expected: PASS, 9 tests.
+Expected: PASS, at least 11 tests, including the gate regression.
 
 - [ ] **Step 5: Run the full gate and commit**
 
@@ -190,12 +199,12 @@ git commit -m "feat(api): add v1 task routes"
 - Test: `tests/api/v1-agent.test.ts`
 
 **Interfaces:**
-- Consumes: `envelope.ts`; `getRun`, `getRunByUid`, `listRunsForWorkItem`, `requestRunCancel`, `enqueueRun` (`src/core/runs.ts`); `listMessages` (`src/core/conversations.ts`); `RUN_SOURCES` and the harness registry in `src/core/harness/`; `listRunEvents` (`src/core/run-events.ts`) for the timeline.
+- Consumes: `envelope.ts`; `getRun`, `getRunByUid`, `listRunsForWorkItem`, `requestRunCancel` (`src/core/runs.ts`); `dispatchNextRun` (`src/core/orchestrator/worker.ts`) for run creation; `listMessages` (`src/core/conversations.ts`); `RUN_SOURCES` and the harness registry in `src/core/harness/`; `listRunEvents` (`src/core/run-events.ts`) for the timeline.
 - Produces: routes only.
 
 - [ ] **Step 1: Write the failing tests**
 
-`tests/api/v1-agent.test.ts`: `GET /api/v1/agent/runs?state=SUCCEEDED` filters; `?limit=2` paginates; an unknown `state` value returns 400 `invalid_request`; `GET /api/v1/agent/runs/:runId` 404s for another user's run; `POST /api/v1/agent/runs` with a `factory_uid` and `prompt` returns 201 and the run appears in the factory's task list; `POST /:runId/followups` on a running run returns 409 `conflict`; `GET /api/v1/agent/models` and `/environments` return `{ data }`.
+`tests/api/v1-agent.test.ts`: `GET /api/v1/agent/runs?state=SUCCEEDED` filters; `?limit=2` paginates; an unknown `state` value returns 400 `invalid_request`; `GET /api/v1/agent/runs/:runId` 404s for another user's run; `POST /api/v1/agent/runs` with a `factory_uid` and `prompt` returns 201, the run is `TRIAGE`, and the run appears in the factory's task list; a body naming an IMPLEMENT `agent_uid` still produces a `TRIAGE` run, not an IMPLEMENT one; `POST /:runId/followups` on a running run returns 409 `conflict`; `GET /api/v1/agent/models` and `/environments` return `{ data }`.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -204,7 +213,7 @@ Expected: FAIL with 404.
 
 - [ ] **Step 3: Implement the routes**
 
-`state`, `source`, `harness` and date filters are validated against the enums the core already uses; an unknown value is `invalid_request`, not an empty list. `followups` and `interrupt` delegate to the same core calls `/api/app/runs/:uid/*` uses.
+`state`, `source`, `harness` and date filters are validated against the enums the core already uses; an unknown value is `invalid_request`, not an empty list. `followups` and `interrupt` delegate to the same core calls `/api/app/runs/:uid/*` uses. `POST /api/v1/agent/runs` creates its work item and then calls `dispatchNextRun`, never `enqueueRun`, and never with a caller-chosen agent. Task 1 builds `WorkerDeps` from `{ db, events, config }` inside `createV1FactoryRoutes`; this task needs the same object, so **hoist it**: add `buildWorkerDeps({ db, events, config }): WorkerDeps` to `src/core/orchestrator/worker.ts` (or a small helper next to it) and have both route modules take `{ db, events, config }` and call it. Register `createV1AgentRoutes({ db, events, config })` in `app.ts` the same way. Do not duplicate the field list in two files — the reviewer's finding on the first attempt was that a hand-copied `WorkerDeps` drifts.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -347,7 +356,7 @@ git commit -m "feat(api): generate OpenAPI and serve Scalar docs"
 
 **Interfaces:**
 - Consumes: `McpServer` from `@modelcontextprotocol/sdk/server/mcp.js`, `StreamableHTTPServerTransport` from `@modelcontextprotocol/sdk/server/streamableHttp.js`, `StdioServerTransport`; `listFactoryAccess` (`src/core/access.ts`); `definitionDocuments`, `schemaDocumentJson` (`src/core/definitions/`); `teams`, `teamMemberships` (`src/db/schema.ts`).
-- Produces: `createFactoryMcpServer(deps: { db: Db; auth: AuthUser; baseUrl: string }): McpServer`; each tool file exports `registerXxxTools(server: McpServer, deps: ToolDeps): void` where `type ToolDeps = { db: Db; auth: AuthUser; baseUrl: string }`. Task 8 adds the remaining three tool files to the same `register` list.
+- Produces: `createFactoryMcpServer(deps: McpServerDeps): McpServer`; each tool file exports `registerXxxTools(server: McpServer, deps: ToolDeps): void` where `type ToolDeps = { db: Db; auth: AuthUser; baseUrl: string; workerDeps: WorkerDeps }`. `workerDeps` is built once at bootstrap from `{ db, events, config }` and threaded through, because Task 8's `send_task` must call `dispatchNextRun` and cannot construct `WorkerDeps` from `{ db, auth, baseUrl }`. `McpServerDeps = { db: Db; auth: AuthUser; baseUrl: string; workerDeps: WorkerDeps }`. Task 8 adds the remaining three tool files to the same `register` list.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -384,7 +393,7 @@ git commit -m "feat(mcp): add Factory MCP server with HTTP and stdio transports"
 - Test: `tests/api/mcp-tools.test.ts`
 
 **Interfaces:**
-- Consumes: `ToolDeps` and the registration pattern from Task 7; `integrations` (`src/db/schema.ts`); `repositories` (`src/db/schema.ts`); `listWorkItems`, `getWorkItem` (`src/core/work-items.ts`); `searchFactoryData` (`src/core/search.ts`); `createMessage`, `listMessages` (`src/core/conversations.ts`); `createWorkItem`, `transitionWorkItem` (`src/core/work-items.ts`).
+- Consumes: `ToolDeps` and the registration pattern from Task 7 (including `deps.workerDeps`); `dispatchNextRun` (`src/core/orchestrator/worker.ts`); `integrations` (`src/db/schema.ts`); `repositories` (`src/db/schema.ts`); `listWorkItems`, `getWorkItem` (`src/core/work-items.ts`); `searchFactoryData` (`src/core/search.ts`); `createMessage`, `listMessages` (`src/core/conversations.ts`); `createWorkItem`, `transitionWorkItem` (`src/core/work-items.ts`).
 - Produces: all 20 tools listed by `tools/list`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -398,7 +407,7 @@ Expected: FAIL — `tools/list` returns 8 names, not 20.
 
 - [ ] **Step 3: Implement the three tool files and register them**
 
-`get_task(start_working: true)` computes the worktree path and returns `git worktree add …` and `git -C … checkout -b …` strings; it never runs them and never writes to a caller's repository.
+`get_task(start_working: true)` computes the worktree path and returns `git worktree add …` and `git -C … checkout -b …` strings; it never runs them and never writes to a caller's repository. `send_task` starts its work item with `dispatchNextRun`, exactly as Task 1 and Task 3 do — a tool that called `enqueueRun` would hand an MCP client the same spec-gate bypass.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
