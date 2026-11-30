@@ -54,7 +54,20 @@ export function decodeCursor(raw: string): Cursor {
     throw invalidCursor();
   }
   if (typeof id !== 'string' || id === '') throw invalidCursor();
-  return { createdAt, id };
+  // Canonicalize so a caller cannot paginate on a raw offset string that
+  // compares differently from the stored UTC timestamps.
+  return { createdAt: new Date(createdAt).toISOString(), id };
+}
+
+/**
+ * The one ordering every v1 list uses: `createdAt` descending, then `id`
+ * descending. The sort and the cursor filter share it so they cannot drift.
+ */
+export function compareDesc(
+  a: { createdAt: string; id: string },
+  b: { createdAt: string; id: string },
+): number {
+  return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
 }
 
 function clampLimit(value: unknown): number {
@@ -68,6 +81,13 @@ export function parseListQuery(query: unknown): ListQuery {
   const record =
     typeof query === 'object' && query !== null ? (query as Record<string, unknown>) : {};
   const rawCursor = record.cursor;
+  // A repeated `?cursor=a&cursor=b` (array) or `?cursor[x]=y` (object) is a
+  // malformed cursor, not an absent one; silently returning page 1 hides it.
+  if (Object.prototype.hasOwnProperty.call(record, 'cursor') && typeof rawCursor !== 'string') {
+    throw invalidCursor();
+  }
+  // An empty `?cursor=` is treated as absent, mirroring `?limit=` falling back
+  // to the default.
   return {
     limit: clampLimit(record.limit),
     cursor: typeof rawCursor === 'string' && rawCursor !== '' ? decodeCursor(rawCursor) : null,

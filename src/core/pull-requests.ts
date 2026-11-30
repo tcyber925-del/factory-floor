@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, lt, or } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { factories, pullRequests, selfImprovementProposals, workItems } from '../db/schema';
 import type { PullRequestAuthor, PullRequestDto, PullRequestStatus } from '../shared/types';
@@ -50,6 +50,40 @@ export function listPrsForWorkItem(db: Db, workItemId: string): PullRequestDto[]
     .all()
     .map(toDto)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export interface ListPrsForFactoryOptions {
+  limit: number;
+  /** Return rows strictly after this `(createdAt, id)` position. */
+  after?: { createdAt: string; id: string } | null;
+}
+
+/**
+ * One page of a factory's pull requests in `(createdAt, id)` descending order.
+ * Fetches `limit + 1` rows so the caller can tell whether another page exists.
+ */
+export function listPrsForFactory(
+  db: Db,
+  factoryId: string,
+  options: ListPrsForFactoryOptions,
+): PullRequestDto[] {
+  const conditions = [eq(pullRequests.factoryId, factoryId)];
+  const after = options.after;
+  if (after) {
+    const older = or(
+      lt(pullRequests.createdAt, after.createdAt),
+      and(eq(pullRequests.createdAt, after.createdAt), lt(pullRequests.id, after.id)),
+    );
+    if (older) conditions.push(older);
+  }
+  return db
+    .select()
+    .from(pullRequests)
+    .where(and(...conditions))
+    .orderBy(desc(pullRequests.createdAt), desc(pullRequests.id))
+    .limit(options.limit + 1)
+    .all()
+    .map(toDto);
 }
 
 export interface OpenLocalPrInput {

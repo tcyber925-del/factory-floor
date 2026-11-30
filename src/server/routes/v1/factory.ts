@@ -1,23 +1,16 @@
-import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  listFactoryAccess,
-  requireFactoryAccess,
-  resolveFactoryAccess,
-  type FactoryRow,
-} from '../../../core/access';
+import { listFactoryAccess } from '../../../core/access';
 import { dispatchNextRun, type WorkerDeps } from '../../../core/orchestrator/worker';
-import { listPrsForWorkItem } from '../../../core/pull-requests';
+import { listPrsForFactory } from '../../../core/pull-requests';
 import { createWorkItem } from '../../../core/work-items';
 import type { Db } from '../../../db/client';
-import { workItems } from '../../../db/schema';
 import type { RuntimeConfig } from '../../../shared/config';
 import { AppError } from '../../../shared/errors';
 import type { FactorySummary, Role } from '../../../shared/types';
 import type { EventBus } from '../../events';
 import { toFactorySummary } from '../../plugins/auth';
-import { listResponse, parseListQuery, type Cursor } from './envelope';
+import { compareDesc, listResponse, parseListQuery, type Cursor } from './envelope';
 
 const CreateRunBody = z.object({
   prompt: z.string().trim().min(1).max(20_000),
@@ -25,27 +18,20 @@ const CreateRunBody = z.object({
 });
 
 /** The v1 factory resource: public summary fields plus the caller's role. */
-function toV1Factory(factory: FactoryRow, role: Role): FactorySummary & {
-  role: Role;
-  createdAt: string;
-} {
-  return { ...toFactorySummary(factory), role, createdAt: factory.createdAt };
+function toV1Factory(factory: FactorySummary, role: Role): FactorySummary & { role: Role } {
+  return { ...toFactorySummary(factory), role };
 }
 
 /**
- * Drops the rows at or before `cursor` in the (createdAt, id) descending order
- * the list routes sort by. A cursor is never ignored.
+ * Drops the rows at or before `cursor` in the `(createdAt, id)` descending
+ * order the list routes sort by. A cursor is never ignored.
  */
 function afterCursor<T extends { createdAt: string; id: string }>(
   rows: T[],
   cursor: Cursor | null,
 ): T[] {
   if (!cursor) return rows;
-  return rows.filter(
-    (row) =>
-      row.createdAt < cursor.createdAt ||
-      (row.createdAt === cursor.createdAt && row.id < cursor.id),
-  );
+  return rows.filter((row) => compareDesc(row, cursor) > 0);
 }
 
 function deriveTitle(prompt: string): string {
@@ -79,25 +65,27 @@ export function createV1FactoryRoutes(deps: {
       const { limit, cursor } = parseListQuery(request.query);
 
       const items = listFactoryAccess(db, user.id)
-        .map((access) => toV1Factory(access.factory, access.role))
-        .sort(
-          (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
-        );
+        .map((access) => ({
+          factory: toV1Factory(access.factory, access.role),
+          createdAt: access.factory.createdAt,
+          id: access.factory.id,
+        }))
+        .sort(compareDesc);
 
-      return listResponse(afterCursor(items, cursor).slice(0, limit + 1), limit);
+      const page = listResponse(afterCursor(items, cursor).slice(0, limit + 1), limit);
+      return { data: page.data.map((entry) => entry.factory), next_cursor: page.next_cursor };
     });
 
     app.get<{ Params: { uid: string } }>(
       '/api/v1/factory/:uid',
       { preHandler: app.authenticate },
       async (request) => {
-        const user = request.auth;
-        if (!user) throw new AppError('authentication_required', 'Authentication required', 401);
-        const access = requireFactoryAccess(
-          resolveFactoryAccess(db, user.id, request.params.uid),
+        const { factory, role } = await app.authorizeFactory(
+          request,
+          request.params.uid,
           'VIEWER',
         );
-        return { factory: toV1Factory(access.factory, access.role) };
+        return { factory: toV1Factory(factory, role) };
       },
     );
 
@@ -107,18 +95,8 @@ export function createV1FactoryRoutes(deps: {
       async (request) => {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'VIEWER');
         const { limit, cursor } = parseListQuery(request.query);
-
-        const items = db
-          .select({ id: workItems.id })
-          .from(workItems)
-          .where(eq(workItems.factoryId, factory.id))
-          .all()
-          .flatMap((item) => listPrsForWorkItem(db, item.id))
-          .sort(
-            (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
-          );
-
-        return listResponse(afterCursor(items, cursor).slice(0, limit + 1), limit);
+        const rows = listPrsForFactory(db, factory.id, { limit, after: cursor });
+        return listResponse(rows, limit);
       },
     );
 

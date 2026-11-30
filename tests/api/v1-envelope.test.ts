@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compareDesc,
   decodeCursor,
   encodeCursor,
   listResponse,
@@ -63,5 +64,28 @@ describe('v1 envelope', () => {
     const whole = listResponse(rows, 3);
     expect(whole.data).toHaveLength(3);
     expect(whole.next_cursor).toBeNull();
+  });
+
+  it('rejects a present-but-non-string cursor and treats an empty one as absent', () => {
+    expect(() => parseListQuery({ cursor: ['a', 'b'] })).toThrow(AppError);
+    expect(() => parseListQuery({ cursor: { 0: 'x' } })).toThrow(AppError);
+    expect(parseListQuery({ cursor: '' }).cursor).toBeNull();
+    expect(parseListQuery({}).cursor).toBeNull();
+  });
+
+  it('canonicalizes a cursor timestamp so an offset cannot paginate wrongly', () => {
+    const decoded = decodeCursor(
+      encodeCursor({ createdAt: '2026-01-01T00:00:00+00:00', id: 'x' }),
+    );
+    expect(decoded.createdAt).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('orders rows with compareDesc by createdAt then id, both descending', () => {
+    const rows = [
+      { id: 'a', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'b', createdAt: '2026-01-02T00:00:00.000Z' },
+      { id: 'c', createdAt: '2026-01-02T00:00:00.000Z' },
+    ];
+    expect([...rows].sort(compareDesc).map((row) => row.id)).toEqual(['c', 'b', 'a']);
   });
 });

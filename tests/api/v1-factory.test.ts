@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { decodeCursor, encodeCursor } from '../../src/server/routes/v1/envelope';
 import { agents, factories, teams } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
@@ -136,31 +137,95 @@ describe('v1 factory surface', () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
 
-    const response = await ctx.app.inject({
+    const malformed = await ctx.app.inject({
       method: 'GET',
       url: '/api/v1/factory?cursor=not-a-cursor',
       headers: { cookie },
     });
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({ error: { code: 'invalid_request' } });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json()).toMatchObject({ error: { code: 'invalid_request' } });
+
+    const firstPage = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory?limit=1',
+      headers: { cookie },
+    });
+    const valid = (firstPage.json() as { next_cursor: string }).next_cursor;
+    // A repeated key arrives as an array; if it were silently read as a string
+    // this valid cursor would have returned 200.
+
+    const repeated = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/factory?cursor=${valid}&cursor=${valid}`,
+      headers: { cookie },
+    });
+    expect(repeated.statusCode).toBe(400);
+    expect(repeated.json()).toMatchObject({ error: { code: 'invalid_request' } });
+
+    const empty = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory?cursor=',
+      headers: { cookie },
+    });
+    expect(empty.statusCode).toBe(200);
+    expect((empty.json() as { data: unknown[] }).data).toHaveLength(3);
   });
 
-  it('paginates pull requests and returns a cursor when more exist', async () => {
+  it('paginates pull requests by cursor without repeating a row', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
 
-    const response = await ctx.app.inject({
+    const first = await ctx.app.inject({
       method: 'GET',
       url: '/api/v1/factory/demo-payments/pull-requests?limit=1',
       headers: { cookie },
     });
-    expect(response.statusCode).toBe(200);
-    const body = response.json() as {
-      data: Array<{ id: string }>;
-      next_cursor: string | null;
-    };
-    expect(body.data).toHaveLength(1);
-    expect(body.next_cursor).not.toBeNull();
+    expect(first.statusCode).toBe(200);
+    const page1 = first.json() as { data: Array<{ id: string }>; next_cursor: string | null };
+    expect(page1.data).toHaveLength(1);
+    expect(page1.next_cursor).not.toBeNull();
+
+    const second = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/factory/demo-payments/pull-requests?limit=1&cursor=${page1.next_cursor}`,
+      headers: { cookie },
+    });
+    expect(second.statusCode).toBe(200);
+    const page2 = second.json() as { data: Array<{ id: string }> };
+    expect(page2.data).toHaveLength(1);
+    expect(page2.data[0]?.id).not.toBe(page1.data[0]?.id);
+  });
+
+  it('canonicalizes a cursor with a UTC offset to the same page', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const first = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory/demo-payments/pull-requests?limit=2',
+      headers: { cookie },
+    });
+    const page1 = first.json() as { next_cursor: string | null };
+    if (!page1.next_cursor) throw new Error('expected a second page');
+
+    const decoded = decodeCursor(page1.next_cursor);
+    const offsetCursor = encodeCursor({
+      createdAt: decoded.createdAt.replace('Z', '+00:00'),
+      id: decoded.id,
+    });
+
+    const canonical = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/factory/demo-payments/pull-requests?limit=2&cursor=${page1.next_cursor}`,
+      headers: { cookie },
+    });
+    const offset = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/factory/demo-payments/pull-requests?limit=2&cursor=${offsetCursor}`,
+      headers: { cookie },
+    });
+    expect(offset.statusCode).toBe(200);
+    expect(offset.json()).toEqual(canonical.json());
   });
 
   it('creates a work item and run, and refuses a viewer', async () => {
@@ -197,7 +262,7 @@ describe('v1 factory surface', () => {
     expect(forbidden.json()).toMatchObject({ error: { code: 'not_authorized' } });
   });
 
-  it('never bypasses the spec-approval gate with a caller-supplied agent', async () => {
+  it('ignores an unknown agent_uid by design and still starts at TRIAGE', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
     const implementer = ctx.db
