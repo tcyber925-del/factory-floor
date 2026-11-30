@@ -99,7 +99,7 @@ describe('v1 schedules', () => {
     });
     expect(pageOne.statusCode).toBe(200);
     const page = pageOne.json() as { data: ScheduleDto[]; next_cursor: string | null };
-    expect(page.data.map((row) => row.id)).toEqual([expected[0]]);
+    expect(page.data.map((row) => row.id)).toEqual([expected[0]!]);
     expect(page.next_cursor).not.toBeNull();
 
     const pageTwo = await ctx.app.inject({
@@ -109,7 +109,7 @@ describe('v1 schedules', () => {
     });
     expect(pageTwo.statusCode).toBe(200);
     expect((pageTwo.json() as { data: ScheduleDto[] }).data.map((row) => row.id)).toEqual([
-      expected[1],
+      expected[1]!,
     ]);
   });
 
@@ -214,6 +214,16 @@ describe('v1 schedules', () => {
       )
       .get(schedule.id) as { count: number };
     expect(audit.count).toBe(2);
+
+    const detail = ctx.sqlite
+      .prepare(
+        "select detail from audit_log where action = 'schedule.update' and subject_id = ? order by id desc limit 1",
+      )
+      .get(schedule.id) as { detail: string };
+    expect(JSON.parse(detail.detail)).toEqual({
+      fields: ['paused'],
+      nextRunAt: restored.next_run_at,
+    });
   });
 
   it('recomputes next_run_at when PUT changes the cron', async () => {
@@ -239,6 +249,13 @@ describe('v1 schedules', () => {
       )
       .get(schedule.id) as { count: number };
     expect(audit.count).toBe(1);
+
+    const detail = ctx.sqlite
+      .prepare(
+        "select detail from audit_log where action = 'schedule.update' and subject_id = ? order by id desc limit 1",
+      )
+      .get(schedule.id) as { detail: string };
+    expect(JSON.parse(detail.detail)).toEqual({ fields: ['cron'], nextRunAt: updated.next_run_at });
   });
 
   it('answers 404 for a schedule in a factory the caller cannot see', async () => {
@@ -273,9 +290,18 @@ describe('v1 schedules', () => {
       headers: { cookie: editor },
     });
     expect(read.statusCode).toBe(404);
-    expect((read.json() as { error: { code: string } }).error.code).toBe('resource_not_found');
+    expect((read.json() as { error: { code: string; message: string } }).error).toMatchObject({
+      code: 'resource_not_found',
+      message: 'Schedule not found',
+    });
 
-    for (const request of [
+    const hiddenAttempts = [
+      {
+        method: 'POST' as const,
+        url: '/api/v1/agent/schedules',
+        payload: { automation_uid: 'auto-hidden-v1', cron: '0 9 * * *' },
+        message: 'Automation not found',
+      },
       { method: 'POST' as const, url: '/api/v1/agent/schedules/sched_hidden_v1/pause' },
       { method: 'POST' as const, url: '/api/v1/agent/schedules/sched_hidden_v1/resume' },
       {
@@ -284,9 +310,16 @@ describe('v1 schedules', () => {
         payload: { cron: '*/5 * * * *' },
       },
       { method: 'DELETE' as const, url: '/api/v1/agent/schedules/sched_hidden_v1' },
-    ]) {
-      const response = await ctx.app.inject({ ...request, headers: { cookie: editor } });
+    ];
+    for (const attempt of hiddenAttempts) {
+      const response = await ctx.app.inject({ ...attempt, headers: { cookie: editor } });
       expect(response.statusCode).toBe(404);
+      expect(
+        (response.json() as { error: { code: string; message: string } }).error,
+      ).toMatchObject({
+        code: 'resource_not_found',
+        message: attempt.message ?? 'Schedule not found',
+      });
     }
 
     const list = await ctx.app.inject({
@@ -324,6 +357,7 @@ describe('v1 schedules', () => {
         payload: { cron: '*/5 * * * *' },
       },
       { method: 'POST' as const, url: `/api/v1/agent/schedules/${schedule.id}/pause` },
+      { method: 'POST' as const, url: `/api/v1/agent/schedules/${schedule.id}/resume` },
       { method: 'DELETE' as const, url: `/api/v1/agent/schedules/${schedule.id}` },
     ];
     for (const attempt of attempts) {
@@ -374,6 +408,29 @@ describe('v1 schedules', () => {
       expect(response.statusCode).toBe(409);
       expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
     }
+
+    // Without a schedule row the unique index cannot answer for the guard: a
+    // missing guard would insert here and return 201.
+    ctx.sqlite
+      .prepare(
+        `insert into automations (id, uid, factory_id, name, provider, event, filters, prompt, enabled, source, created_at, updated_at)
+         values ('auto_sched_def_v2', 'auto-sched-def-v2', ?, 'From file too', 'schedule', 'scheduled', '{}', 'Do it.', 1, 'DEFINITION', ?, ?)`,
+      )
+      .run(factoryId, now, now);
+
+    const guarded = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/agent/schedules',
+      headers: { cookie: editor },
+      payload: { automation_uid: 'auto-sched-def-v2', cron: '0 9 * * *' },
+    });
+    expect(guarded.statusCode).toBe(409);
+    expect((guarded.json() as { error: { code: string } }).error.code).toBe('conflict');
+    expect(
+      ctx.sqlite
+        .prepare('select count(*) as count from automation_schedules where automation_id = ?')
+        .get('auto_sched_def_v2') as { count: number },
+    ).toEqual({ count: 0 });
   });
 
   it('deletes a schedule and audits the delete', async () => {

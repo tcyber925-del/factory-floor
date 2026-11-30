@@ -9,7 +9,7 @@ import { parseCron } from '../../../core/scheduler';
 import type { Db } from '../../../db/client';
 import { automationSchedules, automations, factories } from '../../../db/schema';
 import { AppError } from '../../../shared/errors';
-import type { AuthUser, AutomationSource } from '../../../shared/types';
+import type { AuthUser, AutomationSource, Role } from '../../../shared/types';
 import { compareDesc, listResponse, parseListQuery, type Cursor } from './envelope';
 
 const CreateBody = z.object({
@@ -99,6 +99,14 @@ function assertMutableSource(source: AutomationSource): void {
   }
 }
 
+function scheduleNotFound(): AppError {
+  return new AppError('resource_not_found', 'Schedule not found', 404);
+}
+
+function automationNotFound(): AppError {
+  return new AppError('resource_not_found', 'Automation not found', 404);
+}
+
 /**
  * The unique index on `automation_id` is the guard: two creates that both pass
  * authorization cannot both insert, and the loser gets the documented conflict.
@@ -130,7 +138,7 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
 
   function findSchedule(id: string): ScheduleRow {
     const row = selectSchedules().where(eq(automationSchedules.id, id)).get();
-    if (row === undefined) throw new AppError('resource_not_found', 'Schedule not found', 404);
+    if (row === undefined) throw scheduleNotFound();
     // SQLite CHECKs `automations.source` against AUTOMATION_SOURCES; Drizzle types it as string.
     return { ...row, automationSource: row.automationSource as AutomationSource };
   }
@@ -146,11 +154,29 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
       .innerJoin(factories, eq(factories.id, automations.factoryId))
       .where(eq(automations.uid, uid))
       .get();
-    if (row === undefined) throw new AppError('resource_not_found', 'Automation not found', 404);
+    if (row === undefined) throw automationNotFound();
     return { ...row, source: row.source as AutomationSource };
   }
 
   return async function v1ScheduleRoutes(app: FastifyInstance): Promise<void> {
+    /**
+     * A row in a factory the caller cannot see must read exactly like a missing
+     * one: the auth plugin's own 404 message would confirm the factory exists.
+     */
+    const authorize = async (
+      request: FastifyRequest,
+      factoryUid: string,
+      minimum: Role,
+      missing: () => AppError,
+    ): Promise<void> => {
+      try {
+        await app.authorizeFactory(request, factoryUid, minimum);
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'resource_not_found') throw missing();
+        throw error;
+      }
+    };
+
     app.get('/api/v1/agent/schedules', { preHandler: app.authenticate }, async (request) => {
       const user = requireUser(request);
       const { limit, cursor } = parseListQuery(request.query);
@@ -173,7 +199,7 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
       { preHandler: app.authenticate },
       async (request) => {
         const row = findSchedule(request.params.scheduleId);
-        await app.authorizeFactory(request, row.factoryUid, 'VIEWER');
+        await authorize(request, row.factoryUid, 'VIEWER', scheduleNotFound);
         return { schedule: toDto(row) };
       },
     );
@@ -183,7 +209,7 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
       const body = CreateBody.parse(request.body);
 
       const automation = findAutomation(body.automation_uid);
-      await app.authorizeFactory(request, automation.factoryUid, 'EDITOR');
+      await authorize(request, automation.factoryUid, 'EDITOR', automationNotFound);
       assertMutableSource(automation.source);
       const nextRunAt = nextRunFor(body.cron);
 
@@ -229,7 +255,7 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
       async (request) => {
         const user = requireUser(request);
         const existing = findSchedule(request.params.scheduleId);
-        await app.authorizeFactory(request, existing.factoryUid, 'EDITOR');
+        await authorize(request, existing.factoryUid, 'EDITOR', scheduleNotFound);
         assertMutableSource(existing.automationSource);
         const body = UpdateBody.parse(request.body);
         // Recompute from the new expression so a paused schedule does not keep a
@@ -257,7 +283,7 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
     async function setPaused(request: FastifyRequest<ScheduleParams>, paused: boolean) {
       const user = requireUser(request);
       const existing = findSchedule(request.params.scheduleId);
-      await app.authorizeFactory(request, existing.factoryUid, 'EDITOR');
+      await authorize(request, existing.factoryUid, 'EDITOR', scheduleNotFound);
       assertMutableSource(existing.automationSource);
 
       const patch: Partial<typeof automationSchedules.$inferInsert> = {
@@ -305,7 +331,7 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
       async (request, reply) => {
         const user = requireUser(request);
         const existing = findSchedule(request.params.scheduleId);
-        await app.authorizeFactory(request, existing.factoryUid, 'EDITOR');
+        await authorize(request, existing.factoryUid, 'EDITOR', scheduleNotFound);
         assertMutableSource(existing.automationSource);
 
         db.transaction((tx) => {
