@@ -256,6 +256,25 @@ export interface PullRequestDto {
   mergedAt: string | null;
   closedAt: string | null;
 }
+
+/** List shape: no `diff`, `body`, or `checks`, so a page stays small. */
+export interface PullRequestListItem {
+  id: string;
+  uid: string;
+  workItemId: string;
+  repositoryId: string;
+  number: number;
+  title: string;
+  branch: string;
+  baseBranch: string;
+  status: PullRequestStatus;
+  authorType: PullRequestAuthor;
+  url: string | null;
+  additions: number;
+  deletions: number;
+  filesChanged: number;
+  createdAt: string;
+}
 export interface AttentionDto {
   id: string;
   userId: string;

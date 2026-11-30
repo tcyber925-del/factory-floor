@@ -1,7 +1,12 @@
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, lt, or } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { factories, pullRequests, selfImprovementProposals, workItems } from '../db/schema';
-import type { PullRequestAuthor, PullRequestDto, PullRequestStatus } from '../shared/types';
+import type {
+  PullRequestAuthor,
+  PullRequestDto,
+  PullRequestListItem,
+  PullRequestStatus,
+} from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { newId, uuid } from './ids';
@@ -50,6 +55,65 @@ export function listPrsForWorkItem(db: Db, workItemId: string): PullRequestDto[]
     .all()
     .map(toDto)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export interface ListPrsForFactoryOptions {
+  limit: number;
+  /** Return rows strictly after this `(createdAt, id)` position. */
+  after?: { createdAt: string; id: string } | null;
+}
+
+/**
+ * One page of a factory's pull requests in `(createdAt, id)` descending order.
+ * Fetches `limit + 1` rows so the caller can tell whether another page exists.
+ *
+ * The SQL ordering and the JS `compareDesc` agree only because both keys are
+ * canonical: `createdAt` is an ISO-8601 UTC string (`decodeCursor` normalizes
+ * any offset before it reaches here) and `id` is a fixed-width ULID. Changing
+ * either format would break the cursor contract.
+ */
+export function listPrsForFactory(
+  db: Db,
+  factoryId: string,
+  options: ListPrsForFactoryOptions,
+): PullRequestListItem[] {
+  const conditions = [eq(pullRequests.factoryId, factoryId)];
+  const after = options.after;
+  if (after) {
+    const older = or(
+      lt(pullRequests.createdAt, after.createdAt),
+      and(eq(pullRequests.createdAt, after.createdAt), lt(pullRequests.id, after.id)),
+    );
+    if (older) conditions.push(older);
+  }
+  const rows = db
+    .select({
+      id: pullRequests.id,
+      uid: pullRequests.uid,
+      workItemId: pullRequests.workItemId,
+      repositoryId: pullRequests.repositoryId,
+      number: pullRequests.number,
+      title: pullRequests.title,
+      branch: pullRequests.branch,
+      baseBranch: pullRequests.baseBranch,
+      status: pullRequests.status,
+      authorType: pullRequests.authorType,
+      url: pullRequests.url,
+      additions: pullRequests.additions,
+      deletions: pullRequests.deletions,
+      filesChanged: pullRequests.filesChanged,
+      createdAt: pullRequests.createdAt,
+    })
+    .from(pullRequests)
+    .where(and(...conditions))
+    .orderBy(desc(pullRequests.createdAt), desc(pullRequests.id))
+    .limit(options.limit + 1)
+    .all();
+  return rows.map((row) => ({
+    ...row,
+    status: row.status as PullRequestStatus,
+    authorType: row.authorType as PullRequestAuthor,
+  }));
 }
 
 export interface OpenLocalPrInput {

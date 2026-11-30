@@ -11,6 +11,7 @@ import { createAutomationRoutes } from './routes/automations';
 import { createDefinitionRoutes } from './routes/definitions';
 import { createFactoryConfigRoutes } from './routes/factory-config';
 import { createFactoryRoutes } from './routes/factories';
+import { createV1FactoryRoutes } from './routes/v1/factory';
 import { createHealthRoutes } from './routes/health';
 import { createMcpRoutes } from './routes/mcp';
 import { createSecretRoutes } from './routes/secrets';
@@ -34,7 +35,7 @@ import { upsertDailyMetricsForDays } from '../core/metrics-cache';
 import { maybeSample } from '../core/scorers';
 import { generateProposals } from '../core/self-improvement';
 import { onRunFinished } from '../core/runs';
-import type { WorkerDeps } from '../core/orchestrator/worker';
+import { buildWorkerDeps } from '../core/orchestrator/worker';
 
 export interface AppDeps {
   db: Db;
@@ -89,16 +90,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   // The same dispatcher the worker and the work-item routes use, so an intake
   // path can never queue a run the worker would have refused.
-  const workerDeps: WorkerDeps = {
-    db: deps.db,
-    events,
-    dataDir: deps.config.dataDir,
-    secretKey: deps.config.secretKey ?? '',
-    allowCommands: deps.config.allowAgentCommands,
-    demoSpeed: deps.config.demoSpeed,
-    keepWorkspaces: deps.config.keepWorkspaces,
-    runTimeoutMs: deps.config.runTimeoutMs,
-  };
+  const workerDeps = buildWorkerDeps({ db: deps.db, events, config: deps.config });
 
   await app.register(cookie, { secret: deps.config.sessionSecret });
   registerErrorHandling(app);
@@ -109,6 +101,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createAuthRoutes(deps));
   await app.register(createApiKeyRoutes(deps));
   await app.register(createFactoryRoutes(deps));
+  await app.register(
+    createV1FactoryRoutes({ db: deps.db, events, config: deps.config }),
+  );
   await app.register(createFactoryConfigRoutes({ db: deps.db, config: deps.config }));
   await app.register(createSecretRoutes({ db: deps.db, config: deps.config }));
   await app.register(createMcpRoutes({ db: deps.db }));
