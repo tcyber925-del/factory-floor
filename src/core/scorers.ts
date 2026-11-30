@@ -554,6 +554,17 @@ export function listScorerResults(
   return { results: rows.map(toResultDto), total };
 }
 
+/** Every result recorded against one run, oldest first. */
+export function listScorerResultsForRun(db: Db, runId: string): ScorerResultDto[] {
+  return db
+    .select()
+    .from(scorerResults)
+    .where(eq(scorerResults.runId, runId))
+    .all()
+    .map(toResultDto)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+}
+
 /**
  * Per-scorer metrics over its whole result history. Benchmark trial runs are
  * excluded for the same reason the dashboard excludes them: a trial measures
