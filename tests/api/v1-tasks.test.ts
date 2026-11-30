@@ -286,6 +286,66 @@ describe('v1 task routes', () => {
     expect(again.json().error.code).toBe('conflict');
   });
 
+  it('flags an in-flight run instead of finishing it, leaving the finish to the worker', async () => {
+    const ctx = await setup();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const { task, run } = await createTask(ctx, sam, {
+      title: 'Abort me',
+      prompt: 'This run is in flight when the task is cancelled.',
+    });
+    if (!run) throw new Error('create did not dispatch a run');
+    // A claimed run is INPROGRESS; the route must request the cancel and abort
+    // the harness, not write a terminal status the worker still owns.
+    ctx.db
+      .update(runs)
+      .set({ status: 'INPROGRESS', startedAt: new Date().toISOString() })
+      .where(eq(runs.id, run.id))
+      .run();
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/factory/demo-payments/tasks/${task.uid}/cancel`,
+      headers: { cookie: sam },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().task.status).toBe('CANCELLED');
+
+    const inFlight = ctx.db.select().from(runs).where(eq(runs.id, run.id)).get();
+    expect(inFlight?.cancelRequested).toBe(true);
+    expect(inFlight?.status).toBe('INPROGRESS');
+  });
+
+  it('rejects an agent identity on cancel with not_authorized and mutates nothing', async () => {
+    const ctx = await setup();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const lin = await loginAs(ctx.app, 'lin@acme.dev');
+    const { task } = await createTask(ctx, sam, {
+      title: 'Agent cannot cancel',
+      prompt: 'Only a human may cancel.',
+    });
+
+    const keyResponse = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/api-keys',
+      headers: { cookie: lin },
+      payload: { name: 'cancel-bot', actorType: 'AGENT' },
+    });
+    expect(keyResponse.statusCode).toBe(201);
+    const key = (keyResponse.json() as { key: string }).key;
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/factory/demo-payments/tasks/${task.uid}/cancel`,
+      headers: { authorization: `Bearer ${key}` },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.code).toBe('not_authorized');
+
+    const row = ctx.db.select().from(workItems).where(eq(workItems.uid, task.uid)).get();
+    expect(row?.status).toBe('ACTIVE');
+    expect(row?.stage).toBe('TRIAGE');
+  });
+
   it('resolves the owning task by run and by conversation', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'vic@acme.dev');

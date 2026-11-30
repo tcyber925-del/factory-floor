@@ -98,7 +98,8 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus; config: Run
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'VIEWER');
         const { limit, cursor } = parseListQuery(request.query);
         // One extra row tells `listResponse` whether another page follows; the
-        // cursor predicate runs in SQL, so a deep page costs the same as page 1.
+        // cursor predicate runs in SQL against `work_items_factory_created_idx`,
+        // so a deep page costs the same as page 1.
         const rows = listWorkItemsPage(db, { factoryId: factory.id, limit: limit + 1, cursor });
         return listResponse(rows, limit);
       },
