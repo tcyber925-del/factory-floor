@@ -18,7 +18,7 @@ import type { Db } from '../../../db/client';
 import { factories } from '../../../db/schema';
 import { AppError } from '../../../shared/errors';
 import type { ScorerDto } from '../../../shared/types';
-import { compareDesc, listResponse, parseListQuery, type Cursor } from './envelope';
+import { afterCursor, compareDesc, listResponse, parseListQuery } from './envelope';
 
 const MetricsQuery = z.object({
   from: z.string().optional(),
@@ -58,15 +58,6 @@ const SIZE_BANDS = [
   { size: 'large', minLines: 250, maxLines: 1000 },
   { size: 'xlarge', minLines: 1000, maxLines: Number.POSITIVE_INFINITY },
 ] as const;
-
-/** Drops rows at or before `cursor` in the `(createdAt, id)` descending order. */
-function afterCursor<T extends { createdAt: string; id: string }>(
-  rows: T[],
-  cursor: Cursor | null,
-): T[] {
-  if (!cursor) return rows;
-  return rows.filter((row) => compareDesc(row, cursor) > 0);
-}
 
 function utcToday(): string {
   return new Date().toISOString().slice(0, 10);

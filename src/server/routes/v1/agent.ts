@@ -16,7 +16,7 @@ import {
   getRunByUid,
   isTerminalRunStatus,
   requestRunCancel,
-  toRunDto,
+  toRunListItem,
 } from '../../../core/runs';
 import { createWorkItem } from '../../../core/work-items';
 import type { Db } from '../../../db/client';
@@ -33,7 +33,8 @@ import {
 } from '../../../shared/types';
 import type { EventBus } from '../../events';
 import { toEnvironmentDto } from '../../projections';
-import { listResponse, parseListQuery } from './envelope';
+import { afterCursor, compareDesc, listResponse, parseListQuery } from './envelope';
+import { deriveTitle } from './shared';
 
 const CreateRunBody = z.object({
   factory_uid: z.string().trim().min(1),
@@ -80,10 +81,14 @@ function parseUpperBound(raw: string): string {
   return parseInstant(DATE_ONLY.test(raw) ? `${raw}T23:59:59.999Z` : raw, 'to');
 }
 
-function deriveTitle(prompt: string): string {
-  const firstLine = prompt.split('\n')[0]?.trim() ?? '';
-  return (firstLine || prompt.trim()).slice(0, 200);
-}
+/**
+ * Environments have no `created_at` column, so the shared `(createdAt, id)`
+ * cursor cannot carry a real position. The envelope cursor stores this fixed
+ * timestamp and the prefixed ULID `id` advances the page (creation order for
+ * rows the app creates). Replace this constant if `environments` gains a
+ * `created_at` column.
+ */
+const ENVIRONMENT_CURSOR_TIMESTAMP = '1970-01-01T00:00:00.000Z';
 
 /**
  * A cross-factory list must not carry `envVars`: it is a free-form map set
@@ -169,14 +174,37 @@ export function createV1AgentRoutes(deps: {
       if (keyset) conditions.push(keyset);
 
       const rows = db
-        .select()
+        .select({
+          id: runs.id,
+          uid: runs.uid,
+          factoryId: runs.factoryId,
+          workItemId: runs.workItemId,
+          workItemUid: workItems.uid,
+          workItemTitle: workItems.title,
+          title: runs.title,
+          stage: runs.stage,
+          status: runs.status,
+          source: runs.source,
+          harness: runs.harness,
+          inputTokens: runs.inputTokens,
+          outputTokens: runs.outputTokens,
+          costCents: runs.costCents,
+          createdAt: runs.createdAt,
+          updatedAt: runs.updatedAt,
+          queuedAt: runs.queuedAt,
+          startedAt: runs.startedAt,
+          finishedAt: runs.finishedAt,
+        })
         .from(runs)
+        .innerJoin(workItems, eq(workItems.id, runs.workItemId))
         .where(and(...conditions))
         .orderBy(desc(runs.createdAt), desc(runs.id))
         .limit(limit + 1)
         .all();
 
-      return listResponse(rows.map(toRunDto), limit);
+      // The list omits `prompt`: at 20k per run a full page would be several
+      // megabytes, and only the detail route needs it.
+      return listResponse(rows.map(toRunListItem), limit);
     });
 
     app.get<{ Params: { runId: string } }>(
@@ -193,7 +221,14 @@ export function createV1AgentRoutes(deps: {
       { preHandler: app.authenticate },
       async (request) => {
         const { run } = await loadVisibleRun(request, request.params.runId, 'VIEWER');
-        return { data: listRunEvents(db, run.id) };
+        const { limit, cursor } = parseListQuery(request.query);
+        // The timeline uses the same envelope as every other v1 list, so it is
+        // newest first and pages with the shared `(createdAt, id)` cursor.
+        const rows = listRunEvents(db, run.id)
+          .map((event) => ({ event, createdAt: event.createdAt, id: event.id }))
+          .sort(compareDesc);
+        const page = listResponse(afterCursor(rows, cursor).slice(0, limit + 1), limit);
+        return { data: page.data.map((entry) => entry.event), next_cursor: page.next_cursor };
       },
     );
 
@@ -368,14 +403,23 @@ export function createV1AgentRoutes(deps: {
 
     app.get('/api/v1/agent/environments', { preHandler: app.authenticate }, async (request) => {
       const user = requireUser(request);
+      const { limit, cursor } = parseListQuery(request.query);
       const factoryIds = listFactoryAccess(db, user.id).map((access) => access.factory.id);
-      if (factoryIds.length === 0) return { data: [] };
+      if (factoryIds.length === 0) return { data: [], next_cursor: null };
       const rows = db
         .select()
         .from(environments)
         .where(inArray(environments.factoryId, factoryIds))
         .all();
-      return { data: rows.map(toEnvironmentSummary) };
+      const items = rows
+        .map((row) => ({
+          environment: toEnvironmentSummary(row),
+          createdAt: ENVIRONMENT_CURSOR_TIMESTAMP,
+          id: row.id,
+        }))
+        .sort(compareDesc);
+      const page = listResponse(afterCursor(items, cursor).slice(0, limit + 1), limit);
+      return { data: page.data.map((entry) => entry.environment), next_cursor: page.next_cursor };
     });
   };
 }

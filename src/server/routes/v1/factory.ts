@@ -10,7 +10,8 @@ import { AppError } from '../../../shared/errors';
 import type { FactorySummary, Role } from '../../../shared/types';
 import type { EventBus } from '../../events';
 import { toFactorySummary } from '../../plugins/auth';
-import { compareDesc, listResponse, parseListQuery, type Cursor } from './envelope';
+import { afterCursor, compareDesc, listResponse, parseListQuery } from './envelope';
+import { deriveTitle } from './shared';
 
 const CreateRunBody = z.object({
   prompt: z.string().trim().min(1).max(20_000),
@@ -22,23 +23,6 @@ function toV1Factory(factory: FactorySummary, role: Role): FactorySummary & { ro
   // Idempotent: the list passes a FactoryRow and the single route passes an
   // already-summarized FactorySummary; both rebuild the same public fields.
   return { ...toFactorySummary(factory), role };
-}
-
-/**
- * Drops the rows at or before `cursor` in the `(createdAt, id)` descending
- * order the list routes sort by. A cursor is never ignored.
- */
-function afterCursor<T extends { createdAt: string; id: string }>(
-  rows: T[],
-  cursor: Cursor | null,
-): T[] {
-  if (!cursor) return rows;
-  return rows.filter((row) => compareDesc(row, cursor) > 0);
-}
-
-function deriveTitle(prompt: string): string {
-  const firstLine = prompt.split('\n')[0]?.trim() ?? '';
-  return (firstLine || prompt.trim()).slice(0, 200);
 }
 
 export function createV1FactoryRoutes(deps: {

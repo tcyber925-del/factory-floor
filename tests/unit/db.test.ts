@@ -54,4 +54,34 @@ describe('migrations', () => {
     expect(index).toBeTruthy();
     sqlite.close();
   });
+
+  it('applies the v1 run paging index migration and the run list uses it', () => {
+    const { sqlite } = createDb(':memory:');
+    migrate(sqlite);
+    const applied = sqlite
+      .prepare('select 1 from _migrations where name = ?')
+      .get('0010_v1_runs_factory_created_idx.sql');
+    expect(applied).toBeTruthy();
+    const index = sqlite
+      .prepare("select name from sqlite_master where type = 'index' and name = ?")
+      .get('runs_factory_created_idx');
+    expect(index).toBeTruthy();
+
+    // The shape `GET /api/v1/agent/runs` runs for a caller with one factory:
+    // filter by factory, order by (created_at, id) descending, small LIMIT.
+    const plan = sqlite
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT r.id, r.created_at FROM runs r
+         JOIN work_items w ON w.id = r.work_item_id
+         WHERE r.factory_id IN ('fac_one')
+         ORDER BY r.created_at DESC, r.id DESC LIMIT 51`,
+      )
+      .all()
+      .map((row) => (row as { detail: string }).detail)
+      .join('\n');
+    expect(plan).toContain('runs_factory_created_idx');
+    expect(plan).not.toContain('TEMP B-TREE');
+    sqlite.close();
+  });
 });

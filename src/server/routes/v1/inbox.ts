@@ -10,12 +10,7 @@ import type { Db } from '../../../db/client';
 import { AppError } from '../../../shared/errors';
 import { ATTENTION_STATUSES, type AttentionDto, type AuthUser } from '../../../shared/types';
 import type { EventBus } from '../../events';
-import {
-  compareDesc,
-  listResponse,
-  parseListQuery,
-  type Cursor,
-} from './envelope';
+import { afterCursor, compareDesc, listResponse, parseListQuery } from './envelope';
 
 const InboxQuery = z.object({
   status: z.enum(ATTENTION_STATUSES).optional(),
@@ -34,15 +29,6 @@ const IdsBody = z
     (value) => (value.ids?.length ?? 0) + (value.notification_ids?.length ?? 0) > 0,
     { message: 'ids is required' },
   );
-
-/** Drops rows at or before `cursor` in the `(createdAt, id)` descending order. */
-function afterCursor<T extends { createdAt: string; id: string }>(
-  rows: T[],
-  cursor: Cursor | null,
-): T[] {
-  if (!cursor) return rows;
-  return rows.filter((row) => compareDesc(row, cursor) > 0);
-}
 
 export function createV1InboxRoutes(deps: { db: Db; events: EventBus }) {
   const { db, events } = deps;
