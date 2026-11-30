@@ -11,6 +11,14 @@ export const BUILTIN_MODELS = [
 ] as const;
 export const INTERNAL_HARNESSES = ['demo', 'openai', 'anthropic', 'claude-code', 'codex'] as const;
 
+/** Names the vendored schema accepts, including ones the runtime cannot execute. */
+export const OFFICIAL_HARNESSES = ['claude', 'claude-code', 'codex', 'gemini', 'oz', 'pi'] as const;
+
+/** Every harness a stored run can carry, from either the runtime or a definition. */
+export const FILTERABLE_HARNESSES: readonly string[] = [
+  ...new Set<string>([...INTERNAL_HARNESSES, ...OFFICIAL_HARNESSES]),
+];
+
 export const HARNESS_ALIASES: Record<string, string> = {
   oz: 'demo', claude: 'claude-code', 'claude-code': 'claude-code', codex: 'codex',
 };

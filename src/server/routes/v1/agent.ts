@@ -4,9 +4,8 @@ import { z } from 'zod';
 import { listFactoryAccess } from '../../../core/access';
 import {
   BUILTIN_MODELS,
+  FILTERABLE_HARNESSES,
   harnessFilterValues,
-  INTERNAL_HARNESSES,
-  normalizeHarness,
 } from '../../../core/defaults';
 import { isBenchmarkWorkItem } from '../../../core/orchestrator/lifecycle';
 import { abortRun, buildWorkerDeps, dispatchNextRun } from '../../../core/orchestrator/worker';
@@ -53,9 +52,7 @@ const HarnessFilter = z
   .trim()
   .min(1)
   .max(120)
-  .refine((value) => (INTERNAL_HARNESSES as readonly string[]).includes(normalizeHarness(value)), {
-    message: 'Unknown harness',
-  })
+  .refine((value) => FILTERABLE_HARNESSES.includes(value), { message: 'Unknown harness' })
   // Runs store whatever harness the agent declared, which may be an alias, so
   // the filter matches every spelling of the requested harness.
   .transform((value) => harnessFilterValues(value));
@@ -305,6 +302,9 @@ export function createV1AgentRoutes(deps: {
         if (isTerminalRunStatus(run.status)) {
           throw new AppError('conflict', `Run is already ${run.status}`, 409);
         }
+        // Run cancel and interrupt are operational stops, not the work-item
+        // cancel gate, so an agent key may use them just as it can on the app
+        // routes. Only the work-item cancel route enforces a human actor.
         // The flag and its audit row commit together inside this call.
         const flagged = requestRunCancel(db, run.id, user.id) ?? run;
         if (run.status === 'QUEUED') {

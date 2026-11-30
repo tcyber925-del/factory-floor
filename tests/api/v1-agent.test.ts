@@ -107,8 +107,12 @@ function insertHiddenRun(ctx: TestContext): string {
 }
 
 /** A finished run stored with an agent's raw harness alias, not its internal name. */
-function insertAliasRun(ctx: TestContext, harness: string): string {
-  const now = new Date().toISOString();
+function insertAliasRun(
+  ctx: TestContext,
+  harness: string,
+  createdAt = new Date().toISOString(),
+): string {
+  const now = createdAt;
   const triage = ctx.db
     .select()
     .from(agents)
@@ -446,6 +450,9 @@ describe('v1 agent runs', () => {
     // Runs can store an agent's raw alias, so a filter must match either form.
     const ozRunUid = insertAliasRun(ctx, 'oz');
     const claudeRunUid = insertAliasRun(ctx, 'claude-code');
+    // A definition can store a schema-only harness the runtime does not execute.
+    const geminiRunUid = insertAliasRun(ctx, 'gemini');
+    const oldRunUid = insertAliasRun(ctx, 'demo', '2020-01-01T00:00:00.000Z');
 
     const manual = await ctx.app.inject({
       method: 'GET',
@@ -486,6 +493,37 @@ describe('v1 agent runs', () => {
     const claudeBody = claudeAlias.json() as { data: Array<{ harness: string; uid: string }> };
     expect(claudeBody.data.some((run) => run.uid === claudeRunUid)).toBe(true);
     expect(claudeBody.data.every((run) => run.harness === 'claude-code')).toBe(true);
+
+    const gemini = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?harness=gemini&limit=100',
+      headers: { cookie },
+    });
+    expect(gemini.statusCode).toBe(200);
+    const geminiBody = gemini.json() as { data: Array<{ harness: string; uid: string }> };
+    expect(geminiBody.data.some((run) => run.uid === geminiRunUid)).toBe(true);
+    expect(geminiBody.data.every((run) => run.harness === 'gemini')).toBe(true);
+
+    const recent = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?from=2021-01-01&limit=100',
+      headers: { cookie },
+    });
+    expect(recent.statusCode).toBe(200);
+    const recentBody = recent.json() as { data: Array<{ uid: string; createdAt: string }> };
+    expect(recentBody.data.length).toBeGreaterThan(0);
+    expect(recentBody.data.every((run) => run.createdAt >= '2021-01-01T00:00:00.000Z')).toBe(true);
+    expect(recentBody.data.some((run) => run.uid === oldRunUid)).toBe(false);
+
+    const old = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?to=2020-12-31&limit=100',
+      headers: { cookie },
+    });
+    expect(old.statusCode).toBe(200);
+    const oldBody = old.json() as { data: Array<{ uid: string; createdAt: string }> };
+    expect(oldBody.data.some((run) => run.uid === oldRunUid)).toBe(true);
+    expect(oldBody.data.every((run) => run.createdAt <= '2020-12-31T23:59:59.999Z')).toBe(true);
 
     const unknownHarness = await ctx.app.inject({
       method: 'GET',
