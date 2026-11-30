@@ -320,14 +320,19 @@ export function createV1AgentRoutes(deps: {
         // leave the run INPROGRESS forever. Abort it now; the `cancelled`
         // reason makes the worker's abort branch finish it CANCELLED.
         abortRun(run.id, 'cancelled');
+        const updated = getRunByUid(db, run.uid) ?? flagged;
         events.publish({
           type: 'run.updated',
-          factoryId: run.factoryId,
+          factoryId: updated.factoryId,
           factoryUid,
-          workItemUid: workItemUidOf(run) ?? undefined,
-          data: { runUid: run.uid, status: run.status, cancelRequested: true },
+          workItemUid: workItemUidOf(updated) ?? undefined,
+          data: {
+            runUid: updated.uid,
+            status: updated.status,
+            cancelRequested: updated.cancelRequested,
+          },
         });
-        return { run: flagged };
+        return { run: updated };
       },
     );
 

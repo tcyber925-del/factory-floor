@@ -24,7 +24,8 @@ export const HARNESS_ALIASES: Record<string, string> = {
 };
 
 export function normalizeHarness(value: string): string {
-  return HARNESS_ALIASES[value] ?? value;
+  // `in`/direct indexing would also see inherited names such as `constructor`.
+  return Object.hasOwn(HARNESS_ALIASES, value) ? (HARNESS_ALIASES[value] ?? value) : value;
 }
 
 /**
