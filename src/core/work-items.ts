@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, like, lt, or } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { conversations, factories, workItems } from '../db/schema';
 import type {
@@ -142,6 +142,41 @@ export function listWorkItems(db: Db, filters: WorkItemFilters): WorkItemSummary
     .map((row) => toSummary(row, factoryRows.get(row.factoryId)!))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, Math.min(filters.limit ?? 200, 500));
+}
+
+export interface WorkItemPageQuery {
+  factoryId: string;
+  /** Page size; pass `limit + 1` when the caller needs to detect another page. */
+  limit: number;
+  cursor?: { createdAt: string; id: string } | null;
+}
+
+/**
+ * One page of a factory's tasks in `(createdAt, id)` descending order. The
+ * cursor predicate runs in SQL so the page does not depend on how many rows
+ * exist and never loads the whole factory into memory.
+ */
+export function listWorkItemsPage(db: Db, input: WorkItemPageQuery): WorkItemSummary[] {
+  const factory = db.select().from(factories).where(eq(factories.id, input.factoryId)).get();
+  if (!factory) return [];
+  const conditions = [eq(workItems.factoryId, input.factoryId)];
+  if (input.cursor) {
+    const { createdAt, id } = input.cursor;
+    conditions.push(
+      or(
+        lt(workItems.createdAt, createdAt),
+        and(eq(workItems.createdAt, createdAt), lt(workItems.id, id)),
+      )!,
+    );
+  }
+  return db
+    .select()
+    .from(workItems)
+    .where(and(...conditions))
+    .orderBy(desc(workItems.createdAt), desc(workItems.id))
+    .limit(input.limit)
+    .all()
+    .map((row) => toSummary(row, factory));
 }
 
 export function getWorkItem(

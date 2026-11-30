@@ -2,7 +2,14 @@ import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  abortRun,
+  buildWorkerDeps,
+  dispatchNextRun,
+} from '../../../core/orchestrator/worker';
+import { assertHumanActor } from '../../../core/rbac';
+import {
   activeRunsForWorkItem,
+  finishRun,
   getRun,
   getRunByUid,
   listRunsForWorkItem,
@@ -12,16 +19,17 @@ import {
   createWorkItem,
   getWorkItem,
   isTerminalStage,
-  listWorkItems,
+  listWorkItemsPage,
   transitionWorkItem,
   updateWorkItem,
 } from '../../../core/work-items';
 import type { Db } from '../../../db/client';
 import { conversations, workItems } from '../../../db/schema';
+import type { RuntimeConfig } from '../../../shared/config';
 import { AppError } from '../../../shared/errors';
 import { PRIORITIES, type Priority, type Role } from '../../../shared/types';
 import type { EventBus } from '../../events';
-import { compareDesc, listResponse, parseListQuery, type Cursor } from './envelope';
+import { listResponse, parseListQuery } from './envelope';
 
 const CreateTaskBody = z.object({
   title: z.string().trim().min(1).max(200),
@@ -43,20 +51,15 @@ const PatchTaskBody = z
 const RunLookupQuery = z.object({ runId: z.string().min(1) });
 const ConversationLookupQuery = z.object({ conversationId: z.string().min(1) });
 
-function afterCursor<T extends { createdAt: string; id: string }>(
-  rows: T[],
-  cursor: Cursor | null,
-): T[] {
-  if (!cursor) return rows;
-  return rows.filter((row) => compareDesc(row, cursor) > 0);
-}
-
 function notFound(): AppError {
   return new AppError('resource_not_found', 'Task not found', 404);
 }
 
-export function createV1TaskRoutes(deps: { db: Db; events: EventBus }) {
-  const { db, events } = deps;
+export function createV1TaskRoutes(deps: { db: Db; events: EventBus; config: RuntimeConfig }) {
+  const { db, events, config } = deps;
+  // The same dispatcher the worker and `/api/app` use, so an API caller cannot
+  // start a run the worker would have refused.
+  const workerDeps = buildWorkerDeps({ db, events, config });
 
   return async function v1TaskRoutes(app: FastifyInstance): Promise<void> {
     const requireUser = (request: FastifyRequest) => {
@@ -64,6 +67,12 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus }) {
       if (!user) throw new AppError('authentication_required', 'Authentication required', 401);
       return user;
     };
+
+    const actorOf = (user: ReturnType<typeof requireUser>) => ({
+      isAgent: user.isAgent,
+      actorType: user.actorType,
+      roles: user.roles,
+    });
 
     /**
      * Authorizes the factory, then resolves the task inside it. A task that
@@ -88,10 +97,10 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus }) {
       async (request) => {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'VIEWER');
         const { limit, cursor } = parseListQuery(request.query);
-        // `listWorkItems` is the one read path that builds the task DTO; it
-        // returns at most its 500-row cap, and v1 imposes the envelope order.
-        const rows = listWorkItems(db, { factoryIds: [factory.id], limit: 500 }).sort(compareDesc);
-        return listResponse(afterCursor(rows, cursor).slice(0, limit + 1), limit);
+        // One extra row tells `listResponse` whether another page follows; the
+        // cursor predicate runs in SQL, so a deep page costs the same as page 1.
+        const rows = listWorkItemsPage(db, { factoryId: factory.id, limit: limit + 1, cursor });
+        return listResponse(rows, limit);
       },
     );
 
@@ -122,8 +131,19 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus }) {
           workItemUid: task.uid,
           data: { title: task.title, stage: task.stage, status: task.status },
         });
+        // A new item is TRIAGE, so the triage run starts here just as it does
+        // from `/api/app`; otherwise the task would never leave TRIAGE. The
+        // dispatcher can refuse (no eligible agent, or the spec-approval gate):
+        // the task is already committed, so it is still 201 with `run: null`.
+        const run = dispatchNextRun(workerDeps, {
+          factoryId: factory.id,
+          workItemId: task.id,
+          title: task.title,
+          prompt: task.prompt,
+          requesterUserId: user.id,
+        });
         reply.code(201);
-        return { task };
+        return { task, run };
       },
     );
 
@@ -149,7 +169,7 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus }) {
           request,
           request.params.uid,
           request.params.taskUid,
-          'FACTORY_USER',
+          'EDITOR',
         );
         const body = PatchTaskBody.parse(request.body);
         const updated = updateWorkItem(db, workItem.uid, user.id, {
@@ -205,6 +225,9 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus }) {
         if (isTerminalStage(workItem.stage)) {
           throw new AppError('conflict', 'The task is already finished', 409);
         }
+        // Cancelling is a human decision, not an agent action: an agent key
+        // inherits its owner's roles, so the role check alone is not enough.
+        assertHumanActor(actorOf(user), 'cancel a task');
         const task = transitionWorkItem(db, events, {
           workItemId: workItem.id,
           actorUserId: user.id,
@@ -213,10 +236,18 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus }) {
           toCheckpoint: 'NONE',
           reason: 'cancelled through the v1 API',
         });
-        // A queued or in-flight run would otherwise keep working on a cancelled
-        // task; the flag is committed with its own audit row.
+        // The item and its active runs cancel together: a queued run would
+        // still be claimed, and an in-flight one could still open a PR against
+        // a cancelled item and then fail its advance as an illegal transition.
         for (const run of activeRunsForWorkItem(db, workItem.id)) {
           requestRunCancel(db, run.id, user.id);
+          if (run.status === 'QUEUED') {
+            finishRun(db, events, run.id, { status: 'CANCELLED', error: 'work item cancelled' });
+          } else {
+            // Abort the harness now rather than waiting for its next poll, and
+            // record the reason so the run finishes CANCELLED, not INTERRUPTED.
+            abortRun(run.id, 'cancelled');
+          }
         }
         return { task };
       },

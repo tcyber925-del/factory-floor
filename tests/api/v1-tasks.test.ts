@@ -40,7 +40,10 @@ async function createTask(
   ctx: TestContext,
   cookie: string,
   payload: { title: string; prompt: string },
-): Promise<{ task: { id: string; uid: string; title: string; status: string; stage: string } }> {
+): Promise<{
+  task: { id: string; uid: string; title: string; status: string; stage: string };
+  run: { id: string; uid: string; stage: string; status: string } | null;
+}> {
   const response = await ctx.app.inject({
     method: 'POST',
     url: '/api/v1/factory/demo-payments/tasks',
@@ -50,6 +53,7 @@ async function createTask(
   expect(response.statusCode).toBe(201);
   return response.json() as {
     task: { id: string; uid: string; title: string; status: string; stage: string };
+    run: { id: string; uid: string; stage: string; status: string } | null;
   };
 }
 
@@ -88,6 +92,30 @@ describe('v1 task routes', () => {
     expect(overlap).toEqual([]);
   });
 
+  it('walks every page to the end without gaps or duplicates', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const expected = seededTaskUids(ctx, 'demo-payments');
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const url: string = cursor
+        ? `/api/v1/factory/demo-payments/tasks?limit=2&cursor=${cursor}`
+        : '/api/v1/factory/demo-payments/tasks?limit=2';
+      const response = await ctx.app.inject({ method: 'GET', url, headers: { cookie } });
+      expect(response.statusCode).toBe(200);
+      const page = response.json() as { data: Array<{ uid: string }>; next_cursor: string | null };
+      seen.push(...page.data.map((task) => task.uid));
+      cursor = page.next_cursor;
+    } while (cursor);
+
+    // Every task is reachable, in order, exactly once — not just the first
+    // window a capped in-memory read would return.
+    expect(seen).toEqual(expected);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
   it('rejects a malformed cursor with invalid_request', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
@@ -100,17 +128,22 @@ describe('v1 task routes', () => {
     expect(response.json().error.code).toBe('invalid_request');
   });
 
-  it('creates a task, writes its audit row, and returns it with its runs', async () => {
+  it('creates a task, dispatches its triage run, and audits the create', async () => {
     const ctx = await setup();
     const sam = await loginAs(ctx.app, 'sam@acme.dev');
 
-    const { task } = await createTask(ctx, sam, {
+    const { task, run } = await createTask(ctx, sam, {
       title: 'Add a retry budget',
       prompt: 'Cap retries per tenant.',
     });
     expect(task.uid).toMatch(UUID_V4);
     expect(task.stage).toBe('TRIAGE');
     expect(task.status).toBe('ACTIVE');
+    // A task created through v1 must not sit at TRIAGE forever: the same
+    // dispatcher `/api/app` uses starts the triage run.
+    expect(run).not.toBeNull();
+    expect(run?.stage).toBe('TRIAGE');
+    expect(run?.status).toBe('QUEUED');
 
     const audit = ctx.db
       .select()
@@ -127,9 +160,13 @@ describe('v1 task routes', () => {
       headers: { cookie: sam },
     });
     expect(detail.statusCode).toBe(200);
-    const body = detail.json() as { task: { uid: string }; runs: unknown[] };
+    const body = detail.json() as {
+      task: { uid: string };
+      runs: Array<{ uid: string; stage: string }>;
+    };
     expect(body.task.uid).toBe(task.uid);
-    expect(body.runs).toEqual([]);
+    expect(body.runs.map((row) => row.uid)).toEqual([run?.uid]);
+    expect(body.runs[0]?.stage).toBe('TRIAGE');
   });
 
   it('returns a seeded task together with its runs', async () => {
@@ -153,9 +190,10 @@ describe('v1 task routes', () => {
     expect(body.runs.some((run) => run.stage === 'REVIEW')).toBe(true);
   });
 
-  it('patches the title and returns the updated task', async () => {
+  it('patches the title as an editor and returns the updated task', async () => {
     const ctx = await setup();
     const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const lin = await loginAs(ctx.app, 'lin@acme.dev');
     const { task } = await createTask(ctx, sam, {
       title: 'Original title',
       prompt: 'Something to rename.',
@@ -164,7 +202,7 @@ describe('v1 task routes', () => {
     const response = await ctx.app.inject({
       method: 'PATCH',
       url: `/api/v1/factory/demo-payments/tasks/${task.uid}`,
-      headers: { cookie: sam },
+      headers: { cookie: lin },
       payload: { title: 'Renamed title' },
     });
     expect(response.statusCode).toBe(200);
@@ -177,11 +215,12 @@ describe('v1 task routes', () => {
   it('refuses an empty patch with invalid_request', async () => {
     const ctx = await setup();
     const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const lin = await loginAs(ctx.app, 'lin@acme.dev');
     const { task } = await createTask(ctx, sam, { title: 'T', prompt: 'P' });
     const response = await ctx.app.inject({
       method: 'PATCH',
       url: `/api/v1/factory/demo-payments/tasks/${task.uid}`,
-      headers: { cookie: sam },
+      headers: { cookie: lin },
       payload: {},
     });
     expect(response.statusCode).toBe(400);
@@ -213,13 +252,14 @@ describe('v1 task routes', () => {
     expect(ctx.db.select().from(workItems).where(eq(workItems.uid, terminalUid)).get()).toBeTruthy();
   });
 
-  it('cancels a task and its active runs', async () => {
+  it('cancels a task and finishes its queued run', async () => {
     const ctx = await setup();
     const sam = await loginAs(ctx.app, 'sam@acme.dev');
-    const { task } = await createTask(ctx, sam, {
+    const { task, run } = await createTask(ctx, sam, {
       title: 'Cancel me',
       prompt: 'This will be cancelled.',
     });
+    expect(run?.status).toBe('QUEUED');
 
     const response = await ctx.app.inject({
       method: 'POST',
@@ -230,6 +270,12 @@ describe('v1 task routes', () => {
     const cancelled = response.json() as { task: { stage: string; status: string } };
     expect(cancelled.task.stage).toBe('CANCELLED');
     expect(cancelled.task.status).toBe('CANCELLED');
+
+    // The queued run is finished in the same call, not left for the worker to
+    // claim and then discover the flag.
+    const finished = ctx.db.select().from(runs).where(eq(runs.id, run!.id)).get();
+    expect(finished?.status).toBe('CANCELLED');
+    expect(finished?.cancelRequested).toBe(true);
 
     const again = await ctx.app.inject({
       method: 'POST',
@@ -322,6 +368,21 @@ describe('v1 task routes', () => {
       url: `/api/v1/factory/demo-payments/tasks/${taskUid}`,
       headers: { cookie: vic },
       payload: { title: 'Viewer cannot rename' },
+    });
+    expect(patch.statusCode).toBe(403);
+    expect(patch.json().error.code).toBe('not_authorized');
+  });
+
+  it('rejects a FACTORY_USER on PATCH with not_authorized', async () => {
+    const ctx = await setup();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const { task } = await createTask(ctx, sam, { title: 'T', prompt: 'P' });
+
+    const patch = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/factory/demo-payments/tasks/${task.uid}`,
+      headers: { cookie: sam },
+      payload: { title: 'FACTORY_USER cannot rename' },
     });
     expect(patch.statusCode).toBe(403);
     expect(patch.json().error.code).toBe('not_authorized');
