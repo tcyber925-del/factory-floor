@@ -327,7 +327,10 @@ export const workItems = sqliteTable(
     completedAt: text('completed_at'),
     cancelledAt: text('cancelled_at'),
   },
-  (table) => [uniqueIndex('work_items_uid_idx').on(table.uid)],
+  (table) => [
+    uniqueIndex('work_items_uid_idx').on(table.uid),
+    index('work_items_factory_created_idx').on(table.factoryId, table.createdAt, table.id),
+  ],
 );
 
 export const conversations = sqliteTable('conversations', {
