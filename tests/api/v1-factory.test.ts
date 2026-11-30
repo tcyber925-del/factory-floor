@@ -1,0 +1,198 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { factories, teams } from '../../src/db/schema';
+import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+
+const apps: TestContext[] = [];
+
+afterEach(async () => {
+  while (apps.length) {
+    const ctx = apps.pop();
+    if (ctx) await closeApp(ctx);
+  }
+});
+
+async function setup(): Promise<TestContext> {
+  const ctx = await makeApp();
+  apps.push(ctx);
+  return ctx;
+}
+
+async function createApiKey(
+  ctx: TestContext,
+  cookie: string,
+  name = 'parity',
+): Promise<{ id: string; key: string }> {
+  const response = await ctx.app.inject({
+    method: 'POST',
+    url: '/api/app/api-keys',
+    headers: { cookie },
+    payload: { name },
+  });
+  expect(response.statusCode).toBe(201);
+  return response.json() as { id: string; key: string };
+}
+
+function insertHiddenFactory(ctx: TestContext): void {
+  const now = new Date().toISOString();
+  ctx.db
+    .insert(teams)
+    .values({ id: 'team_hidden', name: 'Hidden Team', slug: 'hidden-team', createdAt: now })
+    .run();
+  ctx.db
+    .insert(factories)
+    .values({
+      id: 'fac_hidden',
+      uid: 'hidden-factory',
+      teamId: 'team_hidden',
+      name: 'Hidden',
+      alias: 'hidden',
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+}
+
+describe('v1 factory surface', () => {
+  it('lists exactly the factories the caller can see', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    insertHiddenFactory(ctx);
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as {
+      data: Array<{ uid: string; role: string; createdAt: string }>;
+      next_cursor: string | null;
+    };
+    expect(body.next_cursor).toBeNull();
+    expect(body.data.map((factory) => factory.uid).sort()).toEqual([
+      'demo-docs',
+      'demo-payments',
+      'demo-web',
+    ]);
+    expect(body.data.every((factory) => factory.role === 'EDITOR')).toBe(true);
+    expect(body.data.some((factory) => factory.uid === 'hidden-factory')).toBe(false);
+  });
+
+  it('returns 404 resource_not_found for a factory the caller cannot see', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    insertHiddenFactory(ctx);
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory/hidden-factory',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ error: { code: 'resource_not_found' } });
+  });
+
+  it('returns identical bodies for a session cookie and a bearer API key', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const { key } = await createApiKey(ctx, cookie);
+
+    for (const url of ['/api/v1/factory', '/api/v1/factory/demo-payments']) {
+      const viaSession = await ctx.app.inject({ method: 'GET', url, headers: { cookie } });
+      const viaKey = await ctx.app.inject({
+        method: 'GET',
+        url,
+        headers: { authorization: `Bearer ${key}` },
+      });
+      expect(viaSession.statusCode).toBe(200);
+      expect(viaKey.statusCode).toBe(200);
+      expect(viaKey.body).toBe(viaSession.body);
+    }
+  });
+
+  it('rejects a revoked API key with 401 authentication_required', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const { id, key } = await createApiKey(ctx, cookie);
+
+    const revoke = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/app/api-keys/${id}`,
+      headers: { cookie },
+    });
+    expect(revoke.statusCode).toBe(200);
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory',
+      headers: { authorization: `Bearer ${key}` },
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: 'authentication_required' } });
+  });
+
+  it('answers 400 invalid_request for a malformed cursor instead of ignoring it', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory?cursor=not-a-cursor',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_request' } });
+  });
+
+  it('paginates pull requests and returns a cursor when more exist', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory/demo-payments/pull-requests?limit=1',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as {
+      data: Array<{ id: string }>;
+      next_cursor: string | null;
+    };
+    expect(body.data).toHaveLength(1);
+    expect(body.next_cursor).not.toBeNull();
+  });
+
+  it('creates a work item and run, and refuses a viewer', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/factory/demo-payments/runs',
+      headers: { cookie },
+      payload: { prompt: 'Add a health check endpoint' },
+    });
+    expect(created.statusCode).toBe(201);
+    const run = (created.json() as { run: { id: string; workItemId: string; stage: string } }).run;
+    expect(run.stage).toBe('TRIAGE');
+
+    const tasks = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/app/work-items?factory=demo-payments',
+      headers: { cookie },
+    });
+    expect(tasks.statusCode).toBe(200);
+    const workItems = (tasks.json() as { workItems: Array<{ id: string }> }).workItems;
+    expect(workItems.some((item) => item.id === run.workItemId)).toBe(true);
+
+    const viewerCookie = await loginAs(ctx.app, 'vic@acme.dev');
+    const forbidden = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/factory/demo-payments/runs',
+      headers: { cookie: viewerCookie },
+      payload: { prompt: 'Add a health check endpoint' },
+    });
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json()).toMatchObject({ error: { code: 'not_authorized' } });
+  });
+});
