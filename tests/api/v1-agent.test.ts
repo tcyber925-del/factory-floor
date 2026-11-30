@@ -51,7 +51,7 @@ function insertHiddenRun(ctx: TestContext): string {
     .insert(factories)
     .values({
       id: 'fac_hidden',
-      uid: 'hidden-factory',
+      uid: uuid(),
       teamId: 'team_hidden',
       name: 'Hidden',
       alias: 'hidden',
@@ -329,6 +329,95 @@ describe('v1 agent runs', () => {
     expect(interrupted.json()).toMatchObject({ run: { status: 'INTERRUPTED' } });
   });
 
+  it('filters by source and harness, and rejects an unknown harness or date', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+
+    const manual = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?source=MANUAL&limit=100',
+      headers: { cookie },
+    });
+    expect(manual.statusCode).toBe(200);
+    const manualBody = manual.json() as { data: Array<{ source: string }> };
+    expect(manualBody.data.length).toBeGreaterThan(0);
+    expect(manualBody.data.every((run) => run.source === 'MANUAL')).toBe(true);
+
+    const demo = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?harness=demo&limit=100',
+      headers: { cookie },
+    });
+    expect(demo.statusCode).toBe(200);
+    const demoBody = demo.json() as { data: Array<{ harness: string }> };
+    expect(demoBody.data.length).toBeGreaterThan(0);
+    expect(demoBody.data.every((run) => run.harness === 'demo')).toBe(true);
+
+    // The official `oz` identifier resolves to the internal `demo` harness.
+    const alias = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?harness=oz&limit=100',
+      headers: { cookie },
+    });
+    expect(alias.statusCode).toBe(200);
+    expect(alias.json()).toEqual(demo.json());
+
+    const unknownHarness = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?harness=not-a-harness',
+      headers: { cookie },
+    });
+    expect(unknownHarness.statusCode).toBe(400);
+    expect(unknownHarness.json()).toMatchObject({ error: { code: 'invalid_request' } });
+
+    const invalidDate = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?from=not-a-date',
+      headers: { cookie },
+    });
+    expect(invalidDate.statusCode).toBe(400);
+    expect(invalidDate.json()).toMatchObject({ error: { code: 'invalid_request' } });
+
+    const inverted = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?from=2026-12-01&to=2026-11-01',
+      headers: { cookie },
+    });
+    expect(inverted.statusCode).toBe(400);
+    expect(inverted.json()).toMatchObject({ error: { code: 'invalid_request' } });
+  });
+
+  it('requires authentication and FACTORY_USER for mutations', async () => {
+    const ctx = await setup();
+    const anonymous = await ctx.app.inject({ method: 'GET', url: '/api/v1/agent/runs' });
+    expect(anonymous.statusCode).toBe(401);
+    expect(anonymous.json()).toMatchObject({ error: { code: 'authentication_required' } });
+
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const created = await createRun(ctx, cookie);
+    const viewerCookie = await loginAs(ctx.app, 'vic@acme.dev');
+
+    const create = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/agent/runs',
+      headers: { cookie: viewerCookie },
+      payload: { factory_uid: 'demo-payments', prompt: 'Viewer cannot start this' },
+    });
+    expect(create.statusCode).toBe(403);
+    expect(create.json()).toMatchObject({ error: { code: 'not_authorized' } });
+
+    for (const action of ['followups', 'interrupt', 'cancel'] as const) {
+      const response = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/agent/runs/${created.run.uid}/${action}`,
+        headers: { cookie: viewerCookie },
+        payload: action === 'followups' ? { prompt: 'Viewer follow-up' } : undefined,
+      });
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'not_authorized' } });
+    }
+  });
+
   it('lists the model catalog and the caller-visible environments', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
@@ -355,11 +444,21 @@ describe('v1 agent runs', () => {
     });
     expect(environmentsResponse.statusCode).toBe(200);
     const environmentBody = environmentsResponse.json() as {
-      data: Array<{ factoryId: string; name: string }>;
+      data: Array<{ factoryId: string; name: string } & Record<string, unknown>>;
     };
     expect(environmentBody.data.length).toBeGreaterThan(0);
     expect(environmentBody.data.every((environment) => environment.factoryId !== 'fac_hidden')).toBe(
       true,
     );
+    // The seeded environments carry env vars, but a cross-factory list must not
+    // spread them: they can hold credentials.
+    const seededHasEnvVars = ctx.db
+      .select()
+      .from(environments)
+      .where(eq(environments.factoryId, 'fac_demo_payments'))
+      .all()
+      .some((environment) => environment.envVars !== '{}');
+    expect(seededHasEnvVars).toBe(true);
+    expect(environmentBody.data.every((environment) => !('envVars' in environment))).toBe(true);
   });
 });

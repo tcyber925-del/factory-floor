@@ -1,8 +1,8 @@
-import { and, eq, gte, inArray, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, lte, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { listFactoryAccess } from '../../../core/access';
-import { BUILTIN_MODELS } from '../../../core/defaults';
+import { BUILTIN_MODELS, INTERNAL_HARNESSES, normalizeHarness } from '../../../core/defaults';
 import { isBenchmarkWorkItem } from '../../../core/orchestrator/lifecycle';
 import { abortRun, buildWorkerDeps, dispatchNextRun } from '../../../core/orchestrator/worker';
 import { listRunEvents } from '../../../core/run-events';
@@ -19,10 +19,17 @@ import type { Db } from '../../../db/client';
 import { environments, factories, runs, workItems } from '../../../db/schema';
 import type { RuntimeConfig } from '../../../shared/config';
 import { AppError } from '../../../shared/errors';
-import { RUN_SOURCES, RUN_STATUSES, type AuthUser, type Role, type RunDto } from '../../../shared/types';
+import {
+  RUN_SOURCES,
+  RUN_STATUSES,
+  type AuthUser,
+  type EnvironmentDto,
+  type Role,
+  type RunDto,
+} from '../../../shared/types';
 import type { EventBus } from '../../events';
 import { toEnvironmentDto } from '../../projections';
-import { compareDesc, listResponse, parseListQuery, type Cursor } from './envelope';
+import { listResponse, parseListQuery } from './envelope';
 
 const CreateRunBody = z.object({
   factory_uid: z.string().trim().min(1),
@@ -36,10 +43,22 @@ const CreateRunBody = z.object({
 
 const FollowupBody = z.object({ prompt: z.string().trim().min(1).max(20_000) });
 
+const HarnessFilter = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  // Official identifiers (`oz`, `claude`) resolve to the internal harness a
+  // run records, so the filter matches what is stored.
+  .refine((value) => (INTERNAL_HARNESSES as readonly string[]).includes(normalizeHarness(value)), {
+    message: 'Unknown harness',
+  })
+  .transform((value) => normalizeHarness(value));
+
 const RunListFilter = z.object({
   state: z.enum(RUN_STATUSES).optional(),
   source: z.enum(RUN_SOURCES).optional(),
-  harness: z.string().trim().min(1).max(120).optional(),
+  harness: HarnessFilter.optional(),
   from: z.string().trim().min(1).optional(),
   to: z.string().trim().min(1).optional(),
 });
@@ -59,17 +78,29 @@ function parseUpperBound(raw: string): string {
   return parseInstant(DATE_ONLY.test(raw) ? `${raw}T23:59:59.999Z` : raw, 'to');
 }
 
-function afterCursor<T extends { createdAt: string; id: string }>(
-  rows: T[],
-  cursor: Cursor | null,
-): T[] {
-  if (!cursor) return rows;
-  return rows.filter((row) => compareDesc(row, cursor) > 0);
-}
-
 function deriveTitle(prompt: string): string {
   const firstLine = prompt.split('\n')[0]?.trim() ?? '';
   return (firstLine || prompt.trim()).slice(0, 200);
+}
+
+/**
+ * A cross-factory list must not carry `envVars`: it is a free-form map set
+ * through factory config and can hold credentials, while the list spans every
+ * environment of every visible factory.
+ */
+function toEnvironmentSummary(
+  row: typeof environments.$inferSelect,
+): Omit<EnvironmentDto, 'envVars'> {
+  const dto = toEnvironmentDto(row);
+  return {
+    id: dto.id,
+    factoryId: dto.factoryId,
+    name: dto.name,
+    description: dto.description,
+    image: dto.image,
+    repositories: dto.repositories,
+    setupCommands: dto.setupCommands,
+  };
 }
 
 function requireUser(request: FastifyRequest): AuthUser {
@@ -132,18 +163,28 @@ export function createV1AgentRoutes(deps: {
       if (filter.harness) conditions.push(eq(runs.harness, filter.harness));
       if (from) conditions.push(gte(runs.createdAt, from));
       if (to) conditions.push(lte(runs.createdAt, to));
+      // The cursor names a position in the `(createdAt, id)` descending order,
+      // so the keyset predicate and the ORDER BY must agree.
+      const keyset = cursor
+        ? or(
+            lt(runs.createdAt, cursor.createdAt),
+            and(eq(runs.createdAt, cursor.createdAt), lt(runs.id, cursor.id)),
+          )
+        : null;
+      if (keyset) conditions.push(keyset);
 
       const rows = db
         .select({ id: runs.id })
         .from(runs)
         .where(and(...conditions))
+        .orderBy(desc(runs.createdAt), desc(runs.id))
+        .limit(limit + 1)
         .all();
       const items = rows
         .map((row) => getRun(db, row.id))
-        .filter((run): run is RunDto => run !== null)
-        .sort(compareDesc);
+        .filter((run): run is RunDto => run !== null);
 
-      return listResponse(afterCursor(items, cursor).slice(0, limit + 1), limit);
+      return listResponse(items, limit);
     });
 
     app.get<{ Params: { runId: string } }>(
@@ -270,23 +311,28 @@ export function createV1AgentRoutes(deps: {
           throw new AppError('conflict', `Run is already ${run.status}`, 409);
         }
         // The flag and its audit row commit together inside this call.
-        requestRunCancel(db, run.id, user.id);
+        const flagged = requestRunCancel(db, run.id, user.id) ?? run;
         if (run.status === 'QUEUED') {
-          finishRun(db, events, run.id, {
-            status: 'CANCELLED',
-            error: 'cancelled by request',
-            actorUserId: user.id,
-          });
-        } else {
-          events.publish({
-            type: 'run.updated',
-            factoryId: run.factoryId,
-            factoryUid,
-            workItemUid: workItemUidOf(run) ?? undefined,
-            data: { runUid: run.uid, status: run.status, cancelRequested: true },
-          });
+          return {
+            run: finishRun(db, events, run.id, {
+              status: 'CANCELLED',
+              error: 'cancelled by request',
+              actorUserId: user.id,
+            }),
+          };
         }
-        return { run: getRunByUid(db, run.uid)! };
+        // A running harness polls the flag, but one that stops polling would
+        // leave the run INPROGRESS forever. Abort it now; the `cancelled`
+        // reason makes the worker's abort branch finish it CANCELLED.
+        abortRun(run.id, 'cancelled');
+        events.publish({
+          type: 'run.updated',
+          factoryId: run.factoryId,
+          factoryUid,
+          workItemUid: workItemUidOf(run) ?? undefined,
+          data: { runUid: run.uid, status: run.status, cancelRequested: true },
+        });
+        return { run: flagged };
       },
     );
 
@@ -329,7 +375,7 @@ export function createV1AgentRoutes(deps: {
         .from(environments)
         .where(inArray(environments.factoryId, factoryIds))
         .all();
-      return { data: rows.map(toEnvironmentDto) };
+      return { data: rows.map(toEnvironmentSummary) };
     });
   };
 }
