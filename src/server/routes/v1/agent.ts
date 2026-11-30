@@ -14,10 +14,10 @@ import { listRunEvents } from '../../../core/run-events';
 import {
   enqueueRun,
   finishRun,
-  getRun,
   getRunByUid,
   isTerminalRunStatus,
   requestRunCancel,
+  toRunDto,
 } from '../../../core/runs';
 import { createWorkItem } from '../../../core/work-items';
 import type { Db } from '../../../db/client';
@@ -172,17 +172,14 @@ export function createV1AgentRoutes(deps: {
       if (keyset) conditions.push(keyset);
 
       const rows = db
-        .select({ id: runs.id })
+        .select()
         .from(runs)
         .where(and(...conditions))
         .orderBy(desc(runs.createdAt), desc(runs.id))
         .limit(limit + 1)
         .all();
-      const items = rows
-        .map((row) => getRun(db, row.id))
-        .filter((run): run is RunDto => run !== null);
 
-      return listResponse(items, limit);
+      return listResponse(rows.map(toRunDto), limit);
     });
 
     app.get<{ Params: { runId: string } }>(
