@@ -144,7 +144,7 @@ const AGENT_TYPES_FOR_STAGE: Record<RunStage, string[]> = {
 
 };
 
-function toDto(row: typeof runs.$inferSelect): RunDto {
+export function toRunDto(row: typeof runs.$inferSelect): RunDto {
   return {
     id: row.id,
     uid: row.uid,
@@ -182,12 +182,12 @@ function toDto(row: typeof runs.$inferSelect): RunDto {
 
 export function getRun(db: Db, id: string): RunDto | null {
   const row = db.select().from(runs).where(eq(runs.id, id)).get();
-  return row ? toDto(row) : null;
+  return row ? toRunDto(row) : null;
 }
 
 export function getRunByUid(db: Db, uid: string): RunDto | null {
   const row = db.select().from(runs).where(eq(runs.uid, uid)).get();
-  return row ? toDto(row) : null;
+  return row ? toRunDto(row) : null;
 }
 
 export function listRunsForWorkItem(db: Db, workItemId: string): RunDto[] {
@@ -196,7 +196,7 @@ export function listRunsForWorkItem(db: Db, workItemId: string): RunDto[] {
     .from(runs)
     .where(eq(runs.workItemId, workItemId))
     .all()
-    .map(toDto)
+    .map(toRunDto)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -208,7 +208,7 @@ export function activeRunsForWorkItem(db: Db, workItemId: string): RunDto[] {
     .where(and(eq(runs.workItemId, workItemId), inArray(runs.status, ACTIVE_STATUSES)))
     .all()
     .filter((row) => !isSeededRunRow(row))
-    .map(toDto);
+    .map(toRunDto);
 }
 
 /**
@@ -229,7 +229,7 @@ export function requestRunCancel(db: Db, runId: string, actorUserId: string | nu
       detail: { uid: row.uid, stage: row.stage },
     });
   });
-  return toDto({ ...row, cancelRequested: true });
+  return toRunDto({ ...row, cancelRequested: true });
 }
 
 /**
@@ -427,7 +427,7 @@ export function startRun(db: Db, runId: string, options?: { timeoutMs?: number }
   const row = db.select().from(runs).where(eq(runs.id, runId)).get();
   if (!row) return null;
   // A terminal run is finished for good; starting it again would resurrect it.
-  if (isTerminalRunStatus(row.status)) return toDto(row);
+  if (isTerminalRunStatus(row.status)) return toRunDto(row);
   const timestamp = new Date().toISOString();
   const timeoutAt =
     options?.timeoutMs != null
@@ -484,7 +484,7 @@ export function finishRun(
   // Finishing is the only writer of a terminal status, and it applies side
   // effects (work-item transitions, attention items). A second finish — a stale
   // recovery racing a completion, or any repeat call — must not re-apply them.
-  if (isTerminalRunStatus(row.status)) return toDto(row);
+  if (isTerminalRunStatus(row.status)) return toRunDto(row);
   const timestamp = new Date().toISOString();
   db.transaction((tx) => {
     tx.update(runs)
