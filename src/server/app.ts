@@ -110,7 +110,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createAuthRoutes(deps));
   await app.register(createApiKeyRoutes(deps));
   await app.register(createFactoryRoutes(deps));
-  await app.register(createV1FactoryRoutes({ db: deps.db, events }));
+  await app.register(
+    createV1FactoryRoutes({ db: deps.db, events, config: deps.config }),
+  );
   await app.register(createFactoryConfigRoutes({ db: deps.db, config: deps.config }));
   await app.register(createSecretRoutes({ db: deps.db, config: deps.config }));
   await app.register(createMcpRoutes({ db: deps.db }));

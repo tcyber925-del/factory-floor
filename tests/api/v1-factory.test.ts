@@ -1,5 +1,6 @@
+import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { factories, teams } from '../../src/db/schema';
+import { agents, factories, teams } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
 const apps: TestContext[] = [];
@@ -194,5 +195,51 @@ describe('v1 factory surface', () => {
     });
     expect(forbidden.statusCode).toBe(403);
     expect(forbidden.json()).toMatchObject({ error: { code: 'not_authorized' } });
+  });
+
+  it('never bypasses the spec-approval gate with a caller-supplied agent', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const implementer = ctx.db
+      .select()
+      .from(agents)
+      .where(
+        and(eq(agents.factoryId, 'fac_demo_payments'), eq(agents.agentType, 'IMPLEMENT')),
+      )
+      .get();
+    if (!implementer) throw new Error('demo payments factory has no implementer agent');
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/factory/demo-payments/runs',
+      headers: { cookie },
+      // The plan's old contract accepted `agent_uid`; the dispatcher must still
+      // start at TRIAGE for a brand-new item with no approved spec.
+      payload: { prompt: 'Implement the change', agent_uid: implementer.uid },
+    });
+    expect(created.statusCode).toBe(201);
+    const run = (
+      created.json() as { run: { stage: string; workItemId: string } }
+    ).run;
+    expect(run.stage).toBe('TRIAGE');
+
+    const tasks = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/app/work-items?factory=demo-payments',
+      headers: { cookie },
+    });
+    const workItems = (tasks.json() as { workItems: Array<{ id: string; uid: string }> }).workItems;
+    const task = workItems.find((item) => item.id === run.workItemId);
+    if (!task) throw new Error('created task is missing from the task list');
+
+    const detail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${task.uid}`,
+      headers: { cookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    const runs = (detail.json() as { runs: Array<{ stage: string }> }).runs;
+    expect(runs.length).toBeGreaterThan(0);
+    expect(runs.some((entry) => entry.stage === 'IMPLEMENT')).toBe(false);
   });
 });

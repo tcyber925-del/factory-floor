@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -7,13 +7,14 @@ import {
   resolveFactoryAccess,
   type FactoryRow,
 } from '../../../core/access';
+import { dispatchNextRun, type WorkerDeps } from '../../../core/orchestrator/worker';
 import { listPrsForWorkItem } from '../../../core/pull-requests';
-import { enqueueRun } from '../../../core/runs';
 import { createWorkItem } from '../../../core/work-items';
 import type { Db } from '../../../db/client';
-import { agents, workItems } from '../../../db/schema';
+import { workItems } from '../../../db/schema';
+import type { RuntimeConfig } from '../../../shared/config';
 import { AppError } from '../../../shared/errors';
-import type { FactorySummary, Role, RunStage } from '../../../shared/types';
+import type { FactorySummary, Role } from '../../../shared/types';
 import type { EventBus } from '../../events';
 import { toFactorySummary } from '../../plugins/auth';
 import { listResponse, parseListQuery, type Cursor } from './envelope';
@@ -21,17 +22,7 @@ import { listResponse, parseListQuery, type Cursor } from './envelope';
 const CreateRunBody = z.object({
   prompt: z.string().trim().min(1).max(20_000),
   title: z.string().trim().min(1).max(200).optional(),
-  agent_uid: z.string().trim().min(1).optional(),
 });
-
-const STAGE_FOR_AGENT_TYPE: Record<string, RunStage> = {
-  FOREMAN: 'TRIAGE',
-  TRIAGE: 'TRIAGE',
-  SPEC: 'SPEC',
-  IMPLEMENT: 'IMPLEMENT',
-  REVIEW: 'REVIEW',
-  VERIFY: 'VERIFY',
-};
 
 /** The v1 factory resource: public summary fields plus the caller's role. */
 function toV1Factory(factory: FactoryRow, role: Role): FactorySummary & {
@@ -62,44 +53,24 @@ function deriveTitle(prompt: string): string {
   return (firstLine || prompt.trim()).slice(0, 200);
 }
 
-function resolveAgent(
-  db: Db,
-  factoryId: string,
-  agentUid: string | undefined,
-): typeof agents.$inferSelect {
-  if (agentUid) {
-    const agent = db
-      .select()
-      .from(agents)
-      .where(and(eq(agents.uid, agentUid), eq(agents.factoryId, factoryId)))
-      .get();
-    if (!agent) throw new AppError('resource_not_found', 'Agent not found', 404);
-    if (!agent.enabled) throw new AppError('invalid_request', 'Agent is disabled', 400);
-    return agent;
-  }
-  const foreman = db
-    .select()
-    .from(agents)
-    .where(
-      and(
-        eq(agents.factoryId, factoryId),
-        eq(agents.agentType, 'FOREMAN'),
-        eq(agents.enabled, true),
-      ),
-    )
-    .get();
-  if (!foreman) {
-    throw new AppError(
-      'feature_not_available',
-      'No foreman agent is configured for this factory',
-      409,
-    );
-  }
-  return foreman;
-}
-
-export function createV1FactoryRoutes(deps: { db: Db; events: EventBus }) {
-  const { db, events } = deps;
+export function createV1FactoryRoutes(deps: {
+  db: Db;
+  events: EventBus;
+  config: RuntimeConfig;
+}) {
+  const { db, events, config } = deps;
+  // Runs start through the same dispatcher as the SPA's intake route, so the
+  // spec-approval gate and the concurrency guard apply to API callers too.
+  const workerDeps: WorkerDeps = {
+    db,
+    events,
+    dataDir: config.dataDir,
+    secretKey: config.secretKey ?? '',
+    allowCommands: config.allowAgentCommands,
+    demoSpeed: config.demoSpeed,
+    keepWorkspaces: config.keepWorkspaces,
+    runTimeoutMs: config.runTimeoutMs,
+  };
 
   return async function v1FactoryRoutes(app: FastifyInstance): Promise<void> {
     app.get('/api/v1/factory', { preHandler: app.authenticate }, async (request) => {
@@ -163,15 +134,6 @@ export function createV1FactoryRoutes(deps: { db: Db; events: EventBus }) {
           'FACTORY_USER',
         );
         const body = CreateRunBody.parse(request.body);
-        const agent = resolveAgent(db, factory.id, body.agent_uid);
-        const stage = STAGE_FOR_AGENT_TYPE[agent.agentType];
-        if (!stage) {
-          throw new AppError(
-            'invalid_request',
-            `Agent type ${agent.agentType} cannot start a run`,
-            400,
-          );
-        }
 
         const title = body.title ?? deriveTitle(body.prompt);
         const item = createWorkItem(db, {
@@ -188,16 +150,24 @@ export function createV1FactoryRoutes(deps: { db: Db; events: EventBus }) {
           workItemUid: item.uid,
           data: { title: item.title, stage: item.stage, status: item.status },
         });
-        const run = enqueueRun(db, events, {
+        // The dispatcher can refuse a run (no eligible agent, or the
+        // spec-approval gate). The work item is already committed, so the
+        // caller gets its uid to find the task instead of a bare error.
+        const run = dispatchNextRun(workerDeps, {
           factoryId: factory.id,
           workItemId: item.id,
-          agentId: agent.id,
-          stage,
           title,
           prompt: body.prompt,
-          createdByUserId: user.id,
-          harness: agent.harness ?? 'demo',
+          requesterUserId: user.id,
         });
+        if (!run) {
+          throw new AppError(
+            'feature_not_available',
+            'No run could be started for this work item',
+            409,
+            { work_item_uid: item.uid },
+          );
+        }
 
         reply.code(201);
         return { run };
