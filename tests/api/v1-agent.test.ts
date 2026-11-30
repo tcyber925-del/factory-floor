@@ -106,6 +106,51 @@ function insertHiddenRun(ctx: TestContext): string {
   return runUid;
 }
 
+/** A finished run stored with an agent's raw harness alias, not its internal name. */
+function insertAliasRun(ctx: TestContext, harness: string): string {
+  const now = new Date().toISOString();
+  const triage = ctx.db
+    .select()
+    .from(agents)
+    .where(and(eq(agents.factoryId, 'fac_demo_payments'), eq(agents.agentType, 'TRIAGE')))
+    .get();
+  if (!triage) throw new Error('demo payments factory has no triage agent');
+  const runUid = uuid();
+  const workItemId = `wi_alias_${harness}`;
+  ctx.db
+    .insert(workItems)
+    .values({
+      id: workItemId,
+      uid: uuid(),
+      factoryId: 'fac_demo_payments',
+      title: `Alias ${harness}`,
+      prompt: `Alias ${harness}`,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  ctx.db
+    .insert(runs)
+    .values({
+      id: `run_alias_${harness}`,
+      uid: runUid,
+      factoryId: 'fac_demo_payments',
+      workItemId,
+      agentId: triage.id,
+      title: `Alias ${harness}`,
+      prompt: `Alias ${harness}`,
+      stage: 'TRIAGE',
+      status: 'SUCCEEDED',
+      source: 'MANUAL',
+      harness,
+      queuedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  return runUid;
+}
+
 describe('v1 agent runs', () => {
   it('filters the run list by state', async () => {
     const ctx = await setup();
@@ -333,6 +378,10 @@ describe('v1 agent runs', () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
 
+    // Runs can store an agent's raw alias, so a filter must match either form.
+    const ozRunUid = insertAliasRun(ctx, 'oz');
+    const claudeRunUid = insertAliasRun(ctx, 'claude-code');
+
     const manual = await ctx.app.inject({
       method: 'GET',
       url: '/api/v1/agent/runs?source=MANUAL&limit=100',
@@ -349,9 +398,10 @@ describe('v1 agent runs', () => {
       headers: { cookie },
     });
     expect(demo.statusCode).toBe(200);
-    const demoBody = demo.json() as { data: Array<{ harness: string }> };
+    const demoBody = demo.json() as { data: Array<{ harness: string; uid: string }> };
     expect(demoBody.data.length).toBeGreaterThan(0);
-    expect(demoBody.data.every((run) => run.harness === 'demo')).toBe(true);
+    expect(demoBody.data.every((run) => ['demo', 'oz'].includes(run.harness))).toBe(true);
+    expect(demoBody.data.some((run) => run.uid === ozRunUid)).toBe(true);
 
     // The official `oz` identifier resolves to the internal `demo` harness.
     const alias = await ctx.app.inject({
@@ -361,6 +411,16 @@ describe('v1 agent runs', () => {
     });
     expect(alias.statusCode).toBe(200);
     expect(alias.json()).toEqual(demo.json());
+
+    const claudeAlias = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?harness=claude&limit=100',
+      headers: { cookie },
+    });
+    expect(claudeAlias.statusCode).toBe(200);
+    const claudeBody = claudeAlias.json() as { data: Array<{ harness: string; uid: string }> };
+    expect(claudeBody.data.some((run) => run.uid === claudeRunUid)).toBe(true);
+    expect(claudeBody.data.every((run) => run.harness === 'claude-code')).toBe(true);
 
     const unknownHarness = await ctx.app.inject({
       method: 'GET',

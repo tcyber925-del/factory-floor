@@ -2,7 +2,12 @@ import { and, desc, eq, gte, inArray, lt, lte, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { listFactoryAccess } from '../../../core/access';
-import { BUILTIN_MODELS, INTERNAL_HARNESSES, normalizeHarness } from '../../../core/defaults';
+import {
+  BUILTIN_MODELS,
+  harnessFilterValues,
+  INTERNAL_HARNESSES,
+  normalizeHarness,
+} from '../../../core/defaults';
 import { isBenchmarkWorkItem } from '../../../core/orchestrator/lifecycle';
 import { abortRun, buildWorkerDeps, dispatchNextRun } from '../../../core/orchestrator/worker';
 import { listRunEvents } from '../../../core/run-events';
@@ -48,12 +53,12 @@ const HarnessFilter = z
   .trim()
   .min(1)
   .max(120)
-  // Official identifiers (`oz`, `claude`) resolve to the internal harness a
-  // run records, so the filter matches what is stored.
   .refine((value) => (INTERNAL_HARNESSES as readonly string[]).includes(normalizeHarness(value)), {
     message: 'Unknown harness',
   })
-  .transform((value) => normalizeHarness(value));
+  // Runs store whatever harness the agent declared, which may be an alias, so
+  // the filter matches every spelling of the requested harness.
+  .transform((value) => harnessFilterValues(value));
 
 const RunListFilter = z.object({
   state: z.enum(RUN_STATUSES).optional(),
@@ -91,16 +96,9 @@ function deriveTitle(prompt: string): string {
 function toEnvironmentSummary(
   row: typeof environments.$inferSelect,
 ): Omit<EnvironmentDto, 'envVars'> {
-  const dto = toEnvironmentDto(row);
-  return {
-    id: dto.id,
-    factoryId: dto.factoryId,
-    name: dto.name,
-    description: dto.description,
-    image: dto.image,
-    repositories: dto.repositories,
-    setupCommands: dto.setupCommands,
-  };
+  const { envVars, ...summary } = toEnvironmentDto(row);
+  void envVars;
+  return summary;
 }
 
 function requireUser(request: FastifyRequest): AuthUser {
@@ -160,7 +158,7 @@ export function createV1AgentRoutes(deps: {
       const conditions = [inArray(runs.factoryId, factoryIds)];
       if (filter.state) conditions.push(eq(runs.status, filter.state));
       if (filter.source) conditions.push(eq(runs.source, filter.source));
-      if (filter.harness) conditions.push(eq(runs.harness, filter.harness));
+      if (filter.harness) conditions.push(inArray(runs.harness, filter.harness));
       if (from) conditions.push(gte(runs.createdAt, from));
       if (to) conditions.push(lte(runs.createdAt, to));
       // The cursor names a position in the `(createdAt, id)` descending order,

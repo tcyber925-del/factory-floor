@@ -11,11 +11,28 @@ export const BUILTIN_MODELS = [
 ] as const;
 export const INTERNAL_HARNESSES = ['demo', 'openai', 'anthropic', 'claude-code', 'codex'] as const;
 
+export const HARNESS_ALIASES: Record<string, string> = {
+  oz: 'demo', claude: 'claude-code', 'claude-code': 'claude-code', codex: 'codex',
+};
+
 export function normalizeHarness(value: string): string {
-  const map: Record<string, string> = {
-    oz: 'demo', claude: 'claude-code', 'claude-code': 'claude-code', codex: 'codex',
-  };
-  return map[value] ?? value;
+  return HARNESS_ALIASES[value] ?? value;
+}
+
+/**
+ * Every spelling a harness filter value can match. Runs store the harness the
+ * agent declared, which may be an alias (`oz`, `claude`) or the internal name,
+ * so a filter has to accept both directions.
+ */
+export function harnessFilterValues(value: string): string[] {
+  const normalized = normalizeHarness(value);
+  return [
+    ...new Set([
+      value,
+      normalized,
+      ...Object.keys(HARNESS_ALIASES).filter((alias) => HARNESS_ALIASES[alias] === normalized),
+    ]),
+  ];
 }
 
 export function assertModelOrHarness(model: string | null | undefined, harness: string | null | undefined, routerNames: string[]): void {
