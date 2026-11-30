@@ -117,7 +117,8 @@ labelled `harness: "demo"` so simulated work is never presented as a live model.
 `verify` drives a real browser or reports `BLOCKED`. It never reports a pass it did not
 observe.
 
-Live harnesses (`openai`, `anthropic`, `claude-code`, `codex`) report unavailable until Phase 6.
+Live harnesses (`openai`, `anthropic`, `claude-code`, `codex`) report unavailable until live mode
+(post-spec; see `docs/agents/status.md`).
 
 ### Local Git
 

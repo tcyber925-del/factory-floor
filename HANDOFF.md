@@ -2,7 +2,7 @@
 
 > Auto-generated handoff for cloud agents continuing work on this repository.
 > Repository: https://github.com/tcyber925-del/factory-floor (public, MIT)
-> Default branch: `main` · HEAD: `89efd66` (handoff HEAD reference)
+> Default branch: `main` · HEAD: `aed8565` (handoff HEAD reference)
 
 ## 1. Project summary
 - **Name:** `factory-floor` v0.1.0. The GitHub repository is **public** under MIT.
@@ -30,7 +30,7 @@
 ```
 
 ## 3. Branches
-- `main` — default; contains Phases 1–5. HEAD `89efd66`. Green CI.
+- `main` — default; contains Phases 1–5. HEAD `aed8565`. Green CI.
 - `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9`. Clean reproducible Phase 1 reference.
 - `feat/phase-2-domain`, `feat/phase-3-orchestrator-core`, `feat/phase-3-orchestrator` — merged
   (PR #1, #3, #4 respectively). Kept on origin as history; do not branch from them.
@@ -83,7 +83,7 @@ npm run dev                   # Vite (5173) + API (3001)
 | `npm run build` | Build SPA + typecheck |
 | `npm run test:e2e` | Playwright E2E |
 
-Last verified for Phase 5 (2026-11-29, `main` @ `89efd66`): typecheck exit 0, lint exit 0,
+Last verified for Phase 5 (2026-11-30, `main` @ `aed8565`): typecheck exit 0, lint exit 0,
 tests **838/838 across 66 files**, build exit 0, E2E **40/40** (system-Chromium override), and
 production smoke ✅ (`/api/health` returns `db: ok`, `worker: idle`, `scheduler: idle`).
 
@@ -187,14 +187,15 @@ start".
   work item; `transitionWorkItem` is still the only writer of `stage`/`status`/`checkpoint`;
   approvals and merges are human gates enforced server-side.
 - Phase 4 known limits: intake starts runs that only the **demo harness** can execute, because
-  live harnesses stay unavailable until Phase 6. Real outbound provider calls (a real Slack reply,
-  a real GitHub PR through a provider API) are also Phase 6; Phase 4 writes the outbox row and
-  records the attempt. `openai` and `anthropic` report `unavailable` without credentials, and
-  `claude-code` and `codex` report `unknown` until their CLIs are probed.
+  live harnesses stay unavailable until live mode (post-spec). Real outbound provider calls (a real
+  Slack reply, a real GitHub PR through a provider API) are also live mode (post-spec); Phase 4
+  writes the outbox row and records the attempt. `openai` and `anthropic` report `unavailable`
+  without credentials, and `claude-code` and `codex` report `unknown` until their CLIs are probed.
 
 ## 12b. Phase 5 acceptance (complete, merged)
 - Recorded in `docs/PHASE_5_ACCEPTANCE.md`. Plan: `docs/superpowers/plans/2026-11-14-measurement.md`.
-- **State: merged to `main`.** Ten PRs: #31, #32, #33, #34, #36, #39, #40, #41, #42, #43.
+- **State: merged to `main`.** Ten measurement PRs: #31, #32, #33, #34, #36, #39, #40, #41,
+  #42, #43. The acceptance record itself merged as PR #44 (`aed8565`).
 - `main`'s `src/db/migrations/` runs `0001`–`0007`; `0006_measurement.sql` adds the eight
   measurement tables and `0007_self_improvement_open_proposal.sql` narrows the proposal group
   index to open proposals.
@@ -214,12 +215,12 @@ start".
   path, which uses stored `runs.cost_cents`; a scorer's `model` is stored and displayed but never
   used to dispatch; and the seeded benchmark configurations are display-only (all harness `demo`
   with the label omitted, which renders as `demo`) and their trials have no scorer results.
-- Measured gates on `main` @ `89efd66`: typecheck exit 0, lint exit 0, 838 tests in 66 files,
+- Measured gates on `main` @ `aed8565`: typecheck exit 0, lint exit 0, 838 tests in 66 files,
   build exit 0, 40 E2E tests (system-Chromium override; see `docs/PHASE_5_ACCEPTANCE.md`).
-- Phase 5 known limits: scoring and benchmark execution are demo-only until Phase 6; the
-  `metrics_daily` cache has one writer (the run-finished listener), so a fresh seed computes its
-  first dashboard request; and there are no cross-factory rollups or baseline comparisons across
-  benchmark runs.
+- Phase 5 known limits: scoring and benchmark execution are demo-only until live mode
+  (post-spec); the `metrics_daily` cache has one writer (the run-finished listener), so a fresh
+  seed computes its first dashboard request; and there are no cross-factory rollups or baseline
+  comparisons across benchmark runs.
 
 ## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).
