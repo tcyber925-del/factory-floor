@@ -13,6 +13,8 @@ import { createFactoryConfigRoutes } from './routes/factory-config';
 import { createFactoryRoutes } from './routes/factories';
 import { createV1AgentRoutes } from './routes/v1/agent';
 import { createV1FactoryRoutes } from './routes/v1/factory';
+import { createV1InboxRoutes } from './routes/v1/inbox';
+import { createV1MeasurementRoutes } from './routes/v1/measurement';
 import { createV1TaskRoutes } from './routes/v1/tasks';
 import { createHealthRoutes } from './routes/health';
 import { createMcpRoutes } from './routes/mcp';
@@ -112,6 +114,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(
     createV1AgentRoutes({ db: deps.db, events, config: deps.config }),
   );
+  await app.register(createV1MeasurementRoutes({ db: deps.db }));
+  await app.register(createV1InboxRoutes({ db: deps.db, events }));
   await app.register(createFactoryConfigRoutes({ db: deps.db, config: deps.config }));
   await app.register(createSecretRoutes({ db: deps.db, config: deps.config }));
   await app.register(createMcpRoutes({ db: deps.db }));
