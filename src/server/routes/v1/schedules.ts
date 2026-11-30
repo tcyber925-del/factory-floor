@@ -89,11 +89,21 @@ function nextRunFor(cron: string): string {
 function assertMutableSource(source: string): void {
   if (source === 'DEFINITION') {
     throw new AppError(
-      'invalid_request',
+      'conflict',
       'This automation is declared in the definition tree; change its schedule there',
       409,
     );
   }
+}
+
+/**
+ * The pre-insert check is the friendly path; this catches the race where two
+ * creates pass it and the unique index rejects the loser.
+ */
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    error instanceof Error && /UNIQUE constraint failed: automation_schedules\./.test(error.message)
+  );
 }
 
 function afterCursor<T extends { createdAt: string; id: string }>(
@@ -180,28 +190,35 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
 
       const id = newId.schedule();
       const now = new Date().toISOString();
-      db.transaction(() => {
-        db.insert(automationSchedules)
-          .values({
-            id,
-            uid: randomUUID(),
-            automationId: automation.id,
-            cron: body.cron,
-            nextRunAt,
-            lastRunAt: null,
-            paused: false,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .run();
-        writeAudit(db, {
-          actorUserId: user.id,
-          action: 'schedule.create',
-          subjectType: 'automation_schedule',
-          subjectId: id,
-          detail: { automationId: automation.id, cron: body.cron },
+      try {
+        db.transaction((tx) => {
+          tx.insert(automationSchedules)
+            .values({
+              id,
+              uid: randomUUID(),
+              automationId: automation.id,
+              cron: body.cron,
+              nextRunAt,
+              lastRunAt: null,
+              paused: false,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .run();
+          writeAudit(tx, {
+            actorUserId: user.id,
+            action: 'schedule.create',
+            subjectType: 'automation_schedule',
+            subjectId: id,
+            detail: { automationId: automation.id, cron: body.cron },
+          });
         });
-      });
+      } catch (error) {
+        if (isUniqueViolation(error)) {
+          throw new AppError('conflict', 'This automation already has a schedule', 409);
+        }
+        throw error;
+      }
 
       reply.code(201);
       return { schedule: toDto(findSchedule(id)) };
@@ -220,12 +237,12 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
         // stale due time and fire immediately on resume.
         const nextRunAt = nextRunFor(body.cron);
 
-        db.transaction(() => {
-          db.update(automationSchedules)
+        db.transaction((tx) => {
+          tx.update(automationSchedules)
             .set({ cron: body.cron, nextRunAt, updatedAt: new Date().toISOString() })
             .where(eq(automationSchedules.id, existing.id))
             .run();
-          writeAudit(db, {
+          writeAudit(tx, {
             actorUserId: user.id,
             action: 'schedule.update',
             subjectType: 'automation_schedule',
@@ -252,12 +269,12 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
       // re-anchor to now.
       if (!paused) patch.nextRunAt = nextRunFor(existing.cron);
 
-      db.transaction(() => {
-        db.update(automationSchedules)
+      db.transaction((tx) => {
+        tx.update(automationSchedules)
           .set(patch)
           .where(eq(automationSchedules.id, existing.id))
           .run();
-        writeAudit(db, {
+        writeAudit(tx, {
           actorUserId: user.id,
           action: 'schedule.update',
           subjectType: 'automation_schedule',
@@ -290,11 +307,11 @@ export function createV1ScheduleRoutes(deps: { db: Db }) {
         await app.authorizeFactory(request, existing.factoryUid, 'EDITOR');
         assertMutableSource(existing.automationSource);
 
-        db.transaction(() => {
-          db.delete(automationSchedules)
+        db.transaction((tx) => {
+          tx.delete(automationSchedules)
             .where(eq(automationSchedules.id, existing.id))
             .run();
-          writeAudit(db, {
+          writeAudit(tx, {
             actorUserId: user.id,
             action: 'schedule.delete',
             subjectType: 'automation_schedule',

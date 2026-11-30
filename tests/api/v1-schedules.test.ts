@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { automationSchedules } from '../../src/db/schema';
-import { compareDesc } from '../../src/server/routes/v1/envelope';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
 const FACTORY_UID = 'demo-payments';
@@ -71,11 +70,13 @@ describe('v1 schedules', () => {
     const firstSchedule = await createSchedule(first, '0 9 * * *');
     const secondSchedule = await createSchedule(second, '30 23 * * *');
 
+    // Deliberately not compareDesc: the test computes the expected order itself
+    // so a bug in the shared helper cannot hide behind the same helper.
     const expected = ctx.db
       .select()
       .from(automationSchedules)
       .all()
-      .sort(compareDesc)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
       .map((row) => row.id);
 
     const response = await ctx.app.inject({
@@ -117,6 +118,9 @@ describe('v1 schedules', () => {
     const schedule = await createSchedule(automationUid, '0 9 * * *');
 
     expect(schedule.id.startsWith('sched_')).toBe(true);
+    expect(schedule.uid).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
     expect(schedule.automation_uid).toBe(automationUid);
     expect(schedule.factory_uid).toBe(FACTORY_UID);
     expect(schedule.cron).toBe('0 9 * * *');
@@ -201,6 +205,13 @@ describe('v1 schedules', () => {
     const restored = (resumed.json() as { schedule: ScheduleDto }).schedule;
     expect(restored.enabled).toBe(true);
     expect(Date.parse(restored.next_run_at)).toBeGreaterThan(Date.now());
+
+    const audit = ctx.sqlite
+      .prepare(
+        "select count(*) as count from audit_log where action = 'schedule.update' and subject_id = ?",
+      )
+      .get(schedule.id) as { count: number };
+    expect(audit.count).toBe(2);
   });
 
   it('recomputes next_run_at when PUT changes the cron', async () => {
@@ -219,6 +230,13 @@ describe('v1 schedules', () => {
     expect(updated.cron).toBe('30 23 * * *');
     expect(updated.next_run_at).not.toBe(schedule.next_run_at);
     expect(Date.parse(updated.next_run_at)).toBeGreaterThan(Date.now());
+
+    const audit = ctx.sqlite
+      .prepare(
+        "select count(*) as count from audit_log where action = 'schedule.update' and subject_id = ?",
+      )
+      .get(schedule.id) as { count: number };
+    expect(audit.count).toBe(1);
   });
 
   it('answers 404 for a schedule in a factory the caller cannot see', async () => {
@@ -334,6 +352,7 @@ describe('v1 schedules', () => {
       payload: { automation_uid: 'auto-sched-def-v1', cron: '0 9 * * *' },
     });
     expect(response.statusCode).toBe(409);
+    expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
   });
 
   it('deletes a schedule and audits the delete', async () => {
