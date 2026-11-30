@@ -1,8 +1,9 @@
 import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { uuid } from '../../src/core/ids';
+import { buildWorkerDeps, startWorker, stopWorker } from '../../src/core/orchestrator/worker';
 import { agents, environments, factories, runs, teams, workItems } from '../../src/db/schema';
-import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+import { closeApp, loginAs, makeApp, testConfig, type TestContext } from './helpers';
 
 const apps: TestContext[] = [];
 
@@ -17,6 +18,18 @@ async function setup(): Promise<TestContext> {
   const ctx = await makeApp();
   apps.push(ctx);
   return ctx;
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for condition');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function runRow(ctx: TestContext, id: string) {
+  return ctx.db.select().from(runs).where(eq(runs.id, id)).get();
 }
 
 interface CreatedRun {
@@ -394,7 +407,7 @@ describe('v1 agent runs', () => {
     expect(interrupted.json()).toMatchObject({ run: { status: 'INTERRUPTED' } });
   });
 
-  it('flags a running run for cancel and interrupts a running run', async () => {
+  it('flags a running run with no controller and interrupts a running run', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
 
@@ -441,6 +454,36 @@ describe('v1 agent runs', () => {
     });
     expect(interrupted.statusCode).toBe(200);
     expect(interrupted.json()).toMatchObject({ run: { status: 'INTERRUPTED' } });
+  });
+
+  it('aborts an in-flight harness when the cancel route is called', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const created = await createRun(ctx, cookie);
+
+    const deps = {
+      ...buildWorkerDeps({ db: ctx.db, events: ctx.events, config: testConfig(ctx.dataDir) }),
+      demoSpeed: 200,
+      cancelPollMs: 10,
+    };
+    startWorker(deps, 10);
+    try {
+      await waitFor(() => runRow(ctx, created.run.id)?.status === 'INPROGRESS');
+
+      const cancelled = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/agent/runs/${created.run.uid}/cancel`,
+        headers: { cookie },
+      });
+      expect(cancelled.statusCode).toBe(200);
+
+      // `abortRun` must reach the registered controller so the worker's abort
+      // branch finishes the run, rather than leaving it to the cancel flag.
+      await waitFor(() => runRow(ctx, created.run.id)?.status === 'CANCELLED');
+      expect(runRow(ctx, created.run.id)?.error).toBe('cancelled by request');
+    } finally {
+      stopWorker();
+    }
   });
 
   it('filters by source and harness, and rejects an unknown harness or date', async () => {
