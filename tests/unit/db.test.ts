@@ -40,4 +40,18 @@ describe('migrations', () => {
     expect(index).toBeTruthy();
     sqlite.close();
   });
+
+  it('applies the v1 work-item paging index migration', () => {
+    const { sqlite } = createDb(':memory:');
+    migrate(sqlite);
+    const applied = sqlite
+      .prepare('select 1 from _migrations where name = ?')
+      .get('0009_v1_tasks_factory_created_idx.sql');
+    expect(applied).toBeTruthy();
+    const index = sqlite
+      .prepare("select name from sqlite_master where type = 'index' and name = ?")
+      .get('work_items_factory_created_idx');
+    expect(index).toBeTruthy();
+    sqlite.close();
+  });
 });
