@@ -32,10 +32,11 @@ const DEFAULT_RANGE_DAYS = 30;
 const MAX_RANGE_DAYS = 3660;
 
 /**
- * Scorers have no `created_at` column, so their list cannot use the shared
- * `(createdAt, id)` position. Their ids are prefixed ULIDs for rows the app
- * creates, so id order is creation order; a fixed timestamp keeps the shared
- * cursor helper usable while ordering only by id.
+ * Scorers have no `created_at` column, so the shared `(createdAt, id)` cursor
+ * cannot carry a real position. The envelope cursor stores this fixed
+ * timestamp; the ordering that actually advances the page is the prefixed
+ * ULID `id` (creation order for rows the app creates). If a `created_at`
+ * column is ever added to `scorers`, replace this constant with that column.
  */
 const SCORER_CURSOR_TIMESTAMP = '1970-01-01T00:00:00.000Z';
 
