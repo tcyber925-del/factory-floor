@@ -10,7 +10,7 @@ Phases 1–5 are merged to `main` and CI-green.
 | 2 Domain + UI | merged (PR #1) | `docs/PHASE_2_ACCEPTANCE.md`, plan `2026-11-14-domain-ui.md` |
 | 3 Orchestrator | merged (PR #3, #4) | `docs/PHASE_3_ACCEPTANCE.md`, plan `2026-11-15-orchestrator.md` |
 | 4 Intake | merged (PR #10 `7881ae6`, PR #11, PR #13 `ea40f67`) | `docs/PHASE_4_ACCEPTANCE.md`, plan `2026-11-24-intake.md` |
-| 5 Measurement | merged (PRs #31, #32, #33, #34, #36, #39, #40, #41, #42, #43) | `docs/PHASE_5_ACCEPTANCE.md`, plan `2026-11-14-measurement.md` |
+| 5 Measurement | merged (PRs #31, #32, #33, #34, #36, #39, #40, #41, #42, #43; record in PR #44) | `docs/PHASE_5_ACCEPTANCE.md`, plan `2026-11-14-measurement.md` |
 
 Phase 4's migrations are `0004_intake.sql` and `0005_webhook_source.sql`; Phase 5 adds
 `0006_measurement.sql` and `0007_self_improvement_open_proposal.sql`; `src/db/migrations/` runs
@@ -25,9 +25,24 @@ Measurement group, scorers and benchmarks have list and detail pages, self-impro
 own page, and the run page shows scorer results. Measurement is demo-only: the deterministic demo
 judge scores, and the demo harness executes benchmark trials.
 
-Gates measured on `main` at `89efd66`: typecheck exit 0, lint exit 0, 838 tests in 66 files,
-build exit 0, 40 E2E tests (system-Chromium override). The full record, including deviations and
-known limits, is `docs/PHASE_5_ACCEPTANCE.md`.
+Gates measured on `main` at `aed8565` (the merge of PR #44): typecheck exit 0, lint exit 0,
+838 tests in 66 files, build exit 0, 40 E2E tests (system-Chromium override). The full record,
+including deviations and known limits, is `docs/PHASE_5_ACCEPTANCE.md`.
+
+## RESOLVED — what "Phase 6" means
+
+Spec §22 numbers the remaining phases **6 Developer surface** (REST API, OpenAPI, API keys, MCP
+server with 20 tools, CLI, TS/Python SDKs) and **7 Polish + proof**. Older prose in `README.md`,
+`HANDOFF.md`, and the Phase 3–5 acceptance records used "Phase 6" loosely to mean live harnesses,
+real outbound provider calls, and live judges.
+
+**The spec numbering wins.** Phase 6 is the developer surface. Live harnesses, outbound provider
+calls, and live judges are **live mode**, which is post-spec work with no phase number. The reason
+is concrete: §24's acceptance checklist requires all 20 MCP tools, and live mode appears nowhere in
+that checklist.
+
+Historical records (`docs/PHASE_3_ACCEPTANCE.md`, `docs/PHASE_5_ACCEPTANCE.md`) keep their original
+wording; they describe what was believed at the time. The living documents have been corrected.
 
 ## RESOLVED — audit rule vs. derived writes
 
@@ -42,9 +57,9 @@ audited rows *and* the rebuild itself is recorded once. User-initiated mutations
 ## Phase 4 known limits
 
 - Intake starts runs only the **demo harness** can execute; live harnesses stay unavailable until
-  Phase 6.
-- Real outbound provider calls (a real Slack reply, a real GitHub PR) are Phase 6 — Phase 4 writes
-  the outbox row and records the attempt.
+  live mode (post-spec).
+- Real outbound provider calls (a real Slack reply, a real GitHub PR) are also live mode
+  (post-spec) — Phase 4 writes the outbox row and records the attempt.
 - `openai` and `anthropic` report `unavailable` without credentials; `claude-code` and `codex`
   report `unknown` until their CLIs are probed.
 
