@@ -87,6 +87,75 @@ describe('v1 factory inbox', () => {
     expect(page2.data.every((item) => item.userId === 'usr_sam')).toBe(true);
   });
 
+  it('walks every page to the end without gaps or duplicates', async () => {
+    for (let index = 0; index < 5; index += 1) seedAttention('usr_sam');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    // Compute the expected order from SQLite itself so the test does not lean
+    // on the same comparator the route uses.
+    const expected = (
+      ctx.sqlite
+        .prepare('select id from attention_items where user_id = ? order by created_at desc, id desc')
+        .all('usr_sam') as Array<{ id: string }>
+    ).map((row) => row.id);
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const url: string = cursor
+        ? `/api/v1/factory-inbox?limit=2&cursor=${cursor}`
+        : '/api/v1/factory-inbox?limit=2';
+      const response = await ctx.app.inject({ method: 'GET', url, headers: { cookie } });
+      expect(response.statusCode).toBe(200);
+      const page = response.json() as {
+        data: Array<{ id: string }>;
+        next_cursor: string | null;
+      };
+      seen.push(...page.data.map((item) => item.id));
+      cursor = page.next_cursor;
+    } while (cursor);
+
+    expect(seen).toEqual(expected);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it('excludes an item whose work item sits in a factory the caller cannot open', async () => {
+    const now = new Date().toISOString();
+    ctx.sqlite
+      .prepare(
+        "insert into teams (id, name, slug, created_at) values ('team_hidden_inbox', 'Hidden', 'hidden-inbox', ?)",
+      )
+      .run(now);
+    ctx.sqlite
+      .prepare(
+        `insert into factories (id, uid, team_id, name, alias, created_at, updated_at)
+         values ('fac_hidden_inbox', 'hidden-inbox', 'team_hidden_inbox', 'Hidden', 'hidden-inbox', ?, ?)`,
+      )
+      .run(now, now);
+    const hiddenItem = createWorkItem(ctx.db, {
+      factoryId: 'fac_hidden_inbox',
+      requesterUserId: 'usr_sam',
+      title: 'Hidden item',
+      prompt: 'In a factory sam cannot open.',
+    });
+    const hidden = createAttention(ctx.db, ctx.events, {
+      userId: 'usr_sam',
+      workItemId: hiddenItem.id,
+      kind: 'SPEC_REVIEW',
+    });
+    const visible = seedAttention('usr_sam');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/factory-inbox?limit=100',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const ids = (response.json() as { data: Array<{ id: string }> }).data.map((item) => item.id);
+    expect(ids).toContain(visible.id);
+    expect(ids).not.toContain(hidden.id);
+  });
+
   it('keeps the status filter while paging', async () => {
     const open = seedAttention('usr_sam');
     const resolved = seedAttention('usr_sam', 'FAILED');
