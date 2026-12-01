@@ -1,5 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { registerConnectionTools } from './tools/connections';
 import { registerFactoryTools } from './tools/factories';
+import { registerForemanTools } from './tools/foreman';
+import { registerTaskTools } from './tools/tasks';
 import { registerTeamTools } from './tools/teams';
 import type { McpServerDeps, ToolDeps } from './tools/shared';
 
@@ -17,5 +20,8 @@ export function createFactoryMcpServer(deps: McpServerDeps): McpServer {
   );
   registerFactoryTools(server, deps);
   registerTeamTools(server, deps);
+  registerConnectionTools(server, deps);
+  registerTaskTools(server, deps);
+  registerForemanTools(server, deps);
   return server;
 }
