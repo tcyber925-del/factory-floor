@@ -184,7 +184,7 @@ All commands run from the repository root. Every number below was measured on 20
 | Production build | `npm run build` | exit 0; 2,636 modules; `dist/web/index.html` 0.39 kB (gzip 0.26 kB), CSS 25.42 kB (gzip 6.01 kB), JS 1,576.61 kB (gzip 493.77 kB) |
 | Python SDK | `pip install -q httpx pytest && python3 -m pytest sdk/python/tests -q` | `4 passed in 2.95s` |
 | CLI help | `npm run cli -- --help` | exit 0; lists 7 commands plus `help` |
-| Production smoke | `PORT=3000 APP_URL=http://localhost:3000 npm start`, then the three `curl`s below | health 200 with a health body; OpenAPI starts `{"openapi":"3.1.0"`; `/api/docs` 200 |
+| Production smoke | `PORT=3000 APP_URL=http://localhost:3000 npm start`, then the three `curl`s below | `/api/health` 200 (`status: ok`, `db: ok`); OpenAPI starts `{"openapi":"3.1.0"`; `/api/docs` 200 |
 | End-to-end | `npx playwright test -c playwright.config.local.ts`¹ | 40 tests passing (1.5 m) |
 
 ¹ There is no Playwright browser bundle on this host, so the suite ran against the system Chromium
@@ -243,24 +243,27 @@ suite adds 4 tests that Vitest does not see.
 
 ## Manual checks
 
-Run against a seeded demo API on a throwaway database (`PORT=3101
-DATABASE_URL=file:/tmp/wf-manual/factory.db npm run start:test`) and a key minted with
+Run against a seeded demo API on a throwaway database (`PORT=3101` (or `3102`)
+`DATABASE_URL=file:/tmp/<dir>/factory.db npm run start:test`) and a key minted with
 `POST /api/app/api-keys`. Values are the observed responses.
 
 1. **Auth parity.** `POST /api/app/login` as `lin@acme.dev` / `factory` returned 200 with
-   `roles: ["EDITOR"]`. `GET /api/v1/factory` with the session cookie returned three factories
-   (`demo-web`, `demo-payments`, `demo-docs`). The same call with `Authorization: Bearer wf_...`
-   from a minted key returned the same body. After `DELETE /api/app/api-keys/{id}`, the same key
-   answered `401 {"error":{"code":"authentication_required","message":"Invalid API key",...}}`.
+   `user.id: "usr_lin"` (Lin Chen) and `user.roles: ["EDITOR"]`. `GET /api/v1/factory` with the
+   session cookie returned three factories (`demo-web`, `demo-payments`, `demo-docs`). The same
+   call with `Authorization: Bearer wf_...` from a minted key returned the same body. After
+   `DELETE /api/app/api-keys/{id}`, the same key answered
+   `401 {"error":{"code":"authentication_required","message":"Invalid API key",...}}`.
 2. **Error vocabulary.** `GET /api/v1/factory/demo-payments/tasks?cursor=not-a-cursor` returned
-   `400 invalid_request` with `"Invalid cursor"`; `GET /api/v1/factory/nope` returned
-   `404 resource_not_found` with `"Factory not found"`; a `PATCH` of a task as `vic@acme.dev`
-   (VIEWER) returned `403 not_authorized`.
-3. **Task delete semantics.** `DELETE` on the seeded `IMPLEMENT` task returned `409 conflict`
-   with `"Only a terminal task can be deleted; cancel an active task first"`. `DELETE` on the
-   seeded `COMPLETE` task returned 200 with the task body and changed nothing, because a terminal
-   task has nothing left to cancel. Cancelling an active task is
-   `POST /api/v1/factory/{uid}/tasks/{taskUid}/cancel`.
+   `400 {"error":{"code":"invalid_request","message":"Invalid cursor",...}}`; `GET
+   /api/v1/factory/nope` returned
+   `404 {"error":{"code":"resource_not_found","message":"Factory not found",...}}`; a `PATCH` of a
+   task as `vic@acme.dev` (VIEWER) returned
+   `403 {"error":{"code":"not_authorized","message":"You do not have access to this factory",...}}`.
+3. **Task delete semantics.** `DELETE` on the seeded `IMPLEMENT`/`FAILED` task returned
+   `409 {"error":{"code":"conflict","message":"Only a terminal task can be deleted; cancel an
+   active task first",...}}`. `DELETE` on a seeded `COMPLETE` task returned 200 with
+   `{"task": {...}}` and changed nothing, because a terminal task has nothing left to cancel.
+   Cancelling an active task is `POST /api/v1/factory/{uid}/tasks/{taskUid}/cancel`.
 4. **OpenAPI and docs.** `GET /api/openapi.json` parsed to 37 paths, 44 operations, 22 component
    schemas. `GET /api/docs` returned HTML containing the `api-reference` element and the
    `scalar.js` script; `GET /api/docs-assets/js/scalar.js` returned 200 with 4,718,272 bytes.
