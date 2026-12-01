@@ -38,7 +38,7 @@ Phase 6 is the developer surface, and it is merged to `main`. It adds no tables:
 What shipped:
 
 - **`/api/v1`** — 37 paths and 44 operations over factories, tasks, agent runs, schedules,
-  measurement, the inbox, and the existing factory-file schemas. Lists use the
+  measurement, the inbox, the MCP endpoint, and the existing factory-file schemas. Lists use the
   `{ data, next_cursor }` envelope with `limit` 1–100 (default 50); a malformed cursor is a
   `400 invalid_request`. `/api/v1` and `/api/app` share one auth path and one error envelope.
 - **OpenAPI and Scalar** — `GET /api/openapi.json` and `GET /api/docs`, both offline. The document
@@ -53,7 +53,7 @@ What shipped:
 - **SDKs** — `src/sdk/client.ts` (TypeScript) and `sdk/python` (`httpx`), both returning the route
   bodies and raising a typed error carrying the server's `code`.
 
-Gates measured on branch `issue/76-phase-6-record` at `9ad43f0` (2026-12-01): typecheck exit 0,
+Gates measured on the record branch, based on `main` at `9ad43f0` (2026-12-01): typecheck exit 0,
 lint exit 0, **984 tests in 79 files**, build exit 0, **40 E2E tests** (system-Chromium override),
 `python3 -m pytest sdk/python/tests -q` 4 passed, CLI `--help` exit 0, production smoke OK. The
 full record, including the three design-text divergences and the known limits, is

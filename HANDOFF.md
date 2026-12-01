@@ -84,7 +84,7 @@ npm run dev                   # Vite (5173) + API (3001)
 | `npm run build` | Build SPA + typecheck |
 | `npm run test:e2e` | Playwright E2E |
 
-Last verified for Phase 6 (2026-12-01, branch `issue/76-phase-6-record` at `9ad43f0`): typecheck
+Last verified for Phase 6 (2026-12-01, record branch based on `main` at `9ad43f0`): typecheck
 exit 0, lint exit 0, tests **984/984 across 79 files**, build exit 0, E2E **40/40**
 (system-Chromium override), Python SDK `pytest` **4 passed**, CLI `--help` exit 0, and production
 smoke ✅ (`/api/health` returns `db: ok`, `worker: idle`, `scheduler: idle`; `/api/openapi.json`
@@ -258,7 +258,7 @@ start".
   one (cancel at `/tasks/{taskUid}/cancel`); the run list omits `prompt` (it is on the run detail
   route); and the timeline and environment list use the `{ data, next_cursor }` envelope, with
   environments ordered by `id` because the table has no `created_at`.
-- Measured gates on the record branch at `9ad43f0`: typecheck exit 0, lint exit 0, **984 tests in
+- Measured gates on the record branch, based on `main` at `9ad43f0`: typecheck exit 0, lint exit 0, **984 tests in
   79 files**, build exit 0, **40 E2E tests** (system-Chromium override), Python SDK 4 passed, CLI
   `--help` exit 0, production smoke OK.
 - Phase 6 known limits: the SDKs have no `runs.get`, so a prompt cannot be read through them;
