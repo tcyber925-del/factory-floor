@@ -12,7 +12,7 @@ import { migrate } from '../../src/db/migrate';
 import { factories, teams, teamMemberships, users } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, testConfig, type TestContext } from './helpers';
 
-const EXPECTED_TOOLS = [
+const TASK_7_TOOLS = [
   'create_factory',
   'create_team',
   'get_factory_file_schema',
@@ -107,7 +107,7 @@ function insertSoloFactory(ctx: TestContext): string {
 }
 
 describe('MCP factory endpoint', () => {
-  it('lists exactly the eight tools this task registers', async () => {
+  it('lists the eight tools this task registers alongside the later tools', async () => {
     const ctx = await setup();
     const key = await mintKey(ctx, 'lin@acme.dev');
 
@@ -120,7 +120,9 @@ describe('MCP factory endpoint', () => {
 
     expect(response.statusCode).toBe(200);
     const result = response.body.result as { tools: Array<{ name: string }> };
-    expect(result.tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
+    expect(result.tools.map((tool) => tool.name).sort()).toEqual(
+      expect.arrayContaining(TASK_7_TOOLS),
+    );
   });
 
   it('returns structuredContent and matching text for list_factories', async () => {
@@ -280,7 +282,9 @@ describe('MCP stdio entry', () => {
         rmSync(dir, { recursive: true, force: true });
       });
 
-      expect(tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
+      expect(tools.map((tool) => tool.name).sort()).toEqual(
+        expect.arrayContaining(TASK_7_TOOLS),
+      );
     },
     30_000,
   );

@@ -1,5 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { requireFactoryAccess, resolveFactoryAccess, type FactoryAccess } from '../../core/access';
+import { requireFactoryAccess, listFactoryAccess, resolveFactoryAccess, type FactoryAccess } from '../../core/access';
+import { writeAudit } from '../../core/audit';
 import type { WorkerDeps } from '../../core/orchestrator/worker';
 import type { Db } from '../../db/client';
 import { AppError } from '../../shared/errors';
@@ -38,6 +39,22 @@ export function authorizeFactory(
   );
 }
 
+/**
+ * The factories a tool may read, authorized before any tool row is touched.
+ * Without `factoryUid` every candidate is passed through `authorizeFactory`
+ * first, so a tool never fetches a row and only then discovers it may not.
+ */
+export function authorizedFactories(
+  deps: ToolDeps,
+  factoryUid: string | undefined,
+  minimum: Role = 'VIEWER',
+): FactoryAccess[] {
+  if (factoryUid) return [authorizeFactory(deps, factoryUid, minimum)];
+  return listFactoryAccess(deps.db, deps.auth.id).map((entry) =>
+    authorizeFactory(deps, entry.factory.uid, minimum),
+  );
+}
+
 export function toolResult(payload: Record<string, unknown>): CallToolResult {
   return {
     content: [{ type: 'text', text: JSON.stringify(payload) }],
@@ -68,6 +85,35 @@ export async function runTool(
   try {
     return toolResult(await handler());
   } catch (error) {
+    // `toolError` reduces a non-AppError to a generic message; without this the
+    // original would be dropped and an unexpected bug would leave no trace.
+    if (!(error instanceof AppError)) {
+      console.error('MCP tool failed', error);
+    }
     return toolError(error);
   }
+}
+
+/**
+ * Audit row naming the MCP tool that triggered a mutation whose core primitive
+ * already wrote its own `audit_log` row. The core row stays canonical; this one
+ * makes the request's `source` attributable, as `create_factory` does inline.
+ */
+export function auditMcpTool(
+  db: Pick<Db, 'insert'>,
+  auth: AuthUser,
+  input: {
+    tool: string;
+    subjectType: string;
+    subjectId: string;
+    detail?: Record<string, unknown>;
+  },
+): void {
+  writeAudit(db, {
+    actorUserId: auth.id,
+    action: 'mcp.tool.called',
+    subjectType: input.subjectType,
+    subjectId: input.subjectId,
+    detail: { tool: input.tool, source: 'mcp', ...input.detail },
+  });
 }
