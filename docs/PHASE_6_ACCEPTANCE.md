@@ -126,10 +126,10 @@ unless stated otherwise.
   but is undocumented, or a documented route that was removed — is guarded by a set-equality test
   (`tests/api/openapi.test.ts`, "documents exactly the `/api/v1` routes the app registers") that
   walks `app.printRoutes({ commonPrefix: false })` and compares methods and paths both ways. The
-  `@fastify/swagger` dependency was therefore never taken; **four new dependencies** were:
-  `@scalar/fastify-api-reference` (the `/api/docs` page), `commander` (the CLI),
-  `@modelcontextprotocol/sdk` (MCP transports), and `httpx`/`pytest` in `sdk/python` (the Python
-  SDK and its test).
+  `@fastify/swagger` dependency was therefore never taken. The issue's **four new dependencies**
+  are five packages: three npm — `@scalar/fastify-api-reference` (the `/api/docs` page),
+  `commander` (the CLI), `@modelcontextprotocol/sdk` (MCP transports) — and two Python under
+  `sdk/python` (`httpx`, and `pytest` as the test extra).
 - **MCP tools are in-process database adapters, not HTTP clients.** The plan's Architecture section
   says tools call the HTTP surface "except where the tool must read schema documents". In the
   delivered code, the CLI is an HTTP client, but MCP tools run inside the process against the
