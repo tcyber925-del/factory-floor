@@ -2,7 +2,7 @@
 
 > Auto-generated handoff for cloud agents continuing work on this repository.
 > Repository: https://github.com/tcyber925-del/factory-floor (public, MIT)
-> Default branch: `main` · HEAD: `aed8565` (handoff HEAD reference)
+> Default branch: `main` · HEAD: `9ad43f0` (handoff HEAD reference)
 
 ## 1. Project summary
 - **Name:** `factory-floor` v0.1.0. The GitHub repository is **public** under MIT.
@@ -10,14 +10,14 @@
   `npm publish` and is unrelated to GitHub visibility. Do not "fix" it when going public.
 - **Purpose:** Local-first reconstruction of "Warp Factories" (not affiliated with Warp; no copied assets). Fastify 5 + SQLite + React 19/Vite SPA.
 - **Runtime:** Node.js ≥ 24 (declared in `package.json` `engines`).
-- **Status:** Phases 1–5 are merged to `main` and CI-green. See §12b. Branch all new work from
-  `main`.
+- **Status:** Phases 1–6 are merged to `main` and CI-green. See §12b and §12c. Branch all new work
+  from `main`.
 
 ## 2. Repository layout
 ```
 .
 ├── src/                 # server, core, shared, web
-│   ├── db/migrations/    # 0001_foundation … 0007_self_improvement_open_proposal
+│   ├── db/migrations/    # 0001_foundation … 0011_v1_inbox_user_created_idx
 │   └── web/             # React SPA (routes, components, lib)
 ├── tests/               # unit, api, e2e
 ├── docs/                # acceptance, specs, plans
@@ -30,7 +30,7 @@
 ```
 
 ## 3. Branches
-- `main` — default; contains Phases 1–5. HEAD `aed8565`. Green CI.
+- `main` — default; contains Phases 1–6. HEAD `9ad43f0`. Green CI.
 - `feat/phase-1-foundation` — Phase 1 baseline at `4afa2a9`. Clean reproducible Phase 1 reference.
 - `feat/phase-2-domain`, `feat/phase-3-orchestrator-core`, `feat/phase-3-orchestrator` — merged
   (PR #1, #3, #4 respectively). Kept on origin as history; do not branch from them.
@@ -40,7 +40,8 @@
   all of Phase 4. Note the shapes differ: `feat/phase-4-intake-core` *is* an ancestor of `main`,
   while `feat/phase-4-intake` and `feat/phase-4-intake-surface` are **not** (their commits were
   squash- and merge-committed), so a branch cut from either would diverge from `main`.
-- Phase 5 work is merged to `main` (see §12b). Do not branch from the merged `issue/*` branches.
+- Phase 5 work is merged to `main` (see §12b). Phase 6 (developer surface) is merged too (§12c);
+  branch new work from `main`. Do not branch from the merged `issue/*` branches.
 
 ## 4. Migration status (GitHub)
 - Remote `origin` → `https://github.com/tcyber925-del/factory-floor.git` (HTTPS, auth via `gh`).
@@ -82,6 +83,12 @@ npm run dev                   # Vite (5173) + API (3001)
 | `npm test` | Unit + API tests (Vitest) |
 | `npm run build` | Build SPA + typecheck |
 | `npm run test:e2e` | Playwright E2E |
+
+Last verified for Phase 6 (2026-12-01, record branch based on `main` at `9ad43f0`): typecheck
+exit 0, lint exit 0, tests **984/984 across 79 files**, build exit 0, E2E **40/40**
+(system-Chromium override), Python SDK `pytest` **4 passed**, CLI `--help` exit 0, and production
+smoke ✅ (`/api/health` returns `db: ok`, `worker: idle`, `scheduler: idle`; `/api/openapi.json`
+starts `{"openapi":"3.1.0"`; `/api/docs` 200).
 
 Last verified for Phase 5 (2026-11-30, `main` @ `aed8565`): typecheck exit 0, lint exit 0,
 tests **838/838 across 66 files**, build exit 0, E2E **40/40** (system-Chromium override), and
@@ -161,8 +168,8 @@ start".
   surface half as merge `ea40f67`. The Phase 4 work was originally implemented and verified on
   `feat/phase-4-intake` @ `226a931`, and that branch is still on origin as history — but `main` is
   now the source of truth and contains all of it.
-- Phase 4 added `0004_intake.sql` and `0005_webhook_source.sql`; `src/db/migrations/` now runs
-  `0001`–`0007` (see §12b).
+- Phase 4 added `0004_intake.sql` and `0005_webhook_source.sql`; the tree now runs
+  `0001`–`0011` (see §12b and §12c).
 - Delivered: the `automations`, `automation_schedules`, `webhook_endpoints`,
   `webhook_deliveries`, and `outbox_messages` tables; the pure §11.3 matcher; the §11.4
   `cron-parser` scheduler with an atomic per-tick claim; §11.5 custom webhook ingress with a
@@ -196,9 +203,9 @@ start".
 - Recorded in `docs/PHASE_5_ACCEPTANCE.md`. Plan: `docs/superpowers/plans/2026-11-14-measurement.md`.
 - **State: merged to `main`.** Ten measurement PRs: #31, #32, #33, #34, #36, #39, #40, #41,
   #42, #43. The acceptance record itself merged as PR #44 (`aed8565`).
-- `main`'s `src/db/migrations/` runs `0001`–`0007`; `0006_measurement.sql` adds the eight
-  measurement tables and `0007_self_improvement_open_proposal.sql` narrows the proposal group
-  index to open proposals.
+- When Phase 5 merged, `main`'s `src/db/migrations/` ran `0001`–`0007`; `0006_measurement.sql` adds
+  the eight measurement tables and `0007_self_improvement_open_proposal.sql` narrows the proposal
+  group index to open proposals. Phase 6 adds only indexes (`0008`–`0011`, §12c).
 - Delivered: §18.1 headline metrics and the `metrics_daily` cache; §18.2 scorers with a
   deterministic demo judge, deterministic sampling, and on-demand dispatch; §18.3 benchmark suites,
   trials, and results; self-improvement proposals written as local suggestion documents and PR
@@ -221,6 +228,43 @@ start".
   (post-spec); the `metrics_daily` cache has one writer (the run-finished listener), so a fresh
   seed computes its first dashboard request; and there are no cross-factory rollups or baseline
   comparisons across benchmark runs.
+
+## 12c. Phase 6 acceptance (complete, merged)
+- Recorded in `docs/PHASE_6_ACCEPTANCE.md`. Plan:
+  `docs/superpowers/plans/2026-11-30-developer-surface.md`.
+- **State: merged to `main`.** Sixteen PRs: #46 (plan), #49 (plan amendment), #48 (v1 envelope and
+  factories), #55 (v1 tasks), #56 (v1 agent runs), #58 (v1 schedules), #57 (v1 measurement and
+  inbox), #59 (inbox paging and cost-row follow-up), #63 (MCP transport), #64 (review debt #62),
+  #65 (review debt A), #69 (OpenAPI and Scalar), #68 (the other twelve MCP tools), #72 (TypeScript
+  SDK), #73 (CLI), #75 (Python SDK). The acceptance record itself is the Phase 6 record PR.
+- No new tables. Migrations `0008`–`0011` add paging indexes for pull requests, work items, runs,
+  and attention items; `src/db/migrations/` runs `0001`–`0011`.
+- Delivered: 37 paths / 44 operations on `/api/v1` with the `{ data, next_cursor }` envelope and
+  the shared auth/error path; `GET /api/openapi.json` and the offline Scalar page at `/api/docs`;
+  all 20 §14.2 MCP tools over stateless Streamable HTTP and stdio; the `factory` CLI's seven
+  verbs; and the TypeScript and Python SDKs with typed errors.
+- Invariants established here: a v1 run-creation route calls `dispatchNextRun`, never
+  `enqueueRun`, so the spec-approval gate cannot be bypassed; a malformed cursor is
+  `400 invalid_request` and an invisible factory is `404 resource_not_found`; MCP tools authorize
+  through the same `requireFactoryAccess` helpers as the app; and `get_task(start_working)` only
+  returns commands, never writing to the caller's repository.
+- Deviations worth knowing: the OpenAPI document is hand-written in `src/server/openapi.ts`
+  instead of generated with `@fastify/swagger` (guarded by a set-equality drift test against
+  `app.printRoutes()`); MCP tools are in-process database adapters rather than HTTP clients; and
+  the CLI's `import`/`export` use `/api/app/factories/{uid}/definition*` because no v1 definition
+  route exists, so only three of the seven verbs are v1 clients.
+- Three divergences from the design text are documented in the OpenAPI operations and asserted by
+  tests: `DELETE` on a task is an idempotent no-op for a terminal task and a `409` for an active
+  one (cancel at `/tasks/{taskUid}/cancel`); the run list omits `prompt` (it is on the run detail
+  route); and the timeline and environment list use the `{ data, next_cursor }` envelope, with
+  environments ordered by `id` because the table has no `created_at`.
+- Measured gates on the record branch, based on `main` at `9ad43f0`: typecheck exit 0, lint exit 0, **984 tests in
+  79 files**, build exit 0, **40 E2E tests** (system-Chromium override), Python SDK 4 passed, CLI
+  `--help` exit 0, production smoke OK.
+- Phase 6 known limits: the SDKs have no `runs.get`, so a prompt cannot be read through them;
+  `factory help` exits 1; `validate` does not apply the apply route's file-count and size limits;
+  `export` writes in place and leaves stale files; there is no v1 benchmarks route; the MCP HTTP
+  endpoint is stateless; and the Python suite is not wired into CI.
 
 ## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).

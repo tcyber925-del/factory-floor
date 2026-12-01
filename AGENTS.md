@@ -33,7 +33,7 @@ Read the file that matches your task. Do not guess at an invariant from a neighb
 - **[docs/agents/git-and-ci.md](docs/agents/git-and-ci.md)** — branch policy (the stale
   `feat/phase-4-*` branches), CI jobs, how to read a red check, stacked-PR and merge rules,
   untracked paths.
-- **[docs/agents/status.md](docs/agents/status.md)** — phase history, what Phase 5 has and has
-  not built, and the resolved audit decision that had blocked Phase 5 Tasks 4–5.
+- **[docs/agents/status.md](docs/agents/status.md)** — phase history, what Phases 5 and 6 have and
+  have not built, and the resolved audit decision that had blocked Phase 5 Tasks 4–5.
 
 Long-form history: `README.md` (setup) and `HANDOFF.md` (verification record per phase).
