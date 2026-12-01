@@ -26,6 +26,7 @@ is read at boot (a missing file is tolerated). There is no `dotenv` dependency a
 | `npm run test:watch` | Vitest watch mode |
 | `npm run build` | `vite build && tsc --noEmit` (outputs `dist/web`) |
 | `npm start` | Production server; serves the built SPA from `dist/web` |
+| `npm run start:test` | API only, seeded, against a throwaway database (`DATABASE_URL` defaults to `file:./data/test/factory.db`, never `data/factory.db`); `PORT`/`HOST` come from the environment |
 | `npm run test:e2e` | Playwright; starts both servers itself |
 | `npm run setup:browsers` | `playwright install chromium` |
 | `npm run db:migrate` | Apply SQL migrations |
@@ -55,6 +56,22 @@ Environment: `FACTORY_BASE_URL` (default `http://localhost:3001`), `FACTORY_API_
 Exit codes: `0` success, `1` usage error (including a missing credential and any API error other
 than validation), `2` validation failure, `3` the API is unreachable. `--verbose` adds a stack
 trace; no other path prints one.
+
+## Python SDK
+
+`sdk/python` holds a synchronous `httpx` client (`warp_factory.FactoryClient`). It is outside the
+Node gate — Vitest does not see these files and no CI job runs them yet; run them by hand:
+
+```bash
+pip install httpx pytest          # or: pip install -e 'sdk/python[test]'
+python -m pytest sdk/python/tests -q
+```
+
+The pytest fixture spawns `npm run start:test`, waits for `/api/health`, logs in as
+`lin@acme.dev` (`factory`), mints an API key, and kills the whole process group at teardown. It
+picks a free port and passes its own `DATABASE_URL` under a temp directory, so the suite never
+touches `data/factory.db` and leaves no listener behind. The client returns decoded response
+bodies unchanged, including the `{ "data": [...], "next_cursor": ... }` list envelope.
 
 ## Ports and URLs
 
