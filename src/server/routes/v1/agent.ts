@@ -84,9 +84,9 @@ function parseUpperBound(raw: string): string {
 /**
  * Environments have no `created_at` column, so the shared `(createdAt, id)`
  * cursor cannot carry a real position. The envelope cursor stores this fixed
- * timestamp and the prefixed ULID `id` advances the page (creation order for
- * rows the app creates). Replace this constant if `environments` gains a
- * `created_at` column.
+ * timestamp and `id` is the ordering key: the SQL `ORDER BY` and the keyset
+ * predicate both use it, so a page never reads more than `limit + 1` rows.
+ * Replace this constant if `environments` gains a `created_at` column.
  */
 const ENVIRONMENT_CURSOR_TIMESTAMP = '1970-01-01T00:00:00.000Z';
 
@@ -406,19 +406,33 @@ export function createV1AgentRoutes(deps: {
       const { limit, cursor } = parseListQuery(request.query);
       const factoryIds = listFactoryAccess(db, user.id).map((access) => access.factory.id);
       if (factoryIds.length === 0) return { data: [], next_cursor: null };
+
+      const conditions = [inArray(environments.factoryId, factoryIds)];
+      if (cursor) {
+        // Every row carries the constant `createdAt`, so the cursor's timestamp
+        // decides whether it sits before, at, or after all of them; only the
+        // equal case narrows to the `id` keyset the ORDER BY uses. Pages are
+        // newest first, so rows after the cursor are the ones still to return.
+        const position = cursor.createdAt.localeCompare(ENVIRONMENT_CURSOR_TIMESTAMP);
+        if (position < 0) return { data: [], next_cursor: null };
+        if (position === 0) conditions.push(lt(environments.id, cursor.id));
+      }
+
       const rows = db
         .select()
         .from(environments)
-        .where(inArray(environments.factoryId, factoryIds))
+        .where(and(...conditions))
+        .orderBy(desc(environments.id))
+        .limit(limit + 1)
         .all();
-      const items = rows
-        .map((row) => ({
+      const page = listResponse(
+        rows.map((row) => ({
           environment: toEnvironmentSummary(row),
           createdAt: ENVIRONMENT_CURSOR_TIMESTAMP,
           id: row.id,
-        }))
-        .sort(compareDesc);
-      const page = listResponse(afterCursor(items, cursor).slice(0, limit + 1), limit);
+        })),
+        limit,
+      );
       return { data: page.data.map((entry) => entry.environment), next_cursor: page.next_cursor };
     });
   };

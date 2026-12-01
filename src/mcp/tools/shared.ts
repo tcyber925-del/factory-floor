@@ -15,6 +15,11 @@ export interface ToolDeps {
   auth: AuthUser;
   baseUrl: string;
   workerDeps: WorkerDeps;
+  /**
+   * The runtime's `demoMode`. Tools that mirror a demo-only HTTP route read it
+   * here so their answer cannot disagree with the route's.
+   */
+  demoMode: boolean;
 }
 
 export type McpServerDeps = ToolDeps;

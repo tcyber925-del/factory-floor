@@ -9,13 +9,14 @@ import { writeAudit } from '../../core/audit';
 import type { Db } from '../../db/client';
 import { integrations, repositories } from '../../db/schema';
 import { PROVIDERS, type Provider } from '../../shared/types';
+import { AppError } from '../../shared/errors';
 import { toIntegrationDto, toRepositoryDto } from '../../server/projections';
 import { authorizeFactory, authorizedFactories, runTool, uiLink, type ToolDeps } from './shared';
 
 const TRACKER_PROVIDERS: Provider[] = ['LINEAR', 'JIRA'];
 
-/** This build has no live OAuth; the HTTP route answers 501 outside demo mode. */
-const CONNECTION_MODE = 'demo';
+/** The same refusal `/api/app/factories/:uid/integrations` gives outside demo mode. */
+const LIVE_OAUTH_UNAVAILABLE = 'Live OAuth is not available in this build';
 
 function connectedProviders(db: Db, factoryId: string): Set<string> {
   return new Set(
@@ -137,7 +138,8 @@ export function registerConnectionTools(server: McpServer, deps: ToolDeps): void
     'start_connection',
     {
       title: 'Start connection',
-      description: 'Begin an integration connection. This build connects in demo mode and returns no OAuth URL.',
+      description:
+        'Begin an integration connection. Demo mode simulates it and returns no OAuth URL; live mode is not available in this build.',
       inputSchema: {
         factory_uid: z.string().min(1),
         provider: z.enum(PROVIDERS),
@@ -146,6 +148,12 @@ export function registerConnectionTools(server: McpServer, deps: ToolDeps): void
     },
     ({ factory_uid, provider, account }) =>
       runTool(() => {
+        const mode = deps.demoMode ? 'demo' : 'live';
+        // There is no live OAuth, so a live-mode call must fail exactly as the
+        // HTTP route does instead of writing a simulated connection.
+        if (mode === 'live') {
+          throw new AppError('feature_not_available', LIVE_OAUTH_UNAVAILABLE, 501);
+        }
         const { factory } = authorizeFactory(deps, factory_uid, 'EDITOR');
         const now = new Date().toISOString();
         const row = db.transaction((tx) => {
@@ -187,7 +195,7 @@ export function registerConnectionTools(server: McpServer, deps: ToolDeps): void
         return {
           integration: toIntegrationDto(row),
           connection: {
-            mode: CONNECTION_MODE,
+            mode,
             status: 'SIMULATED',
             authorization_url: null,
           },

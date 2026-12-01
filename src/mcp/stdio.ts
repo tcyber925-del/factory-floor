@@ -51,6 +51,7 @@ export async function main(): Promise<void> {
       auth,
       baseUrl: process.env.FACTORY_BASE_URL?.trim() || config.appUrl,
       workerDeps,
+      demoMode: config.demoMode,
     });
 
     const transport = new StdioServerTransport();
