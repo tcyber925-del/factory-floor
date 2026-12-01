@@ -17,6 +17,7 @@ import { createV1InboxRoutes } from './routes/v1/inbox';
 import { createV1MeasurementRoutes } from './routes/v1/measurement';
 import { createV1ScheduleRoutes } from './routes/v1/schedules';
 import { createV1TaskRoutes } from './routes/v1/tasks';
+import { createV1McpRoutes } from '../mcp/transport-http';
 import { createHealthRoutes } from './routes/health';
 import { createMcpRoutes } from './routes/mcp';
 import { createSecretRoutes } from './routes/secrets';
@@ -118,6 +119,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createV1MeasurementRoutes({ db: deps.db }));
   await app.register(createV1InboxRoutes({ db: deps.db, events }));
   await app.register(createV1ScheduleRoutes({ db: deps.db }));
+  await app.register(
+    createV1McpRoutes({ db: deps.db, events, config: deps.config }),
+  );
   await app.register(createFactoryConfigRoutes({ db: deps.db, config: deps.config }));
   await app.register(createSecretRoutes({ db: deps.db, config: deps.config }));
   await app.register(createMcpRoutes({ db: deps.db }));

@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   assertAttentionVisible,
-  listAttention,
+  listAttentionPage,
   resolveAttention,
   undoAttention,
 } from '../../../core/attention';
@@ -10,7 +10,7 @@ import type { Db } from '../../../db/client';
 import { AppError } from '../../../shared/errors';
 import { ATTENTION_STATUSES, type AttentionDto, type AuthUser } from '../../../shared/types';
 import type { EventBus } from '../../events';
-import { afterCursor, compareDesc, listResponse, parseListQuery } from './envelope';
+import { listResponse, parseListQuery } from './envelope';
 
 const InboxQuery = z.object({
   status: z.enum(ATTENTION_STATUSES).optional(),
@@ -73,9 +73,15 @@ export function createV1InboxRoutes(deps: { db: Db; events: EventBus }) {
       const query = InboxQuery.parse(request.query);
       const { limit, cursor } = parseListQuery(request.query);
       // Attention items are addressed to one user, so the caller's own id is
-      // the whole scope: another user's item can never appear here.
-      const rows = listAttention(db, user.id, query.status).sort(compareDesc);
-      const page = listResponse(afterCursor(rows, cursor).slice(0, limit + 1), limit);
+      // the whole scope: another user's item can never appear here. The cursor
+      // and the factory-visibility filter run in SQL, so a deep page costs the
+      // same as page 1 instead of reading every attention row first.
+      const rows = listAttentionPage(db, user.id, {
+        status: query.status,
+        limit: limit + 1,
+        cursor,
+      });
+      const page = listResponse(rows, limit);
       return { data: page.data, next_cursor: page.next_cursor };
     });
 
