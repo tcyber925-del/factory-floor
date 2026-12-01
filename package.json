@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "factory": "./src/cli/index.ts"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -20,7 +23,8 @@
     "setup:browsers": "playwright install chromium",
     "schemas:fetch": "node scripts/fetch-schemas.mjs",
     "db:migrate": "tsx src/db/migrate-cli.ts",
-    "mcp": "tsx src/mcp/stdio.ts"
+    "mcp": "tsx src/mcp/stdio.ts",
+    "cli": "tsx src/cli/index.ts"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.2",
@@ -37,6 +41,7 @@
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "better-sqlite3": "^13.0.3",
+    "commander": "^15.1.0",
     "cron-parser": "^5.10.6",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.1.0",

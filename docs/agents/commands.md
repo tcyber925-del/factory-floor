@@ -30,8 +30,31 @@ is read at boot (a missing file is tolerated). There is no `dotenv` dependency a
 | `npm run setup:browsers` | `playwright install chromium` |
 | `npm run db:migrate` | Apply SQL migrations |
 | `npm run schemas:fetch` | Refresh vendored JSON Schemas |
+| `npm run cli -- <verb>` | Run the Factory CLI from source (see below) |
 
 Single test file, quiet output: `npx vitest run <file> --reporter=dot`.
+
+## CLI
+
+`npm run cli -- <verb>` runs `src/cli/index.ts` through `tsx`; the package also exposes a
+`factory` bin. The CLI is an HTTP client, so the API must be running (`npm run dev:api`).
+
+| Command | What it does |
+|---|---|
+| `factory run --factory <uid> --prompt "…" [--title "…"]` | Create a work item and start its TRIAGE run; prints the run uid |
+| `factory runs [--state <s>] [--source <s>] [--limit <n>] [--cursor <c>]` | List runs the caller can see |
+| `factory tasks list --factory <uid> [--limit <n>] [--cursor <c>]` | List a factory's tasks as a table |
+| `factory validate <path>` | Parse a definition directory (or one file) without applying it |
+| `factory import <dir> --factory <uid>` | Apply a definition tree to a factory |
+| `factory export --factory <uid> --out <dir>` | Write a factory's definition tree to disk |
+| `factory mcp` | Start the stdio MCP server; reuses `main` from `src/mcp/stdio.ts` |
+
+Environment: `FACTORY_BASE_URL` (default `http://localhost:3001`), `FACTORY_API_KEY` (sent as
+`Authorization: Bearer …`), or `FACTORY_SESSION` (a signed `wf_session` cookie value).
+
+Exit codes: `0` success, `1` usage error (including a missing credential and any API error other
+than validation), `2` validation failure, `3` the API is unreachable. `--verbose` adds a stack
+trace; no other path prints one.
 
 ## Ports and URLs
 

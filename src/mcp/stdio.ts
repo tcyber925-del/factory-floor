@@ -1,5 +1,7 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { realpathSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { validateApiKey } from '../core/auth';
 import { buildWorkerDeps } from '../core/orchestrator/worker';
 import { createDb } from '../db/client';
@@ -60,7 +62,24 @@ export async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+/**
+ * Only start when this file is the entry point. `factory mcp` imports `main`
+ * and calls it itself; without this guard the import would start a second
+ * server on the same stdio stream.
+ */
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
