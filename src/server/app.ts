@@ -2,6 +2,7 @@ import cookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Db, Sqlite } from '../db/client';
 import type { RuntimeConfig } from '../shared/config';
+import { registerOpenApi } from './openapi';
 import { registerAuth } from './plugins/auth';
 import { registerErrorHandling } from './plugins/errors';
 import { registerSecurity } from './plugins/security';
@@ -155,6 +156,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       definitionsDir: deps.definitionsDir,
     }),
   );
+  // The document and the Scalar page. Registered after the routes it describes
+  // so a reader of this file sees the surface first, and before the SPA
+  // fallback so `/api/docs` is never answered with the app shell.
+  await registerOpenApi(app);
 
   // Registered here rather than inside `finishRun` so the run lifecycle has no
   // import cycle into the metrics cache, and a cache failure cannot fail a run:
