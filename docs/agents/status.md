@@ -1,6 +1,6 @@
 # Status, phases, and where the detail lives
 
-Phases 1–5 are merged to `main` and CI-green.
+Phases 1–6 are merged to `main` and CI-green.
 
 ## Phase history
 

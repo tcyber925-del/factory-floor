@@ -133,12 +133,12 @@ unless stated otherwise.
 - **MCP tools are in-process database adapters, not HTTP clients.** The plan's Architecture section
   says tools call the HTTP surface "except where the tool must read schema documents". In the
   delivered code, the CLI is an HTTP client, but MCP tools run inside the process against the
-  database. They reuse the shared authorization helpers (`requireFactoryAccess`,
-  `resolveFactoryAccess`, `listFactoryAccess` in `src/mcp/tools/shared.ts`), so a tool cannot
-  reach a factory the caller cannot see, and mutations go through the core functions that write
-  audit rows. The benefit is no self-HTTP hop and no second auth path; the cost is that the
-  "cannot bypass RBAC" guarantee rests on every tool using those helpers rather than on the HTTP
-  router.
+  database. They reuse the shared authorization helpers defined in `src/core/access.ts`
+  (`requireFactoryAccess`, `resolveFactoryAccess`, `listFactoryAccess`), imported and wrapped by
+  `src/mcp/tools/shared.ts`, so a tool cannot reach a factory the caller cannot see, and mutations
+  go through the core functions that write audit rows. The benefit is no self-HTTP hop and no
+  second auth path; the cost is that the "cannot bypass RBAC" guarantee rests on every tool using
+  those helpers rather than on the HTTP router.
 - **The CLI's `import` and `export` use `/api/app` routes.** No v1 definition route exists, so
   these two verbs call `PUT /api/app/factories/{uid}/definition` and
   `GET /api/app/factories/{uid}/definition/export`. Measured verb split (7 verbs): `run`, `runs`

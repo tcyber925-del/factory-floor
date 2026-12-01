@@ -2,7 +2,7 @@
 
 > Auto-generated handoff for cloud agents continuing work on this repository.
 > Repository: https://github.com/tcyber925-del/factory-floor (public, MIT)
-> Default branch: `main` · HEAD: `aed8565` (handoff HEAD reference)
+> Default branch: `main` · HEAD: `9ad43f0` (handoff HEAD reference)
 
 ## 1. Project summary
 - **Name:** `factory-floor` v0.1.0. The GitHub repository is **public** under MIT.
@@ -17,7 +17,7 @@
 ```
 .
 ├── src/                 # server, core, shared, web
-│   ├── db/migrations/    # 0001_foundation … 0007_self_improvement_open_proposal
+│   ├── db/migrations/    # 0001_foundation … 0011_v1_inbox_user_created_idx
 │   └── web/             # React SPA (routes, components, lib)
 ├── tests/               # unit, api, e2e
 ├── docs/                # acceptance, specs, plans
@@ -40,7 +40,8 @@
   all of Phase 4. Note the shapes differ: `feat/phase-4-intake-core` *is* an ancestor of `main`,
   while `feat/phase-4-intake` and `feat/phase-4-intake-surface` are **not** (their commits were
   squash- and merge-committed), so a branch cut from either would diverge from `main`.
-- Phase 5 work is merged to `main` (see §12b). Do not branch from the merged `issue/*` branches.
+- Phase 5 work is merged to `main` (see §12b). Phase 6 (developer surface) is merged too (§12c);
+  branch new work from `main`. Do not branch from the merged `issue/*` branches.
 
 ## 4. Migration status (GitHub)
 - Remote `origin` → `https://github.com/tcyber925-del/factory-floor.git` (HTTPS, auth via `gh`).

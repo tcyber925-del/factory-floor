@@ -309,7 +309,8 @@ or webhook is read-only through the API — update, delete, and any schedule mut
 — because a UI edit would be silently reverted by the next apply.
 
 Live harnesses still report unavailable, so intake starts runs that only the demo harness can
-execute. Real outbound provider calls are Phase 6.
+execute. Live harnesses, live judges, and real outbound provider calls are live mode, which is
+post-spec.
 
 ## Phase Status
 
