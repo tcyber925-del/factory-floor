@@ -197,6 +197,39 @@ Lists answer `{ "data": [...], "next_cursor": "..." | null }`; pass `next_cursor
 `?cursor=` with `?limit=` (1 to 100, default 50). Errors use one envelope:
 `{ "error": { "code", "message", "details" } }`.
 
+### TypeScript SDK
+
+`src/sdk/client.ts` is a dependency-free client for the same v1 surface, with no imports from
+`src/core` or `src/db`. It returns each route body unchanged, except that list envelopes become
+`{ data, nextCursor }` (`factories.list` and `scorers.list` return the array directly). Three
+lines against `npm run dev`, using a key from `POST /api/app/api-keys` above and
+`import { createFactoryClient } from './src/sdk/client';`:
+
+```ts
+const client = createFactoryClient({ baseUrl: 'http://localhost:3001', apiKey: process.env.WF_API_KEY });
+const { data, nextCursor } = await client.tasks.list('demo-payments', { limit: 5 });
+console.log(data.map((task) => task.uid), nextCursor);
+```
+
+Run that with `WF_API_KEY=wf_... npx tsx example.ts`. Failures are always `FactoryApiError`,
+which carries `code` and `status`: a missing resource is `code: 'resource_not_found'` with
+`status: 404`, a body that is not JSON is `code: 'internal_error'`, and a request that never
+reached the server is `code: 'network_error'` with `status: 0`. Pass `fetchImpl` to replace
+`fetch` and test without a server.
+
+| Method | Route |
+|---|---|
+| `factories.list()` / `factories.get(uid)` | `GET /api/v1/factory`, `GET /api/v1/factory/{uid}` |
+| `tasks.list(factoryUid, query?)` | `GET /api/v1/factory/{uid}/tasks` |
+| `tasks.create(factoryUid, input)` | `POST /api/v1/factory/{uid}/tasks` |
+| `tasks.get(factoryUid, taskUid)` | `GET /api/v1/factory/{uid}/tasks/{taskUid}` |
+| `runs.list(query?)` | `GET /api/v1/agent/runs` (`state`, `source`, `harness`, `from`, `to`) |
+| `runs.create(input)` | `POST /api/v1/agent/runs` |
+| `runs.followUp(runId, message)` | `POST /api/v1/agent/runs/{runId}/followups` |
+| `scorers.list(factoryUid)` | `GET /api/v1/factory/{uid}/scorers` |
+| `schemas.catalog()` | `GET /api/v1/factory-files/schemas` |
+| `metrics.get(factoryUid, range?)` | `GET /api/v1/factory/{uid}/metrics` |
+
 ## Data
 
 SQLite lives at `data/factory.db` and is gitignored. Reset the local demo with:
