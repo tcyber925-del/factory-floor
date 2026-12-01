@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  afterCursor,
   compareDesc,
   decodeCursor,
   encodeCursor,
@@ -88,5 +89,20 @@ describe('v1 envelope', () => {
       { id: 'c', createdAt: '2026-01-02T00:00:00.000Z' },
     ];
     expect([...rows].sort(compareDesc).map((row) => row.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('drops the rows at or before the cursor and keeps everything without one', () => {
+    const rows = [
+      { id: 'c', createdAt: '2026-01-03T00:00:00.000Z' },
+      { id: 'b', createdAt: '2026-01-02T00:00:00.000Z' },
+      { id: 'a', createdAt: '2026-01-01T00:00:00.000Z' },
+    ];
+    expect(afterCursor(rows, null)).toEqual(rows);
+    expect(
+      afterCursor(rows, { createdAt: '2026-01-02T00:00:00.000Z', id: 'b' }).map((row) => row.id),
+    ).toEqual(['a']);
+    expect(
+      afterCursor(rows, { createdAt: '2026-01-03T00:00:00.000Z', id: 'c' }).map((row) => row.id),
+    ).toEqual(['b', 'a']);
   });
 });

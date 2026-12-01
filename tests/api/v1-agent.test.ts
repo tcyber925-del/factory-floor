@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FILTERABLE_HARNESSES } from '../../src/core/defaults';
 import { uuid } from '../../src/core/ids';
 import { buildWorkerDeps, startWorker, stopWorker } from '../../src/core/orchestrator/worker';
-import { agents, environments, factories, runs, teams, workItems } from '../../src/db/schema';
+import { agents, environments, factories, runEvents, runs, teams, workItems } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, testConfig, type TestContext } from './helpers';
 
 const apps: TestContext[] = [];
@@ -639,6 +639,161 @@ describe('v1 agent runs', () => {
       expect(response.statusCode).toBe(403);
       expect(response.json()).toMatchObject({ error: { code: 'not_authorized' } });
     }
+  });
+
+  it('projects the run list without the prompt and keeps it on the detail route', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const prompt = 'Line one\nLine two';
+    const created = await createRun(ctx, cookie, { prompt });
+
+    const list = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/runs?limit=100',
+      headers: { cookie },
+    });
+    expect(list.statusCode).toBe(200);
+    const body = list.json() as { data: Array<Record<string, unknown>> };
+    const row = body.data.find((run) => run.uid === created.run.uid);
+    if (!row) throw new Error('created run missing from the list');
+
+    // A page of full RunDtos could carry megabytes of prompt; the list is a
+    // summary and the detail route owns the prompt.
+    expect(row).not.toHaveProperty('prompt');
+    expect(row).toMatchObject({
+      id: created.run.id,
+      uid: created.run.uid,
+      status: 'QUEUED',
+      workItemUid: created.work_item_uid,
+      workItemTitle: 'Line one',
+      title: 'Line one',
+    });
+    for (const field of [
+      'inputTokens',
+      'outputTokens',
+      'costCents',
+      'createdAt',
+      'updatedAt',
+      'queuedAt',
+      'startedAt',
+      'finishedAt',
+    ]) {
+      expect(row).toHaveProperty(field);
+    }
+
+    const detail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs/${created.run.uid}`,
+      headers: { cookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    expect((detail.json() as { run: { prompt: string } }).run.prompt).toBe(prompt);
+  });
+
+  it('pages the run timeline with the shared envelope', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const created = await createRun(ctx, cookie);
+
+    const now = Date.now();
+    for (let index = 0; index < 3; index += 1) {
+      ctx.db
+        .insert(runEvents)
+        .values({
+          id: `evt_page_${index}`,
+          runId: created.run.id,
+          seq: 100 + index,
+          type: `page-${index}`,
+          title: `Page ${index}`,
+          createdAt: new Date(now + index * 1000).toISOString(),
+        })
+        .run();
+    }
+
+    const first = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs/${created.run.uid}/timeline?limit=2`,
+      headers: { cookie },
+    });
+    expect(first.statusCode).toBe(200);
+    const page1 = first.json() as {
+      data: Array<{ id: string }>;
+      next_cursor: string | null;
+    };
+    expect(page1.data.map((event) => event.id)).toEqual(['evt_page_2', 'evt_page_1']);
+    expect(page1.next_cursor).not.toBeNull();
+
+    const second = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs/${created.run.uid}/timeline?limit=2&cursor=${page1.next_cursor}`,
+      headers: { cookie },
+    });
+    expect(second.statusCode).toBe(200);
+    const page2 = second.json() as { data: Array<{ id: string }> };
+    const page1Ids = new Set(page1.data.map((event) => event.id));
+    expect(page2.data.length).toBeGreaterThan(0);
+    expect(page2.data.some((event) => page1Ids.has(event.id))).toBe(false);
+    expect(page2.data.some((event) => event.id === 'evt_page_0')).toBe(true);
+
+    const badCursor = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/runs/${created.run.uid}/timeline?cursor=not-a-cursor`,
+      headers: { cookie },
+    });
+    expect(badCursor.statusCode).toBe(400);
+    expect(badCursor.json()).toMatchObject({ error: { code: 'invalid_request' } });
+  });
+
+  it('pages the environments list with the shared envelope', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    for (const id of ['env_page_a', 'env_page_b']) {
+      ctx.db
+        .insert(environments)
+        .values({ id, factoryId: 'fac_demo_payments', name: id })
+        .run();
+    }
+
+    const first = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/environments?limit=2',
+      headers: { cookie },
+    });
+    expect(first.statusCode).toBe(200);
+    const page1 = first.json() as {
+      data: Array<{ id: string }>;
+      next_cursor: string | null;
+    };
+    // Environments have no created_at, so the ULID id carries the position.
+    expect(page1.data.map((environment) => environment.id)).toEqual(['env_page_b', 'env_page_a']);
+    expect(page1.next_cursor).not.toBeNull();
+
+    const second = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent/environments?limit=2&cursor=${page1.next_cursor}`,
+      headers: { cookie },
+    });
+    expect(second.statusCode).toBe(200);
+    const page2 = second.json() as { data: Array<{ id: string }> };
+    const page1Ids = new Set(page1.data.map((environment) => environment.id));
+    expect(page2.data.length).toBeGreaterThan(0);
+    expect(page2.data.some((environment) => page1Ids.has(environment.id))).toBe(false);
+
+    const whole = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/environments?limit=100',
+      headers: { cookie },
+    });
+    expect(whole.statusCode).toBe(200);
+    expect((whole.json() as { next_cursor: string | null }).next_cursor).toBeNull();
+
+    const badCursor = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/environments?cursor=not-a-cursor',
+      headers: { cookie },
+    });
+    expect(badCursor.statusCode).toBe(400);
+    expect(badCursor.json()).toMatchObject({ error: { code: 'invalid_request' } });
   });
 
   it('lists the model catalog and the caller-visible environments', async () => {

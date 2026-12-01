@@ -70,6 +70,15 @@ export function compareDesc(
   return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
 }
 
+/**
+ * Drops the rows at or before `cursor` in the `(createdAt, id)` descending
+ * order the list routes sort by. A cursor is never ignored.
+ */
+export function afterCursor<T extends CursorRow>(rows: T[], cursor: Cursor | null): T[] {
+  if (!cursor) return rows;
+  return rows.filter((row) => compareDesc(row, cursor) > 0);
+}
+
 function clampLimit(value: unknown): number {
   if (value === undefined || value === null || value === '') return DEFAULT_LIMIT;
   const parsed = typeof value === 'number' ? value : Number(value);

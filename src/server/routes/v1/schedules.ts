@@ -10,7 +10,7 @@ import type { Db } from '../../../db/client';
 import { automationSchedules, automations, factories } from '../../../db/schema';
 import { AppError } from '../../../shared/errors';
 import type { AuthUser, AutomationSource } from '../../../shared/types';
-import { compareDesc, listResponse, parseListQuery, type Cursor } from './envelope';
+import { afterCursor, compareDesc, listResponse, parseListQuery } from './envelope';
 
 const CreateBody = z.object({
   automation_uid: z.string().trim().min(1),
@@ -107,14 +107,6 @@ function isUniqueViolation(error: unknown): boolean {
   return (
     error instanceof Error && /UNIQUE constraint failed: automation_schedules\./.test(error.message)
   );
-}
-
-function afterCursor<T extends { createdAt: string; id: string }>(
-  rows: T[],
-  cursor: Cursor | null,
-): T[] {
-  if (!cursor) return rows;
-  return rows.filter((row) => compareDesc(row, cursor) > 0);
 }
 
 export function createV1ScheduleRoutes(deps: { db: Db }) {

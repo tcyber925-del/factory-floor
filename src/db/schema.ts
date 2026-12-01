@@ -410,6 +410,7 @@ export const runs = sqliteTable(
     index('runs_work_item_idx').on(table.workItemId, table.createdAt),
     index('runs_queue_idx').on(table.status, table.queuedAt),
     index('runs_factory_active_idx').on(table.factoryId, table.status),
+    index('runs_factory_created_idx').on(table.factoryId, table.createdAt, table.id),
   ],
 );
 

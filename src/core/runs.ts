@@ -144,6 +144,64 @@ const AGENT_TYPES_FOR_STAGE: Record<RunStage, string[]> = {
 
 };
 
+/**
+ * A run row without its prompt. `GET /api/v1/agent/runs` returns these: a page
+ * of up to 100 full `RunDto`s would ship megabytes of prompt text. The detail
+ * route keeps the prompt.
+ */
+export interface RunListItem {
+  id: string;
+  uid: string;
+  factoryId: string;
+  workItemId: string;
+  workItemUid: string;
+  workItemTitle: string;
+  title: string;
+  stage: RunStage;
+  status: RunStatus;
+  source: RunSource;
+  harness: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costCents: number | null;
+  createdAt: string;
+  updatedAt: string;
+  queuedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+/** The run columns the list projects, plus the work item fields it joins in. */
+export type RunListRow = Pick<
+  typeof runs.$inferSelect,
+  | 'id'
+  | 'uid'
+  | 'factoryId'
+  | 'workItemId'
+  | 'title'
+  | 'stage'
+  | 'status'
+  | 'source'
+  | 'harness'
+  | 'inputTokens'
+  | 'outputTokens'
+  | 'costCents'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'queuedAt'
+  | 'startedAt'
+  | 'finishedAt'
+> & { workItemUid: string; workItemTitle: string };
+
+export function toRunListItem(row: RunListRow): RunListItem {
+  return {
+    ...row,
+    stage: row.stage as RunStage,
+    status: row.status as RunStatus,
+    source: row.source as RunSource,
+  };
+}
+
 export function toRunDto(row: typeof runs.$inferSelect): RunDto {
   return {
     id: row.id,
