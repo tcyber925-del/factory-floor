@@ -9,6 +9,19 @@ Every failure is a :class:`FactoryApiError`. ``code`` mirrors the server's
 error vocabulary (``resource_not_found``, ``invalid_request``, ...) with two
 client-side values: ``network_error`` when the request never completed (then
 ``status`` is 0) and ``internal_error`` when the response was not JSON.
+
+Each attribute mirrors one route group:
+
+* ``factories.list()`` and ``factories.get(uid)``: ``/api/v1/factory``.
+* ``tasks.list(factory_uid)``, ``tasks.create(factory_uid, prompt, title=None)``
+  and ``tasks.get(factory_uid, task_uid)``: ``/api/v1/factory/{uid}/tasks``.
+* ``runs.list(state=None)`` and ``runs.get(run_id)``: ``/api/v1/agent/runs``.
+  The list omits each run's ``prompt``; ``runs.get`` returns the full run,
+  including it.
+* ``scorers.list(factory_uid)``: ``/api/v1/factory/{uid}/scorers``.
+* ``metrics.get(factory_uid, from_=None, to=None)``:
+  ``/api/v1/factory/{uid}/metrics``.
+* ``schemas.catalog()``: ``/api/v1/factory-files/schemas``.
 """
 
 from __future__ import annotations
@@ -119,6 +132,21 @@ class _Runs:
             params=_query(state=state, limit=limit, cursor=cursor),
         )
 
+    def get(self, run_id: str) -> dict[str, Any]:
+        return self._client._request(
+            "GET", f"/api/v1/agent/runs/{_path_segment(run_id)}"
+        )
+
+
+class _Scorers:
+    def __init__(self, client: "FactoryClient") -> None:
+        self._client = client
+
+    def list(self, factory_uid: str) -> dict[str, Any]:
+        return self._client._request(
+            "GET", f"/api/v1/factory/{_path_segment(factory_uid)}/scorers"
+        )
+
 
 class _Metrics:
     def __init__(self, client: "FactoryClient") -> None:
@@ -168,6 +196,7 @@ class FactoryClient:
         self.factories = _Factories(self)
         self.tasks = _Tasks(self)
         self.runs = _Runs(self)
+        self.scorers = _Scorers(self)
         self.metrics = _Metrics(self)
         self.schemas = _Schemas(self)
 

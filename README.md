@@ -225,13 +225,30 @@ reached the server is `code: 'network_error'` with `status: 0`. Pass `fetchImpl`
 | `tasks.get(factoryUid, taskUid)` | `GET /api/v1/factory/{uid}/tasks/{taskUid}` |
 | `runs.list(query?)` | `GET /api/v1/agent/runs` (`state`, `source`, `harness`, `from`, `to`) |
 | `runs.create(input)` | `POST /api/v1/agent/runs` |
+| `runs.get(runId)` | `GET /api/v1/agent/runs/{runId}` (the full run, including `prompt`) |
 | `runs.followUp(runId, message)` | `POST /api/v1/agent/runs/{runId}/followups` |
 | `scorers.list(factoryUid)` | `GET /api/v1/factory/{uid}/scorers` |
 | `schemas.catalog()` | `GET /api/v1/factory-files/schemas` |
 | `metrics.get(factoryUid, range?)` | `GET /api/v1/factory/{uid}/metrics` |
 
-The Factory MCP server (HTTP and stdio), the `factory` CLI, and the Python SDK (`sdk/python`) round
-out the surface. The acceptance record and its commands are in `docs/PHASE_6_ACCEPTANCE.md`.
+### Python SDK
+
+`sdk/python` is the same surface for synchronous Python (`pip install -e 'sdk/python'`). It
+returns every response body unchanged, so lists keep the `{ "data", "next_cursor" }` envelope.
+
+| Method | Route |
+|---|---|
+| `factories.list()` / `factories.get(uid)` | `GET /api/v1/factory`, `GET /api/v1/factory/{uid}` |
+| `tasks.list(factory_uid, limit=None, cursor=None)` / `tasks.get(factory_uid, task_uid)` | `GET /api/v1/factory/{uid}/tasks`, `…/tasks/{taskUid}` |
+| `tasks.create(factory_uid, prompt, title=None)` | `POST /api/v1/factory/{uid}/tasks` |
+| `runs.list(state=None)` | `GET /api/v1/agent/runs` |
+| `runs.get(run_id)` | `GET /api/v1/agent/runs/{runId}` (the full run, including `prompt`) |
+| `scorers.list(factory_uid)` | `GET /api/v1/factory/{uid}/scorers` |
+| `metrics.get(factory_uid, from_=None, to=None)` | `GET /api/v1/factory/{uid}/metrics` |
+| `schemas.catalog()` | `GET /api/v1/factory-files/schemas` |
+
+The Factory MCP server (HTTP and stdio) and the `factory` CLI round out the v1 surface, which
+these two SDKs mirror. The acceptance record and its commands are in `docs/PHASE_6_ACCEPTANCE.md`.
 
 ## Data
 

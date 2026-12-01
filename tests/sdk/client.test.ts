@@ -134,6 +134,19 @@ describe('createFactoryClient against a live server', () => {
     expect(error).toMatchObject({ code: 'resource_not_found', status: 404 });
   });
 
+  it('creates a run and reads its prompt back with runs.get', async () => {
+    const { baseUrl, apiKey } = await startServer();
+    const client = createFactoryClient({ baseUrl, apiKey });
+
+    const prompt = 'Prove runs.get returns the prompt the caller asked for';
+    const created = await client.runs.create({ factory_uid: 'demo-payments', prompt });
+
+    const fetched = await client.runs.get(created.run.uid);
+    expect(fetched.run.uid).toBe(created.run.uid);
+    expect(fetched.run.prompt).toBe(prompt);
+    expect(fetched.work_item_uid).toBe(created.work_item_uid);
+  });
+
   it('reaches every remaining v1 route with the documented shape', async () => {
     const { baseUrl, apiKey } = await startServer();
     const client = createFactoryClient({ baseUrl, apiKey });
@@ -181,6 +194,19 @@ describe('createFactoryClient with fetchImpl', () => {
     );
     const headers = calls[0]?.init?.headers as Record<string, string>;
     expect(headers.authorization).toBe('Bearer wf_test_key');
+  });
+
+  it('gets a run by id from the detail path', async () => {
+    const { calls, fetchImpl } = capturingFetch(() =>
+      jsonResponse({ run: { uid: 'run_1', prompt: 'hello' }, work_item_uid: 'wi_1' }),
+    );
+    const client = createFactoryClient({ baseUrl: 'https://factory.example', fetchImpl });
+
+    const body = await client.runs.get('run/with space');
+    expect(body).toEqual({ run: { uid: 'run_1', prompt: 'hello' }, work_item_uid: 'wi_1' });
+    expect(calls[0]?.url).toBe(
+      'https://factory.example/api/v1/agent/runs/run%2Fwith%20space',
+    );
   });
 
   it('posts a follow-up to the run path with the prompt body', async () => {
