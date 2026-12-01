@@ -1,8 +1,18 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { main } from '../../src/cli/index';
+import { main, safeOutputPath, writeDefinitionFiles } from '../../src/cli/index';
+import { CliError, FactoryApiClient } from '../../src/cli/client';
 import { closeApp, loginAs, makeApp, type TestContext } from '../api/helpers';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -204,8 +214,196 @@ describe('factory cli', () => {
     io.restore();
 
     expect(code).toBe(3);
-    expect(io.stderr()).toContain('is the API running at http://127.0.0.1:1?');
+    expect(io.stderr()).toContain('Cannot connect to the API at http://127.0.0.1:1');
+    expect(io.stderr().split('http://127.0.0.1:1')).toHaveLength(2);
     expect(io.stderr()).not.toContain('at Object.');
+  });
+
+  it('reports a timeout as exit 3 and does not call the host unreachable', async () => {
+    const sockets: Socket[] = [];
+    const server = createServer((socket) => sockets.push(socket));
+    await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('no port');
+
+    try {
+      const client = new FactoryApiClient({
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        apiKey: 'test',
+        timeoutMs: 50,
+      });
+      const error = await client.request('GET', '/api/v1/agent/runs').then(
+        () => null,
+        (failure: unknown) => failure,
+      );
+
+      expect(error).toBeInstanceOf(CliError);
+      expect((error as CliError).exitCode).toBe(3);
+      expect((error as CliError).message).toContain('timed out');
+      expect((error as CliError).message).not.toContain('Cannot connect');
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((closed) => server.close(() => closed()));
+    }
+  });
+
+  it('exits 0 for the help command as well as --help', async () => {
+    const io = captureIO();
+    const help = await main(['help']);
+    io.restore();
+    expect(help).toBe(0);
+    expect(io.stdout()).toContain('Usage:');
+
+    const sub = captureIO();
+    const helpRun = await main(['help', 'run']);
+    sub.restore();
+    expect(helpRun).toBe(0);
+    expect(sub.stdout()).toContain('--factory');
+  });
+
+  it('validates a single definition file with the same verdict as its directory', async () => {
+    const dir = resolve('fixtures/definitions/payments');
+    const file = join(dir, 'agents', 'implementer', 'agent.md');
+
+    const fromDir = captureIO();
+    const dirCode = await main(['validate', dir]);
+    fromDir.restore();
+
+    const fromFile = captureIO();
+    const fileCode = await main(['validate', file]);
+    fromFile.restore();
+
+    expect(dirCode).toBe(0);
+    expect(fileCode).toBe(dirCode);
+    expect(fromFile.stdout()).toBe(fromDir.stdout());
+  });
+
+  it('rejects a file that is not part of a definition tree', async () => {
+    const dir = tempDir();
+    const stray = join(dir, 'notes.txt');
+    writeFileSync(stray, 'not a definition');
+
+    const io = captureIO();
+    const code = await main(['validate', stray]);
+    io.restore();
+
+    expect(code).toBe(1);
+    expect(io.stderr()).toContain('Not a definition file');
+  });
+
+  it('enforces the per-file limits the apply route enforces', async () => {
+    const tooBig = tempDir();
+    writeFileSync(join(tooBig, 'factory.yaml'), 'x'.repeat(200_001));
+    const big = captureIO();
+    const bigCode = await main(['validate', tooBig]);
+    big.restore();
+    expect(bigCode).toBe(2);
+    expect(big.stderr()).toContain('Definition file content exceeds 200000 characters');
+
+    // `import` must reject for the same reason, not a different one.
+    const imported = captureIO();
+    const importCode = await main(['import', tooBig, '--factory', 'demo-payments']);
+    imported.restore();
+    expect(importCode).toBe(1);
+    expect(imported.stderr()).toContain('Definition file content exceeds 200000 characters');
+
+    const deepDir = tempDir();
+    const deep = join(deepDir, 'agents', 'a'.repeat(250), 'b'.repeat(250));
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, 'agent.md'), 'x');
+    const longPath = captureIO();
+    const longPathCode = await main(['validate', deepDir]);
+    longPath.restore();
+    expect(longPathCode).toBe(2);
+    expect(longPath.stderr()).toContain('Definition path exceeds 512 characters');
+  });
+
+  it('enforces the total tree size the apply route enforces', async () => {
+    const dir = tempDir();
+    for (let index = 0; index < 11; index += 1) {
+      writeFileSync(join(dir, `part-${index}.yaml`), 'x'.repeat(200_000));
+    }
+
+    const io = captureIO();
+    const code = await main(['validate', dir]);
+    io.restore();
+
+    expect(code).toBe(2);
+    expect(io.stderr()).toContain('Definition tree is too large');
+  });
+
+  it('refuses a non-empty --out and removes stale files with --force', async () => {
+    const imported = captureIO();
+    const importCode = await main([
+      'import',
+      resolve('fixtures/definitions/payments'),
+      '--factory',
+      'demo-payments',
+    ]);
+    imported.restore();
+    expect(importCode).toBe(0);
+
+    const out = tempDir();
+    const first = captureIO();
+    const firstCode = await main(['export', '--factory', 'demo-payments', '--out', out]);
+    first.restore();
+    expect(firstCode).toBe(0);
+    writeFileSync(join(out, 'stale.yaml'), 'stale');
+
+    const refused = captureIO();
+    const refusedCode = await main(['export', '--factory', 'demo-payments', '--out', out]);
+    refused.restore();
+    expect(refusedCode).toBe(1);
+    expect(refused.stderr()).toContain('--force');
+    expect(existsSync(join(out, 'stale.yaml'))).toBe(true);
+
+    const forced = captureIO();
+    const forcedCode = await main(['export', '--factory', 'demo-payments', '--out', out, '--force']);
+    forced.restore();
+    expect(forcedCode).toBe(0);
+    expect(existsSync(join(out, 'stale.yaml'))).toBe(false);
+    expect(existsSync(join(out, 'factory.yaml'))).toBe(true);
+  });
+
+  it('strips control characters from server-supplied text', async () => {
+    const created = captureIO();
+    const createdCode = await main([
+      'run',
+      '--factory',
+      'demo-payments',
+      '--prompt',
+      'control characters',
+      '--title',
+      'bad \u001b[31m title',
+    ]);
+    created.restore();
+    expect(createdCode).toBe(0);
+
+    const listed = captureIO();
+    const listCode = await main(['tasks', 'list', '--factory', 'demo-payments', '--limit', '100']);
+    listed.restore();
+
+    expect(listCode).toBe(0);
+    expect(listed.stdout()).not.toContain('\u001b');
+    expect(listed.stdout()).toContain('bad [31m title');
+  });
+
+  it('accepts the filesystem root as --out and rejects escaping paths', () => {
+    expect(safeOutputPath('/', 'factory.yaml')).toBe('/factory.yaml');
+    expect(safeOutputPath('/tmp/out', 'agents/a/agent.md')).toBe('/tmp/out/agents/a/agent.md');
+    expect(() => safeOutputPath('/tmp/out', '../escape.yaml')).toThrow(/unsafe path/);
+    expect(() => safeOutputPath('/tmp/out', '/etc/passwd')).toThrow(/unsafe path/);
+  });
+
+  it('refuses to follow a symlink already inside --out', () => {
+    const out = tempDir();
+    const outside = tempDir();
+    symlinkSync(outside, join(out, 'agents'), 'dir');
+
+    expect(() =>
+      writeDefinitionFiles(out, [{ path: 'agents/agent.md', content: 'x' }]),
+    ).toThrow(/outside --out/);
+    expect(existsSync(join(outside, 'agent.md'))).toBe(false);
   });
 
   it('lists every verb in help and exits 0', async () => {
