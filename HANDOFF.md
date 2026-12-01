@@ -168,8 +168,8 @@ start".
   surface half as merge `ea40f67`. The Phase 4 work was originally implemented and verified on
   `feat/phase-4-intake` @ `226a931`, and that branch is still on origin as history — but `main` is
   now the source of truth and contains all of it.
-- Phase 4 added `0004_intake.sql` and `0005_webhook_source.sql`; `src/db/migrations/` now runs
-  `0001`–`0007` (see §12b).
+- Phase 4 added `0004_intake.sql` and `0005_webhook_source.sql`; the tree now runs
+  `0001`–`0011` (see §12b and §12c).
 - Delivered: the `automations`, `automation_schedules`, `webhook_endpoints`,
   `webhook_deliveries`, and `outbox_messages` tables; the pure §11.3 matcher; the §11.4
   `cron-parser` scheduler with an atomic per-tick claim; §11.5 custom webhook ingress with a
@@ -203,9 +203,9 @@ start".
 - Recorded in `docs/PHASE_5_ACCEPTANCE.md`. Plan: `docs/superpowers/plans/2026-11-14-measurement.md`.
 - **State: merged to `main`.** Ten measurement PRs: #31, #32, #33, #34, #36, #39, #40, #41,
   #42, #43. The acceptance record itself merged as PR #44 (`aed8565`).
-- `main`'s `src/db/migrations/` runs `0001`–`0007`; `0006_measurement.sql` adds the eight
-  measurement tables and `0007_self_improvement_open_proposal.sql` narrows the proposal group
-  index to open proposals.
+- When Phase 5 merged, `main`'s `src/db/migrations/` ran `0001`–`0007`; `0006_measurement.sql` adds
+  the eight measurement tables and `0007_self_improvement_open_proposal.sql` narrows the proposal
+  group index to open proposals. Phase 6 adds only indexes (`0008`–`0011`, §12c).
 - Delivered: §18.1 headline metrics and the `metrics_daily` cache; §18.2 scorers with a
   deterministic demo judge, deterministic sampling, and on-demand dispatch; §18.3 benchmark suites,
   trials, and results; self-improvement proposals written as local suggestion documents and PR
