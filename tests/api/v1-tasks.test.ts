@@ -169,6 +169,65 @@ describe('v1 task routes', () => {
     expect(body.runs[0]?.stage).toBe('TRIAGE');
   });
 
+  it('lets a caller retry a refused dispatch for an existing task', async () => {
+    const ctx = await setup();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const vic = await loginAs(ctx.app, 'vic@acme.dev');
+    const factoryId = factoryIdOf(ctx, 'demo-payments');
+    // No triage or foreman agent: the create-time dispatch refuses and the
+    // task is committed at TRIAGE with `run: null`.
+    ctx.sqlite
+      .prepare(
+        "update agents set enabled = 0 where factory_id = ? and agent_type in ('TRIAGE','FOREMAN')",
+      )
+      .run(factoryId);
+
+    const { task, run } = await createTask(ctx, sam, {
+      title: 'Stranded at triage',
+      prompt: 'Dispatch refused at create time.',
+    });
+    expect(run).toBeNull();
+    expect(task.stage).toBe('TRIAGE');
+
+    const stillRefused = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/factory/demo-payments/tasks/${task.uid}/dispatch`,
+      headers: { cookie: sam },
+    });
+    expect(stillRefused.statusCode).toBe(409);
+    expect(stillRefused.json().error.code).toBe('feature_not_available');
+
+    const forbidden = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/factory/demo-payments/tasks/${task.uid}/dispatch`,
+      headers: { cookie: vic },
+    });
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json().error.code).toBe('not_authorized');
+
+    ctx.sqlite
+      .prepare(
+        "update agents set enabled = 1 where factory_id = ? and agent_type in ('TRIAGE','FOREMAN')",
+      )
+      .run(factoryId);
+    const retried = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/factory/demo-payments/tasks/${task.uid}/dispatch`,
+      headers: { cookie: sam },
+    });
+    expect(retried.statusCode).toBe(201);
+    const body = retried.json() as {
+      task: { uid: string; stage: string };
+      run: { stage: string; status: string };
+    };
+    expect(body.task.uid).toBe(task.uid);
+    expect(body.run.stage).toBe('TRIAGE');
+    expect(body.run.status).toBe('QUEUED');
+    expect(
+      ctx.db.select().from(runs).where(eq(runs.workItemId, task.id)).all(),
+    ).toHaveLength(1);
+  });
+
   it('returns a seeded task together with its runs', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'vic@acme.dev');

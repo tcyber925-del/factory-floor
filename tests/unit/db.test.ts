@@ -54,4 +54,18 @@ describe('migrations', () => {
     expect(index).toBeTruthy();
     sqlite.close();
   });
+
+  it('applies the v1 inbox paging index migration', () => {
+    const { sqlite } = createDb(':memory:');
+    migrate(sqlite);
+    const applied = sqlite
+      .prepare('select 1 from _migrations where name = ?')
+      .get('0011_v1_inbox_user_created_idx.sql');
+    expect(applied).toBeTruthy();
+    const index = sqlite
+      .prepare("select name from sqlite_master where type = 'index' and name = ?")
+      .get('attention_user_created_idx');
+    expect(index).toBeTruthy();
+    sqlite.close();
+  });
 });

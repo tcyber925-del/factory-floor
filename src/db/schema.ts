@@ -538,7 +538,10 @@ export const attentionItems = sqliteTable(
     createdAt: text('created_at').notNull(),
     resolvedAt: text('resolved_at'),
   },
-  (table) => [index('attention_user_status_idx').on(table.userId, table.status)],
+  (table) => [
+    index('attention_user_status_idx').on(table.userId, table.status),
+    index('attention_user_created_idx').on(table.userId, table.createdAt, table.id),
+  ],
 );
 
 export const automations = sqliteTable(

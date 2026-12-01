@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, or } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { attentionItems, factories, workItems } from '../db/schema';
 import type { AttentionDto, AttentionKind } from '../shared/types';
@@ -101,6 +101,50 @@ export function listAttention(db: Db, userId: string, status?: AttentionDto['sta
     .filter((row) => visibleFactoryIds.has(itemFactory.get(row.workItemId) ?? ''))
     .map(toDto)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export interface AttentionPageQuery {
+  status?: AttentionDto['status'];
+  /** Page size; pass `limit + 1` when the caller needs to detect another page. */
+  limit: number;
+  cursor?: { createdAt: string; id: string } | null;
+}
+
+/**
+ * One page of a user's inbox in `(createdAt, id)` descending order. The cursor
+ * predicate and the factory-visibility join run in SQL, so a page does not
+ * depend on how many attention rows exist and never loads the inbox into memory.
+ */
+export function listAttentionPage(
+  db: Db,
+  userId: string,
+  input: AttentionPageQuery,
+): AttentionDto[] {
+  const visibleFactoryIds = listFactoryAccess(db, userId).map((access) => access.factory.id);
+  if (visibleFactoryIds.length === 0) return [];
+  const conditions = [
+    eq(attentionItems.userId, userId),
+    inArray(workItems.factoryId, visibleFactoryIds),
+  ];
+  if (input.status) conditions.push(eq(attentionItems.status, input.status));
+  if (input.cursor) {
+    const { createdAt, id } = input.cursor;
+    conditions.push(
+      or(
+        lt(attentionItems.createdAt, createdAt),
+        and(eq(attentionItems.createdAt, createdAt), lt(attentionItems.id, id)),
+      )!,
+    );
+  }
+  return db
+    .select({ attention: attentionItems })
+    .from(attentionItems)
+    .innerJoin(workItems, eq(workItems.id, attentionItems.workItemId))
+    .where(and(...conditions))
+    .orderBy(desc(attentionItems.createdAt), desc(attentionItems.id))
+    .limit(input.limit)
+    .all()
+    .map((row) => toDto(row.attention));
 }
 
 export function resolveAttention(

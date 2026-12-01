@@ -208,12 +208,20 @@ describe('v1 schedules', () => {
     expect(restored.enabled).toBe(true);
     expect(Date.parse(restored.next_run_at)).toBeGreaterThan(Date.now());
 
-    const audit = ctx.sqlite
+    const audits = ctx.sqlite
       .prepare(
-        "select count(*) as count from audit_log where action = 'schedule.update' and subject_id = ?",
+        "select detail from audit_log where action = 'schedule.update' and subject_id = ?",
       )
-      .get(schedule.id) as { count: number };
-    expect(audit.count).toBe(2);
+      .all(schedule.id) as Array<{ detail: string }>;
+    expect(audits).toHaveLength(2);
+    const details = audits.map(
+      (row) => JSON.parse(row.detail) as { fields: string[]; nextRunAt?: string },
+    );
+    // Pause only records the flag; resume must record the resulting next run.
+    expect(details.some((detail) => detail.nextRunAt === undefined)).toBe(true);
+    const resumeDetail = details.find((detail) => detail.nextRunAt !== undefined);
+    expect(resumeDetail?.fields).toEqual(['paused']);
+    expect(resumeDetail?.nextRunAt).toBe(restored.next_run_at);
   });
 
   it('recomputes next_run_at when PUT changes the cron', async () => {
@@ -235,10 +243,13 @@ describe('v1 schedules', () => {
 
     const audit = ctx.sqlite
       .prepare(
-        "select count(*) as count from audit_log where action = 'schedule.update' and subject_id = ?",
+        "select detail from audit_log where action = 'schedule.update' and subject_id = ?",
       )
-      .get(schedule.id) as { count: number };
-    expect(audit.count).toBe(1);
+      .all(schedule.id) as Array<{ detail: string }>;
+    expect(audit).toHaveLength(1);
+    const detail = JSON.parse(audit[0]!.detail) as { fields: string[]; nextRunAt?: string };
+    expect(detail.fields).toEqual(['cron']);
+    expect(detail.nextRunAt).toBe(updated.next_run_at);
   });
 
   it('answers 404 for a schedule in a factory the caller cannot see', async () => {
@@ -333,7 +344,7 @@ describe('v1 schedules', () => {
     }
   });
 
-  it('refuses every mutation on an automation declared in the definition tree', async () => {
+  function seedDefinitionSchedule(): string {
     const factoryId = (
       ctx.sqlite.prepare('select id from factories where uid = ?').get(FACTORY_UID) as {
         id: string;
@@ -353,27 +364,102 @@ describe('v1 schedules', () => {
          values ('sched_def_v1', '00000000-0000-4000-8000-000000000002', 'auto_sched_def_v1', '0 9 * * *', ?, 0, ?, ?)`,
       )
       .run(now, now, now);
+    return 'sched_def_v1';
+  }
 
-    const attempts = [
-      {
-        method: 'POST' as const,
-        url: '/api/v1/agent/schedules',
-        payload: { automation_uid: 'auto-sched-def-v1', cron: '0 9 * * *' },
-      },
-      {
-        method: 'PUT' as const,
-        url: '/api/v1/agent/schedules/sched_def_v1',
-        payload: { cron: '*/5 * * * *' },
-      },
-      { method: 'POST' as const, url: '/api/v1/agent/schedules/sched_def_v1/pause' },
-      { method: 'POST' as const, url: '/api/v1/agent/schedules/sched_def_v1/resume' },
-      { method: 'DELETE' as const, url: '/api/v1/agent/schedules/sched_def_v1' },
-    ];
-    for (const attempt of attempts) {
-      const response = await ctx.app.inject({ ...attempt, headers: { cookie: editor } });
-      expect(response.statusCode).toBe(409);
-      expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
-    }
+  it('refuses create on an automation declared in the definition tree', async () => {
+    seedDefinitionSchedule();
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/agent/schedules',
+      headers: { cookie: editor },
+      payload: { automation_uid: 'auto-sched-def-v1', cron: '0 9 * * *' },
+    });
+    expect(response.statusCode).toBe(409);
+    expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
+  });
+
+  it('refuses PUT on a schedule declared in the definition tree', async () => {
+    const scheduleId = seedDefinitionSchedule();
+
+    const response = await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/v1/agent/schedules/${scheduleId}`,
+      headers: { cookie: editor },
+      payload: { cron: '*/5 * * * *' },
+    });
+    expect(response.statusCode).toBe(409);
+    expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
+    expect(
+      ctx.db
+        .select()
+        .from(automationSchedules)
+        .all()
+        .find((row) => row.id === scheduleId)?.cron,
+    ).toBe('0 9 * * *');
+  });
+
+  it('refuses pause on a schedule declared in the definition tree', async () => {
+    const scheduleId = seedDefinitionSchedule();
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/schedules/${scheduleId}/pause`,
+      headers: { cookie: editor },
+    });
+    expect(response.statusCode).toBe(409);
+    expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
+    expect(
+      ctx.db
+        .select()
+        .from(automationSchedules)
+        .all()
+        .find((row) => row.id === scheduleId)?.paused,
+    ).toBe(false);
+  });
+
+  it('refuses resume on a schedule declared in the definition tree', async () => {
+    const scheduleId = seedDefinitionSchedule();
+    const before = ctx.db
+      .select()
+      .from(automationSchedules)
+      .all()
+      .find((row) => row.id === scheduleId)?.nextRunAt;
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/schedules/${scheduleId}/resume`,
+      headers: { cookie: editor },
+    });
+    expect(response.statusCode).toBe(409);
+    expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
+    expect(
+      ctx.db
+        .select()
+        .from(automationSchedules)
+        .all()
+        .find((row) => row.id === scheduleId)?.nextRunAt,
+    ).toBe(before);
+  });
+
+  it('refuses delete on a schedule declared in the definition tree', async () => {
+    const scheduleId = seedDefinitionSchedule();
+
+    const response = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/v1/agent/schedules/${scheduleId}`,
+      headers: { cookie: editor },
+    });
+    expect(response.statusCode).toBe(409);
+    expect((response.json() as { error: { code: string } }).error.code).toBe('conflict');
+    expect(
+      ctx.db
+        .select()
+        .from(automationSchedules)
+        .all()
+        .some((row) => row.id === scheduleId),
+    ).toBe(true);
   });
 
   it('deletes a schedule and audits the delete', async () => {

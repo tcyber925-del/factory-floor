@@ -136,6 +136,7 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus; config: Run
         // from `/api/app`; otherwise the task would never leave TRIAGE. The
         // dispatcher can refuse (no eligible agent, or the spec-approval gate):
         // the task is already committed, so it is still 201 with `run: null`.
+        // `POST /:taskUid/dispatch` retries that dispatch once a run is due.
         const run = dispatchNextRun(workerDeps, {
           factoryId: factory.id,
           workItemId: task.id,
@@ -251,6 +252,46 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus; config: Run
           }
         }
         return { task };
+      },
+    );
+
+    /**
+     * Starts the next stage-advancing run for a task that already exists. A
+     * refused create leaves the item at TRIAGE with `run: null`, and no other
+     * v1 route can start a run for an existing item, so this is the retry path.
+     * It uses the same dispatcher as create, which enforces the one-active-run
+     * rule and the spec-approval gate.
+     */
+    app.post<{ Params: { uid: string; taskUid: string } }>(
+      '/api/v1/factory/:uid/tasks/:taskUid/dispatch',
+      { preHandler: app.authenticate },
+      async (request, reply) => {
+        const { user, factory, workItem } = await loadTask(
+          request,
+          request.params.uid,
+          request.params.taskUid,
+          'FACTORY_USER',
+        );
+        if (isTerminalStage(workItem.stage)) {
+          throw new AppError('conflict', 'The task is already finished', 409);
+        }
+        const run = dispatchNextRun(workerDeps, {
+          factoryId: factory.id,
+          workItemId: workItem.id,
+          title: workItem.title,
+          prompt: workItem.prompt,
+          requesterUserId: user.id,
+        });
+        if (!run) {
+          throw new AppError(
+            'feature_not_available',
+            'No run could be started for this task',
+            409,
+            { task_uid: workItem.uid },
+          );
+        }
+        reply.code(201);
+        return { task: workItem, run };
       },
     );
 
