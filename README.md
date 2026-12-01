@@ -164,6 +164,39 @@ a question, and cancelling a work item.
 
 The acceptance record and its commands are in `docs/PHASE_3_ACCEPTANCE.md`.
 
+## Developer surface
+
+The v1 API describes itself. The app serves the OpenAPI document and a Scalar reference built
+from it, both without network access:
+
+| URL | What it is |
+|---|---|
+| `/api/openapi.json` | The OpenAPI 3.1 document for every `/api/v1/*` route |
+| `/api/docs` | A Scalar reference rendered from that document |
+
+Every `/api/v1/*` route accepts an API key (`Authorization: Bearer wf_...`) or a browser
+session cookie (`wf_session`); without either it answers `401 authentication_required`. The demo
+UI has no API-key screen, so create a key with `POST /api/app/api-keys` (body
+`{ "name": "..." }`, session-authenticated), which returns the key once, and revoke it with
+`DELETE /api/app/api-keys/:id`.
+
+These two calls work against `npm run dev` as-is: the first logs in as the seeded demo user and
+keeps the session cookie, the second reads the factories that user can see.
+
+```bash
+curl -s -c /tmp/wf-cookies -X POST http://localhost:3001/api/app/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"lin@acme.dev","password":"factory"}'
+
+curl -s -b /tmp/wf-cookies http://localhost:3001/api/v1/factory
+```
+
+Swap `-b /tmp/wf-cookies` for `-H "Authorization: Bearer wf_..."` to call the API with a key.
+
+Lists answer `{ "data": [...], "next_cursor": "..." | null }`; pass `next_cursor` back as
+`?cursor=` with `?limit=` (1 to 100, default 50). Errors use one envelope:
+`{ "error": { "code", "message", "details" } }`.
+
 ## Data
 
 SQLite lives at `data/factory.db` and is gitignored. Reset the local demo with:
