@@ -230,6 +230,9 @@ reached the server is `code: 'network_error'` with `status: 0`. Pass `fetchImpl`
 | `schemas.catalog()` | `GET /api/v1/factory-files/schemas` |
 | `metrics.get(factoryUid, range?)` | `GET /api/v1/factory/{uid}/metrics` |
 
+The Factory MCP server (HTTP and stdio), the `factory` CLI, and the Python SDK (`sdk/python`) round
+out the surface. The acceptance record and its commands are in `docs/PHASE_6_ACCEPTANCE.md`.
+
 ## Data
 
 SQLite lives at `data/factory.db` and is gitignored. Reset the local demo with:
@@ -316,8 +319,9 @@ adds the orchestrator: runs, the run queue, the demo harness, local Git worktree
 and the run and attention surface. Phase 4 adds intake: automations and the matcher, the cron
 scheduler, webhook ingress with a delivery log, follow-up continuation, the outbox, and the
 automation and webhook admin UI. Phase 5 adds measurement: headline metrics and cost attribution,
-scorers, benchmarks, self-improvement proposals, and the measurement dashboard. Later phases add
-the developer surface and proof artifacts.
+scorers, benchmarks, self-improvement proposals, and the measurement dashboard. Phase 6 adds the
+developer surface: the documented v1 API, OpenAPI and Scalar docs, the MCP server, the `factory`
+CLI, and the TypeScript and Python SDKs. Later phases add proof artifacts.
 
 ## License
 

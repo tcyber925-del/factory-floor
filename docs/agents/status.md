@@ -11,10 +11,11 @@ Phases 1–5 are merged to `main` and CI-green.
 | 3 Orchestrator | merged (PR #3, #4) | `docs/PHASE_3_ACCEPTANCE.md`, plan `2026-11-15-orchestrator.md` |
 | 4 Intake | merged (PR #10 `7881ae6`, PR #11, PR #13 `ea40f67`) | `docs/PHASE_4_ACCEPTANCE.md`, plan `2026-11-24-intake.md` |
 | 5 Measurement | merged (PRs #31, #32, #33, #34, #36, #39, #40, #41, #42, #43; record in PR #44) | `docs/PHASE_5_ACCEPTANCE.md`, plan `2026-11-14-measurement.md` |
+| 6 Developer surface | merged (PRs #46, #48, #49, #55–#59, #63–#65, #68, #69, #72, #73, #75; record in the Phase 6 record PR) | `docs/PHASE_6_ACCEPTANCE.md`, plan `2026-11-30-developer-surface.md` |
 
 Phase 4's migrations are `0004_intake.sql` and `0005_webhook_source.sql`; Phase 5 adds
-`0006_measurement.sql` and `0007_self_improvement_open_proposal.sql`; `src/db/migrations/` runs
-`0001`–`0007`.
+`0006_measurement.sql` and `0007_self_improvement_open_proposal.sql`; Phase 6 adds
+`0008`–`0011`, which create indexes and no tables. `src/db/migrations/` runs `0001`–`0011`.
 
 ## Phase 5 is built
 
@@ -28,6 +29,40 @@ judge scores, and the demo harness executes benchmark trials.
 Gates measured on `main` at `aed8565` (the merge of PR #44): typecheck exit 0, lint exit 0,
 838 tests in 66 files, build exit 0, 40 E2E tests (system-Chromium override). The full record,
 including deviations and known limits, is `docs/PHASE_5_ACCEPTANCE.md`.
+
+## Phase 6 is built
+
+Phase 6 is the developer surface, and it is merged to `main`. It adds no tables: migrations
+`0008`–`0011` create paging indexes for pull requests, work items, runs, and attention items.
+
+What shipped:
+
+- **`/api/v1`** — 37 paths and 44 operations over factories, tasks, agent runs, schedules,
+  measurement, the inbox, and the existing factory-file schemas. Lists use the
+  `{ data, next_cursor }` envelope with `limit` 1–100 (default 50); a malformed cursor is a
+  `400 invalid_request`. `/api/v1` and `/api/app` share one auth path and one error envelope.
+- **OpenAPI and Scalar** — `GET /api/openapi.json` and `GET /api/docs`, both offline. The document
+  is hand-written in `src/server/openapi.ts`; a set-equality test against `app.printRoutes()`
+  fails if the document and the registered routes drift apart.
+- **MCP** — all 20 §14.2 tools, over stateless Streamable HTTP at `POST /api/v1/mcp/factory` and
+  over stdio (`npm run mcp` / `factory mcp`). Tools authorize through the same
+  `requireFactoryAccess` helpers as the app.
+- **CLI** — `factory run`, `runs`, `tasks list`, `validate`, `import`, `export`, `mcp`, with exit
+  codes 0/1/2/3. `run`, `runs`, and `tasks` are v1 clients; `import`/`export` use the `/api/app`
+  definition routes because no v1 definition route exists; `validate` is local; `mcp` is stdio.
+- **SDKs** — `src/sdk/client.ts` (TypeScript) and `sdk/python` (`httpx`), both returning the route
+  bodies and raising a typed error carrying the server's `code`.
+
+Gates measured on branch `issue/76-phase-6-record` at `9ad43f0` (2026-12-01): typecheck exit 0,
+lint exit 0, **984 tests in 79 files**, build exit 0, **40 E2E tests** (system-Chromium override),
+`python3 -m pytest sdk/python/tests -q` 4 passed, CLI `--help` exit 0, production smoke OK. The
+full record, including the three design-text divergences and the known limits, is
+`docs/PHASE_6_ACCEPTANCE.md`.
+
+Two defects are worth knowing. Merging `main` into `issue/70-cli` left a duplicate `include` key
+in `vitest.config.ts`; it failed `typecheck` with TS1117 and silently stopped `tests/cli` from
+running until `88b20ab` merged the keys. And the OpenAPI document is maintained by hand, so a new
+v1 route must be added to `src/server/openapi.ts` in the same change or the drift test fails.
 
 ## RESOLVED — what "Phase 6" means
 
