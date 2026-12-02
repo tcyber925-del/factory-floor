@@ -53,11 +53,20 @@ What shipped:
 - **SDKs** — `src/sdk/client.ts` (TypeScript) and `sdk/python` (`httpx`), both returning the route
   bodies and raising a typed error carrying the server's `code`.
 
-Gates measured on the record branch, based on `main` at `9ad43f0` (2026-12-01): typecheck exit 0,
-lint exit 0, **984 tests in 79 files**, build exit 0, **40 E2E tests** (system-Chromium override),
-`python3 -m pytest sdk/python/tests -q` 4 passed, CLI `--help` exit 0, production smoke OK. The
+Gates measured on this branch at `80a3c6e` (2026-12-02): typecheck exit 0, lint exit 0,
+**1000 tests in 79 files**, build exit 0. The earlier record branch, based on `main` at `9ad43f0`
+(2026-12-01), also measured 40 E2E tests (system-Chromium override),
+`python3 -m pytest sdk/python/tests -q` 4 passed, CLI `--help` exit 0, and production smoke OK. The
 full record, including the three design-text divergences and the known limits, is
 `docs/PHASE_6_ACCEPTANCE.md`.
+
+### Follow-up wave after the record
+
+Four PRs landed after the Phase 6 record and closed gaps it had recorded as limits: #82 added
+`runs.get` to both SDKs and `scorers.list` to the Python client, #83 derived the MCP connection
+mode from config and paged environments in SQL, #84 hardened the CLI with shared definition
+limits, a safe export swap, and the help exit code, and #85 corrected this record to match. The
+record now describes the shipped behaviour rather than those gaps.
 
 Two defects are worth knowing. Merging `main` into `issue/70-cli` left a duplicate `include` key
 in `vitest.config.ts`; it failed `typecheck` with TS1117 and silently stopped `tests/cli` from
