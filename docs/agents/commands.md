@@ -62,7 +62,8 @@ it reaches the terminal.
 ## Python SDK
 
 `sdk/python` holds a synchronous `httpx` client (`warp_factory.FactoryClient`). It is outside the
-Node gate — Vitest does not see these files and no CI job runs them yet; run them by hand:
+Node gate — Vitest does not see these files. The suite runs in CI as the `python-sdk` job; run it
+by hand with:
 
 ```bash
 pip install httpx pytest          # or: pip install -e 'sdk/python[test]'

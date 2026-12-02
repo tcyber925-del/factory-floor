@@ -19,6 +19,8 @@ them, and do not treat their existence as evidence that Phase 4 is unmerged.
 `.github/workflows/ci.yml` runs on every push to `main` and every PR:
 
 - `checks` — typecheck, lint, `npm test`, build
+- `python-sdk` — installs Node and Python, then runs `python3 -m pytest sdk/python/tests -q`
+  (the pytest fixture starts the API itself)
 - `e2e` — installs Chromium, runs Playwright, uploads the report
 
 CI does not pin a test count, so it cannot go stale.
