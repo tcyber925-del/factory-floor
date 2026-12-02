@@ -53,11 +53,12 @@ What shipped:
 - **SDKs** — `src/sdk/client.ts` (TypeScript) and `sdk/python` (`httpx`), both returning the route
   bodies and raising a typed error carrying the server's `code`.
 
-Gates measured on this branch at `527c817` (2026-12-02): typecheck exit 0, lint exit 0,
-**1000 tests in 79 files**, build exit 0, **40 E2E tests** (system-Chromium override), and
-`python3 -m pytest sdk/python/tests -q` **6 passed**. E2E runs in CI; the Python suite joins it in
-CI via #88. The full record, including the three design-text divergences and the known limits, is
-`docs/PHASE_6_ACCEPTANCE.md`.
+Gates measured on `main` at `b740a14` (2026-12-02): typecheck exit 0, lint exit 0, **1000 tests in
+79 files**, build exit 0, **40 E2E tests** (system-Chromium override), `python3 -m pytest
+sdk/python/tests -q` **6 passed**, CLI `--help` exit 0, and the production smoke serves
+`/api/health` 200 with the SPA. E2E and the Python suite also run as CI jobs, and all three jobs
+passed on `b740a14`. The full record, including the three design-text divergences and the known
+limits, is `docs/PHASE_6_ACCEPTANCE.md`.
 
 ### Follow-up wave after the record
 
