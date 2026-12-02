@@ -472,7 +472,7 @@ if (isEntryPoint()) {
       process.exitCode = code;
     },
     (error: unknown) => {
-      process.stderr.write(`Unexpected error: ${(error as Error).message}\n`);
+      err(`Unexpected error: ${(error as Error).message}`);
       process.exitCode = EXIT_USAGE;
     },
   );
