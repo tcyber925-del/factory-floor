@@ -796,6 +796,45 @@ describe('v1 agent runs', () => {
     expect(badCursor.json()).toMatchObject({ error: { code: 'invalid_request' } });
   });
 
+  it('orders and limits environments in SQL rather than loading every row', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const ids = ['env_sql_f', 'env_sql_e', 'env_sql_d', 'env_sql_c', 'env_sql_b', 'env_sql_a'];
+    for (const id of ids) {
+      ctx.db.insert(environments).values({ id, factoryId: 'fac_demo_payments', name: id }).run();
+    }
+
+    // Count the rows the route materializes from `environments`. The in-memory
+    // sort this replaces read every visible row, so a two-row page would read
+    // more than `limit + 1`.
+    type Prepare = (sql: string) => { all: (...params: never[]) => unknown[] };
+    const sqlite = ctx.sqlite as unknown as { prepare: Prepare };
+    const originalPrepare = sqlite.prepare.bind(sqlite);
+    let rowsRead = 0;
+    sqlite.prepare = (sql) => {
+      const statement = originalPrepare(sql);
+      if (!sql.includes('"environments"')) return statement;
+      const all = statement.all.bind(statement);
+      statement.all = (...params) => {
+        const rows = all(...params);
+        rowsRead += rows.length;
+        return rows;
+      };
+      return statement;
+    };
+
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/agent/environments?limit=2',
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const page = response.json() as { data: Array<{ id: string }>; next_cursor: string | null };
+    expect(page.data.map((environment) => environment.id)).toEqual(['env_sql_f', 'env_sql_e']);
+    expect(page.next_cursor).not.toBeNull();
+    expect(rowsRead).toBe(3);
+  });
+
   it('lists the model catalog and the caller-visible environments', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');

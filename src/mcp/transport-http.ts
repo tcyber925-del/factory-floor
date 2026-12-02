@@ -34,6 +34,7 @@ export function createV1McpRoutes(deps: {
         auth,
         baseUrl: deps.config.appUrl,
         workerDeps,
+        demoMode: deps.config.demoMode,
       });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,

@@ -552,6 +552,49 @@ describe('MCP connection tools', () => {
     expect(connections[0]?.connected).toBe(true);
   });
 
+  it('refuses to simulate a connection outside demo mode', async () => {
+    const ctx = await makeApp({ demoMode: false });
+    apps.push(ctx);
+    const key = await mintKey(ctx, 'lin@acme.dev');
+
+    const result = await callTool(ctx, key, 'start_connection', {
+      factory_uid: 'demo-web',
+      provider: 'LINEAR',
+    });
+
+    // The HTTP route answers 501 outside demo mode; the tool must not report a
+    // live mode while still writing a simulated connection.
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.error?.code).toBe('feature_not_available');
+    const row = ctx.db
+      .select()
+      .from(integrations)
+      .where(eq(integrations.factoryId, demoFactoryIds.web))
+      .all()
+      .find((entry) => entry.provider === 'LINEAR');
+    expect(row).toBeUndefined();
+  });
+
+  it('answers 403 rather than 501 for a caller without EDITOR access', async () => {
+    for (const demoMode of [true, false]) {
+      const ctx = await makeApp({ demoMode });
+      apps.push(ctx);
+      // `vic` is a VIEWER of every demo factory, so EDITOR is refused.
+      const key = await mintKey(ctx, 'vic@acme.dev');
+
+      const result = await callTool(ctx, key, 'start_connection', {
+        factory_uid: 'demo-web',
+        provider: 'LINEAR',
+      });
+
+      // Authorization runs before the live-mode 501 in both modes; the answer
+      // must describe access, not a missing feature.
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent.error?.code).toBe('not_authorized');
+      expect(result.structuredContent.error?.message).not.toMatch(/OAuth/);
+    }
+  });
+
   it('reports NOT_CONNECTED for a provider with no integration', async () => {
     const ctx = await setup();
     const key = await mintKey(ctx, 'lin@acme.dev');

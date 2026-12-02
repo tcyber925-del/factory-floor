@@ -17,10 +17,13 @@ const testKey = Buffer.alloc(32, 7).toString('base64');
  * repository's real `./data`, so leaving it unset would let a route that reads
  * `config.dataDir` write into the developer's data tree.
  */
-export function testConfig(dataDir?: string): RuntimeConfig {
+export function testConfig(
+  dataDir?: string,
+  options: { demoMode?: boolean } = {},
+): RuntimeConfig {
   const config = loadConfig({
     NODE_ENV: 'test',
-    DEMO_MODE: 'true',
+    DEMO_MODE: options.demoMode === false ? 'false' : 'true',
     DATABASE_URL: 'file::memory:',
     SESSION_SECRET: 'test-session-secret-1234',
     FACTORY_SECRET_KEY: testKey,
@@ -42,14 +45,16 @@ export interface TestContext {
   dataDir: string;
 }
 
-export async function makeApp(options: { webRoot?: string; definitionsDir?: string } = {}): Promise<TestContext> {
+export async function makeApp(
+  options: { webRoot?: string; definitionsDir?: string; demoMode?: boolean } = {},
+): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
   migrate(sqlite);
   // A per-app temp directory keeps the seed's repositories, the definition
   // mirror, and anything a route writes under `config.dataDir` out of the
   // shared working tree.
   const dataDir = mkdtempSync(join(tmpdir(), 'wf-api-'));
-  const config = testConfig(dataDir);
+  const config = testConfig(dataDir, { demoMode: options.demoMode });
   seed(db, { secretKey: deriveKey(config.secretKey), dataDir });
   const events = new EventBus();
   const app = await buildApp({
