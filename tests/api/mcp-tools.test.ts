@@ -575,6 +575,26 @@ describe('MCP connection tools', () => {
     expect(row).toBeUndefined();
   });
 
+  it('answers 403 rather than 501 for a caller without EDITOR access', async () => {
+    for (const demoMode of [true, false]) {
+      const ctx = await makeApp({ demoMode });
+      apps.push(ctx);
+      // `vic` is a VIEWER of every demo factory, so EDITOR is refused.
+      const key = await mintKey(ctx, 'vic@acme.dev');
+
+      const result = await callTool(ctx, key, 'start_connection', {
+        factory_uid: 'demo-web',
+        provider: 'LINEAR',
+      });
+
+      // Authorization runs before the live-mode 501 in both modes; the answer
+      // must describe access, not a missing feature.
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent.error?.code).toBe('not_authorized');
+      expect(result.structuredContent.error?.message).not.toMatch(/OAuth/);
+    }
+  });
+
   it('reports NOT_CONNECTED for a provider with no integration', async () => {
     const ctx = await setup();
     const key = await mintKey(ctx, 'lin@acme.dev');

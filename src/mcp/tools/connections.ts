@@ -148,13 +148,16 @@ export function registerConnectionTools(server: McpServer, deps: ToolDeps): void
     },
     ({ factory_uid, provider, account }) =>
       runTool(() => {
+        // Authorization comes first, as it does in every route: a caller
+        // without EDITOR access must see 403 in either mode, not the 501 that
+        // describes a missing feature.
+        const { factory } = authorizeFactory(deps, factory_uid, 'EDITOR');
         const mode = deps.demoMode ? 'demo' : 'live';
         // There is no live OAuth, so a live-mode call must fail exactly as the
         // HTTP route does instead of writing a simulated connection.
         if (mode === 'live') {
           throw new AppError('feature_not_available', LIVE_OAUTH_UNAVAILABLE, 501);
         }
-        const { factory } = authorizeFactory(deps, factory_uid, 'EDITOR');
         const now = new Date().toISOString();
         const row = db.transaction((tx) => {
           const existing = tx
