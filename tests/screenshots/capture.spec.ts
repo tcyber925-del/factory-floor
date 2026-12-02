@@ -89,12 +89,13 @@ test('capture runs', async ({ page }) => {
   const detail = await page.request.get(`/api/app/work-items/${WORK_ITEM_UID}`);
   expect(detail.ok()).toBe(true);
   const { runs } = (await detail.json()) as { runs: { uid: string }[] };
-  expect(runs[0]?.uid, 'the seeded work item has a run').toBeTruthy();
+  const runUid = runs[0]?.uid;
+  if (!runUid) throw new Error('the seeded work item has no run to capture');
 
   await captureRoute(
     page,
     'runs',
-    `/runs/${runs[0]!.uid}`,
+    `/runs/${runUid}`,
     page.getByRole('heading', { name: 'Run timeline' }),
   );
 });
