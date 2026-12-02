@@ -118,7 +118,7 @@ inside those JSON files.
 ### Capture 5 — Static bundle analysis of the overview
 
 - **Target:** `https://docs.warp.dev/factories/`
-- **Command:** `rea analyze-web-bundle http://127.0.0.1:9222 <target-id> --evidence_output docs/evidence/rea/analyze-web-bundle-factories-overview.json`
+- **Command:** `rea analyze-web-bundle http://127.0.0.1:9222 BA5FC0623707A3CB51FE7C996AF65028 --evidence_output docs/evidence/rea/analyze-web-bundle-factories-overview.json`
 - **Evidence:** `docs/evidence/rea/analyze-web-bundle-factories-overview.json`
 - **Findings:** REA observed and statically analyzed 31 of 31 scripts with zero parse failures and
   232,453 visited AST nodes. It produced one route-inventory candidate, one endpoint candidate
@@ -150,7 +150,7 @@ inside those JSON files.
 ### Capture 7 — Event-listener inspection on the first anchor
 
 - **Target:** `https://docs.warp.dev/factories/`, selector `a`
-- **Command:** `rea inspect-web-event-listeners http://127.0.0.1:9222 <target-id> a --json`
+- **Command:** `rea inspect-web-event-listeners http://127.0.0.1:9222 BA5FC0623707A3CB51FE7C996AF65028 a --json`
 - **Evidence:** `docs/evidence/rea/inspect-web-event-listeners-factories-overview-a.json`
 - **Findings:** The first anchor was found and carries two listeners, `mouseenter` and `mouseleave`,
   both registered from `page.DwYsFCDb.js`. The descriptors report callback locations; registration
@@ -162,7 +162,7 @@ inside those JSON files.
 ### Capture 8 — WebMCP discovery
 
 - **Target:** `https://docs.warp.dev/factories/`
-- **Command:** `rea discover-webmcp-tools http://127.0.0.1:9222 <target-id> --json`
+- **Command:** `rea discover-webmcp-tools http://127.0.0.1:9222 BA5FC0623707A3CB51FE7C996AF65028 --json`
 - **Evidence:** `docs/evidence/rea/discover-webmcp-tools-factories-overview.json`
 - **Findings:** The page declares no WebMCP tools (`total: 0`). The result status is `available`
   with `attach_limited` completeness.
@@ -172,7 +172,7 @@ inside those JSON files.
 ### Capture 9 — Page inspection summary
 
 - **Target:** `https://docs.warp.dev/factories/`
-- **Command:** `rea inspect-web-page http://127.0.0.1:9222 <target-id> --json`
+- **Command:** `rea inspect-web-page http://127.0.0.1:9222 BA5FC0623707A3CB51FE7C996AF65028 --json`
 - **Evidence:** `docs/evidence/rea/inspect-web-page-factories-overview-summary.json`
 - **Findings:** The summary reports 1,790 DOM nodes, 796 accessibility nodes, 31 scripts, 21
   resources, one frame, no workers, and no storage keys. Console and network sections are
