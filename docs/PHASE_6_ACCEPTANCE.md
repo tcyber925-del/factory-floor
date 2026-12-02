@@ -111,7 +111,8 @@ another) and the stdio entry is `npm run mcp` / `factory mcp`. All 20 §14.2 too
 
 **SDKs.** `src/sdk/client.ts` is a dependency-free TypeScript client (`factories`, `tasks`, `runs`,
 `scorers`, `schemas`, `metrics`) whose failures are typed `FactoryApiError`. `sdk/python` is a
-synchronous `httpx` client over `factories`, `tasks`, `runs`, `metrics`, and `schemas`, raising
+synchronous `httpx` client over `factories`, `tasks`, `runs`, `scorers`, `metrics`, and
+`schemas`, raising
 `FactoryApiError(code, message, status)`.
 
 ## Deviations from the plan
@@ -294,21 +295,6 @@ Run against a seeded demo API on a throwaway database (`PORT=3101` (or `3102`)
 
 ## Known limits
 
-- **The SDKs cannot read a run's prompt.** Neither client implements `runs.get`, so the prompt is
-  reachable only through `GET /api/v1/agent/runs/{runId}` directly. The run list omits `prompt`
-  deliberately (see "Documented divergences from the design text"), which makes this gap more
-  visible through an SDK.
-- **The SDK surfaces differ.** The TypeScript client exposes `scorers.list`; the Python client does
-  not, so scorer listings are TypeScript- or HTTP-only. Neither client implements `runs.get`.
-- **`factory help` exits 1.** `commander`'s `help` subcommand is treated as a usage error by the
-  CLI's `exitOverride()`. `--help` exits 0.
-- **`validate` is not the apply route.** It parses and reports the definition tree but does not
-  enforce the apply route's limits: 500 files, 200,000 characters per file, and 2,000,000 bytes
-  in total (`src/server/routes/definitions.ts`). A tree that validates locally can still be
-  rejected on import with `invalid_request` / 413.
-- **`export` writes in place and leaves stale files.** It writes every file the API returns into
-  `--out` and never deletes files that a previous export left behind, so a removed definition
-  persists in the directory until it is deleted by hand.
 - **There is no v1 benchmarks route.** Benchmarks remain on `/api/app`; the SDKs have no
   `benchmarks.list`, and the OpenAPI document does not describe benchmark endpoints.
 - **There are no v1 definition routes.** That is why the CLI's `import`/`export` fall back to
@@ -330,4 +316,26 @@ Run against a seeded demo API on a throwaway database (`PORT=3101` (or `3102`)
 - **The build still emits a chunk-size warning.** The SPA is one 1,576.61 kB chunk (493.77 kB
   gzip), above Vite's 500 kB warning threshold. It is a warning, not a failure.
 - **Live mode remains post-spec.** Live harnesses, live judges, and real outbound provider calls
-  are unchanged by Phase 6; see `docs/agents/status.md`.
+  are unchanged by Phase 6; see `docs/agents/status.md`. `start_connection` refuses with
+  `501 feature_not_available` outside demo mode, after authorization, exactly as the HTTP route
+  does, rather than writing a simulated connection.
+
+## Resolved after this record
+
+Five limits listed in the first version of this section were fixed by the follow-up work in
+#79, #80, #83 and #84, merged at `73a0812`. They are recorded here so a reader of the history is
+not misled by an older copy, and so the reason each existed is not lost.
+
+| Was | Now |
+|---|---|
+| Neither SDK could read a run's prompt — no `runs.get` | `runs.get(runId)` in both clients (#80) |
+| The Python SDK had no `scorers` | `scorers.list` in both (#80) |
+| `factory help` exited 1 | `help`, `help <cmd>` and `--help` exit 0; no arguments still exits 1 (#84) |
+| `validate` ignored the apply route's limits | One `src/core/definitions/limits.ts` feeds the apply route, `validate`, and the MCP validator (#84) |
+| `export` left stale files in `--out` | Refuses a non-empty `--out` without `--force`, writes to a temporary directory, then swaps it in (#84) |
+
+The same work also made `start_connection` report the real connection mode and refuse in live mode,
+and paged `/api/v1/agent/environments` with a SQL keyset instead of sorting every row in memory
+(#83). The gate on `main` at `73a0812`, after all four merges, is **999 tests in 79 files**
+(984 + 2 from #80, + 10 from #84, + 3 from #83), with typecheck, lint and build at exit 0 and the
+Python suite at 6 passed.
