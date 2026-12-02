@@ -22,10 +22,7 @@ export class CliError extends Error {
 
 export class ConnectionError extends CliError {
   constructor(baseUrl: string) {
-    super(
-      EXIT_CONNECTION,
-      `Cannot connect to the API at ${baseUrl}; is the API running at ${baseUrl}?`,
-    );
+    super(EXIT_CONNECTION, `Cannot connect to the API at ${baseUrl}; is the API running?`);
     this.name = 'ConnectionError';
   }
 }
@@ -49,6 +46,11 @@ interface ErrorEnvelope {
   error?: { code?: unknown; message?: unknown; details?: unknown };
 }
 
+function isTimeout(error: unknown): boolean {
+  const name = (error as { name?: unknown } | null)?.name;
+  return name === 'TimeoutError' || name === 'AbortError';
+}
+
 function formatIssue(issue: unknown): string {
   const entry = (issue ?? {}) as Record<string, unknown>;
   const path = typeof entry.path === 'string' ? entry.path : '(unknown)';
@@ -70,19 +72,25 @@ export function formatDetails(details: unknown): string | undefined {
   return JSON.stringify(details);
 }
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+
 export interface ClientOptions {
   baseUrl: string;
   apiKey?: string;
   /** The signed `wf_session` cookie value, for a browser-authenticated caller. */
   session?: string;
+  /** Per-request deadline. Defaults to 30 seconds. */
+  timeoutMs?: number;
 }
 
 export class FactoryApiClient {
   readonly baseUrl: string;
   private readonly headers: Record<string, string>;
+  private readonly timeoutMs: number;
 
   constructor(options: ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.headers = { accept: 'application/json' };
     if (options.apiKey) {
       this.headers.authorization = `Bearer ${options.apiKey}`;
@@ -101,10 +109,17 @@ export class FactoryApiClient {
             ? this.headers
             : { ...this.headers, 'content-type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
-    } catch {
+    } catch (error) {
       // A transport failure is the only thing that maps to exit 3. A bad HTTP
       // status is a reachable server and must not be reported as unreachable.
+      if (isTimeout(error)) {
+        throw new CliError(
+          EXIT_CONNECTION,
+          `Request to ${this.baseUrl} timed out after ${this.timeoutMs}ms`,
+        );
+      }
       throw new ConnectionError(this.baseUrl);
     }
 

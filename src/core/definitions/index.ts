@@ -1,6 +1,13 @@
 export * from './types';
 export { definitionDocuments, schemaDocumentJson, validateDocument } from './schema';
-export { parseDefinitionTree } from './parse';
+export { isDefinitionPath, parseDefinitionTree } from './parse';
+export {
+  definitionLimitIssues,
+  MAX_DEFINITION_CONTENT_LENGTH,
+  MAX_DEFINITION_PATH_LENGTH,
+  MAX_DEFINITION_TOTAL_BYTES,
+  type DefinitionLimitIssue,
+} from './limits';
 export { buildDefinitionFiles, isManagedPath, treeDigest } from './build';
 export {
   applyDefinition,

@@ -6,6 +6,9 @@ import { writeAudit } from '../../core/audit';
 import { createDefaultAgents, DEFAULT_AGENT_TYPES } from '../../core/defaults';
 import {
   definitionDocuments,
+  definitionLimitIssues,
+  MAX_DEFINITION_CONTENT_LENGTH,
+  MAX_DEFINITION_PATH_LENGTH,
   parseDefinitionTree,
   schemaDocumentJson,
   syncFactoryFiles,
@@ -25,11 +28,9 @@ import { AGENT_TYPES, PROVIDERS } from '../../shared/types';
 import { toFactoryDetail, toFactorySummary } from '../../server/plugins/auth';
 import { runTool, uiLink, type ToolDeps } from './shared';
 
-const MAX_BYTES = 2_000_000;
-
 const FileSchema = z.object({
-  path: z.string().min(1).max(512),
-  content: z.string().max(200_000),
+  path: z.string().min(1).max(MAX_DEFINITION_PATH_LENGTH),
+  content: z.string().max(MAX_DEFINITION_CONTENT_LENGTH),
 });
 
 const RepositorySchema = z.object({
@@ -124,10 +125,8 @@ export function registerFactoryTools(server: McpServer, deps: ToolDeps): void {
     },
     ({ files }) =>
       runTool(() => {
-        const bytes = files.reduce((total, file) => total + Buffer.byteLength(file.content), 0);
-        if (bytes > MAX_BYTES) {
-          throw new AppError('invalid_request', 'Definition tree is too large', 413);
-        }
+        const [issue] = definitionLimitIssues(files);
+        if (issue) throw new AppError('invalid_request', issue.message, issue.status);
         const result = parseDefinitionTree(files);
         if (!result.ok) {
           return {

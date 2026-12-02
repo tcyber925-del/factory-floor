@@ -1,9 +1,19 @@
 #!/usr/bin/env tsx
 import { Command, CommanderError } from 'commander';
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readDefinitionDir } from '../core/definitions';
+import { definitionLimitIssues, isDefinitionPath, readDefinitionDir } from '../core/definitions';
 import { parseDefinitionTree } from '../core/definitions/parse';
 import type { DefinitionFile } from '../core/definitions/types';
 import {
@@ -68,14 +78,24 @@ interface ImportOptions {
 interface ExportOptions {
   factory: string;
   out: string;
+  force?: boolean;
+}
+
+/**
+ * Titles and validation messages come from the server. Strip C0 and C1 control
+ * characters (keeping only newline and tab) so they cannot move the cursor or
+ * emit terminal escape sequences.
+ */
+function sanitize(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 }
 
 function out(line: string): void {
-  process.stdout.write(`${line}\n`);
+  process.stdout.write(`${sanitize(line)}\n`);
 }
 
 function err(line: string): void {
-  process.stderr.write(`${line}\n`);
+  process.stderr.write(`${sanitize(line)}\n`);
 }
 
 function baseUrl(): string {
@@ -131,16 +151,33 @@ function formatTable(headers: string[], rows: string[][]): string {
   return [line(headers), ...rows.map(line)].join('\n');
 }
 
+function definitionRoot(target: string): string | null {
+  let dir = dirname(target);
+  for (;;) {
+    if (existsSync(join(dir, 'factory.yaml'))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
 function definitionFiles(path: string): DefinitionFile[] {
   const target = resolve(path);
   if (!existsSync(target)) {
     throw new CliError(EXIT_USAGE, `No such file or directory: ${path}`);
   }
   if (statSync(target).isDirectory()) return readDefinitionDir(target);
-  return [{ path: basename(target), content: readFileSync(target, 'utf8') }];
+  // A single file is validated as part of its definition tree, so the verdict
+  // matches `validate <dir>`. Its path must still be one the parser recognizes.
+  const root = definitionRoot(target);
+  if (root) {
+    const relativePath = relative(root, target).split(sep).join('/');
+    if (isDefinitionPath(relativePath)) return readDefinitionDir(root);
+  }
+  throw new CliError(EXIT_USAGE, `Not a definition file: ${path}`);
 }
 
-function safeOutputPath(outDir: string, filePath: string): string {
+export function safeOutputPath(outDir: string, filePath: string): string {
   const segments = filePath.split('/');
   if (
     filePath.startsWith('/') ||
@@ -150,10 +187,42 @@ function safeOutputPath(outDir: string, filePath: string): string {
     throw new CliError(EXIT_USAGE, `Refusing to write an unsafe path from the API: ${filePath}`);
   }
   const target = join(outDir, ...segments);
-  if (!target.startsWith(`${outDir}${sep}`)) {
+  // `relative` handles `--out /` correctly; a `startsWith(outDir + sep)` test
+  // would reject every file when outDir is the filesystem root.
+  const inside = relative(outDir, target);
+  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) {
     throw new CliError(EXIT_USAGE, `Refusing to write outside --out: ${filePath}`);
   }
   return target;
+}
+
+/**
+ * Resolve symlinks in the nearest existing ancestor of `target` and require it
+ * to stay inside `outDir`, so a link already in the tree cannot redirect a write.
+ */
+function assertRealPathWithin(outDir: string, target: string): void {
+  const root = realpathSync(outDir);
+  let existing = target;
+  for (;;) {
+    if (existsSync(existing)) break;
+    const parent = dirname(existing);
+    if (parent === existing) break;
+    existing = parent;
+  }
+  const real = realpathSync(existing);
+  if (real !== root && !real.startsWith(`${root}${sep}`)) {
+    throw new CliError(EXIT_USAGE, `Refusing to write outside --out: ${target}`);
+  }
+}
+
+export function writeDefinitionFiles(outDir: string, files: DefinitionFile[]): void {
+  mkdirSync(outDir, { recursive: true });
+  for (const file of files) {
+    const target = safeOutputPath(outDir, file.path);
+    assertRealPathWithin(outDir, target);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, file.content);
+  }
 }
 
 function buildProgram(onExit: (code: number) => void): Command {
@@ -232,7 +301,16 @@ function buildProgram(onExit: (code: number) => void): Command {
     .description('Validate a definition directory (or one definition file) without applying it')
     .argument('<path>', 'definition directory or file')
     .action((path: string) => {
-      const result = parseDefinitionTree(definitionFiles(path));
+      const files = definitionFiles(path);
+      // Same limits the apply route enforces, so a tree that validates here
+      // cannot then fail `import` with a 400 or 413.
+      const limits = definitionLimitIssues(files);
+      if (limits.length > 0) {
+        err(formatDetails({ issues: limits }) ?? 'Definition tree is invalid');
+        onExit(EXIT_VALIDATION);
+        return;
+      }
+      const result = parseDefinitionTree(files);
       if (result.ok) {
         const { agents, repositories, routers, runners, skills } = result.definition;
         out(
@@ -265,6 +343,7 @@ function buildProgram(onExit: (code: number) => void): Command {
     .description('Write the definition of a factory to a directory')
     .requiredOption('--factory <uid>', 'factory uid')
     .requiredOption('--out <dir>', 'directory to write the definition tree into')
+    .option('--force', 'replace a non-empty --out directory')
     .action(async (options: ExportOptions) => {
       const client = requireClient();
       const result = await client.request<{ files: DefinitionFile[] }>(
@@ -272,11 +351,32 @@ function buildProgram(onExit: (code: number) => void): Command {
         `/api/app/factories/${encodeURIComponent(options.factory)}/definition/export`,
       );
       const outDir = resolve(options.out);
-      mkdirSync(outDir, { recursive: true });
-      for (const file of result.files) {
-        const target = safeOutputPath(outDir, file.path);
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, file.content);
+      if (outDir === dirname(outDir)) {
+        throw new CliError(EXIT_USAGE, `Refusing to export into the filesystem root: ${outDir}`);
+      }
+      if (existsSync(outDir)) {
+        if (!statSync(outDir).isDirectory()) {
+          throw new CliError(EXIT_USAGE, `--out is not a directory: ${outDir}`);
+        }
+        // A stale file would survive the export and a re-import would resurrect it.
+        if (!options.force && readdirSync(outDir).length > 0) {
+          throw new CliError(
+            EXIT_USAGE,
+            `--out is not empty: ${outDir}. Pass --force to replace its contents.`,
+          );
+        }
+      }
+      // Write the whole tree beside --out, then swap it in, so a failure partway
+      // through leaves the previous tree untouched.
+      mkdirSync(dirname(outDir), { recursive: true });
+      const tempDir = mkdtempSync(join(dirname(outDir), '.factory-export-'));
+      try {
+        writeDefinitionFiles(tempDir, result.files);
+        rmSync(outDir, { recursive: true, force: true });
+        renameSync(tempDir, outDir);
+      } catch (error) {
+        rmSync(tempDir, { recursive: true, force: true });
+        throw error;
       }
       out(`Exported ${result.files.length} files to ${outDir}`);
     });
@@ -312,11 +412,9 @@ export async function main(argv: string[]): Promise<number> {
     return exitCode;
   } catch (error) {
     if (error instanceof CommanderError) {
-      // `--help` and `--version` are successful exits; every other commander
-      // error (unknown command, missing required option) is a usage error.
-      return error.code === 'commander.helpDisplayed' || error.code === 'commander.version'
-        ? EXIT_OK
-        : EXIT_USAGE;
+      // Commander sets 0 for `--help`, `--version` and the `help` command, and 1
+      // for a usage error (including no arguments at all).
+      return error.exitCode;
     }
     if (error instanceof CliError) {
       err(error.message);

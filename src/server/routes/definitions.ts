@@ -5,23 +5,23 @@ import { z } from 'zod';
 import type { Db } from '../../db/client';
 import { configChecks } from '../../db/schema';
 import {
-  applyDefinition, definitionDocuments, exportDefinition, parseDefinitionTree, schemaDocumentJson,
+  applyDefinition, definitionDocuments, definitionLimitIssues, exportDefinition, parseDefinitionTree,
+  schemaDocumentJson,
 } from '../../core/definitions';
 import { AppError } from '../../shared/errors';
 import type { RuntimeConfig } from '../../shared/config';
 
 const FileBody = z.object({
-  files: z
-    .array(z.object({ path: z.string().min(1).max(512), content: z.string().max(200_000) }))
-    .min(1)
-    .max(500),
+  files: z.array(z.object({ path: z.string().min(1), content: z.string() })).min(1).max(500),
 });
 
-const MAX_BYTES = 2_000_000;
-
-function assertSize(files: Array<{ path: string; content: string }>): void {
-  const bytes = files.reduce((total, file) => total + Buffer.byteLength(file.content), 0);
-  if (bytes > MAX_BYTES) throw new AppError('invalid_request', 'Definition tree is too large', 413);
+/**
+ * Enforce the transport limits here rather than in the Zod schema, so the
+ * message and status match what `factory validate` reports locally.
+ */
+function assertLimits(files: Array<{ path: string; content: string }>): void {
+  const [issue] = definitionLimitIssues(files);
+  if (issue) throw new AppError('invalid_request', issue.message, issue.status);
 }
 
 export function createDefinitionRoutes(deps: {
@@ -83,7 +83,7 @@ export function createDefinitionRoutes(deps: {
       async (request) => {
         await app.authorizeFactory(request, request.params.uid, 'VIEWER');
         const body = FileBody.parse(request.body);
-        assertSize(body.files);
+        assertLimits(body.files);
         const result = parseDefinitionTree(body.files);
         return result.ok
           ? {
@@ -112,7 +112,7 @@ export function createDefinitionRoutes(deps: {
           'EDITOR',
         );
         const body = FileBody.parse(request.body);
-        assertSize(body.files);
+        assertLimits(body.files);
         const result = applyDefinition(deps.db, {
           factoryId: factory.id,
           files: body.files,

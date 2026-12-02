@@ -106,6 +106,11 @@ function classify(path: string): Classified | null {
   return null;
 }
 
+/** True when `path` is one of the definition files `parseDefinitionTree` accepts. */
+export function isDefinitionPath(path: string): boolean {
+  return classify(path) !== null;
+}
+
 function pathProblem(path: string): string | null {
   if (path.length === 0) return 'empty path';
   if (path.startsWith('/')) return 'absolute paths are not allowed';
