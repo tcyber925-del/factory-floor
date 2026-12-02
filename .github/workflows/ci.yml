@@ -49,6 +49,40 @@ jobs:
       - name: Build
         run: npm run build
 
+  python-sdk:
+    name: Python SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The pytest fixture starts the TypeScript API with `npm run start:test`,
+      # so the Node dependencies must be installed as well.
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install httpx pytest
+
+      - name: Run Python SDK tests
+        run: python3 -m pytest sdk/python/tests -q
+
   e2e:
     name: End-to-end
     runs-on: ubuntu-latest
