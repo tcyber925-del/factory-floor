@@ -283,6 +283,7 @@ export interface FactoryClient {
   runs: {
     list(query?: RunListQuery): Promise<ListPage<RunSummary>>;
     create(input: CreateRunInput): Promise<{ run: Run; work_item_uid: string }>;
+    get(runId: string): Promise<{ run: Run; work_item_uid: string | null }>;
     followUp(runId: string, message: string): Promise<{ run: Run }>;
   };
   scorers: {
@@ -422,6 +423,11 @@ class HttpFactoryClient implements FactoryClient {
         this.request<{ run: Run; work_item_uid: string }>('POST', '/api/v1/agent/runs', {
           body: input,
         }),
+      get: (runId) =>
+        this.request<{ run: Run; work_item_uid: string | null }>(
+          'GET',
+          `/api/v1/agent/runs/${encode(runId)}`,
+        ),
       followUp: (runId, message) =>
         this.request<{ run: Run }>(
           'POST',

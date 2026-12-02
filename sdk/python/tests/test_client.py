@@ -170,6 +170,23 @@ def test_missing_resource_raises_typed_error(client: FactoryClient):
     assert missing_task.value.status == 404
 
 
+def test_create_run_and_read_its_prompt_back(client: FactoryClient):
+    prompt = "Prove the Python SDK can read a run's prompt"
+    created = client.tasks.create(DEMO_FACTORY, prompt=prompt, title="Python SDK run read")
+
+    fetched = client.runs.get(created["run"]["uid"])
+    assert fetched["run"]["uid"] == created["run"]["uid"]
+    assert fetched["run"]["prompt"] == prompt
+    assert fetched["work_item_uid"] == created["task"]["uid"]
+
+
+def test_list_scorers(client: FactoryClient):
+    page = client.scorers.list(DEMO_FACTORY)
+    assert page["next_cursor"] is None
+    assert len(page["data"]) == 2
+    assert all(scorer["uid"] and scorer["name"] for scorer in page["data"])
+
+
 def test_pagination_cursor_round_trip(client: FactoryClient):
     first = client.tasks.list(DEMO_FACTORY, limit=2)
     assert len(first["data"]) == 2
