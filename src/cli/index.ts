@@ -90,12 +90,30 @@ function sanitize(text: string): string {
   return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 }
 
+/**
+ * Single-line text: collapse newline and tab to a space, so a server value
+ * cannot forge a second table row or shift the columns after it.
+ */
+function sanitizeLine(text: string): string {
+  return sanitize(text).replace(/[\n\t]+/g, ' ');
+}
+
 function out(line: string): void {
-  process.stdout.write(`${sanitize(line)}\n`);
+  process.stdout.write(`${sanitizeLine(line)}\n`);
+}
+
+/** Multi-line output whose own newlines are structural, not data. */
+function outText(text: string): void {
+  process.stdout.write(`${sanitize(text)}\n`);
 }
 
 function err(line: string): void {
-  process.stderr.write(`${sanitize(line)}\n`);
+  process.stderr.write(`${sanitizeLine(line)}\n`);
+}
+
+/** Multi-line output whose own newlines are structural, not data. */
+function errText(text: string): void {
+  process.stderr.write(`${sanitize(text)}\n`);
 }
 
 function baseUrl(): string {
@@ -143,12 +161,13 @@ function queryString(values: Record<string, string | undefined>): string {
 }
 
 function formatTable(headers: string[], rows: string[][]): string {
+  const safeRows = rows.map((row) => row.map(sanitizeLine));
   const widths = headers.map((header, index) =>
-    Math.max(header.length, ...rows.map((row) => (row[index] ?? '').length)),
+    Math.max(header.length, ...safeRows.map((row) => (row[index] ?? '').length)),
   );
   const line = (cells: string[]) =>
     cells.map((cell, index) => cell.padEnd(widths[index] ?? 0)).join('  ').trimEnd();
-  return [line(headers), ...rows.map(line)].join('\n');
+  return [line(headers), ...safeRows.map(line)].join('\n');
 }
 
 function definitionRoot(target: string): string | null {
@@ -270,7 +289,7 @@ function buildProgram(onExit: (code: number) => void): Command {
       });
       const page = await client.request<Page<RunRow>>('GET', `/api/v1/agent/runs${query}`);
       const rows = page.data.map((run) => [run.uid, run.stage, run.status, run.title, run.createdAt]);
-      out(formatTable(['UID', 'STAGE', 'STATUS', 'TITLE', 'CREATED'], rows));
+      outText(formatTable(['UID', 'STAGE', 'STATUS', 'TITLE', 'CREATED'], rows));
       if (page.next_cursor) out(`next cursor: ${page.next_cursor}`);
     });
 
@@ -292,21 +311,27 @@ function buildProgram(onExit: (code: number) => void): Command {
         `/api/v1/factory/${encodeURIComponent(options.factory)}/tasks${query}`,
       );
       const rows = page.data.map((task) => [task.uid, task.stage, task.status, task.title]);
-      out(formatTable(['UID', 'STAGE', 'STATUS', 'TITLE'], rows));
+      outText(formatTable(['UID', 'STAGE', 'STATUS', 'TITLE'], rows));
       if (page.next_cursor) out(`next cursor: ${page.next_cursor}`);
     });
 
   program
     .command('validate')
-    .description('Validate a definition directory (or one definition file) without applying it')
-    .argument('<path>', 'definition directory or file')
+    .description(
+      'Validate a definition tree without applying it; a single file validates the tree it belongs to',
+    )
+    .argument('<path>', 'definition directory or file (a file validates its whole tree)')
+    .addHelpText(
+      'after',
+      '\nValidating one file validates the whole definition tree it belongs to, so the verdict matches `validate <dir>` and an issue may be reported in a sibling file.',
+    )
     .action((path: string) => {
       const files = definitionFiles(path);
       // Same limits the apply route enforces, so a tree that validates here
       // cannot then fail `import` with a 400 or 413.
       const limits = definitionLimitIssues(files);
       if (limits.length > 0) {
-        err(formatDetails({ issues: limits }) ?? 'Definition tree is invalid');
+        errText(formatDetails({ issues: limits }) ?? 'Definition tree is invalid');
         onExit(EXIT_VALIDATION);
         return;
       }
@@ -318,7 +343,7 @@ function buildProgram(onExit: (code: number) => void): Command {
         );
         return;
       }
-      err(formatDetails({ issues: result.issues }) ?? 'Definition tree is invalid');
+      errText(formatDetails({ issues: result.issues }) ?? 'Definition tree is invalid');
       onExit(EXIT_VALIDATION);
     });
 
@@ -366,8 +391,10 @@ function buildProgram(onExit: (code: number) => void): Command {
           );
         }
       }
-      // Write the whole tree beside --out, then swap it in, so a failure partway
-      // through leaves the previous tree untouched.
+      // Write the whole tree beside --out, then swap it in. A write failure
+      // leaves the previous tree untouched; the swap itself (remove, then
+      // rename) is not atomic, so a crash between the two can leave --out
+      // missing.
       mkdirSync(dirname(outDir), { recursive: true });
       const tempDir = mkdtempSync(join(dirname(outDir), '.factory-export-'));
       try {
@@ -418,13 +445,13 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (error instanceof CliError) {
       err(error.message);
-      if (error.detail) err(error.detail);
-      if (verbose && error.stack) err(error.stack);
+      if (error.detail) errText(error.detail);
+      if (verbose && error.stack) errText(error.stack);
       return error.exitCode;
     }
     const unexpected = error as Error;
     err(`Unexpected error: ${unexpected.message}`);
-    if (verbose && unexpected.stack) err(unexpected.stack);
+    if (verbose && unexpected.stack) errText(unexpected.stack);
     return EXIT_USAGE;
   }
 }

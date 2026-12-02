@@ -388,6 +388,64 @@ describe('factory cli', () => {
     expect(listed.stdout()).toContain('bad [31m title');
   });
 
+  it('keeps a newline or tab in a title inside one row and one column', async () => {
+    const tableLines = (output: string) =>
+      output
+        .trimEnd()
+        .split('\n')
+        .filter((line) => !line.startsWith('next cursor:'));
+
+    const baseline = captureIO();
+    const baselineCode = await main([
+      'tasks',
+      'list',
+      '--factory',
+      'demo-payments',
+      '--limit',
+      '100',
+    ]);
+    baseline.restore();
+    expect(baselineCode).toBe(0);
+    const baselineLines = tableLines(baseline.stdout());
+
+    for (const title of ['forged\nsecond row', 'tab\tseparated']) {
+      const created = captureIO();
+      const code = await main([
+        'run',
+        '--factory',
+        'demo-payments',
+        '--prompt',
+        'title injection',
+        '--title',
+        title,
+      ]);
+      created.restore();
+      expect(code).toBe(0);
+    }
+
+    const listed = captureIO();
+    const listCode = await main([
+      'tasks',
+      'list',
+      '--factory',
+      'demo-payments',
+      '--limit',
+      '100',
+    ]);
+    listed.restore();
+    expect(listCode).toBe(0);
+
+    const lines = tableLines(listed.stdout());
+    expect(lines).toHaveLength(baselineLines.length + 2);
+    const columnCount = (line: string) => line.trimEnd().split(/\s{2,}/).length;
+    const columns = columnCount(baselineLines[0] ?? '');
+    expect(columns).toBe(4);
+    for (const line of lines) {
+      expect(line).not.toContain('\t');
+      expect(columnCount(line)).toBe(columns);
+    }
+  });
+
   it('accepts the filesystem root as --out and rejects escaping paths', () => {
     expect(safeOutputPath('/', 'factory.yaml')).toBe('/factory.yaml');
     expect(safeOutputPath('/tmp/out', 'agents/a/agent.md')).toBe('/tmp/out/agents/a/agent.md');
