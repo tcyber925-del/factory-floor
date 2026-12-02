@@ -1,0 +1,786 @@
+{
+  "capture_path": "/tmp/inspect-record.json",
+  "capture_sha256": "f0af50bb4575ccf04101b5972001277f4922410ae44f4c62890180be36ef890b",
+  "capture_kind": "page-inspection",
+  "source_evidence_id": "ev_d320f94d3e2b992fc2be1d3b639a57f815b71a430c45975a9c16013cf6c96be7",
+  "capture_completeness": {
+    "status": "policy_filtered",
+    "conditions": [
+      "attach_limited",
+      "policy_filtered"
+    ],
+    "policy_filtered_sections": [
+      "dom",
+      "frames",
+      "metadata",
+      "resources",
+      "scripts",
+      "websocket_shapes",
+      "workers"
+    ],
+    "attach_limited_sections": [
+      "console_events",
+      "metadata",
+      "network_requests",
+      "websocket_connections",
+      "websocket_frames",
+      "workers"
+    ],
+    "truncated_sections": [],
+    "unavailable_sections": [],
+    "excluded": [
+      {
+        "section": "dom",
+        "reason": "unsupported_url",
+        "count": 1
+      },
+      {
+        "section": "frames",
+        "reason": "unsupported_url",
+        "count": 1
+      },
+      {
+        "section": "metadata",
+        "reason": "disallowed_origin",
+        "count": 30
+      },
+      {
+        "section": "metadata",
+        "reason": "unsupported_url",
+        "count": 2
+      },
+      {
+        "section": "resources",
+        "reason": "disallowed_origin",
+        "count": 7
+      },
+      {
+        "section": "scripts",
+        "reason": "disallowed_origin",
+        "count": 3
+      },
+      {
+        "section": "websocket_shapes",
+        "reason": "not_approved",
+        "count": null
+      },
+      {
+        "section": "workers",
+        "reason": "out_of_target_scope",
+        "count": 1
+      }
+    ],
+    "dropped_events": {
+      "scripts": 0,
+      "network_requests": 0,
+      "console_events": 0,
+      "websocket_connections": 0,
+      "websocket_frames": 0,
+      "webmcp_tools": 0,
+      "timeline_events": 0,
+      "total": 0
+    }
+  },
+  "output_directory": "/tmp/rea-scripts-overview",
+  "analysis_input": {
+    "input_path": "/tmp/rea-scripts-overview/files",
+    "format": "directory"
+  },
+  "scripts": [
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_182a2ccf3f8725fdd3f81ebe18b2752e9c9d516f7c832242c7fcd42aa1f961bb",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/Search.astro_astro_type_script_index_0_lang.zVH2PZpH.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-1-0e47156e873fb54e2ac9333d46ef05365cca6ec0bb2ce3b4ef6b57c193ce107d.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "1456ea581a64ea25d90d53a07c26a04d4342c7805617c6e477328712032a4a01",
+        "bytes": 1723,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_2faaf13f8ad6b80ed9a59d4cf09744035a6c3173ca8825bf138941604325d02c",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": false,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-2-8cd4fcda07adf7040998fb0407d88d94b288aaa67d3350fff2daa04cbb06fbab.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "e9c614f7c3e981e09271b2fc381d1d40dabced13aef9c6806d69d9b7103a86b8",
+        "bytes": 3462,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_36c359878f5ece341636e2f1981016c2d33737555e13e45424bdaecf7446b9be",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/client.DiRFtPUA.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-3-209c249029268eb7c17536ce9fb8ffa77a35f2e2d6435d1ff8b76a99c3788bb0.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "2845d258699bd4a561fdcdd93be3efe1d633762f615762d9084b661d58714ca5",
+        "bytes": 180635,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_3b7d1b2a7935b03d9e94e2944dd87cd5af1342db65f3b255a0cf8170df38fbee",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/ui-core.2DTkVPrd.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-4-3a421177af9f43555712490662cb41baf9f2b020339c0f90bd221bb139898714.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "53afdaa6ac731c0f14507e7bbb6f8b513a7320c594ef41e9441c65fb0d32b9d0",
+        "bytes": 72959,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_432b4b4ef424f899a2eac5fe6fa372975df9d2f53bd5b32c3f641e40092891c9",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": false,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-5-ea71a2788c110005785099ab1815dc49a0870849fa9cda5204cf4b33b4bac81b.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "31b21cbdbdf0ba503044a422055d771e35f832db064329a9b27d85604d264e15",
+        "bytes": 2139,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_46185a455d6a095d8d365931432738e314dfc9ffd41dcb4ba7d99e1fed700a85",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/ArticleImageLightbox.astro_astro_type_script_index_0_lang.3bDx_pZ9.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-6-a24558ed6b615186fde207dd1a31304f9b9a6c731f251b83e6bd54fd066ffa99.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "ab30d7db4b0e4f5a76b604a576ef0028c686ce34f646eec94b006a7649b82031",
+        "bytes": 4406,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_4a3a90c82177291997e0fd33ea95a97937f04b86d09bfc0996249549b79dfaf5",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-7-395976ee631cd4e8f6aca60b923c33f428d3e6f62fa546d0d271e34bcd4591d6.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "0fbc3e5e8c0f35e663036ad7e9cf4a81cb9d8bfbf8bb9e38c8b5e5b97e09024c",
+        "bytes": 3085,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_548bcf3fd6077393dbc3e9b7ee4d80985393efbee44e79d9b1f6755fa13686ed",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-8-0833e0fa7d15a9b20b590f806516e01bdf95d1f49c3a7069383be190e52ffd75.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "bfe31cc19010c294cd7c58994f5e989d55cf83068f4c02ddc774746d79eea405",
+        "bytes": 2737,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_553ed83e8082e5607b2e93f4a1b03224c880960e157db875b4b0a2bf3cf1b978",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-9-13989a9865c855ed799ce7ab5249343b0ec88d7b331ce59c25920fecd4b9b0a5.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "5399575bec3078beca6aabfc8e4de7fdbadc1c131ae438abbe3d5087fc68696f",
+        "bytes": 715,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_64fcb3a4055179087f903ff2e94b841eeead2d4f4f88f73bfd596114b79fb07c",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/space-separated-tokens.Bw3GVBPa.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-10-3c522e7dc6d2804983baef9de8071e9cfcaba314bd503abaa554172d741e4726.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "b3890603fada4b3db3f384b7483c66f6ace869423edece5038bd9fc9bc9922ff",
+        "bytes": 18006,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_6665af5af0970741a262cdc6b600ef3d781c2a0a0930e64eaeb5fd69f1f37b06",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": false,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/1c057db7ac183f56/script.js",
+      "content": {
+        "state": "exported",
+        "relative_path": "origins/07a401a0fbb7c7f945f37278cd0518021db2d139970aa232fb6acdd351aa07c1/1c057db7ac183f56/script.js",
+        "layout": "url-path",
+        "layout_reason": null,
+        "sha256": "d1078cb677b3fc0af4e16605de483fc5c53f5747441117c8a8929d9b82ab0e01",
+        "bytes": 20277,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_6cfd96a809329edcf9e01e84ed0b07944078496ea3204d74713af14b50e3fa4e",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-12-7bc305a3bfe354d55e22ae734e623426cd5df31f13cfb6f2ff630287d0cdd340.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "9d53bdf1619d240e72ba9d7f30076e906a94952e8fb2e7fb249145e62916a9b4",
+        "bytes": 766,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_724fba73979547c5b5b5d10dc64c260e7bbe2abda378f18d50532a9f0ddaf794",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/react-dom.B7D7ba7P.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-13-2f944bcdad148560d222ea9095b0371a5a8ac546061f43158d7962cfd34c8dc4.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "2cdbbe539d8430632005446bd0d531356e009a1768e961eaaa5d73ba4a84af00",
+        "bytes": 11046,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_7ab9fb773e73607aa133bcb5fba8bf63cd002d76f0443a662603455434532edc",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/MobileTableOfContents.astro_astro_type_script_index_0_lang.BcSo_yiZ.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-14-b6d620d20157796f29844e4045d5d935bbf6ad249072fd9fe1e998a3b2e9c94d.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "46881d4079d132f11101e475da09e9c7867cf7adcfd1f4449b3e11fdf0499493",
+        "bytes": 659,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_7af3523d33d50e140b7f794abb33ab404f6fb2789fbfad9becfdc2424afa8817",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": false,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-15-0c5ed7b750398f2075944a5806ceb929be300620bd60abdc1835c6c650081ab8.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "c486ff3daec552c840bb88a1c2372161c429c8223c792f24b78d06a4e0180b3f",
+        "bytes": 321,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_838ada3e26777fc0d57e65fcf17f15c5309200bf9a74416745a3889c8891ac1a",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": false,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-16-54ee11a702734f489092bff414e0c75f527bf10e35c212199b97754d5fe32801.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "257895eb9d88355b32b9c6f12ca077a2b57e6709f73d9120587552a78e4d077f",
+        "bytes": 10509,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_86bae866219fb5125060b201acaa3d93bdfdeafd0ac02cae0fb647d42dbc9891",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/TableOfContents.astro_astro_type_script_index_0_lang.Csloo1VZ.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-17-526e4f48beaafe828e6f2ab393a10879ce37d52bdb52e40bcff5f32eb4421e40.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "78da57e462dbccaf3ec88c2265ce64280b81bfa02fb6e2aedfda9eb04c619105",
+        "bytes": 73,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_8c6ab97bf46b49afba747d180d4cc76b66d48142d19aea195df5bbe44a8112af",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/preload-helper.DHhhL8Zf.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-18-beb6eb390bb5b1184e874a91757db6d59611f8ccc66976922babdbf6ba21e60d.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "616967e76046f7a294c7ad1643f1ab9993561d942fd47c439a02f58b0569e70c",
+        "bytes": 1665,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_92eec51e87802afc0e60af62ddc694a2baf169462ea23e26cee991d916ae8970",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/KapaChatLauncher.Cl0uxJ0n.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-19-df05c1a82f3ccdc54a0a52d0f19b91065adb0cdbe8bddbe4057410cbe5d0eb86.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "d36a904a049bf63c7f59a7275e9e4db5e95391db62f08279e1e0018320598174",
+        "bytes": 377476,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_936d74ec9e06a132d2788a380db7149d016498cf0959b0192d3c70c0f01148ba",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-20-452452d318a8a91ab8a0d9d9fe80cd69998af818662449702f677fa1cd1dc731.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "84fe3cb14cb04c05f2836daabe974e0bf718200f0c7cf74a11b3c2fe6bc69383",
+        "bytes": 431,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_a6fcf825452648c0fc3cf6a5e986a22b89d4cd221bc0b667aae374ad0b1e98b4",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/starlight-toc.CTCQXEge.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-21-8dfd06a127c3414a5d666e02e4e838a9b67335fb4c6500228c8362cc3d1320b8.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "2a08da9f380dd1395e0072dbd1b35e1e2b0af6072f0e40417865318271f9b342",
+        "bytes": 1981,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_a7d6119b54cb15591eca368872b9089af977ef0f76def42944f8ad550b23dd64",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/rolldown-runtime.XKyaHtl9.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-22-163f231f8838dfcb0dc0c02a12bb9f8fa4cc068782fdde87a2003c5a271cfb6b.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "548d1dbf321e7d2ae804fcc158b588706a7c52f8ca175de1490c6ccb4dbe55b7",
+        "bytes": 726,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_ad7f233392003618356df0cadf691a51b1459a83975ff3598da4a0bdeff746d2",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-23-5f268f4374b134fab480dadfb971196bd23eec14bf2ac01118381d5124579415.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "7cad3e14ad4e5a3dc175dbca586e374a066f195fa4ff339826b9386836edf46f",
+        "bytes": 2301,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_af0e2cc00b87bdfa4f75672e0a937bb04d4bf558eeba68920fdf10d777052470",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-24-2e9649139aaea3cc44181c6a6668b24fd5068d09822a4fdadbd66f46a88be8a0.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "560ae070a06f20cdd7a622c9e9f12fd55cba60707094a2e462d15d7c1328b93a",
+        "bytes": 755,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_c90a7f559d9f5a8d029a9856c22fda79115dd52ce13bcf930a39e4addca2dfaf",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": false,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-25-7ece8279a5502addea0b2a101653d812581d3be8b1d8055458809f87d05bc8f3.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "556a395a9e1aa928fa9d280ca5e029f5c2a279aa087f015402e9c056e808e600",
+        "bytes": 967,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_ccd60a2dbdc5a44a8ff19dfa1eda4f9a98c8a5b46f93494d3cb443c10cfe48ae",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": false,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-26-91ccac42cbcc0d65b696e19a4f303e9ff86693d90f02c55a2f9c6320ae8ddcbe.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "508ac5a9c6a2b6303738a6bd98729a8e0dcdfb463bb56f7ecb4a374263057994",
+        "bytes": 4896,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_ccda3898143d5eddf2b2be6c6b026b8123f2d88ecc8954ec03768e57b8ae5a0d",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-27-9e81f459ead0afd5861e85ed3b8df127d00be17557f6cee04e7ea89d7a00ff7a.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "f04c5609f9c7ccce6fb96a5f5bde7fce2859737bbacc19b2ef34304a683456f6",
+        "bytes": 740,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_d1eadd660c258c93434f769797d0a4dd4fd4210e01573fcbd49ae9510ce97b38",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/MermaidControls.astro_astro_type_script_index_0_lang.D9viLZl9.js?dpl=dpl_hesDVFKoDxBpT7UaMgQyno8tdFqT",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-28-88b0b8bb9c0d3fa078fe94c0a269e2e1d1635997f2fbdceb5db12403277cc0f2.js",
+        "layout": "isolated",
+        "layout_reason": "URL query, fragment, or credentials cannot select a canonical local module.",
+        "sha256": "bc4adae380408efd1b752592b04880450c48a9d6602cf82a725e5b43ec101439",
+        "bytes": 15645,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_d4485b4943876ced9c45e1c7d6bf0c580425f180fcc61a4e2868eac65e7c28e8",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/ec.0vx5m.js",
+      "content": {
+        "state": "exported",
+        "relative_path": "origins/07a401a0fbb7c7f945f37278cd0518021db2d139970aa232fb6acdd351aa07c1/_astro/ec.0vx5m.js",
+        "layout": "url-path",
+        "layout_reason": null,
+        "sha256": "182e98b9acfcfd358ea486967bd17dcaddd5930b8d092bc0653fd26ddbb11e37",
+        "bytes": 2523,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_d52d4af6ce3c44f42fe1a09d93bb90cd56be70f973fe822ea5c82708aa3dccf5",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": false,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/factories/",
+      "content": {
+        "state": "exported",
+        "relative_path": "isolated/source-30-72a4d40b16b89bf3a77f6777b3aa64b4a6a18bd6408e40c4d635dcf5c049d18a.js",
+        "layout": "isolated",
+        "layout_reason": "URL path is not an ordinary portable JavaScript module path.",
+        "sha256": "321b4f657afbf8ba49518e6ab4cbad07ea967d0b4c68f71c7deed05ed09c1187",
+        "bytes": 16,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    },
+    {
+      "source": {
+        "kind": "page-script",
+        "script_key": "scr_d6f6915faf0cdeabf9717f2f3df2658c8d498fe9dedcf22d9696969915e02f71",
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "is_module": true,
+        "language": "JavaScript",
+        "source_map_url": null
+      },
+      "url": "https://docs.warp.dev/_astro/page.DwYsFCDb.js",
+      "content": {
+        "state": "exported",
+        "relative_path": "origins/07a401a0fbb7c7f945f37278cd0518021db2d139970aa232fb6acdd351aa07c1/_astro/page.DwYsFCDb.js",
+        "layout": "url-path",
+        "layout_reason": null,
+        "sha256": "133f3a4921a7b80f0bff17691dec6aa8ad0714ad9e92f59b387ef5744cdf8b29",
+        "bytes": 7827,
+        "media_type": "text/javascript",
+        "redacted": null,
+        "representation": "debugger-source-utf8"
+      }
+    }
+  ],
+  "limitations": [
+    "Observation starts when REA attaches; prior network and console activity is unavailable.",
+    "Worker targets are a final inventory snapshot, not worker-session observation. Their attached flag describes any debugging client; this page-session collector does not observe worker network, console, or script events, and short-lived workers may be absent from the snapshot.",
+    "Raw network headers, bodies, cookies, storage values, console objects, and WebSocket payloads are never retained; explicitly requested primitive console text is retained verbatim, while payload captures retain value-free shapes.",
+    "Source maps are reported only as declarative URLs and are not fetched.",
+    "URL-less scripts and console events without an allowed source URL are excluded because their origin cannot be proven.",
+    "CDP discovery could not establish the target's debugger attachment state.",
+    "Only script bytes retained in this capture are exported. Sources are not refetched or executed, and a response or Debugger source does not prove execution.",
+    "Ordinary unambiguous URL paths preserve relative module layouts by origin, including case-distinct spellings. Query variants, exact path collisions, file/directory prefixes, inline sources, and unrepresentable paths are isolated. A case-distinct pair is isolated only when the destination filesystem cannot store both spellings; the record names that pair. Browser module relationships of isolated paths remain unknown.",
+    "Local JavaScript analysis does not implement browser import maps, root-relative URL resolution, remote URL loading, or browser runtime behavior. It may strip import queries and fragments; isolated variants are not canonical targets.",
+    "Source-map declarations are retained as metadata. No source maps or missing dependencies are fetched or reconstructed.",
+    "Scenario response bytes preserve the output of Playwright's Response.body() API; any source-body provenance caveat from the capture is retained in this manifest. Debugger sources are the exposed text encoded as UTF-8. Redacted bytes are exported exactly as retained, and may no longer parse as JavaScript."
+  ]
+}
