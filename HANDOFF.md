@@ -261,10 +261,11 @@ start".
 - Measured gates on the record branch, based on `main` at `9ad43f0`: typecheck exit 0, lint exit 0, **984 tests in
   79 files**, build exit 0, **40 E2E tests** (system-Chromium override), Python SDK 4 passed, CLI
   `--help` exit 0, production smoke OK.
-- Phase 6 known limits: the SDKs have no `runs.get`, so a prompt cannot be read through them;
-  `factory help` exits 1; `validate` does not apply the apply route's file-count and size limits;
-  `export` writes in place and leaves stale files; there is no v1 benchmarks route; the MCP HTTP
-  endpoint is stateless; and the Python suite is not wired into CI.
+- Phase 6 known limits: there is no v1 benchmarks route; the MCP HTTP endpoint is stateless; and
+  the Python suite is not wired into CI. Five further limits that the first record listed — no
+  `runs.get` in either SDK, no Python `scorers`, `factory help` exiting 1, `validate` ignoring the
+  apply route's limits, and `export` leaving stale files — were fixed by #80 and #84 and are
+  recorded under "Resolved after this record" in `docs/PHASE_6_ACCEPTANCE.md`.
 
 ## 13. Recovery
 - Remove remote: `git remote remove origin` (local only).
