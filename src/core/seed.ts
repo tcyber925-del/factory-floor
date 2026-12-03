@@ -888,7 +888,9 @@ function materializeSeededPrBranches(
  * The demo history attached to work items that have no Phase 2 PR of their own.
  * Each block covers fifteen consecutive days so the work item's earliest run
  * stays near its PRs and the dashboard's kickoff→merge cycle times are not
- * stretched across the whole ninety-day window.
+ * stretched across the whole ninety-day window. The blocks are staggered so
+ * every demo factory has a full series inside the dashboard's default trailing
+ * thirty days, while the earliest block still starts ninety days ago.
  */
 interface HistoryBlock {
   workItemId: string;
@@ -922,7 +924,7 @@ const historyBlocks: HistoryBlock[] = [
   },
   {
     workItemId: 'wi_demo_6',
-    startDay: 45,
+    startDay: 25,
     repository: 'webapp',
     stages: ['IMPLEMENT', 'REVIEW', 'VERIFY'],
     agents: ['implementer', 'ux-reviewer', 'verifier'],
