@@ -11,24 +11,37 @@ const WORK_ITEM_UID = 'a1b2c3d4-0001-4000-8000-000000000001';
 
 // Inline query failures are plain <p> elements, so `role="alert"` alone misses
 // them. Keep this list aligned with the route error copy.
-const ERROR_COPY = /Something went wrong|Could not load|Failed to load|not found/i;
+const ERROR_COPY =
+  /Something went wrong|Could not load|Failed to load|(?:Run|Work item|Factory|Agent) not found/i;
 
 type Cookies = Awaited<ReturnType<ReturnType<Page['context']>['cookies']>>;
 
-// The demo account is clicked once, in `capture login`, and the resulting
-// session is replayed into each later context.
 let sessionCookies: Cookies = [];
 
 test.describe.configure({ mode: 'serial' });
 test.use({ viewport: VIEWPORT });
+
+// Log in once per run, including a filtered run such as
+// `-g 'capture dashboard'`. The `request` fixture shares the web server's
+// origin, so its session cookie is valid for the page contexts below.
+test.beforeAll(async ({ request }) => {
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  const response = await request.post('/api/app/login', {
+    data: { email: 'ada@acme.dev', password: 'factory' },
+  });
+  expect(response.ok(), `demo login failed with ${response.status()}`).toBe(true);
+  sessionCookies = (await request.storageState()).cookies;
+});
 
 test.beforeEach(async ({ page }) => {
   if (sessionCookies.length > 0) await page.context().addCookies(sessionCookies);
 });
 
 async function capture(page: Page, name: string) {
-  await expect(page.getByText(ERROR_COPY)).toBeHidden();
-  await expect(page.getByRole('alert')).toBeHidden();
+  // Count assertions avoid strict-mode failures when a page renders more than
+  // one matching node, and still fail cleanly when any error copy is visible.
+  await expect(page.getByText(ERROR_COPY)).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 
   const path = join(OUTPUT_DIR, `${name}.png`);
   await page.screenshot({ path, fullPage: true });
@@ -39,9 +52,11 @@ async function capture(page: Page, name: string) {
   );
 }
 
-async function captureRoute(page: Page, name: string, route: string, ready: Locator) {
+async function captureRoute(page: Page, name: string, route: string, ready: Locator | Locator[]) {
   await page.goto(route);
-  await expect(ready).toBeVisible();
+  for (const locator of Array.isArray(ready) ? ready : [ready]) {
+    await expect(locator).toBeVisible();
+  }
   await capture(page, name);
 }
 
@@ -60,31 +75,49 @@ function firstRunUid(payload: unknown): string {
   return run.uid;
 }
 
-test('capture login', async ({ page }) => {
-  mkdirSync(OUTPUT_DIR, { recursive: true });
+test('capture login', async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: test.info().project.use.baseURL,
+    viewport: VIEWPORT,
+  });
+  const page = await context.newPage();
 
-  await page.goto('/login');
-  await expect(page.getByRole('heading', { name: 'Sign in to Factory' })).toBeVisible();
-  await capture(page, 'login');
-
-  await page.getByRole('button', { name: /Ada Lovelace/ }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: 'Waiting on you' })).toBeVisible();
-  sessionCookies = await page.context().cookies();
+  try {
+    await page.goto('/login');
+    await expect(page.getByRole('heading', { name: 'Sign in to Factory' })).toBeVisible();
+    await capture(page, 'login');
+  } finally {
+    await context.close();
+  }
 });
 
 test('capture home', async ({ page }) => {
-  await captureRoute(
-    page,
-    'home',
-    '/',
+  const factories = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Factories' }) });
+
+  await captureRoute(page, 'home', '/', [
     page.getByText('Add idempotency keys to refunds', { exact: true }).first(),
-  );
+    page.getByText('Spec Review', { exact: true }).first(),
+    factories.getByText('Ship payments changes with reviewed pull requests.', { exact: true }),
+  ]);
 });
 
 test('capture dashboard', async ({ page }) => {
+  const stats = page
+    .locator('section')
+    .filter({ has: page.getByText('Open work items', { exact: true }) });
+  const recent = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Recent work' }) });
+
   await page.goto('/factories/demo-payments');
   await expect(page.getByTestId('metric-total-runs')).toHaveText(/^[1-9]\d*$/);
+  await expect(stats.getByText(/^[1-9]\d*$/)).toHaveCount(4);
+  await expect(page.getByRole('link', { name: 'Open definition' })).toBeVisible();
+  await expect(recent.getByText('Add idempotency keys to refunds', { exact: true })).toBeVisible();
+  await expect(page.getByText('labeled-issue', { exact: true })).toBeVisible();
+  await expect(page.getByText('sentry-alerts', { exact: true })).toBeVisible();
   await capture(page, 'dashboard');
 });
 
