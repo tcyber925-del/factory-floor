@@ -46,6 +46,15 @@ are not committed. The issue permits only JSON evidence, so the committed export
 manifest and the committed trace artifact is the resolver output. Their paths and hashes are recorded
 inside those JSON files.
 
+Raw DOM and accessibility payloads were not committed. They reproduce documentation copy and inline
+SVG, which the repository forbids. Each `capture-*.json` file is a derived structural summary: it
+keeps the capture URL, the SHA-256 of the original raw bundle, the DOM and accessibility SHA-256
+values, element/heading/script/SVG/anchor counts, the anchor hrefs, and the resolved link targets.
+Page text and inline markup were removed. The factory-as-code capture alone had 148 inline SVG
+elements, none of which is committed. The event-listener evidence keeps the script URL, byte count,
+and hash but not the script source text; the page-inspection summary and target list keep URLs and
+counts but not the page title. The findings below are written in our own words from the raw capture.
+
 ## Captures
 
 ### Capture 1 — Factories overview
@@ -53,16 +62,14 @@ inside those JSON files.
 - **Target:** `https://docs.warp.dev/factories/`
 - **Command:** `REA_BROWSER_NO_SANDBOX=true rea capture-browser-scenario /tmp/scenario-overview.json --evidence_output docs/evidence/rea/capture-overview.json`
 - **Evidence:** `docs/evidence/rea/capture-overview.json`
-- **Findings:** The page title is "Warp Factories overview | Warp" and the page was last updated
-  2026-12-02. The capture observed 41 requests and 41 responses across 11 origins; 23 requests went
-  to `docs.warp.dev`. Across all origins there were 23 scripts and 6 stylesheets. The other origins
-  were fonts, an embedded YouTube thumbnail, Google, RudderStack analytics, and the Kapa AI widget.
-  The DOM was 161,740 bytes and the accessibility tree was 29,646 bytes (698 lines). The visible
-  outline is work items; foreman and factory workers; stages and checkpoints; factory definition;
-  work sources; execution; and evaluate/improve. The documentation navigation groups factories into
-  Overview, Factory configuration, Factory workers, Factory Blueprints, Connect work intake,
-  Integrations, Webhooks, API & SDKs, Harnesses, Infrastructure, Measure & improve, and related
-  groups.
+- **Findings:** The capture observed 41 requests and 41 responses across 11 origins; 23 requests
+  went to `docs.warp.dev`. Across all origins there were 23 scripts and 6 stylesheets. The other
+  origins were fonts, an embedded YouTube thumbnail, Google, RudderStack analytics, and the Kapa AI
+  widget. The DOM was 161,740 bytes and the accessibility tree was 29,646 bytes (698 lines). The
+  page outline covers work items, the foreman and workers, stages and checkpoints, the factory
+  definition, work sources, execution, and evaluation/improvement. The documentation navigation
+  groups factories into overview, configuration, workers, blueprints, intake, integrations,
+  webhooks, API/SDKs, harnesses, infrastructure, measurement, and support.
 - **Limitations:** One controlled replay at 1280x720; the page was not authenticated. The only
   console error was a 404 for `https://proxy.kapa.ai/`, caused by the third-party Kapa widget, not
   by the documentation content. Network capture begins at navigation, so no earlier activity is
@@ -73,16 +80,16 @@ inside those JSON files.
 - **Target:** `https://docs.warp.dev/factories/factory-as-code/`
 - **Command:** `REA_BROWSER_NO_SANDBOX=true rea capture-browser-scenario /tmp/scenario-factory-as-code.json --evidence_output docs/evidence/rea/capture-factory-as-code.json`
 - **Evidence:** `docs/evidence/rea/capture-factory-as-code.json`
-- **Findings:** The page title is "Factory definition as code | Warp". The capture observed 40
-  requests and 40 responses, a 401,509-byte DOM, and a 165,423-byte accessibility tree (3,702
-  lines). The page states that a factory definition is a versioned tree of YAML and Markdown files
-  rooted at `factory.yaml`, that keys are case-sensitive, and that blueprints call the factory's
-  configured agents *workers*. The page has 64 headings. Its `factory.yaml` reference enumerates
-  `blueprint`, `alias`, `credentialStrategy`, `restrictFollowupsToStarter`,
-  `allowServiceAccountFollowups`, `automations`, `github`, `codeForges`, `repositories`,
-  `benchmarkRepoSubstitutions`, `secrets`, `networkPolicy`, `mcpServers`, `cloudProviders`,
-  `integrations`, compatibility fields, `scorerDefaults`, `selfImprovement`, and `agentDefaults`.
-- **Limitations:** One viewport and no interaction with the page's copy or code tabs. The large
+- **Findings:** The capture observed 40 requests and 40 responses, a 401,509-byte DOM, and a
+  165,423-byte accessibility tree (3,702 lines). The DOM had 5,931 elements and 78 `h1`–`h6`
+  headings. The page describes a factory definition as a versioned YAML/Markdown tree rooted at
+  `factory.yaml`; keys are case-sensitive, and blueprints refer to configured agents as workers.
+  Its `factory.yaml` reference enumerates `blueprint`, `alias`, `credentialStrategy`,
+  `restrictFollowupsToStarter`, `allowServiceAccountFollowups`, `automations`, `github`,
+  `codeForges`, `repositories`, `benchmarkRepoSubstitutions`, `secrets`, `networkPolicy`,
+  `mcpServers`, `cloudProviders`, `integrations`, compatibility fields, `scorerDefaults`,
+  `selfImprovement`, and `agentDefaults`.
+- **Limitations:** One viewport and no interaction with the page's text or code tabs. The large
   accessibility tree is a property of the long schema reference, not extra product evidence.
 
 ### Capture 3 — Factory workers
@@ -90,12 +97,11 @@ inside those JSON files.
 - **Target:** `https://docs.warp.dev/factories/factory-agents/`
 - **Command:** `REA_BROWSER_NO_SANDBOX=true rea capture-browser-scenario /tmp/scenario-factory-agents.json --evidence_output docs/evidence/rea/capture-factory-agents.json`
 - **Evidence:** `docs/evidence/rea/capture-factory-agents.json`
-- **Findings:** The page title is "Factory workers | Warp", last updated 2026-12-01. The capture
-  observed 40 requests and 40 responses, a 153,716-byte DOM, and a 25,452-byte accessibility tree
-  (584 lines). The outline is the default workers; the foreman; stage responsibilities for triage,
-  planning, implementation, and review; built-in skills; and configuring and extending workers. The
-  page separates stage procedure, required inputs, outputs, transitions, and gates in the blueprint
-  from instructions that apply across stages in the worker definition.
+- **Findings:** The capture observed 40 requests and 40 responses, a 153,716-byte DOM, and a
+  25,452-byte accessibility tree (584 lines). The outline covers the default workers, the foreman,
+  the triage/planning/implementation/review responsibilities, built-in skills, and worker
+  configuration and extension. The blueprint owns each stage's procedure, inputs, outputs,
+  transitions, and gates; the worker definition holds guidance shared across stages.
 - **Limitations:** Documentation only. No authenticated worker configuration or model selection was
   observed.
 
@@ -104,14 +110,12 @@ inside those JSON files.
 - **Target:** `https://docs.warp.dev/factories/automations/`
 - **Command:** `REA_BROWSER_NO_SANDBOX=true rea capture-browser-scenario /tmp/scenario-automations.json --evidence_output docs/evidence/rea/capture-automations.json`
 - **Evidence:** `docs/evidence/rea/capture-automations.json`
-- **Findings:** The page title is "Factory automations | Warp", last updated 2026-12-01. The
-  capture observed 40 requests and 40 responses, a 166,349-byte DOM, and a 33,172-byte
-  accessibility tree (793 lines). The outline is how matching works; filters do not control access;
-  what each source can filter on; editing filters; filters in definitions as code; targeting a
-  blueprint stage; payload filters for webhook triggers; and troubleshooting. The page states that
-  an automation starts work from a trigger, filters narrow which events start work, and the target
-  selects a worker or a blueprint stage. Automation filters decide whether an event enters the
-  workflow; blueprint transitions decide what happens between stages.
+- **Findings:** The capture observed 40 requests and 40 responses, a 166,349-byte DOM, and a
+  33,172-byte accessibility tree (793 lines). The outline covers matching, the distinction between
+  filtering and access control, per-source filter fields, editing filters, filters in definition
+  files, targeting a blueprint stage, webhook payload filters, and troubleshooting. An automation
+  combines a trigger, a filter set, and a target; the filter admits an event, and the blueprint's
+  transitions govern later stages.
 - **Limitations:** The capture observed the documentation, not a live event delivery. Filter
   behaviour is described by the page and was not exercised against a factory.
 
@@ -124,8 +128,8 @@ inside those JSON files.
   232,453 visited AST nodes. It produced one route-inventory candidate, one endpoint candidate
   (`astro-island`, low confidence), and four inferences: React twice at medium confidence, Next.js
   once at high confidence, and the endpoint candidate. The React and Next.js fingerprints may come
-  from embedded documentation widgets rather than the documentation shell; the page's assets and
-  class names are Astro (`_astro/`). Completeness is `partial` because the semantic alias-selection
+  from embedded documentation widgets rather than the documentation shell; the page's asset paths
+  use Astro's `_astro/` directory. Completeness is `partial` because the semantic alias-selection
   budget (512) was reached on two scripts.
 - **Limitations:** Static analysis only; REA does not execute captured JavaScript. Route inventory
   coverage is partial and endpoint candidates are not proof of network execution. The semantic
@@ -205,19 +209,19 @@ Warp's internal architecture. The useful findings are:
    execution, and evaluation through scorers, benchmarks, and self-improvement.
 3. **Factory definitions are code.** The definition is a versioned YAML/Markdown tree rooted at
    `factory.yaml`; the page enumerates the top-level configuration fields, including blueprints,
-   agents, automations, runners, model routers, benchmarks, scorers, skills, and webhooks. Most of
-   the documented `factory.yaml` fields are present in the vendored `v1alpha1` `factory.schema.json`.
+   agents, automations, repositories, code forges, secrets, network policy, MCP servers, cloud
+   providers, integrations, scorer defaults, self-improvement, and agent defaults. Most of the
+   documented `factory.yaml` fields are present in the vendored `v1alpha1` `factory.schema.json`.
    One divergence is worth recording: the docs list `blueprint` as a `factory.yaml` field and
-   `agent.schema.json` refers to "when factory.yaml declares a blueprint", but
-   `factory.schema.json` does not declare `blueprint` and sets `additionalProperties: false`.
-   That is a mismatch between the public docs and the vendored schema copy, not something this
-   capture resolves.
+   `agent.schema.json` refers to a factory that declares a blueprint, but `factory.schema.json`
+   does not declare `blueprint` and sets `additionalProperties: false`. That is a mismatch between
+   the public docs and the vendored schema copy, not something this capture resolves.
 4. **Workers and blueprints are separate concerns.** Worker definitions select models, harnesses,
    tools, and shared instructions; blueprints assign stages, transitions, and gates. The clone's
    split between agent definitions and lifecycle stages follows that distinction.
-5. **Automations are trigger + filter + target.** Filters decide whether an event enters the
-   workflow; blueprint transitions decide what happens after entry. Filters do not control access.
-   Webhook triggers have their own payload-filter reference.
+5. **Automations are trigger + filter + target.** The filter admits an event; the blueprint's
+   transitions govern later stages. Filtering is separate from access control. Webhook triggers have
+   their own payload-filter reference.
 6. **The static bundle is an Astro/React documentation shell, not the product.** The bundle analysis
    found 31 scripts, one route candidate, and vendor fingerprints for React and Next.js. Those
    fingerprints are not evidence that the factory product uses those frameworks; they may come from

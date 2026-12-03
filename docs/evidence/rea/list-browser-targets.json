@@ -1,1 +1,68 @@
-{"evidence_id":"ev_c043d32bfe77559b25d3339586e6b4b5388d1ddad893938c41b34f444ce63ddd","evidence_format":2,"subject":{"identity":{"kind":"unknown","reason":"not-observed"},"name":null,"local_path":null},"provider":{"id":"rea-cdp-browser","name":"REA Chrome DevTools Protocol observation provider","version":"2"},"analysis_profile":null,"predicate_type":"rea.browser-target-list","operation":"list_browser_targets","parameters":{"cdp_endpoint":"http://127.0.0.1:9222","allowed_origins":[]},"raw_result":null,"normalized_result":{"browser":{"product":"Chrome/156.0.8078.108","protocol_version":"1.3","revision":"537.36 (@730482a940ce25ae7cf051320d8340e793acf8b9)","user_agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36","js_version":"15.6.75.63"},"targets":[{"target_id":"BA5FC0623707A3CB51FE7C996AF65028","type":"page","title":"Warp Factories overview | Warp","url":"https://docs.warp.dev/factories/","origin":"https://docs.warp.dev","attached":null}],"excluded":{"disallowed_origin":0,"unsupported_url":1,"non_page":4},"limitations":["All page targets with supported HTTP(S) URLs and a validated CDP transport are listed.","CDP discovery could not establish debugger attachment state for one or more targets."]},"confidence":"observed","authority":"external-service","environment":{"id":"Chrome/156.0.8078.108@537.36 (@730482a940ce25ae7cf051320d8340e793acf8b9)","platform":"unknown","architecture":"unknown","isolation":"none"},"limitations":["All page targets with supported HTTP(S) URLs and a validated CDP transport are listed.","CDP discovery could not establish debugger attachment state for one or more targets.","Browser host platform and architecture were not observed."],"relationship_coverage":null,"locations":[],"evidence_links":[]}
+{
+  "evidence_id": "ev_c043d32bfe77559b25d3339586e6b4b5388d1ddad893938c41b34f444ce63ddd",
+  "evidence_format": 2,
+  "subject": {
+    "identity": {
+      "kind": "unknown",
+      "reason": "not-observed"
+    },
+    "name": null,
+    "local_path": null
+  },
+  "provider": {
+    "id": "rea-cdp-browser",
+    "name": "REA Chrome DevTools Protocol observation provider",
+    "version": "2"
+  },
+  "analysis_profile": null,
+  "predicate_type": "rea.browser-target-list",
+  "operation": "list_browser_targets",
+  "parameters": {
+    "cdp_endpoint": "http://127.0.0.1:9222",
+    "allowed_origins": []
+  },
+  "raw_result": null,
+  "normalized_result": {
+    "browser": {
+      "product": "Chrome/156.0.8078.108",
+      "protocol_version": "1.3",
+      "revision": "537.36 (@730482a940ce25ae7cf051320d8340e793acf8b9)",
+      "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+      "js_version": "15.6.75.63"
+    },
+    "targets": [
+      {
+        "target_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "type": "page",
+        "url": "https://docs.warp.dev/factories/",
+        "origin": "https://docs.warp.dev",
+        "attached": null
+      }
+    ],
+    "excluded": {
+      "disallowed_origin": 0,
+      "unsupported_url": 1,
+      "non_page": 4
+    },
+    "limitations": [
+      "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed.",
+      "CDP discovery could not establish debugger attachment state for one or more targets."
+    ]
+  },
+  "confidence": "observed",
+  "authority": "external-service",
+  "environment": {
+    "id": "Chrome/156.0.8078.108@537.36 (@730482a940ce25ae7cf051320d8340e793acf8b9)",
+    "platform": "unknown",
+    "architecture": "unknown",
+    "isolation": "none"
+  },
+  "limitations": [
+    "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed.",
+    "CDP discovery could not establish debugger attachment state for one or more targets.",
+    "Browser host platform and architecture were not observed."
+  ],
+  "relationship_coverage": null,
+  "locations": [],
+  "evidence_links": []
+}
