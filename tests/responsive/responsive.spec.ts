@@ -88,6 +88,21 @@ test('at 390 px the header opens a drawer with the sidebar destinations', async 
   await expect(page.getByRole('heading', { level: 1, name: 'Payments' })).toBeVisible();
 });
 
+test('at 390 px the primary action is icon-only', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto('/');
+
+  const action = page.getByRole('button', { name: 'New work item' });
+  await expect(action).toBeVisible();
+  await expect(action.locator('svg')).toBeVisible();
+  expect(await action.evaluate((element) => (element as HTMLElement).innerText.trim())).toBe('');
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(await action.evaluate((element) => (element as HTMLElement).innerText.trim())).toBe(
+    'New work item',
+  );
+});
+
 test('the sidebar is visible at 1440 px and hidden at 390 px', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
