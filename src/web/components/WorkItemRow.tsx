@@ -8,7 +8,7 @@ export default function WorkItemRow({ item }: { item: WorkItem }) {
   return (
     <Link
       to={`/work-items/${item.uid}`}
-      className="flex items-start justify-between gap-4 rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-4 hover:border-[var(--accent)]"
+      className="flex min-w-0 items-start justify-between gap-4 rounded-xl border border-[var(--hairline)] bg-[var(--panel)] p-4 hover:border-[var(--accent)]"
     >
       <div className="min-w-0">
         <p className="truncate font-medium">{item.title}</p>

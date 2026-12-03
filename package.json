@@ -27,7 +27,8 @@
     "db:migrate": "tsx src/db/migrate-cli.ts",
     "mcp": "tsx src/mcp/stdio.ts",
     "cli": "tsx src/cli/index.ts",
-    "test:a11y": "playwright test --config=playwright.a11y.config.ts"
+    "test:a11y": "playwright test --config=playwright.a11y.config.ts",
+    "test:responsive": "playwright test --config=playwright.responsive.config.ts"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.2",
