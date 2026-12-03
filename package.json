@@ -21,6 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "screenshots": "playwright test --config=playwright.screenshots.config.ts",
     "setup:browsers": "playwright install chromium",
     "schemas:fetch": "node scripts/fetch-schemas.mjs",
     "db:migrate": "tsx src/db/migrate-cli.ts",
