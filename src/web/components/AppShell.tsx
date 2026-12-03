@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Menu, Search, X } from 'lucide-react';
+import { Menu, Plus, Search, X } from 'lucide-react';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api } from '../lib/api';
@@ -101,8 +101,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
                   </kbd>
                 </button>
                 {atLeast(role, 'FACTORY_USER') && (
-                  <Button variant="primary" onClick={() => setComposerOpen(true)}>
-                    New work item
+                  <Button
+                    variant="primary"
+                    onClick={() => setComposerOpen(true)}
+                    aria-label="New work item"
+                  >
+                    <Plus size={16} aria-hidden="true" className="sm:hidden" />
+                    <span className="hidden sm:inline">New work item</span>
                   </Button>
                 )}
                 {me.user && (
@@ -116,7 +121,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         {navOpen && (
-          <div className="fixed inset-0 z-40 lg:hidden">
+          <div data-testid="nav-drawer" className="fixed inset-0 z-40 lg:hidden">
             <button
               type="button"
               aria-label="Close navigation"

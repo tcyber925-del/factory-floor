@@ -13,7 +13,7 @@ export default function StatusPill({ status }: { status: WorkItemStatus }) {
   const entry = MAP[status] ?? { label: status, className: 'bg-[var(--triage-bg)] text-[var(--muted)]' };
   return (
     <span
-      className={`mono inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.1em] ${entry.className}`}
+      className={`mono inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.1em] ${entry.className}`}
     >
       {entry.label}
     </span>

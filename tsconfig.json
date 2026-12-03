@@ -21,6 +21,7 @@
     "vitest.config.ts",
     "playwright.config.ts",
     "playwright.screenshots.config.ts",
-    "playwright.a11y.config.ts"
+    "playwright.a11y.config.ts",
+    "playwright.responsive.config.ts"
   ]
 }
