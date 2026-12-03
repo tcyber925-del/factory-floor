@@ -28,6 +28,7 @@ is read at boot (a missing file is tolerated). There is no `dotenv` dependency a
 | `npm start` | Production server; serves the built SPA from `dist/web` |
 | `npm run start:test` | API only, seeded, against a throwaway database (`DATABASE_URL` defaults to `file:./data/test/factory.db`, never `data/factory.db`); `PORT`/`HOST` come from the environment |
 | `npm run test:e2e` | Playwright; starts both servers itself |
+| `npm run test:a11y` | Playwright axe audit of the five core pages (`tests/a11y`); starts both servers against the E2E database and never reuses a running one. See `docs/ACCESSIBILITY_AUDIT.md` |
 | `npm run screenshots` | Playwright capture of the eight delivery screenshots in `docs/evidence/screenshots/`; starts both servers against the E2E database and never reuses a running one |
 | `npm run setup:browsers` | `playwright install chromium` |
 | `npm run db:migrate` | Apply SQL migrations |

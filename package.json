@@ -26,7 +26,8 @@
     "schemas:fetch": "node scripts/fetch-schemas.mjs",
     "db:migrate": "tsx src/db/migrate-cli.ts",
     "mcp": "tsx src/mcp/stdio.ts",
-    "cli": "tsx src/cli/index.ts"
+    "cli": "tsx src/cli/index.ts",
+    "test:a11y": "playwright test --config=playwright.a11y.config.ts"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.2",
@@ -59,6 +60,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.49.0",
     "@tailwindcss/vite": "^4.0.0",
     "@types/better-sqlite3": "^7.6.11",
