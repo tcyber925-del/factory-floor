@@ -9,6 +9,10 @@ const VIEWPORT = { width: 1440, height: 900 };
 // run uid, so it can be addressed directly.
 const WORK_ITEM_UID = 'a1b2c3d4-0001-4000-8000-000000000001';
 
+// Inline query failures are plain <p> elements, so `role="alert"` alone misses
+// them. Keep this list aligned with the route error copy.
+const ERROR_COPY = /Something went wrong|Could not load|Failed to load|not found/i;
+
 type Cookies = Awaited<ReturnType<ReturnType<Page['context']>['cookies']>>;
 
 // The demo account is clicked once, in `capture login`, and the resulting
@@ -23,7 +27,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function capture(page: Page, name: string) {
-  await expect(page.getByText('Something went wrong')).toBeHidden();
+  await expect(page.getByText(ERROR_COPY)).toBeHidden();
   await expect(page.getByRole('alert')).toBeHidden();
 
   const path = join(OUTPUT_DIR, `${name}.png`);
@@ -41,6 +45,21 @@ async function captureRoute(page: Page, name: string, route: string, ready: Loca
   await capture(page, name);
 }
 
+function firstRunUid(payload: unknown): string {
+  if (typeof payload !== 'object' || payload === null || !('runs' in payload)) {
+    throw new Error('work-item response has no runs array');
+  }
+  const runs = payload.runs;
+  if (!Array.isArray(runs) || runs.length === 0) {
+    throw new Error('the seeded work item has no run to capture');
+  }
+  const run = runs[0];
+  if (typeof run !== 'object' || run === null || !('uid' in run) || typeof run.uid !== 'string') {
+    throw new Error('the seeded run has no uid');
+  }
+  return run.uid;
+}
+
 test('capture login', async ({ page }) => {
   mkdirSync(OUTPUT_DIR, { recursive: true });
 
@@ -55,16 +74,18 @@ test('capture login', async ({ page }) => {
 });
 
 test('capture home', async ({ page }) => {
-  await captureRoute(page, 'home', '/', page.getByRole('heading', { name: 'Waiting on you' }));
+  await captureRoute(
+    page,
+    'home',
+    '/',
+    page.getByText('Add idempotency keys to refunds', { exact: true }).first(),
+  );
 });
 
 test('capture dashboard', async ({ page }) => {
-  await captureRoute(
-    page,
-    'dashboard',
-    '/factories/demo-payments',
-    page.getByRole('heading', { name: 'Payments', level: 1 }),
-  );
+  await page.goto('/factories/demo-payments');
+  await expect(page.getByTestId('metric-total-runs')).toHaveText(/^[1-9]\d*$/);
+  await capture(page, 'dashboard');
 });
 
 test('capture agents', async ({ page }) => {
@@ -88,19 +109,19 @@ test('capture work item', async ({ page }) => {
 test('capture runs', async ({ page }) => {
   const detail = await page.request.get(`/api/app/work-items/${WORK_ITEM_UID}`);
   expect(detail.ok()).toBe(true);
-  const { runs } = (await detail.json()) as { runs: { uid: string }[] };
-  const runUid = runs[0]?.uid;
-  if (!runUid) throw new Error('the seeded work item has no run to capture');
+  const runUid = firstRunUid(await detail.json());
 
   await captureRoute(
     page,
     'runs',
     `/runs/${runUid}`,
-    page.getByRole('heading', { name: 'Run timeline' }),
+    page.getByRole('heading', { name: 'Add idempotency keys to refunds', level: 1 }),
   );
 });
 
 test('capture automations', async ({ page }) => {
+  // `automations.png` shows the tab row twice: `AppShell` and `FactoryAutomations`
+  // both render `FactoryNav`. That is a pre-existing UI defect, not fixed here.
   await captureRoute(
     page,
     'automations',
