@@ -415,6 +415,7 @@ describe('seed', () => {
       from: utcDate(90),
       to: utcDate(0),
     });
+    expect(metrics.totalRuns).toBeGreaterThan(0);
     expect(metrics.prsOpened).toBeGreaterThan(0);
     expect(metrics.prsMerged).toBeGreaterThan(0);
     expect(metrics.autonomy.merged).toBeGreaterThan(0);
