@@ -1,0 +1,140 @@
+{
+  "evidence_id": "ev_c753dfb358c84d1c300f3f4b94377e627fe337d32eae8666ab14c60cb6100280",
+  "evidence_format": 2,
+  "subject": {
+    "identity": {
+      "kind": "url",
+      "url": "https://docs.warp.dev/factories/",
+      "origin": "https://docs.warp.dev"
+    },
+    "name": null,
+    "local_path": null
+  },
+  "provider": {
+    "id": "rea-cdp-browser",
+    "name": "REA Chrome DevTools Protocol observation provider",
+    "version": "2"
+  },
+  "analysis_profile": null,
+  "predicate_type": "rea.inspect-web-event-listeners",
+  "operation": "inspect_web_event_listeners",
+  "parameters": {
+    "cdp_endpoint": "http://127.0.0.1:9222",
+    "allowed_origins": [],
+    "target_id": "BA5FC0623707A3CB51FE7C996AF65028",
+    "selector": "a"
+  },
+  "raw_result": null,
+  "normalized_result": {
+    "browser": {
+      "product": "Chrome/156.0.8078.108",
+      "protocol_version": "1.3",
+      "revision": "537.36 (@730482a940ce25ae7cf051320d8340e793acf8b9)",
+      "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+      "js_version": "15.6.75.63"
+    },
+    "target": {
+      "target_id": "BA5FC0623707A3CB51FE7C996AF65028",
+      "origin": "https://docs.warp.dev",
+      "initial_url": "https://docs.warp.dev/factories/",
+      "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+      "loader_id": "8264828BA36A10F1F6BB19D01C5E5958"
+    },
+    "inspected_at": "2026-12-02T16:51:40.054Z",
+    "selected_node": {
+      "selector": "a",
+      "match": "found",
+      "backend_node_id": 100
+    },
+    "listeners": [
+      {
+        "type": "mouseenter",
+        "use_capture": false,
+        "passive": true,
+        "once": false,
+        "location": {
+          "script_id": "25",
+          "url": "https://docs.warp.dev/_astro/page.DwYsFCDb.js",
+          "line_number": 0,
+          "column_number": 770,
+          "function_name": null,
+          "source_association": "script_id"
+        },
+        "execution": "unknown"
+      },
+      {
+        "type": "mouseleave",
+        "use_capture": false,
+        "passive": true,
+        "once": false,
+        "location": {
+          "script_id": "25",
+          "url": "https://docs.warp.dev/_astro/page.DwYsFCDb.js",
+          "line_number": 0,
+          "column_number": 933,
+          "function_name": null,
+          "source_association": "script_id"
+        },
+        "execution": "unknown"
+      }
+    ],
+    "sources": [
+      {
+        "script_id": "25",
+        "url": "https://docs.warp.dev/_astro/page.DwYsFCDb.js",
+        "execution_context_id": 1,
+        "reported_execution_context": {
+          "id": 1,
+          "origin": "https://docs.warp.dev",
+          "name": "",
+          "uniqueId": "-2083705570097790970.2389270221730730050",
+          "auxData": {
+            "frameId": "BA5FC0623707A3CB51FE7C996AF65028",
+            "isDefault": true,
+            "type": "default"
+          }
+        },
+        "reported_script_context_aux_data": {
+          "frameId": "BA5FC0623707A3CB51FE7C996AF65028",
+          "isDefault": true,
+          "type": "default"
+        },
+        "frame_id": "BA5FC0623707A3CB51FE7C996AF65028",
+        "producer_hash": "133f3a4921a7b80f0bff17691dec6aa8ad0714ad9e92f59b387ef5744cdf8b29",
+        "source_map_url": "",
+        "has_source_url": false,
+        "language": "JavaScript",
+        "resource_start": {
+          "line_number": 0,
+          "column_number": 0
+        },
+        "source": {
+          "state": "captured",
+          "bytes": 7827,
+          "sha256": "133f3a4921a7b80f0bff17691dec6aa8ad0714ad9e92f59b387ef5744cdf8b29"
+        }
+      }
+    ],
+    "cleanup": "confirmed",
+    "limitations": [
+      "Inspects listeners registered directly on the first native CSS match in the selected main document. Delegated ancestor listeners, descendants, closed shadow roots and framework registries are not enumerated.",
+      "Native CDP listener descriptors report callback locations; registration time, dispatch history and UI causality remain unknown. REA does not dispatch an event, evaluate JavaScript or invoke a handler.",
+      "Source identity uses this session's script ID and proven main-frame default-world metadata. Isolated or unknown worlds cannot establish website callback/source joins. A URL or sourceURL declaration never establishes identity or execution.",
+      "Source text is retained inline with its independently computed UTF-8 digest; the producer hash is preserved separately. Missing source ownership or collected scripts remain explicit.",
+      "REA releases its remote object group, disables enabled domains and detaches its transport; the externally owned page remains open."
+    ]
+  },
+  "confidence": "observed",
+  "authority": "external-service",
+  "environment": null,
+  "limitations": [
+    "Inspects listeners registered directly on the first native CSS match in the selected main document. Delegated ancestor listeners, descendants, closed shadow roots and framework registries are not enumerated.",
+    "Native CDP listener descriptors report callback locations; registration time, dispatch history and UI causality remain unknown. REA does not dispatch an event, evaluate JavaScript or invoke a handler.",
+    "Source identity uses this session's script ID and proven main-frame default-world metadata. Isolated or unknown worlds cannot establish website callback/source joins. A URL or sourceURL declaration never establishes identity or execution.",
+    "Source text is retained inline with its independently computed UTF-8 digest; the producer hash is preserved separately. Missing source ownership or collected scripts remain explicit.",
+    "REA releases its remote object group, disables enabled domains and detaches its transport; the externally owned page remains open."
+  ],
+  "relationship_coverage": null,
+  "locations": [],
+  "evidence_links": []
+}
