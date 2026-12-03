@@ -91,7 +91,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setPaletteOpen(true)}
-                  aria-label="Search"
+                  aria-label="Search ⌘K"
                   className="flex items-center gap-2 rounded-lg border border-[var(--hairline)] px-2.5 py-1.5 text-sm text-[var(--muted)] hover:bg-[var(--canvas)]"
                 >
                   <Search size={14} aria-hidden="true" />

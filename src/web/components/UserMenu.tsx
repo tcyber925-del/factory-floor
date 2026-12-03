@@ -35,10 +35,10 @@ export default function UserMenu({
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          aria-label="Account menu"
+          aria-label={`Account menu for ${user.name} ${roleLabel(role)}`}
           className="flex items-center gap-2 rounded-lg border border-[var(--hairline)] px-2.5 py-1.5 text-sm hover:bg-[var(--canvas)]"
         >
-          <span className="hidden sm:inline">{user.name}</span>
+          <span className="hidden sm:inline">{user.name}</span>{' '}
           <span className="mono rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
             {roleLabel(role)}
           </span>
