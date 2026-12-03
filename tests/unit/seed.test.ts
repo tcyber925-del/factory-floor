@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { computeMetrics } from '../../src/core/metrics';
+import { computeMetrics, computeMetricsSeries } from '../../src/core/metrics';
 import { seed } from '../../src/core/seed';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
@@ -228,6 +228,33 @@ describe('seed', () => {
     sqlite.close();
   });
 
+  it('gives every demo factory a series inside the default thirty-day window', () => {
+    const { sqlite, db } = seededDb();
+    // The dashboard passes no range, so the metrics route covers the trailing
+    // thirty days: `utcDate(29)` through `utcDate(0)`.
+    const days = Array.from({ length: 30 }, (_, offset) => utcDate(29 - offset));
+    const factoryIds = ['fac_demo_payments', 'fac_demo_docs', 'fac_demo_web'];
+
+    const coverage = factoryIds.map((factoryId) => {
+      const perDay = computeMetricsSeries(db, factoryId, days).map((day) => day.totalRuns);
+      return {
+        factoryId,
+        total: perDay.reduce((sum, value) => sum + value, 0),
+        activeDays: perDay.filter((value) => value > 0).length,
+      };
+    });
+
+    for (const { factoryId, total, activeDays } of coverage) {
+      // One bar on one day is the defect this test exists to catch.
+      expect(activeDays, `${factoryId} has runs on too few days`).toBeGreaterThanOrEqual(5);
+      expect(total, `${factoryId} has no runs in the window`).toBeGreaterThan(0);
+    }
+
+    const totals = coverage.map((entry) => entry.total);
+    expect(Math.max(...totals) / Math.min(...totals)).toBeLessThan(10);
+    sqlite.close();
+  });
+
   it('seeds PRs with autonomous, human-pushed, and every size band', () => {
     const { sqlite, db } = seededDb();
     const prs = db.select().from(pullRequests).all();
@@ -388,7 +415,6 @@ describe('seed', () => {
       from: utcDate(90),
       to: utcDate(0),
     });
-    expect(metrics.totalRuns).toBeGreaterThan(0);
     expect(metrics.prsOpened).toBeGreaterThan(0);
     expect(metrics.prsMerged).toBeGreaterThan(0);
     expect(metrics.autonomy.merged).toBeGreaterThan(0);
