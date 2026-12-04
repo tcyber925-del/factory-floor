@@ -49,14 +49,16 @@ names a different revision.
 | 1 | Clean install and dev start work | Done | `npm ci` then `npm run dev:api` boots; `GET /api/health` returns `{"status":"ok","db":"ok","worker":"idle","scheduler":"idle"}`. Production path also verified: `npm run build` → `npm start` → health `ok`, SPA `/` 200. CI job `Deterministic checks` runs `npm ci` from a clean checkout. Covered by `tests/api/health.test.ts`. |
 | 2 | Seed creates users, factories, repos, work items, runs, metrics, scorers, benchmarks | Done | `tests/unit/seed.test.ts` — 12 tests including "is idempotent and creates the demo team, users, factories, and memberships", "seeds ninety days of runs with mixed statuses and one run per day in the last thirty", "scores about twenty runs with non-empty reasoning", "seeds one benchmark suite with two completed runs and three configurations"; `tests/unit/seed-domain.test.ts` for repos, work items and definition files. |
 | 3 | Full lifecycle works end-to-end in the UI and via API/MCP | Done | UI: `tests/e2e/run-lifecycle.spec.ts`, `tests/e2e/work-item.spec.ts`, `tests/e2e/gates.spec.ts` (40 E2E tests green). API: `tests/api/work-items.test.ts`, `tests/api/runs.test.ts`. MCP: `tests/api/mcp-tools.test.ts` drives `send_task`, `get_task`, `complete_task` over JSON-RPC. |
-| 4 | Human spec approval and merge gates are enforced server-side | Done | `tests/api/gates.test.ts`; `tests/unit/rbac.test.ts` "requires at least Factory user for merge and spec approval". Enforcement lives in `src/core/orchestrator/gates.ts`, not in the UI. |
+| 4 | Human spec approval and merge gates are enforced server-side | Done | `tests/api/gates.test.ts`; `tests/unit/rbac.test.ts` "requires at least Factory user for merge and spec approval". Enforcement is server-side: `src/core/rbac.ts` (`assertCanMerge`, `assertCanApproveSpec`) called from
+the work-item routes, with `src/core/orchestrator/gates.ts` owning the gate state. |
 | 5 | Agents cannot merge or approve specs | Done | `tests/unit/rbac.test.ts` "never allows agents to merge or approve specs"; agent sessions cannot resolve a role that satisfies the gate. |
 | 6 | Real local branches, commits, diffs, tests, and PR records exist | Done | `tests/unit/git-workspace.test.ts` (real `git init`/`commit` in a temp dir, worktree reuse), `tests/unit/repo-materialize.test.ts`, `tests/unit/pull-requests.test.ts`. Seeded PRs carry diffs and size bands (`tests/unit/seed.test.ts` "seeds PRs with autonomous, human-pushed, and every size band"). |
 | 7 | All 20 MCP tools are implemented and tested | Done | `tests/api/mcp-tools.test.ts` asserts `tools/list` equals a 20-name list exactly. Tools span teams, factories, tasks, connections, tracker scopes, notification routes and definition validation. |
-| 8 | Custom webhooks pass auth/dedupe/limit/filter tests | Done | `tests/unit/webhook-auth.test.ts` — bearer, URL token, nine provider schemes (GitHub, Stripe, Vercel, Sentry, PagerDuty, Slack, Linear, GitLab, Standard Webhooks) and "verifies over the raw bytes, so a non-UTF-8 body still matches"; `tests/unit/webhook-delivery.test.ts` (dedupe, retention), `tests/unit/rate-limit.test.ts` (token bucket), `tests/unit/matcher.test.ts` and `tests/unit/normalizer-contract.test.ts` (filters), `tests/api/webhooks.test.ts`. |
+| 8 | Custom webhooks pass auth/dedupe/limit/filter tests | Done | `tests/unit/webhook-auth.test.ts` — bearer, URL token, twelve provider schemes (GitHub, Stripe, Vercel, Sentry, PagerDuty, Slack, Linear, GitLab, Teams, Jira, Azure DevOps, Standard Webhooks) and "verifies over the raw bytes, so a non-UTF-8 body still matches"; `tests/unit/webhook-delivery.test.ts` (dedupe, retention), `tests/unit/rate-limit.test.ts` (token bucket), `tests/unit/matcher.test.ts` and `tests/unit/normalizer-contract.test.ts` (filters), `tests/api/webhooks.test.ts`. |
 | 9 | Definitions validate against official schemas; import/export round-trips | Done | `tests/unit/definitions-parse.test.ts`, `tests/unit/domain-schema.test.ts`, `tests/unit/intake-schema.test.ts`, `tests/api/definitions.test.ts`. Schemas are vendored under `schemas/warp/v1alpha1/`. |
 | 10 | Model routers resolve to concrete models and reject invalid targets | Done | `tests/unit/definitions-parse.test.ts` "rejects a router target that names auto or another router" and "still rejects an auto or router-name target and an empty target"; `src/core/definitions/parse.ts` validates targets. Seeded `by-task` router: `tests/unit/seed.test.ts` "seeds an open proposal, a by-task router, and a verification run with screenshots". |
-| 11 | Local verification requires captured evidence and records the tested commit | Done | `src/core/harness/demo/verify.ts` boots the app, captures screenshots and artifacts, and fails when Chromium is unavailable rather than silently passing. Evidence artifacts are `SCREENSHOT`/`TEST_OUTPUT`/`LOG` rows in `artifacts` (CHECK-constrained, `src/db/migrations/0003_orchestrator.sql`). Seeded example: `tests/unit/seed.test.ts` "seeds an open proposal, a by-task router, and a verification run with screenshots". |
+| 11 | Local verification requires captured evidence and records the tested commit | Done | `src/core/harness/demo/verify.ts` boots the app, captures screenshots and artifacts, and returns `BLOCKED` when Chromium is unavailable
+rather than reporting a pass. Evidence artifacts are `SCREENSHOT`/`TEST_OUTPUT`/`LOG` rows in `artifacts` (CHECK-constrained, `src/db/migrations/0003_orchestrator.sql`). Seeded example: `tests/unit/seed.test.ts` "seeds an open proposal, a by-task router, and a verification run with screenshots". |
 | 12 | Follow-up and interrupt semantics work without duplicating work items | Done | `tests/api/intake.test.ts` ("continues the existing work item for a follow-up comment on a linked issue"), `tests/unit/runs-queue.test.ts` and `tests/api/runs.test.ts` (interrupt/retry without duplicate work items), `tests/unit/worker.test.ts`. |
 | 13 | Dashboard metrics match seeded data and recompute after new runs | Done | `tests/unit/metrics.test.ts`, `tests/unit/metrics-cache.test.ts` (invalidation on new runs), `tests/api/metrics-wiring.test.ts`, and `tests/unit/seed.test.ts` "gives every demo factory a series inside the default thirty-day window". |
 | 14 | Scorers and benchmarks run and persist results | Done | `tests/unit/scorers.test.ts`, `tests/unit/scorer-judge.test.ts`, `tests/unit/benchmark-results.test.ts`, `tests/api/scorers.test.ts`, `tests/api/benchmarks.test.ts`. |
@@ -64,7 +66,7 @@ names a different revision.
 | 16 | SSE updates work without refresh | Done | `tests/api/events.test.ts` — "streams a created work item and replays the buffer", "emits run.created, run.event, and run.updated in order", "replays buffered run events after Last-Event-ID", "only delivers events for factories the caller can see". |
 | 17 | `npm run build`, `npm start`, unit/API/E2E tests pass | Done | Measured on `91de26e`: typecheck 0, lint 0, **1030 tests / 82 files**, build 0, **40 E2E**, **5 a11y**, **18 responsive**, Python **6**. Production smoke: build → `npm start` → health `ok`, SPA 200. |
 | 18 | Feature matrix and REA report are complete | Done | `docs/FEATURE_MATRIX.md` — 13 feature groups plus an out-of-scope table, **76 rows** (48 Implemented, 13 Partial, 7 Simulated, 8 Out of scope), enforced by `tests/unit/feature-matrix.test.ts`. `docs/REA_ANALYSIS.md` with 11 evidence files under `docs/evidence/rea/`, enforced by `tests/unit/rea-report.test.ts`. |
-| 19 | Screenshots captured for login, home, dashboard, agents, work item, runs, automations, benchmarks | Done | Eight PNGs in `docs/evidence/screenshots/`, 1440×900, regenerated by `npm run screenshots` (`playwright.screenshots.config.ts`, `tests/screenshots/capture.spec.ts`). |
+| 19 | Screenshots captured for login, home, dashboard, agents, work item, runs, automations, benchmarks | Done | Eight PNGs in `docs/evidence/screenshots/`, full-page captures at a 1440×900 viewport (900–3344 px tall), regenerated by `npm run screenshots` (`playwright.screenshots.config.ts`, `tests/screenshots/capture.spec.ts`). |
 
 ## Phase 7 acceptance criteria (§10)
 
@@ -72,7 +74,7 @@ names a different revision.
 |---|---|---|
 | 1 | Matrix covers §25's thirteen groups and every §26 out-of-scope item; each row has a status, a code location, and a limitation unless Implemented | 13 groups + out-of-scope table, 76 rows; `tests/unit/feature-matrix.test.ts` fails on a missing group, an unknown status, an empty limitation on a non-Implemented row, or a cited path that does not exist. |
 | 2 | REA report records target, command, evidence file, findings and limitations for each capture, and every cited path exists | `docs/REA_ANALYSIS.md`, 11 files under `docs/evidence/rea/`; `tests/unit/rea-report.test.ts` checks the cited paths resolve. The report opens with its provenance: a fresh capture on 2026-12-02, not the lost Phase 0 run. |
-| 3 | Eight PNGs exist and `npm run screenshots` recreates all eight | 8 files, 40 KB–315 KB, committed under `docs/evidence/screenshots/`. Byte-identical output is not required: seeded timestamps differ between runs. |
+| 3 | Eight PNGs exist and `npm run screenshots` recreates all eight | 8 files, 40 KB–315 KB, committed under `docs/evidence/screenshots/`; full-page captures at a 1440×900 viewport, so heights run 900–3344 px. Byte-identical output is not required: seeded timestamps differ between runs. |
 | 4 | Zero serious or critical axe violations on the five core pages under `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` | `npm run test:a11y` → **5 passed**. Tags and the `serious|critical` threshold are in `tests/a11y/a11y.spec.ts`; best-practice rules are excluded on purpose. |
 | 5 | No horizontal scrolling at 390 px on the five core pages, and navigation reachable there | `npm run test:responsive` → **18 passed**. Before the fix, `home` and `dashboard` scrolled to 507 px in a 390 px viewport; now every page reports `390 / 390`. |
 | 6 | Every demo factory's default-window run count is within an order of magnitude of its siblings, asserted per factory | `tests/unit/seed.test.ts` "gives every demo factory a series inside the default thirty-day window": ≥5 active days per factory, non-zero totals, max/min < 10. Measured: payments 24, docs 15, web 16 (was 1). |
@@ -91,9 +93,10 @@ names a different revision.
   core loop. Per §7.3 the gaps are listed, not fixed.
 
 Three violations found while building the gate were fixed rather than suppressed: status-pill
-colour contrast, the search button's name mismatch, and the account menu's name mismatch. There is
-no `test.skip`, no rule suppression, and no `overflow-x: hidden` anywhere in either spec; both were
-checked by reverting the fixes and confirming the suites fail.
+colour contrast, the search button's name mismatch, and the account menu's name mismatch. The
+five-page gate has no `test.skip` and no rule suppression, and neither spec uses `overflow-x:
+hidden`; both were checked by reverting the fixes and confirming the suites fail. The route-wide
+audit is the one spec that skips, and only when `A11Y_AUDIT=1` is unset.
 
 ## Responsive: the audit came first
 
@@ -118,8 +121,9 @@ dashboard asks a question the seed was not answering. Measured on a fresh seed:
 | `fac_demo_docs` | 15 | 15 |
 | `fac_demo_web` | **1** | **16** |
 
-Totals are unchanged (16 / 81 / 16): the history was moved into the window, not invented. The
-earliest run is still 90 days old. The old test checked one factory's 90-day total, which is why
+Each factory's 90-day total is unchanged by the move — payments 68, docs 16, web 16, before and
+after — so the history was moved into the window, not invented. The earliest run is still 90 days
+old. Measured by running the seed with `startDay: 25` and again with the previous `45`. The old test checked one factory's 90-day total, which is why
 this passed; the new one asserts per-factory coverage inside the window the UI requests, and fails
 on the previous seed with `fac_demo_web has runs on too few days`.
 
@@ -159,5 +163,5 @@ CI (`.github/workflows/ci.yml`) runs `Deterministic checks` (typecheck, lint, te
   the honest shape of the clone, not a defect list to be emptied.
 - The REA capture is bounded to public documentation pages. It is evidence of documented behaviour,
   not of Warp's implementation.
-- Screenshots are 1440×900 desktop only; the responsive suite covers the other widths numerically,
-  without images.
+- Screenshots are desktop-only full-page captures at a 1440 px viewport; the responsive suite covers
+  the other widths numerically, without images.

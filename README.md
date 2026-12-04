@@ -336,7 +336,7 @@ Phase 7 adds no features. It makes the earlier phases checkable.
 - **[Feature matrix](docs/FEATURE_MATRIX.md)** — every feature group of the design's §25 mapped to a
   real path in this repository, with a status and a stated limitation. 13 groups, 76 rows:
   48 Implemented, 13 Partial, 7 Simulated, 8 Out of scope.
-- **[Screenshots](docs/evidence/screenshots/)** — eight 1440×900 captures of the core pages
+- **[Screenshots](docs/evidence/screenshots/)** — eight full-page captures at a 1440×900 viewport
   (login, home, dashboard, agents, work item, runs, automations, benchmarks), regenerated with
   `npm run screenshots`.
 - **[Accessibility audit](docs/ACCESSIBILITY_AUDIT.md)** — an axe gate over five core pages
