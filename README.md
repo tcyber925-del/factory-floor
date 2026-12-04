@@ -329,6 +329,28 @@ Live harnesses still report unavailable, so intake starts runs that only the dem
 execute. Live harnesses, live judges, and real outbound provider calls are live mode, which is
 post-spec.
 
+## Phase 7: Proof
+
+Phase 7 adds no features. It makes the earlier phases checkable.
+
+- **[Feature matrix](docs/FEATURE_MATRIX.md)** — every feature group of the design's §25 mapped to a
+  real path in this repository, with a status and a stated limitation. 13 groups, 76 rows:
+  48 Implemented, 13 Partial, 7 Simulated, 8 Out of scope.
+- **[Screenshots](docs/evidence/screenshots/)** — eight 1440×900 captures of the core pages
+  (login, home, dashboard, agents, work item, runs, automations, benchmarks), regenerated with
+  `npm run screenshots`.
+- **[Accessibility audit](docs/ACCESSIBILITY_AUDIT.md)** — an axe gate over five core pages
+  (`npm run test:a11y`) plus a 33-URL route audit that lists the remaining gaps.
+- **[Responsive audit](docs/RESPONSIVE_AUDIT.md)** — measurements at 390, 834 and 1440 px taken
+  before the fix, and the overflow they identified.
+- **[REA analysis](docs/REA_ANALYSIS.md)** — a bounded re-capture of public documentation, with its
+  evidence under `docs/evidence/rea/`.
+- **[Phase 7 acceptance](docs/PHASE_7_ACCEPTANCE.md)** — every line of the master checklist answered
+  with the command that proves it.
+
+The accessibility and responsive suites are **manual**: CI runs typecheck, lint, unit/API tests,
+build, end-to-end and the Python SDK, but not `test:a11y` or `test:responsive`.
+
 ## Phase Status
 
 Phase 1 provides the foundation: auth, RBAC, persistence, demo data, health, app shell, and
@@ -339,7 +361,8 @@ scheduler, webhook ingress with a delivery log, follow-up continuation, the outb
 automation and webhook admin UI. Phase 5 adds measurement: headline metrics and cost attribution,
 scorers, benchmarks, self-improvement proposals, and the measurement dashboard. Phase 6 adds the
 developer surface: the documented v1 API, OpenAPI and Scalar docs, the MCP server, the `factory`
-CLI, and the TypeScript and Python SDKs. Later phases add proof artifacts.
+CLI, and the TypeScript and Python SDKs. Phase 7 adds proof: the feature matrix, committed screenshots, the
+accessibility and responsive audits, the REA analysis, and the acceptance records for every phase.
 
 ## License
 
