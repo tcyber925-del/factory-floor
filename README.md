@@ -348,8 +348,8 @@ Phase 7 adds no features. It makes the earlier phases checkable.
 - **[Phase 7 acceptance](docs/PHASE_7_ACCEPTANCE.md)** — every line of the master checklist answered
   with the command that proves it.
 
-The accessibility and responsive suites are **manual**: CI runs typecheck, lint, unit/API tests,
-build, end-to-end and the Python SDK, but not `test:a11y` or `test:responsive`.
+CI runs typecheck, lint, unit/API tests, build, end-to-end, the Python SDK, and the accessibility
+and responsive suites, so a regression in any of them turns the pull request red.
 
 ## Phase Status
 
