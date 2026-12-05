@@ -11,6 +11,7 @@ test-results/
 .playwright-mcp/
 *.log
 .openhands/
+.fleet/
 .tmp/
 
 # Session transcript archive kept for reference; not part of the build.

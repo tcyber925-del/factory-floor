@@ -21,6 +21,9 @@ them, and do not treat their existence as evidence that Phase 4 is unmerged.
 - `checks` — typecheck, lint, `npm test`, build
 - `python-sdk` — installs Node and Python, then runs `python3 -m pytest sdk/python/tests -q`
   (the pytest fixture starts the API itself)
+- `fleet-skill` — sets up Python 3.12 and runs
+  `python3 -m pytest .agents/skills/parallel-issue-fleet/tests -q`; the suite monkeypatches the
+  HTTP layer, so this job needs no Node install and makes no network calls
 - `a11y` — installs Chromium, runs the five-page axe gate (`npm run test:a11y`), uploads the report
 - `responsive` — installs Chromium, runs the 390/834/1440 px gate (`npm run test:responsive`),
   uploads the report
@@ -65,8 +68,8 @@ check you have not explained.
 ## Not tracked
 
 `node_modules/`, `dist/`, `data/`, `.env`, `.DS_Store`, `playwright-report/`, `test-results/`,
-`*.log`, `.openhands/`, `.tmp/`. These are all in `.gitignore`; do not commit them or work around
-the ignore rules to include them.
+`*.log`, `.openhands/`, `.fleet/`, `.tmp/`. These are all in `.gitignore`; do not commit them or
+work around the ignore rules to include them.
 
 ## Recovery
 

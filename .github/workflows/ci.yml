@@ -83,6 +83,31 @@ jobs:
       - name: Run Python SDK tests
         run: python3 -m pytest sdk/python/tests -q
 
+  fleet-skill:
+    name: Fleet skill
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The suite monkeypatches the HTTP layer, so it needs no Node install
+      # and makes no network calls.
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pytest
+
+      - name: Run fleet skill tests
+        run: python3 -m pytest .agents/skills/parallel-issue-fleet/tests -q
+
   a11y:
     name: Accessibility
     runs-on: ubuntu-latest
