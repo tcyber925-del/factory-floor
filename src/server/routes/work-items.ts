@@ -12,6 +12,9 @@ import {
   resolveSpecReview,
 } from '../../core/orchestrator/gates';
 import { abortRun, buildWorkerDeps, dispatchNextRun } from '../../core/orchestrator/worker';
+import { parseJson } from '../../core/json';
+import { selectSender } from '../../core/live/senders';
+import { recordOutbound } from '../../core/outbox';
 import { listPrsForWorkItem, updatePrStatus } from '../../core/pull-requests';
 import {
   activeRunsForWorkItem,
@@ -33,7 +36,7 @@ import {
   updateWorkItem,
 } from '../../core/work-items';
 import type { Db } from '../../db/client';
-import { repositories } from '../../db/schema';
+import { repositories, workItems } from '../../db/schema';
 import type { RuntimeConfig } from '../../shared/config';
 import { AppError } from '../../shared/errors';
 import {
@@ -230,13 +233,43 @@ export function createWorkItemRoutes(deps: {
         const { user, workItem, factory } = loadVisible(request, request.params.uid);
         requireFactoryAccess(resolveFactoryAccess(db, user.id, factory.uid), 'FACTORY_USER');
         const body = MessageBody.parse(request.body);
-        const message = createMessage(db, {
-          workItemId: workItem.id,
-          content: body.content,
-          role: 'USER',
-          agentId: null,
-          actorUserId: user.id,
+        const row = db.select().from(workItems).where(eq(workItems.id, workItem.id)).get();
+        const selection = selectSender({
+          sourceRef: parseJson<Record<string, unknown>>(row?.sourceRef ?? null, {}),
+          config,
+          liveMode: config.liveMode,
         });
+
+        // A reply to a work item that came from an external provider is echoed
+        // back there. `recordOutbound` sends first and then writes the message
+        // and the outbox row in one transaction, so the send never runs with the
+        // database locked and the two rows cannot diverge.
+        let message;
+        let outbound: { id: string; status: string; error: string | null } | undefined;
+        if (!selection) {
+          message = createMessage(db, {
+            workItemId: workItem.id,
+            content: body.content,
+            role: 'USER',
+            agentId: null,
+            actorUserId: user.id,
+          });
+        } else {
+          const recorded = await recordOutbound(db, {
+            workItemId: workItem.id,
+            provider: selection.provider,
+            body: body.content,
+            role: 'USER',
+            actorUserId: user.id,
+            token: selection.token,
+            send: selection.send,
+            missing: selection.missing,
+            requireSend: config.liveMode,
+          });
+          message = recorded.message;
+          outbound = { id: recorded.id, status: recorded.status, error: recorded.error };
+        }
+
         events.publish({
           type: 'conversation.message',
           factoryId: factory.id,
@@ -245,7 +278,7 @@ export function createWorkItemRoutes(deps: {
           data: { messageId: message.id, role: message.role },
         });
         reply.code(201);
-        return { message };
+        return outbound ? { message, outbound } : { message };
       },
     );
 
