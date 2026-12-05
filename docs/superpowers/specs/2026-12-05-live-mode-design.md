@@ -31,28 +31,56 @@ only chat completions, Messages API, and two CLI spawns.
 capabilities. With it false, every code path behaves exactly as today and the test suite needs no
 network. This is not a convenience: an unset switch that silently spends money is a defect.
 
-**D2 — No silent fallback to demo.** When a live harness, judge, or send fails, the run records
-`FAILED` with the provider's reason. It never quietly re-runs on the demo path. A fallback would
-manufacture evidence that looks real, which is the one failure mode the feature matrix exists to
-prevent.
+**D2 — No silent fallback to demo, and three failure domains that must not be conflated.** Nothing
+quietly re-runs on the demo path; a fallback would manufacture evidence that looks real, which is the
+one failure mode the feature matrix exists to prevent. But "the live call failed" means three
+different things, and only the first fails a run:
+
+| Domain | On failure | Why |
+|---|---|---|
+| Harness | Run `FAILED` with the provider's reason | The work did not happen |
+| Scoring attempt | No `scorer_results` row; the reason is surfaced on the attempt | `maybeSample` already treats one malformed scorer as non-fatal (`src/core/scorers.ts:441`), and a bad judge must not destroy a completed run |
+| Outbound send | Outbox row `FAILED` with a redacted reason; the run is untouched | Existing semantics (`src/core/outbox.ts:52-56`): a failed notification must not crash the work item's run |
 
 **D3 — One HTTP module.** `src/core/live/http.ts` wraps `fetch` with a timeout, a JSON
 encode/decode helper, and a redactor. Every live caller uses it, so retry policy, timeouts, and
 secret redaction live in one place rather than four.
 
-**D4 — Bounded tool loop.** Spec §10.3 fixes the limits: 40 steps and 15 minutes for the
-OpenAI-compatible and Anthropic harnesses. `run_command` respects `ALLOW_AGENT_COMMANDS`, is jailed
-to the workspace, and inherits a scrubbed environment. A harness that exceeds either limit returns
-`FAILED` with a reason naming the limit, not a truncated success.
+**D4 — Bounded tool loop and a scrubbed command environment.** Spec §10.3 fixes three limits:
+40 steps and 15 minutes for the loop, and a **10-minute timeout per `run_command`**. All three are
+enforced. `run_command` respects `ALLOW_AGENT_COMMANDS` and is jailed to the workspace. The child
+environment is an **allowlist** — `PATH`, `HOME`, `TMPDIR`, `LANG`, `CI`, plus the values in
+`ctx.secrets` — never `process.env`. The demo command helper passes no `env` option and therefore
+inherits everything (`src/core/harness/demo/fixtures.ts:96-99`); copying that pattern into a live
+harness would hand `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `SESSION_SECRET`, and
+`FACTORY_SECRET_KEY` to the agent's shell. A harness that exceeds a limit returns `FAILED` with a
+reason naming the limit, not a truncated success.
 
 **D5 — Secrets never reach an artifact.** Provider keys are read from config, never from
 `agent.secrets`, except for `claude-code` and `codex`, which §10.3 routes through
-`agents.auth_secret_id`. Every error string, log line, and artifact passes through the redactor in
-D3 before it is persisted, because `run_events` and `artifacts` are readable in the UI.
+`agents.auth_secret_id` — already decrypted into `ctx.secrets` by `loadSecrets`
+(`src/core/orchestrator/worker.ts:136-142`), so a harness must never read the column or call
+`revealSecret` itself. The redaction set is **both** the `ctx.secrets` values **and** the
+config-resident keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, …),
+because those sit in `process.env` and are what a provider error body echoes back. Every error
+string, log line, and artifact passes through the redactor in D3 before it is persisted, because
+`run_events` and `artifacts` are readable in the UI.
 
 **D6 — Live runs produce the same evidence as demo runs.** `DIFF`, `TEST_OUTPUT`, and `LOG`
 artifacts are mandatory, so the judge, the run page, and the matrix read the same shapes regardless
 of who did the work.
+
+**D7 — No network call inside a SQLite write transaction.** `judge()` runs inside
+`db.transaction` in `maybeSample` (`src/core/scorers.ts:413-434`), and `openLocalPr` runs inside one
+in `self-improvement.ts:621`. Both are synchronous today, which is why the transaction is safe. A
+live judge or forge call is asynchronous and must therefore happen **outside** the transaction: read
+the inputs, commit, then call the provider, then write the result in a second short transaction. The
+alternative — holding the write lock across a network round trip — serialises the whole worker.
+
+**D8 — Outbound sends need the switch, not just a token.** `recordOutbound` treats a missing `send`
+as `SIMULATED` (`src/core/outbox.ts:41-47`), which is the silent downgrade D2 bans. On a live path a
+missing sender is a configuration error that fails the row; and `LIVE_MODE=false` never sends, even
+when `SLACK_BOT_TOKEN` is set.
 
 ## Waves
 
@@ -61,7 +89,7 @@ one.
 
 | Wave | Scope | Why this order |
 |---|---|---|
-| 1 | HTTP module, credential probe, honest `health.ts` | Everything else depends on it, and it changes no behaviour |
+| 1 | HTTP module, credential probe, honest `health.ts` | Everything else depends on it; it changes no run behaviour, only makes `/api/health` report the truth instead of `'unknown'` |
 | 2 | Live judge | Smallest real model path; one function, one schema that already exists |
 | 3 | Outbound sends and forge PRs | The outbox already models `SENT`/`FAILED`; only the senders are missing |
 | 4 | OpenAI-compatible harness with the tool loop | The largest piece; reuses D3 and D4 |
