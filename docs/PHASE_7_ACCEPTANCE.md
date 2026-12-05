@@ -80,7 +80,7 @@ rather than reporting a pass. Evidence artifacts are `SCREENSHOT`/`TEST_OUTPUT`/
 | 6 | Every demo factory's default-window run count is within an order of magnitude of its siblings, asserted per factory | `tests/unit/seed.test.ts` "gives every demo factory a series inside the default thirty-day window": ≥5 active days per factory, non-zero totals, max/min < 10. Measured: payments 24, docs 15, web 16 (was 1). |
 | 7 | README links the matrix, the screenshots and this document | `README.md` §"Phase 7: Proof". |
 | 8 | Every §24 line ticked with evidence, or marked not-done with the reason | The table above. |
-| 9 | Gate green on final `main` | `91de26e`: typecheck 0, lint 0, 1030 tests, build 0, 40 E2E, 5 a11y, 18 responsive, 6 Python. |
+| 9 | Gate green on final `main` | `91de26e`: typecheck 0, lint 0, 1030 tests, build 0, 40 E2E, 5 a11y, 18 responsive, 6 Python. A later fix adds one E2E test for the definition editor's accessible name, so `main` carries 41. |
 
 ## Accessibility: the gate and the audit
 
@@ -88,9 +88,12 @@ rather than reporting a pass. Evidence artifacts are `SCREENSHOT`/`TEST_OUTPUT`/
 
 - **The gate** covers five pages — login, home, work item, run, dashboard — under four WCAG tags,
   failing on `serious` or `critical`. `npm run test:a11y` → 5 passed.
-- **The audit** covered **33 URLs** across `src/web` and found **one** remaining violation:
-  `aria-input-field-name` (serious) on `/factories/:uid/definition`, an editor surface outside the
-  core loop. Per §7.3 the gaps are listed, not fixed.
+- **The audit** covered **33 URLs** across `src/web`. It found one violation — `aria-input-field-name`
+  (serious) on `/factories/:uid/definition`, an editor surface outside the core loop — which was
+  then fixed: the editor's accessible name is now applied through a CodeMirror
+  `EditorView.contentAttributes` extension instead of the wrapper that dropped it. The audit now
+  reports **0 violations** across all 33 URLs, and `tests/e2e/definition.spec.ts` guards the name
+  from CI.
 
 Three violations found while building the gate were fixed rather than suppressed: status-pill
 colour contrast, the search button's name mismatch, and the account menu's name mismatch. The
@@ -135,7 +138,7 @@ on the previous seed with `fac_demo_web has runs on too few days`.
 | `npm run lint` | 0 |
 | `npm test` | **1030 passed, 82 files** |
 | `npm run build` | 0 |
-| `npm run test:e2e` | **40 passed** |
+| `npm run test:e2e` | **40 passed** (41 once the definition editor's accessible name is guarded) |
 | `npm run test:a11y` | **5 passed** |
 | `npm run test:responsive` | **18 passed** |
 | `python3 -m pytest sdk/python/tests -q` | **6 passed** |
@@ -157,8 +160,9 @@ CI (`.github/workflows/ci.yml`) runs `Deterministic checks` (typecheck, lint, te
 
 ## Known limits
 
-- The accessibility gate covers five pages, not the application. The 33-URL audit is a snapshot;
-  new routes are not audited automatically.
+- The accessibility gate covers five pages, not the application. The 33-URL audit is a snapshot and
+  is clean as of this record, but it is not run in CI, so new routes are not audited automatically.
+  The one violation it found is now guarded by an e2e assertion.
 - The matrix has 13 Partial rows and 7 Simulated rows. Those limitations are stated per row and are
   the honest shape of the clone, not a defect list to be emptied.
 - The REA capture is bounded to public documentation pages. It is evidence of documented behaviour,

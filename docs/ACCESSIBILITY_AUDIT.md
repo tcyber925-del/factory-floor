@@ -75,7 +75,7 @@ scorers, benchmarks, work item, and run rows changes with each seed; the command
 | 15 | `/factories/:uid/secrets` | `/factories/demo-payments/secrets` | 0 | 0 | 0 | 0 |
 | 16 | `/factories/:uid/mcp` | `/factories/demo-payments/mcp` | 0 | 0 | 0 | 0 |
 | 17 | `/factories/:uid/integrations` | `/factories/demo-payments/integrations` | 0 | 0 | 0 | 0 |
-| 18 | `/factories/:uid/definition` | `/factories/demo-payments/definition` | 0 | **1** | 0 | 0 |
+| 18 | `/factories/:uid/definition` | `/factories/demo-payments/definition` | 0 | 0 | 0 | 0 |
 | 19 | `/factories/:uid/settings` | `/factories/demo-payments/settings` | 0 | 0 | 0 | 0 |
 | 20 | `/factories/:uid/scorers` | `/factories/demo-payments/scorers` | 0 | 0 | 0 | 0 |
 | 21 | `/factories/:uid/scorers/:scorerUid` | 2 seeded scorers | 0 | 0 | 0 | 0 |
@@ -87,7 +87,7 @@ scorers, benchmarks, work item, and run rows changes with each seed; the command
 
 The `*` catch-all redirect in `App.tsx` renders no page and is not audited.
 
-Totals: 33 audited URLs, 1 violation (0 critical, 1 serious, 0 moderate, 0 minor).
+Totals: 33 audited URLs, 0 violations (0 critical, 0 serious, 0 moderate, 0 minor).
 
 ## What was fixed
 
@@ -107,17 +107,20 @@ The gate found three defects. All are fixed in `src/web`; none are suppressed.
    now `Account menu for <name> <role>`, and an explicit space separates the two visible
    spans so the visible text is a contiguous substring of the accessible name.
 
-## Gaps left unfixed
+## The one route-level violation, now fixed
 
-**`/factories/:uid/definition` — `aria-input-field-name` (serious), 1 violation.** The
-CodeMirror editor's content element (`.cm-content`, `role="textbox"`) has no accessible
-name. `DefinitionEditor.tsx` passes `aria-label` to the `@uiw/react-codemirror` wrapper, but
-the wrapper does not forward it to the inner contenteditable element. Fixing it needs a
-CodeMirror `EditorView.contentAttributes` extension (or a `basicSetup` change), which is a
-component-level change to the definition editor rather than the five core pages this issue
-gates. It is recorded here instead of being excluded from the rule set.
+**`/factories/:uid/definition` — `aria-input-field-name` (serious).** The CodeMirror
+editor's content element (`.cm-content`, `role="textbox"`) had no accessible name:
+`DefinitionEditor.tsx` passed `aria-label` to the `@uiw/react-codemirror` wrapper, which
+does not forward it to the inner contenteditable element. The name is now applied through a
+CodeMirror `EditorView.contentAttributes` extension, so it lands on the element that carries
+the role.
 
-No other route reported a violation under the four WCAG tags.
+`tests/e2e/definition.spec.ts` ("the rich editor names its textbox") asserts the textbox is
+reachable by its `Edit <path>` name, so the fix is guarded by CI. Reverting the extension
+makes that test fail.
+
+Every route under the four WCAG tags now reports zero violations.
 
 ## Known limits of this audit
 
