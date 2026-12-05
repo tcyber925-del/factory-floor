@@ -272,18 +272,38 @@ describe('judgeLive', () => {
     const { sqlite, db, addRun } = fixture();
     const scorer = makeScorer(db);
     const runId = addRun('run_1');
+    let edited = false;
     stubFetch(() => {
+      // A legal edit: scores stay within 0..1, so the update really lands.
       updateScorer(db, scorer.id, {
-        labels: LABELS.map((label) => (label.value === 'good' ? { ...label, score: 2 } : label)),
-        passingScore: 1,
+        labels: LABELS.map((label) => (label.value === 'good' ? { ...label, score: 0.9 } : label)),
       });
+      edited = true;
       return completion(JSON.stringify({ classification: 'good', reasoning: 'fine' }));
     });
 
     const results = await maybeSample(db, getRun(db, runId)!, judgeConfig());
 
-    // The label still exists, but its score moved, so the stored verdict would
-    // no longer satisfy the scorer's own assertion.
+    // The verdict was computed from score 1; the scorer now says 0.9.
+    expect(edited).toBe(true);
+    expect(results).toHaveLength(0);
+    expect(
+      db.select().from(scorerResults).where(eq(scorerResults.runId, runId)).all(),
+    ).toHaveLength(0);
+    sqlite.close();
+  });
+
+  it('drops a verdict whose scorer was disabled during the call', async () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const runId = addRun('run_1');
+    stubFetch(() => {
+      updateScorer(db, scorer.id, { enabled: false });
+      return completion(JSON.stringify({ classification: 'good', reasoning: 'fine' }));
+    });
+
+    const results = await maybeSample(db, getRun(db, runId)!, judgeConfig());
+
     expect(results).toHaveLength(0);
     sqlite.close();
   });

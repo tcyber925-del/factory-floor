@@ -532,7 +532,8 @@ export async function maybeSample(
         // call. Re-read it: an edit during that window can retire the label the
         // model picked, and persisting it would break the scorer's own contract.
         const current = getScorerById(tx, item.scorer.id);
-        if (!current) continue;
+        // Disabled while the provider was thinking: the operator's choice wins.
+        if (!current || !current.enabled) continue;
         // The verdict carries a score and a passing flag derived from the
         // snapshot, so the whole assertion has to run again: an edit that keeps
         // the label but changes its score makes the verdict stale too.
@@ -637,6 +638,9 @@ function writeDispatchResult(
     const current = getScorerById(tx, prepared.scorer.id);
     if (!current) {
       throw new AppError('conflict', 'Scorer was removed while the run was judged', 409);
+    }
+    if (!current.enabled) {
+      throw new AppError('conflict', 'Scorer was disabled while the run was judged', 409);
     }
     // A verdict is only valid against the definition it was judged by. An edit
     // during the await can retire the label, or change its score or the
