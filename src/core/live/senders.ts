@@ -1,0 +1,142 @@
+import { AppError } from '../../shared/errors';
+import { liveRequest, readJson, redact } from './http';
+
+export interface SenderCall {
+  provider: string;
+  body: string;
+  token: string;
+}
+
+export type Sender = (call: SenderCall) => Promise<void>;
+
+export interface SenderSelection {
+  provider: 'github' | 'slack';
+  token?: string;
+  send?: Sender;
+}
+
+export interface SenderConfig {
+  githubToken?: string;
+  slackBotToken?: string;
+}
+
+const SLACK_BASE_URL = 'https://slack.com/api';
+const GITHUB_BASE_URL = 'https://api.github.com';
+
+/**
+ * Posts to Slack. Slack answers HTTP 200 with `{"ok": false}` on failure, so the
+ * body decides success, not the status.
+ */
+export function slackSender(options: {
+  channel: string;
+  threadTs?: string;
+  baseUrl?: string;
+}): Sender {
+  const baseUrl = options.baseUrl ?? SLACK_BASE_URL;
+  return async ({ body, token }) => {
+    try {
+      const response = await liveRequest({
+        url: `${baseUrl}/chat.postMessage`,
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          channel: options.channel,
+          text: body,
+          ...(options.threadTs ? { thread_ts: options.threadTs } : {}),
+        }),
+      });
+      const parsed = readJson<{ ok?: boolean; error?: string }>(response.body);
+      if (parsed.ok !== true) {
+        throw new Error(`Slack rejected the message: ${parsed.error ?? 'unknown error'}`);
+      }
+    } catch (caught) {
+      throw redactedFailure(caught, token);
+    }
+  };
+}
+
+/** Posts a comment on a GitHub issue or pull request. */
+export function githubCommentSender(options: {
+  repo: string;
+  number: number;
+  baseUrl?: string;
+}): Sender {
+  const baseUrl = options.baseUrl ?? GITHUB_BASE_URL;
+  return async ({ body, token }) => {
+    try {
+      const response = await liveRequest({
+        url: `${baseUrl}/repos/${options.repo}/issues/${options.number}/comments`,
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/vnd.github+json',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ body }),
+      });
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`GitHub rejected the comment with status ${response.status}`);
+      }
+    } catch (caught) {
+      throw redactedFailure(caught, token);
+    }
+  };
+}
+
+/**
+ * Picks the sender for a work item's origin. Returns undefined when the item has
+ * no external target, so a manual item never produces an outbox row. While live
+ * mode is off the selection carries no credential and no sender, which records a
+ * `SIMULATED` row rather than sending (design D8).
+ */
+export function selectSender(input: {
+  sourceRef: Record<string, unknown>;
+  config: SenderConfig;
+  liveMode: boolean;
+}): SenderSelection | undefined {
+  const provider = input.sourceRef.provider;
+
+  if (provider === 'github') {
+    const target = parseGithubLink(input.sourceRef.link);
+    if (!target) return undefined;
+    return input.liveMode
+      ? { provider: 'github', token: input.config.githubToken, send: githubCommentSender(target) }
+      : { provider: 'github' };
+  }
+
+  if (provider === 'slack') {
+    const target = parseSlackThread(input.sourceRef.thread);
+    if (!target) return undefined;
+    return input.liveMode
+      ? { provider: 'slack', token: input.config.slackBotToken, send: slackSender(target) }
+      : { provider: 'slack' };
+  }
+
+  return undefined;
+}
+
+export function parseGithubLink(link: unknown): { repo: string; number: number } | undefined {
+  if (typeof link !== 'string') return undefined;
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)/.exec(link);
+  const repo = match?.[1];
+  const number = match?.[2];
+  if (!repo || !number) return undefined;
+  return { repo, number: Number(number) };
+}
+
+export function parseSlackThread(thread: unknown): { channel: string; threadTs: string } | undefined {
+  if (typeof thread !== 'string') return undefined;
+  const match = /^slack:([^:]+):(.+)$/.exec(thread);
+  const channel = match?.[1];
+  const threadTs = match?.[2];
+  if (!channel || !threadTs) return undefined;
+  return { channel, threadTs };
+}
+
+function redactedFailure(caught: unknown, token: string): AppError {
+  const message = redact(caught instanceof Error ? caught.message : String(caught), [token]);
+  return new AppError('resource_unavailable', message, 502);
+}

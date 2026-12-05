@@ -1,0 +1,321 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createDb } from '../../src/db/client';
+import { migrate } from '../../src/db/migrate';
+import { createMessage } from '../../src/core/conversations';
+import { listOutbound, recordOutbound } from '../../src/core/outbox';
+import { conversations } from '../../src/db/schema';
+import {
+  githubCommentSender,
+  parseGithubLink,
+  parseSlackThread,
+  selectSender,
+  slackSender,
+} from '../../src/core/live/senders';
+
+const NOW = '2026-01-01T00:00:00.000Z';
+
+interface Recorded {
+  method: string;
+  url: string;
+  headers: IncomingMessage['headers'];
+  body: string;
+}
+
+interface StubServer {
+  baseUrl: string;
+  requests: Recorded[];
+  close: () => Promise<void>;
+}
+
+async function stubServer(
+  handler: (request: Recorded, response: ServerResponse) => void,
+): Promise<StubServer> {
+  const requests: Recorded[] = [];
+  const server: Server = createServer((incoming, response) => {
+    let body = '';
+    incoming.on('data', (chunk: Buffer) => {
+      body += chunk.toString();
+    });
+    incoming.on('end', () => {
+      const record: Recorded = {
+        method: incoming.method ?? 'GET',
+        url: incoming.url ?? '/',
+        headers: incoming.headers,
+        body,
+      };
+      requests.push(record);
+      handler(record, response);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    requests,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      }),
+  };
+}
+
+function fixture() {
+  const { sqlite, db } = createDb(':memory:');
+  migrate(sqlite);
+  sqlite
+    .prepare(
+      "insert into teams (id,name,slug,created_at) values ('t1','Acme','acme','2026-01-01T00:00:00.000Z')",
+    )
+    .run();
+  sqlite
+    .prepare(
+      `insert into factories (id,uid,team_id,name,alias,created_at,updated_at)
+       values ('f1','factory-1','t1','Payments','payments',?,?)`,
+    )
+    .run(NOW, NOW);
+  sqlite
+    .prepare(
+      `insert into work_items (id,uid,factory_id,title,prompt,source_type,status,created_at,updated_at)
+       values ('w1','wu1','f1','Fix the thing','Do it','WEBHOOK','ACTIVE',?,?)`,
+    )
+    .run(NOW, NOW);
+  return { sqlite, db };
+}
+
+const servers: StubServer[] = [];
+
+async function start(handler: (request: Recorded, response: ServerResponse) => void) {
+  const server = await stubServer(handler);
+  servers.push(server);
+  return server;
+}
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => server.close()));
+});
+
+describe('slackSender', () => {
+  it('posts the message and accepts a JSON ok', async () => {
+    const server = await start((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ ok: true, ts: '1700000000.000100' }));
+    });
+
+    await slackSender({ channel: 'C123', threadTs: '1700.1', baseUrl: server.baseUrl })({
+      provider: 'slack',
+      body: 'shipped',
+      token: 'xoxb-test',
+    });
+
+    expect(server.requests).toHaveLength(1);
+    const request = server.requests[0]!;
+    expect(request.method).toBe('POST');
+    expect(request.url).toBe('/chat.postMessage');
+    expect(request.headers.authorization).toBe('Bearer xoxb-test');
+    expect(JSON.parse(request.body)).toEqual({
+      channel: 'C123',
+      text: 'shipped',
+      thread_ts: '1700.1',
+    });
+  });
+
+  it('treats an HTTP 200 with ok:false as a failure', async () => {
+    const server = await start((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ ok: false, error: 'channel_not_found' }));
+    });
+
+    await expect(
+      slackSender({ channel: 'C123', baseUrl: server.baseUrl })({
+        provider: 'slack',
+        body: 'shipped',
+        token: 'xoxb-test',
+      }),
+    ).rejects.toThrow(/channel_not_found/);
+  });
+
+  it('never echoes the token in the failure reason', async () => {
+    const server = await start((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ ok: false, error: 'invalid_auth xoxb-secret' }));
+    });
+
+    await expect(
+      slackSender({ channel: 'C123', baseUrl: server.baseUrl })({
+        provider: 'slack',
+        body: 'shipped',
+        token: 'xoxb-secret',
+      }),
+    ).rejects.toThrow(/invalid_auth \*\*\*/);
+  });
+});
+
+describe('githubCommentSender', () => {
+  it('posts a comment to the issue', async () => {
+    const server = await start((_request, response) => {
+      response.writeHead(201, { 'content-type': 'application/json' });
+      response.end('{}');
+    });
+
+    await githubCommentSender({ repo: 'acme/payments', number: 42, baseUrl: server.baseUrl })({
+      provider: 'github',
+      body: 'shipped in #43',
+      token: 'ghp-test',
+    });
+
+    const request = server.requests[0]!;
+    expect(request.url).toBe('/repos/acme/payments/issues/42/comments');
+    expect(request.headers.authorization).toBe('Bearer ghp-test');
+    expect(JSON.parse(request.body)).toEqual({ body: 'shipped in #43' });
+  });
+
+  it('fails on a non-2xx status', async () => {
+    const server = await start((_request, response) => {
+      response.writeHead(403, { 'content-type': 'application/json' });
+      response.end('{"message":"Resource not accessible"}');
+    });
+
+    await expect(
+      githubCommentSender({ repo: 'acme/payments', number: 42, baseUrl: server.baseUrl })({
+        provider: 'github',
+        body: 'shipped',
+        token: 'ghp-test',
+      }),
+    ).rejects.toThrow(/status 403/);
+  });
+});
+
+describe('selectSender', () => {
+  it('builds a GitHub sender from the intake link', () => {
+    const selection = selectSender({
+      sourceRef: { provider: 'github', link: 'https://github.com/acme/payments/issues/42' },
+      config: { githubToken: 'ghp-test' },
+      liveMode: true,
+    });
+    expect(selection?.provider).toBe('github');
+    expect(selection?.token).toBe('ghp-test');
+    expect(selection?.send).toBeTypeOf('function');
+  });
+
+  it('builds a Slack sender from the intake thread key', () => {
+    const selection = selectSender({
+      sourceRef: { provider: 'slack', thread: 'slack:C123:1700.1' },
+      config: { slackBotToken: 'xoxb-test' },
+      liveMode: true,
+    });
+    expect(selection?.provider).toBe('slack');
+    expect(selection?.token).toBe('xoxb-test');
+  });
+
+  it('carries no credential or sender while live mode is off', () => {
+    const selection = selectSender({
+      sourceRef: { provider: 'slack', thread: 'slack:C123:1700.1' },
+      config: { slackBotToken: 'xoxb-test' },
+      liveMode: false,
+    });
+    expect(selection).toEqual({ provider: 'slack' });
+  });
+
+  it('ignores a provider it cannot target', () => {
+    expect(
+      selectSender({
+        sourceRef: { provider: 'linear', link: 'https://linear.app/acme/issue/ABC-1' },
+        config: {},
+        liveMode: true,
+      }),
+    ).toBeUndefined();
+    expect(
+      selectSender({
+        sourceRef: { provider: 'github' },
+        config: {},
+        liveMode: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('parses a pull request link as well as an issue link', () => {
+    expect(parseGithubLink('https://github.com/acme/payments/pull/7')).toEqual({
+      repo: 'acme/payments',
+      number: 7,
+    });
+    expect(parseGithubLink('not a link')).toBeUndefined();
+    expect(parseSlackThread('slack:C1:1.2')).toEqual({ channel: 'C1', threadTs: '1.2' });
+    expect(parseSlackThread('C1')).toBeUndefined();
+  });
+});
+
+describe('recordOutbound in live mode', () => {
+  it('records FAILED when no sender is configured', async () => {
+    const { db } = fixture();
+    const result = await recordOutbound(db, {
+      workItemId: 'w1',
+      provider: 'slack',
+      body: 'shipped',
+      now: () => NOW,
+      requireSend: true,
+    });
+
+    expect(result.status).toBe('FAILED');
+    expect(listOutbound(db, 'w1')[0]!.error).toBe('sender not configured');
+  });
+
+  it('records FAILED when the credential is missing', async () => {
+    const { db } = fixture();
+    const result = await recordOutbound(db, {
+      workItemId: 'w1',
+      provider: 'slack',
+      body: 'shipped',
+      now: () => NOW,
+      send: async () => undefined,
+      requireSend: true,
+    });
+
+    expect(result.status).toBe('FAILED');
+    expect(listOutbound(db, 'w1')[0]!.error).toBe('credential not configured');
+  });
+
+  it('links the outbox row to an existing message instead of echoing it', async () => {
+    const { db } = fixture();
+    const message = createMessage(db, {
+      workItemId: 'w1',
+      role: 'USER',
+      agentId: null,
+      content: 'shipped',
+      actorUserId: null,
+    });
+    await recordOutbound(db, {
+      workItemId: 'w1',
+      provider: 'slack',
+      body: 'shipped',
+      conversationId: message.id,
+      now: () => NOW,
+      requireSend: true,
+    });
+
+    const messages = db.select().from(conversations).all();
+    expect(messages).toHaveLength(1);
+    expect(listOutbound(db, 'w1')[0]!.conversationId).toBe(message.id);
+  });
+
+  it('records SENT when the send succeeds', async () => {
+    const server = await start((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ ok: true }));
+    });
+    const { db } = fixture();
+    const result = await recordOutbound(db, {
+      workItemId: 'w1',
+      provider: 'slack',
+      body: 'shipped',
+      now: () => NOW,
+      token: 'xoxb-test',
+      send: slackSender({ channel: 'C123', baseUrl: server.baseUrl }),
+      requireSend: true,
+    });
+
+    expect(result.status).toBe('SENT');
+    expect(server.requests).toHaveLength(1);
+  });
+});

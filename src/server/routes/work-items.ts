@@ -12,6 +12,9 @@ import {
   resolveSpecReview,
 } from '../../core/orchestrator/gates';
 import { abortRun, buildWorkerDeps, dispatchNextRun } from '../../core/orchestrator/worker';
+import { parseJson } from '../../core/json';
+import { selectSender } from '../../core/live/senders';
+import { recordOutbound } from '../../core/outbox';
 import { listPrsForWorkItem, updatePrStatus } from '../../core/pull-requests';
 import {
   activeRunsForWorkItem,
@@ -33,7 +36,7 @@ import {
   updateWorkItem,
 } from '../../core/work-items';
 import type { Db } from '../../db/client';
-import { repositories } from '../../db/schema';
+import { repositories, workItems } from '../../db/schema';
 import type { RuntimeConfig } from '../../shared/config';
 import { AppError } from '../../shared/errors';
 import {
@@ -244,8 +247,27 @@ export function createWorkItemRoutes(deps: {
           workItemUid: workItem.uid,
           data: { messageId: message.id, role: message.role },
         });
+        // A reply to a work item that came from an external provider is echoed
+        // back there. The send happens after the message is durable, so a slow
+        // or failed provider call cannot roll the conversation back.
+        const row = db.select().from(workItems).where(eq(workItems.id, workItem.id)).get();
+        const selection = selectSender({
+          sourceRef: parseJson<Record<string, unknown>>(row?.sourceRef ?? null, {}),
+          config,
+          liveMode: config.liveMode,
+        });
         reply.code(201);
-        return { message };
+        if (!selection) return { message };
+        const outbound = await recordOutbound(db, {
+          workItemId: workItem.id,
+          provider: selection.provider,
+          body: body.content,
+          conversationId: message.id,
+          token: selection.token,
+          send: selection.send,
+          requireSend: config.liveMode,
+        });
+        return { message, outbound: { id: outbound.id, status: outbound.status } };
       },
     );
 
