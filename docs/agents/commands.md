@@ -79,6 +79,17 @@ picks a free port and passes its own `DATABASE_URL` under a temp directory, so t
 touches `data/factory.db` and leaves no listener behind. The client returns decoded response
 bodies unchanged, including the `{ "data": [...], "next_cursor": ... }` list envelope.
 
+## Parallel issue fleet
+
+`.agents/skills/parallel-issue-fleet` is the coordinator skill for dispatching OpenHands Cloud
+workers. Its pytest suite uses only the standard library plus pytest and never touches the
+network. It runs in CI as the `Fleet skill` job; run it by hand with:
+
+```bash
+python3 -m pip install pytest
+python3 -m pytest .agents/skills/parallel-issue-fleet/tests -q
+```
+
 ## Ports and URLs
 
 | | Dev | Production |
