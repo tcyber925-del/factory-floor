@@ -1,6 +1,13 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { attentionItems, auditLog, conversations, runs } from '../../src/db/schema';
+import {
+  attentionItems,
+  auditLog,
+  conversations,
+  outboxMessages,
+  runs,
+  workItems,
+} from '../../src/db/schema';
 import { closeApp, loginAs, makeApp } from './helpers';
 
 describe('work item API', () => {
@@ -28,6 +35,98 @@ describe('work item API', () => {
         .all()
         .some((row) => row.action === 'work_item.created'),
     ).toBe(true);
+    await closeApp(ctx);
+  });
+
+  it('records a simulated send for a reply to a provider-sourced item in demo mode', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie },
+      payload: { title: 'Reply here', prompt: 'Ship it.' },
+    });
+    const uid = created.json().workItem.uid as string;
+    const id = created.json().workItem.id as string;
+    ctx.db
+      .update(workItems)
+      .set({
+        sourceType: 'WEBHOOK',
+        sourceRef: JSON.stringify({ provider: 'slack', thread: 'slack:C1:1.2' }),
+      })
+      .where(eq(workItems.id, id))
+      .run();
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${uid}/messages`,
+      headers: { cookie },
+      payload: { content: 'On it.' },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json().outbound.status).toBe('SIMULATED');
+    const rows = ctx.db.select().from(outboxMessages).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.conversationId).toBe(response.json().message.id);
+    await closeApp(ctx);
+  });
+
+  it('fails the send instead of pretending when live mode has no credential', async () => {
+    const ctx = await makeApp({ liveMode: true });
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie },
+      payload: { title: 'Reply here', prompt: 'Ship it.' },
+    });
+    const uid = created.json().workItem.uid as string;
+    const id = created.json().workItem.id as string;
+    ctx.db
+      .update(workItems)
+      .set({
+        sourceType: 'WEBHOOK',
+        sourceRef: JSON.stringify({ provider: 'slack', thread: 'slack:C1:1.2' }),
+      })
+      .where(eq(workItems.id, id))
+      .run();
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${uid}/messages`,
+      headers: { cookie },
+      payload: { content: 'On it.' },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json().outbound.status).toBe('FAILED');
+    expect(ctx.db.select().from(outboxMessages).all()[0]!.error).toBe('credential not configured');
+    await closeApp(ctx);
+  });
+
+  it('writes no outbox row for a reply to a manual work item', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie },
+      payload: { title: 'Manual item', prompt: 'Ship it.' },
+    });
+    const uid = created.json().workItem.uid as string;
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${uid}/messages`,
+      headers: { cookie },
+      payload: { content: 'On it.' },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json().outbound).toBeUndefined();
+    expect(ctx.db.select().from(outboxMessages).all()).toHaveLength(0);
     await closeApp(ctx);
   });
 

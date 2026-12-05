@@ -3,7 +3,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
-import { createMessage } from '../../src/core/conversations';
 import { listOutbound, recordOutbound } from '../../src/core/outbox';
 import { conversations } from '../../src/db/schema';
 import {
@@ -218,21 +217,23 @@ describe('selectSender', () => {
     expect(selection).toEqual({ provider: 'slack' });
   });
 
-  it('ignores a provider it cannot target', () => {
+  it('reports a provider it has no sender for instead of skipping it', () => {
+    // The item has an external target, so live mode must fail the send rather
+    // than let the reply disappear (design D8).
     expect(
       selectSender({
         sourceRef: { provider: 'linear', link: 'https://linear.app/acme/issue/ABC-1' },
         config: {},
         liveMode: true,
       }),
-    ).toBeUndefined();
+    ).toEqual({ provider: 'linear' });
+  });
+
+  it('ignores a work item with no external target at all', () => {
     expect(
-      selectSender({
-        sourceRef: { provider: 'github' },
-        config: {},
-        liveMode: true,
-      }),
+      selectSender({ sourceRef: { provider: 'github' }, config: {}, liveMode: true }),
     ).toBeUndefined();
+    expect(selectSender({ sourceRef: {}, config: {}, liveMode: true })).toBeUndefined();
   });
 
   it('parses a pull request link as well as an issue link', () => {
@@ -276,27 +277,26 @@ describe('recordOutbound in live mode', () => {
     expect(listOutbound(db, 'w1')[0]!.error).toBe('credential not configured');
   });
 
-  it('links the outbox row to an existing message instead of echoing it', async () => {
-    const { db } = fixture();
-    const message = createMessage(db, {
-      workItemId: 'w1',
-      role: 'USER',
-      agentId: null,
-      content: 'shipped',
-      actorUserId: null,
-    });
-    await recordOutbound(db, {
+  it('writes the message and the outbox row in one audited transaction', async () => {
+    const { db, sqlite } = fixture();
+    const result = await recordOutbound(db, {
       workItemId: 'w1',
       provider: 'slack',
       body: 'shipped',
-      conversationId: message.id,
+      role: 'USER',
       now: () => NOW,
       requireSend: true,
     });
 
     const messages = db.select().from(conversations).all();
     expect(messages).toHaveLength(1);
-    expect(listOutbound(db, 'w1')[0]!.conversationId).toBe(message.id);
+    expect(result.message.id).toBe(messages[0]!.id);
+    expect(listOutbound(db, 'w1')[0]!.conversationId).toBe(result.message.id);
+    // The outbox row shares the message's audit entry; it never gets its own.
+    const audited = sqlite
+      .prepare("select count(*) as n from audit_log where action = 'work_item.message.created'")
+      .get() as { n: number };
+    expect(audited.n).toBe(1);
   });
 
   it('records SENT when the send succeeds', async () => {

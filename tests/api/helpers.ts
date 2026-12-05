@@ -19,11 +19,12 @@ const testKey = Buffer.alloc(32, 7).toString('base64');
  */
 export function testConfig(
   dataDir?: string,
-  options: { demoMode?: boolean } = {},
+  options: { demoMode?: boolean; liveMode?: boolean } = {},
 ): RuntimeConfig {
   const config = loadConfig({
     NODE_ENV: 'test',
     DEMO_MODE: options.demoMode === false ? 'false' : 'true',
+    LIVE_MODE: options.liveMode === true ? 'true' : 'false',
     DATABASE_URL: 'file::memory:',
     SESSION_SECRET: 'test-session-secret-1234',
     FACTORY_SECRET_KEY: testKey,
@@ -46,7 +47,12 @@ export interface TestContext {
 }
 
 export async function makeApp(
-  options: { webRoot?: string; definitionsDir?: string; demoMode?: boolean } = {},
+  options: {
+    webRoot?: string;
+    definitionsDir?: string;
+    demoMode?: boolean;
+    liveMode?: boolean;
+  } = {},
 ): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
   migrate(sqlite);
@@ -54,7 +60,10 @@ export async function makeApp(
   // mirror, and anything a route writes under `config.dataDir` out of the
   // shared working tree.
   const dataDir = mkdtempSync(join(tmpdir(), 'wf-api-'));
-  const config = testConfig(dataDir, { demoMode: options.demoMode });
+  const config = testConfig(dataDir, {
+    demoMode: options.demoMode,
+    liveMode: options.liveMode,
+  });
   seed(db, { secretKey: deriveKey(config.secretKey), dataDir });
   const events = new EventBus();
   const app = await buildApp({

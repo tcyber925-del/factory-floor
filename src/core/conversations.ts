@@ -26,21 +26,32 @@ export function listMessages(db: DbLike, workItemId: string, after?: string): Me
   return ordered.slice(start).map(toMessage);
 }
 
-export function createMessage(
-  db: Db,
-  input: {
-    workItemId: string;
-    content: string;
-    role: ConversationRole;
-    agentId: string | null;
-    metadata?: Record<string, unknown>;
-    createdAt?: string;
-    actorUserId?: string | null;
-  },
-): MessageSummary {
+export interface CreateMessageInput {
+  workItemId: string;
+  content: string;
+  role: ConversationRole;
+  agentId: string | null;
+  metadata?: Record<string, unknown>;
+  createdAt?: string;
+  actorUserId?: string | null;
+}
+
+export function createMessage(db: Db, input: CreateMessageInput): MessageSummary {
+  let message: MessageSummary | null = null;
+  db.transaction((tx) => {
+    message = writeMessage(tx, input);
+  });
+  return message!;
+}
+
+/**
+ * The same insert inside a caller's transaction, so a row that belongs to the
+ * message (an outbox row) shares its audit entry instead of needing one.
+ */
+export function writeMessage(tx: DbLike, input: CreateMessageInput): MessageSummary {
   const timestamp = input.createdAt ?? new Date().toISOString();
   const id = newId.conversation();
-  db.transaction((tx) => {
+  {
     tx.insert(conversations)
       .values({
         id,
@@ -60,6 +71,6 @@ export function createMessage(
       subjectId: input.workItemId,
       detail: { role: input.role },
     });
-  });
-  return toMessage(db.select().from(conversations).where(eq(conversations.id, id)).get()!);
+  }
+  return toMessage(tx.select().from(conversations).where(eq(conversations.id, id)).get()!);
 }

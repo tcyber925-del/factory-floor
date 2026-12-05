@@ -1,8 +1,10 @@
 import { desc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { outboxMessages } from '../db/schema';
-import { createMessage } from './conversations';
+import type { ConversationRole } from '../shared/types';
+import { writeMessage, type MessageSummary } from './conversations';
 import { newId, uuid } from './ids';
+import { redact } from './live/http';
 
 export type OutboxStatus = 'SIMULATED' | 'SENT' | 'FAILED';
 
@@ -10,11 +12,10 @@ export interface RecordOutboundInput {
   workItemId: string;
   provider: string;
   body: string;
-  /**
-   * The conversation message this send belongs to. The reply route already
-   * wrote one, so echoing the same text as a second message would show it twice.
-   */
-  conversationId?: string;
+  /** Role of the message this send belongs to. Defaults to an agent reply. */
+  role?: ConversationRole;
+  actorUserId?: string | null;
+  metadata?: Record<string, unknown>;
   now?: () => string;
   /**
    * A provider credential. When absent the send is simulated: demo mode has no
@@ -34,7 +35,8 @@ export interface RecordOutboundInput {
 export interface RecordOutboundResult {
   id: string;
   status: OutboxStatus;
-  conversationId: string | null;
+  conversationId: string;
+  message: MessageSummary;
 }
 
 export async function recordOutbound(
@@ -61,39 +63,52 @@ export async function recordOutbound(
       status = 'SENT';
     } catch (caught) {
       // A failed notification must not crash the work item's own run, but it
-      // must not vanish either: the reason is stored and surfaced.
+      // must not vanish either: the reason is stored and surfaced. A sender can
+      // echo its credential in a provider body, so scrub it here too.
       status = 'FAILED';
-      error = caught instanceof Error ? caught.message : String(caught);
+      const message = caught instanceof Error ? caught.message : String(caught);
+      error = redact(message, [input.token]);
     }
   }
 
-  const conversationId =
-    input.conversationId ??
-    createMessage(db, {
+  // The send already happened, so this transaction holds no network call. The
+  // message and its outbox row are written together: the row shares the
+  // message's audit entry, which is what the carve-out for `outbox_messages`
+  // requires, and a failure cannot leave one without the other.
+  let message: MessageSummary | null = null;
+  db.transaction((tx) => {
+    message = writeMessage(tx, {
       workItemId: input.workItemId,
-      role: 'AGENT',
-      agentId: null,
       content: input.body,
-      metadata: { outbound: true, provider: input.provider, status, ...(error ? { error } : {}) },
+      role: input.role ?? 'AGENT',
+      agentId: null,
+      metadata: {
+        outbound: true,
+        provider: input.provider,
+        status,
+        ...(error ? { error } : {}),
+        ...input.metadata,
+      },
       createdAt: timestamp,
-    }).id;
+      actorUserId: input.actorUserId ?? null,
+    });
+    tx.insert(outboxMessages)
+      .values({
+        id,
+        uid: uuid(),
+        workItemId: input.workItemId,
+        conversationId: message.id,
+        provider: input.provider,
+        body: input.body,
+        status,
+        error,
+        attemptedAt: status === 'SIMULATED' ? null : timestamp,
+        createdAt: timestamp,
+      })
+      .run();
+  });
 
-  db.insert(outboxMessages)
-    .values({
-      id,
-      uid: uuid(),
-      workItemId: input.workItemId,
-      conversationId,
-      provider: input.provider,
-      body: input.body,
-      status,
-      error,
-      attemptedAt: status === 'SIMULATED' ? null : timestamp,
-      createdAt: timestamp,
-    })
-    .run();
-
-  return { id, status, conversationId };
+  return { id, status, conversationId: message!.id, message: message! };
 }
 
 export function listOutbound(db: Db, workItemId: string) {

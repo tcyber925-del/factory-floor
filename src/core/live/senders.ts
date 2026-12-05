@@ -10,7 +10,7 @@ export interface SenderCall {
 export type Sender = (call: SenderCall) => Promise<void>;
 
 export interface SenderSelection {
-  provider: 'github' | 'slack';
+  provider: string;
   token?: string;
   send?: Sender;
 }
@@ -114,6 +114,13 @@ export function selectSender(input: {
       ? { provider: 'slack', token: input.config.slackBotToken, send: slackSender(target) }
       : { provider: 'slack' };
   }
+
+  // Any other provider that gave this item an external target has no sender
+  // here. Live mode must say so — a reply that silently goes nowhere is the
+  // failure D8 exists to prevent — while demo mode records it as simulated.
+  const hasTarget =
+    typeof input.sourceRef.link === 'string' || typeof input.sourceRef.thread === 'string';
+  if (typeof provider === 'string' && provider !== '' && hasTarget) return { provider };
 
   return undefined;
 }

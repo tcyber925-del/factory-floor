@@ -233,13 +233,42 @@ export function createWorkItemRoutes(deps: {
         const { user, workItem, factory } = loadVisible(request, request.params.uid);
         requireFactoryAccess(resolveFactoryAccess(db, user.id, factory.uid), 'FACTORY_USER');
         const body = MessageBody.parse(request.body);
-        const message = createMessage(db, {
-          workItemId: workItem.id,
-          content: body.content,
-          role: 'USER',
-          agentId: null,
-          actorUserId: user.id,
+        const row = db.select().from(workItems).where(eq(workItems.id, workItem.id)).get();
+        const selection = selectSender({
+          sourceRef: parseJson<Record<string, unknown>>(row?.sourceRef ?? null, {}),
+          config,
+          liveMode: config.liveMode,
         });
+
+        // A reply to a work item that came from an external provider is echoed
+        // back there. `recordOutbound` sends first and then writes the message
+        // and the outbox row in one transaction, so the send never runs with the
+        // database locked and the two rows cannot diverge.
+        let message;
+        let outbound: { id: string; status: string } | undefined;
+        if (!selection) {
+          message = createMessage(db, {
+            workItemId: workItem.id,
+            content: body.content,
+            role: 'USER',
+            agentId: null,
+            actorUserId: user.id,
+          });
+        } else {
+          const recorded = await recordOutbound(db, {
+            workItemId: workItem.id,
+            provider: selection.provider,
+            body: body.content,
+            role: 'USER',
+            actorUserId: user.id,
+            token: selection.token,
+            send: selection.send,
+            requireSend: config.liveMode,
+          });
+          message = recorded.message;
+          outbound = { id: recorded.id, status: recorded.status };
+        }
+
         events.publish({
           type: 'conversation.message',
           factoryId: factory.id,
@@ -247,27 +276,8 @@ export function createWorkItemRoutes(deps: {
           workItemUid: workItem.uid,
           data: { messageId: message.id, role: message.role },
         });
-        // A reply to a work item that came from an external provider is echoed
-        // back there. The send happens after the message is durable, so a slow
-        // or failed provider call cannot roll the conversation back.
-        const row = db.select().from(workItems).where(eq(workItems.id, workItem.id)).get();
-        const selection = selectSender({
-          sourceRef: parseJson<Record<string, unknown>>(row?.sourceRef ?? null, {}),
-          config,
-          liveMode: config.liveMode,
-        });
         reply.code(201);
-        if (!selection) return { message };
-        const outbound = await recordOutbound(db, {
-          workItemId: workItem.id,
-          provider: selection.provider,
-          body: body.content,
-          conversationId: message.id,
-          token: selection.token,
-          send: selection.send,
-          requireSend: config.liveMode,
-        });
-        return { message, outbound: { id: outbound.id, status: outbound.status } };
+        return outbound ? { message, outbound } : { message };
       },
     );
 
