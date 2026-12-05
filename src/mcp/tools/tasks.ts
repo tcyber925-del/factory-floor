@@ -229,6 +229,9 @@ export function registerTaskTools(server: McpServer, deps: ToolDeps): void {
           if (isTerminalStage(workItem.stage)) {
             throw new AppError('conflict', 'The task is already finished', 409);
           }
+          // MCP replies stay inside the factory: they are not echoed to the
+          // provider that opened the work item, unlike a UI reply. Wiring them
+          // through `recordOutbound` needs the live-mode config in `ToolDeps`.
           const message = db.transaction((tx) => {
             const created = createMessage(db, {
               workItemId: workItem.id,

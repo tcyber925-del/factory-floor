@@ -163,15 +163,26 @@ export default function WorkItemPage() {
 
   const send = useMutation({
     mutationFn: () =>
-      api<{ message: Message }>(`/api/app/work-items/${uid}/messages`, {
+      api<{
+        message: Message;
+        outbound?: { id: string; status: string; error: string | null };
+      }>(`/api/app/work-items/${uid}/messages`, {
         method: 'POST',
         body: JSON.stringify({ content: reply }),
       }),
-    onSuccess: () => {
+    onSuccess: (data) => {
       setReply('');
       void queryClient.invalidateQueries({ queryKey: qk.messages(uid ?? '') });
       void queryClient.invalidateQueries({ queryKey: qk.workItem(uid ?? '') });
-      toast('Reply sent');
+      // The reply is saved either way; the toast says what happened to the
+      // external copy so a rejected Slack or GitHub post is not read as success.
+      if (data.outbound?.status === 'FAILED') {
+        toast(`Reply saved, not sent: ${data.outbound.error ?? 'the provider rejected it'}`, 'error');
+      } else if (data.outbound?.status === 'SIMULATED') {
+        toast('Reply saved (demo mode: nothing sent)');
+      } else {
+        toast('Reply sent');
+      }
     },
   });
 

@@ -13,6 +13,11 @@ export interface SenderSelection {
   provider: string;
   token?: string;
   send?: Sender;
+  /**
+   * Why live mode cannot send. `target` means the provider's reference did not
+   * parse; `sender` means this process has no sender for the provider at all.
+   */
+  missing?: 'sender' | 'target';
 }
 
 export interface SenderConfig {
@@ -112,6 +117,8 @@ export function selectSender(input: {
   liveMode: boolean;
 }): SenderSelection | undefined {
   const provider = input.sourceRef.provider;
+  const hasTarget =
+    typeof input.sourceRef.link === 'string' || typeof input.sourceRef.thread === 'string';
 
   if (provider === 'github') {
     const target = parseGithubLink(input.sourceRef.link);
@@ -120,6 +127,7 @@ export function selectSender(input: {
         ? { provider: 'github', token: input.config.githubToken, send: githubCommentSender(target) }
         : { provider: 'github' };
     }
+    if (hasTarget) return { provider, missing: 'target' };
   }
 
   if (provider === 'slack') {
@@ -129,6 +137,7 @@ export function selectSender(input: {
         ? { provider: 'slack', token: input.config.slackBotToken, send: slackSender(target) }
         : { provider: 'slack' };
     }
+    if (hasTarget) return { provider, missing: 'target' };
   }
 
   // A provider we can name but cannot target (a repo-only GitHub link, a Slack
@@ -137,9 +146,9 @@ export function selectSender(input: {
   // silently goes nowhere is the failure D8 exists to prevent — while demo mode
   // records it as simulated. Only an item with no external target at all is
   // skipped, which is what keeps manual items out of the outbox.
-  const hasTarget =
-    typeof input.sourceRef.link === 'string' || typeof input.sourceRef.thread === 'string';
-  if (typeof provider === 'string' && provider !== '' && hasTarget) return { provider };
+  if (typeof provider === 'string' && provider !== '' && hasTarget) {
+    return { provider, missing: 'sender' };
+  }
 
   return undefined;
 }
@@ -153,12 +162,22 @@ export function parseGithubLink(link: unknown): { repo: string; number: number }
   return { repo, number: Number(number) };
 }
 
+/**
+ * Slack channel IDs are `C…`, `G…` or `D…` and a thread timestamp is
+ * `<seconds>.<microseconds>`. Intake falls back to `slack:channel:<id>` for
+ * events with no `ts`, and without this check that fallback parses as channel
+ * `channel` and posts to Slack for real.
+ */
+const SLACK_CHANNEL = /^[CGD][A-Z0-9]{6,}$/;
+const SLACK_THREAD_TS = /^\d+\.\d+$/;
+
 export function parseSlackThread(thread: unknown): { channel: string; threadTs: string } | undefined {
   if (typeof thread !== 'string') return undefined;
   const match = /^slack:([^:]+):(.+)$/.exec(thread);
   const channel = match?.[1];
   const threadTs = match?.[2];
   if (!channel || !threadTs) return undefined;
+  if (!SLACK_CHANNEL.test(channel) || !SLACK_THREAD_TS.test(threadTs)) return undefined;
   return { channel, threadTs };
 }
 

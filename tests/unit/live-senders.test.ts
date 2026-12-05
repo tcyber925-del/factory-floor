@@ -215,7 +215,7 @@ describe('selectSender', () => {
 
   it('builds a Slack sender from the intake thread key', () => {
     const selection = selectSender({
-      sourceRef: { provider: 'slack', thread: 'slack:C123:1700.1' },
+      sourceRef: { provider: 'slack', thread: 'slack:C0123456789:1700000000.000100' },
       config: { slackBotToken: 'xoxb-test' },
       liveMode: true,
     });
@@ -225,7 +225,7 @@ describe('selectSender', () => {
 
   it('carries no credential or sender while live mode is off', () => {
     const selection = selectSender({
-      sourceRef: { provider: 'slack', thread: 'slack:C123:1700.1' },
+      sourceRef: { provider: 'slack', thread: 'slack:C0123456789:1700000000.000100' },
       config: { slackBotToken: 'xoxb-test' },
       liveMode: false,
     });
@@ -241,7 +241,7 @@ describe('selectSender', () => {
         config: {},
         liveMode: true,
       }),
-    ).toEqual({ provider: 'linear' });
+    ).toEqual({ provider: 'linear', missing: 'sender' });
   });
 
   it('falls back to a failed send for a repo-only GitHub link', () => {
@@ -253,14 +253,21 @@ describe('selectSender', () => {
         config: { githubToken: 'ghp-test' },
         liveMode: true,
       }),
-    ).toEqual({ provider: 'github' });
+    ).toEqual({ provider: 'github', missing: 'target' });
     expect(
       selectSender({
         sourceRef: { provider: 'slack', thread: 'C1' },
         config: { slackBotToken: 'xoxb-test' },
         liveMode: true,
       }),
-    ).toEqual({ provider: 'slack' });
+    ).toEqual({ provider: 'slack', missing: 'target' });
+    expect(
+      selectSender({
+        sourceRef: { provider: 'slack', thread: 'slack:channel:C0123456789' },
+        config: { slackBotToken: 'xoxb-test' },
+        liveMode: true,
+      }),
+    ).toEqual({ provider: 'slack', missing: 'target' });
   });
 
   it('ignores a work item with no external target at all', () => {
@@ -276,8 +283,15 @@ describe('selectSender', () => {
       number: 7,
     });
     expect(parseGithubLink('not a link')).toBeUndefined();
-    expect(parseSlackThread('slack:C1:1.2')).toEqual({ channel: 'C1', threadTs: '1.2' });
+    expect(parseSlackThread('slack:C0123456789:1700000000.000100')).toEqual({
+      channel: 'C0123456789',
+      threadTs: '1700000000.000100',
+    });
     expect(parseSlackThread('C1')).toBeUndefined();
+    // Intake's fallback for an event with no `ts` must not look like a target:
+    // posting to channel "channel" would be a real request to Slack.
+    expect(parseSlackThread('slack:channel:C0123456789')).toBeUndefined();
+    expect(parseSlackThread('slack:C0123456789:1700000000')).toBeUndefined();
   });
 });
 

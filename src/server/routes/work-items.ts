@@ -263,6 +263,7 @@ export function createWorkItemRoutes(deps: {
             actorUserId: user.id,
             token: selection.token,
             send: selection.send,
+            missing: selection.missing,
             requireSend: config.liveMode,
           });
           message = recorded.message;

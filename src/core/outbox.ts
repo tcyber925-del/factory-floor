@@ -25,6 +25,8 @@ export interface RecordOutboundInput {
   token?: string;
   /** The actual provider call. Injected so the failure path is testable. */
   send?: (input: { provider: string; body: string; token: string }) => Promise<void>;
+  /** Why live mode cannot send, from `selectSender`. */
+  missing?: 'sender' | 'target';
   /**
    * Live mode: a missing sender or credential is a configuration error, not a
    * reason to record a simulated send (design D8).
@@ -49,16 +51,22 @@ export async function recordOutbound(
 
   let status: OutboxStatus;
   let error: string | null = null;
+  // Only a row that reached the provider gets a timestamp; a configuration
+  // failure was never attempted, and saying otherwise misleads an operator
+  // looking at the outbox.
+  let attempted = false;
 
   if (input.requireSend === true && (input.send === undefined || !input.token)) {
     status = 'FAILED';
-    error = input.send === undefined ? 'sender not configured' : 'credential not configured';
+    if (input.missing === 'target') error = 'target not configured';
+    else error = input.send === undefined ? 'sender not configured' : 'credential not configured';
   } else if (input.token === undefined || input.token === '') {
     status = 'SIMULATED';
   } else if (input.send === undefined) {
     status = 'SIMULATED';
   } else {
     try {
+      attempted = true;
       await input.send({ provider: input.provider, body: input.body, token: input.token });
       status = 'SENT';
     } catch (caught) {
@@ -101,7 +109,7 @@ export async function recordOutbound(
         body: input.body,
         status,
         error,
-        attemptedAt: status === 'SIMULATED' ? null : timestamp,
+        attemptedAt: attempted ? timestamp : null,
         createdAt: timestamp,
       })
       .run();

@@ -48,6 +48,7 @@ export function registerForemanTools(server: McpServer, deps: ToolDeps): void {
     ({ task_uid, factory_uid, message }) =>
       runTool(() => {
         const { workItem, factory } = loadTask(deps, task_uid, factory_uid, 'FACTORY_USER');
+        // Not echoed to the external provider; see the note in `tasks.ts`.
         const created = db.transaction((tx) => {
           const createdMessage = createMessage(db, {
             workItemId: workItem.id,

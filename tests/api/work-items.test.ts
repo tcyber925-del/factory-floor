@@ -25,7 +25,7 @@ async function seedSlackItem(
     .update(workItems)
     .set({
       sourceType: 'WEBHOOK',
-      sourceRef: JSON.stringify({ provider: 'slack', thread: 'slack:C1:1.2' }),
+      sourceRef: JSON.stringify({ provider: 'slack', thread: 'slack:C0123456789:1700000000.000100' }),
     })
     .where(eq(workItems.id, workItem.id))
     .run();
@@ -79,7 +79,7 @@ describe('work item API', () => {
       .update(workItems)
       .set({
         sourceType: 'WEBHOOK',
-        sourceRef: JSON.stringify({ provider: 'slack', thread: 'slack:C1:1.2' }),
+        sourceRef: JSON.stringify({ provider: 'slack', thread: 'slack:C0123456789:1700000000.000100' }),
       })
       .where(eq(workItems.id, id))
       .run();
@@ -114,7 +114,7 @@ describe('work item API', () => {
       .update(workItems)
       .set({
         sourceType: 'WEBHOOK',
-        sourceRef: JSON.stringify({ provider: 'slack', thread: 'slack:C1:1.2' }),
+        sourceRef: JSON.stringify({ provider: 'slack', thread: 'slack:C0123456789:1700000000.000100' }),
       })
       .where(eq(workItems.id, id))
       .run();
@@ -242,7 +242,7 @@ describe('work item API', () => {
 
     expect(response.statusCode).toBe(201);
     expect(response.json().outbound.status).toBe('FAILED');
-    expect(ctx.db.select().from(outboxMessages).all()[0]!.error).toBe('sender not configured');
+    expect(ctx.db.select().from(outboxMessages).all()[0]!.error).toBe('target not configured');
     await closeApp(ctx);
   });
 
