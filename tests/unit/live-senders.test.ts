@@ -170,6 +170,21 @@ describe('githubCommentSender', () => {
     expect(JSON.parse(request.body)).toEqual({ body: 'shipped in #43' });
   });
 
+  it('keeps the provider message in the failure reason', async () => {
+    const server = await start((_request, response) => {
+      response.writeHead(403, { 'content-type': 'application/json' });
+      response.end('{"message":"Resource not accessible by integration"}');
+    });
+
+    await expect(
+      githubCommentSender({ repo: 'acme/payments', number: 42, baseUrl: server.baseUrl })({
+        provider: 'github',
+        body: 'shipped',
+        token: 'ghp-test',
+      }),
+    ).rejects.toThrow(/status 403: Resource not accessible by integration/);
+  });
+
   it('fails on a non-2xx status', async () => {
     const server = await start((_request, response) => {
       response.writeHead(403, { 'content-type': 'application/json' });
@@ -227,6 +242,25 @@ describe('selectSender', () => {
         liveMode: true,
       }),
     ).toEqual({ provider: 'linear' });
+  });
+
+  it('falls back to a failed send for a repo-only GitHub link', () => {
+    // Intake records `https://github.com/owner/repo` when an event has no issue
+    // number; the reply still has an external origin, so it must not vanish.
+    expect(
+      selectSender({
+        sourceRef: { provider: 'github', link: 'https://github.com/acme/payments' },
+        config: { githubToken: 'ghp-test' },
+        liveMode: true,
+      }),
+    ).toEqual({ provider: 'github' });
+    expect(
+      selectSender({
+        sourceRef: { provider: 'slack', thread: 'C1' },
+        config: { slackBotToken: 'xoxb-test' },
+        liveMode: true,
+      }),
+    ).toEqual({ provider: 'slack' });
   });
 
   it('ignores a work item with no external target at all', () => {

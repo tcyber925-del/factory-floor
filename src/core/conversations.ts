@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { conversations, workItems } from '../db/schema';
 import type { ConversationRole, MessageDto } from '../shared/types';
+import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { newId } from './ids';
 
@@ -37,11 +38,7 @@ export interface CreateMessageInput {
 }
 
 export function createMessage(db: Db, input: CreateMessageInput): MessageSummary {
-  let message: MessageSummary | null = null;
-  db.transaction((tx) => {
-    message = writeMessage(tx, input);
-  });
-  return message!;
+  return db.transaction((tx) => writeMessage(tx, input));
 }
 
 /**
@@ -51,26 +48,27 @@ export function createMessage(db: Db, input: CreateMessageInput): MessageSummary
 export function writeMessage(tx: DbLike, input: CreateMessageInput): MessageSummary {
   const timestamp = input.createdAt ?? new Date().toISOString();
   const id = newId.conversation();
-  {
-    tx.insert(conversations)
-      .values({
-        id,
-        workItemId: input.workItemId,
-        agentId: input.agentId,
-        role: input.role,
-        content: input.content,
-        metadata: JSON.stringify(input.metadata ?? {}),
-        createdAt: timestamp,
-      })
-      .run();
-    tx.update(workItems).set({ updatedAt: timestamp }).where(eq(workItems.id, input.workItemId)).run();
-    writeAudit(tx, {
-      actorUserId: input.actorUserId ?? null,
-      action: 'work_item.message.created',
-      subjectType: 'work_item',
-      subjectId: input.workItemId,
-      detail: { role: input.role },
-    });
-  }
-  return toMessage(tx.select().from(conversations).where(eq(conversations.id, id)).get()!);
+  tx.insert(conversations)
+    .values({
+      id,
+      workItemId: input.workItemId,
+      agentId: input.agentId,
+      role: input.role,
+      content: input.content,
+      metadata: JSON.stringify(input.metadata ?? {}),
+      createdAt: timestamp,
+    })
+    .run();
+  tx.update(workItems).set({ updatedAt: timestamp }).where(eq(workItems.id, input.workItemId)).run();
+  writeAudit(tx, {
+    actorUserId: input.actorUserId ?? null,
+    action: 'work_item.message.created',
+    subjectType: 'work_item',
+    subjectId: input.workItemId,
+    detail: { role: input.role },
+  });
+
+  const row = tx.select().from(conversations).where(eq(conversations.id, id)).get();
+  if (!row) throw new AppError('internal_error', 'Message was not written', 500);
+  return toMessage(row);
 }

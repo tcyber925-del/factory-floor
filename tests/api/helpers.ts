@@ -19,12 +19,17 @@ const testKey = Buffer.alloc(32, 7).toString('base64');
  */
 export function testConfig(
   dataDir?: string,
-  options: { demoMode?: boolean; liveMode?: boolean } = {},
+  options: {
+    demoMode?: boolean;
+    liveMode?: boolean;
+    env?: Record<string, string>;
+  } = {},
 ): RuntimeConfig {
   const config = loadConfig({
     NODE_ENV: 'test',
     DEMO_MODE: options.demoMode === false ? 'false' : 'true',
     LIVE_MODE: options.liveMode === true ? 'true' : 'false',
+    ...options.env,
     DATABASE_URL: 'file::memory:',
     SESSION_SECRET: 'test-session-secret-1234',
     FACTORY_SECRET_KEY: testKey,
@@ -52,6 +57,7 @@ export async function makeApp(
     definitionsDir?: string;
     demoMode?: boolean;
     liveMode?: boolean;
+    env?: Record<string, string>;
   } = {},
 ): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
@@ -63,6 +69,7 @@ export async function makeApp(
   const config = testConfig(dataDir, {
     demoMode: options.demoMode,
     liveMode: options.liveMode,
+    env: options.env,
   });
   seed(db, { secretKey: deriveKey(config.secretKey), dataDir });
   const events = new EventBus();

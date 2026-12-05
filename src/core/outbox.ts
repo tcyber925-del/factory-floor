@@ -75,9 +75,8 @@ export async function recordOutbound(
   // message and its outbox row are written together: the row shares the
   // message's audit entry, which is what the carve-out for `outbox_messages`
   // requires, and a failure cannot leave one without the other.
-  let message: MessageSummary | null = null;
-  db.transaction((tx) => {
-    message = writeMessage(tx, {
+  const message = db.transaction((tx) => {
+    const written = writeMessage(tx, {
       workItemId: input.workItemId,
       content: input.body,
       role: input.role ?? 'AGENT',
@@ -97,7 +96,7 @@ export async function recordOutbound(
         id,
         uid: uuid(),
         workItemId: input.workItemId,
-        conversationId: message.id,
+        conversationId: written.id,
         provider: input.provider,
         body: input.body,
         status,
@@ -106,9 +105,10 @@ export async function recordOutbound(
         createdAt: timestamp,
       })
       .run();
+    return written;
   });
 
-  return { id, status, conversationId: message!.id, message: message! };
+  return { id, status, conversationId: message.id, message };
 }
 
 export function listOutbound(db: Db, workItemId: string) {

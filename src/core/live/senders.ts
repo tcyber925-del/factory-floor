@@ -58,6 +58,18 @@ export function slackSender(options: {
   };
 }
 
+/** The provider's own `message`, when the error body carries one. */
+function describeGithubError(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { message?: unknown };
+    return typeof parsed.message === 'string' && parsed.message !== ''
+      ? `: ${parsed.message}`
+      : '';
+  } catch {
+    return '';
+  }
+}
+
 /** Posts a comment on a GitHub issue or pull request. */
 export function githubCommentSender(options: {
   repo: string;
@@ -78,7 +90,9 @@ export function githubCommentSender(options: {
         body: JSON.stringify({ body }),
       });
       if (response.status < 200 || response.status >= 300) {
-        throw new Error(`GitHub rejected the comment with status ${response.status}`);
+        throw new Error(
+          `GitHub rejected the comment with status ${response.status}${describeGithubError(response.body)}`,
+        );
       }
     } catch (caught) {
       throw redactedFailure(caught, token);
@@ -101,23 +115,28 @@ export function selectSender(input: {
 
   if (provider === 'github') {
     const target = parseGithubLink(input.sourceRef.link);
-    if (!target) return undefined;
-    return input.liveMode
-      ? { provider: 'github', token: input.config.githubToken, send: githubCommentSender(target) }
-      : { provider: 'github' };
+    if (target) {
+      return input.liveMode
+        ? { provider: 'github', token: input.config.githubToken, send: githubCommentSender(target) }
+        : { provider: 'github' };
+    }
   }
 
   if (provider === 'slack') {
     const target = parseSlackThread(input.sourceRef.thread);
-    if (!target) return undefined;
-    return input.liveMode
-      ? { provider: 'slack', token: input.config.slackBotToken, send: slackSender(target) }
-      : { provider: 'slack' };
+    if (target) {
+      return input.liveMode
+        ? { provider: 'slack', token: input.config.slackBotToken, send: slackSender(target) }
+        : { provider: 'slack' };
+    }
   }
 
-  // Any other provider that gave this item an external target has no sender
-  // here. Live mode must say so — a reply that silently goes nowhere is the
-  // failure D8 exists to prevent — while demo mode records it as simulated.
+  // A provider we can name but cannot target (a repo-only GitHub link, a Slack
+  // thread key that does not parse, Linear, GitLab) still has an external
+  // origin. Live mode must say the send could not happen — a reply that
+  // silently goes nowhere is the failure D8 exists to prevent — while demo mode
+  // records it as simulated. Only an item with no external target at all is
+  // skipped, which is what keeps manual items out of the outbox.
   const hasTarget =
     typeof input.sourceRef.link === 'string' || typeof input.sourceRef.thread === 'string';
   if (typeof provider === 'string' && provider !== '' && hasTarget) return { provider };
