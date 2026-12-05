@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, count, desc, eq } from 'drizzle-orm';
-import type { Config } from '../shared/config';
+import { secretValues, type Config, type SecretField } from '../shared/config';
 import type { Db } from '../db/client';
 import {
   agents,
@@ -24,6 +24,8 @@ import { writeAudit } from './audit';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { judgeLive, type LiveJudgeConfig } from './live/judge';
+
+type DbLike = Pick<Db, 'select' | 'insert' | 'update'>;
 import { redact } from './live/http';
 import { isBenchmarkRun, median } from './metrics';
 import { getRun, isTerminalRunStatus } from './runs';
@@ -34,15 +36,7 @@ import { judge, type ScorerVerdict } from './scorer-judge';
  * caller passes the config it already holds. The default keeps every existing
  * caller on the deterministic path without reaching into `process.env`.
  */
-export type ScorerJudgeConfig = LiveJudgeConfig &
-  Pick<
-    Config,
-    | 'anthropicApiKey'
-    | 'githubToken'
-    | 'slackBotToken'
-    | 'sessionSecret'
-    | 'secretKey'
-  >;
+export type ScorerJudgeConfig = LiveJudgeConfig & Pick<Config, SecretField>;
 
 const DETERMINISTIC_ONLY: ScorerJudgeConfig = { liveMode: false };
 
@@ -50,15 +44,12 @@ function scorerUsesLiveJudge(scorer: ScorerDto, config: ScorerJudgeConfig): bool
   return config.liveMode && typeof scorer.model === 'string' && scorer.model.trim() !== '';
 }
 
-function judgeSecrets(config: ScorerJudgeConfig): Array<string | undefined> {
-  return [
-    config.openaiApiKey,
-    config.anthropicApiKey,
-    config.githubToken,
-    config.slackBotToken,
-    config.sessionSecret,
-    config.secretKey,
-  ];
+/**
+ * Every credential the process holds, not just the ones the judge itself uses:
+ * a provider can echo any of them, and the verdict is persisted.
+ */
+function judgeSecrets(config: ScorerJudgeConfig): string[] {
+  return secretValues(config);
 }
 
 /** A provider error body may echo a key, so every logged reason is redacted. */
@@ -370,7 +361,7 @@ export function findScorerByUid(db: Db, factoryId: string, uid: string): ScorerD
   return row ? toScorerDto(row) : null;
 }
 
-export function getScorerById(db: Db, scorerId: string): ScorerDto | null {
+export function getScorerById(db: DbLike, scorerId: string): ScorerDto | null {
   const row = db.select().from(scorers).where(eq(scorers.id, scorerId)).get();
   return row ? toScorerDto(row) : null;
 }
@@ -536,12 +527,23 @@ export async function maybeSample(
   db.transaction((tx) => {
     for (const item of verdicts) {
       try {
-        const existing = resultForPair(tx, item.scorer.id, run.id);
+        // The verdict came from a scorer snapshot taken before the provider
+        // call. Re-read it: an edit during that window can retire the label the
+        // model picked, and persisting it would break the scorer's own contract.
+        const current = getScorerById(tx, item.scorer.id);
+        if (!current) continue;
+        if (!current.labels.some((label) => label.value === item.verdict.classification)) {
+          console.error(
+            `[scorers] scorer ${current.uid} no longer declares "${item.verdict.classification}"; verdict dropped`,
+          );
+          continue;
+        }
+        const existing = resultForPair(tx, current.id, run.id);
         if (existing) {
           slots[item.index] = toResultDto(existing);
           continue;
         }
-        const inserted = upsertResult(tx, item.scorer, run, item.verdict, createdAt);
+        const inserted = upsertResult(tx, current, run, item.verdict, createdAt);
         slots[item.index] = inserted;
         insertedIds.push(inserted.scorerId);
       } catch (error) {
@@ -629,23 +631,36 @@ function writeDispatchResult(
   actorUserId: string | null,
 ): ScorerResultDto {
   const createdAt = new Date().toISOString();
-  let result: ScorerResultDto | null = null;
-  db.transaction((tx) => {
-    result = upsertResult(tx, prepared.scorer, prepared.run, verdict, createdAt);
+  return db.transaction((tx) => {
+    // A live judge awaits its provider, so the scorer can be edited or deleted
+    // in between. Re-read it rather than persisting a verdict against a
+    // definition that no longer exists.
+    const current = getScorerById(tx, prepared.scorer.id);
+    if (!current) {
+      throw new AppError('conflict', 'Scorer was removed while the run was judged', 409);
+    }
+    if (!current.labels.some((label) => label.value === verdict.classification)) {
+      throw new AppError(
+        'conflict',
+        `Scorer no longer declares "${verdict.classification}"`,
+        409,
+      );
+    }
+    const result = upsertResult(tx, current, prepared.run, verdict, createdAt);
     writeAudit(tx, {
       actorUserId,
       action: 'scorer.dispatched',
       subjectType: 'scorer_result',
       subjectId: result.id,
       detail: {
-        scorerId: prepared.scorer.id,
+        scorerId: current.id,
         runId: prepared.run.id,
         runUid: prepared.run.uid,
         classification: verdict.classification,
       },
     });
+    return result;
   });
-  return result!;
 }
 
 /**

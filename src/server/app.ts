@@ -196,10 +196,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       console.error('[benchmarks] trial scoring failed:', error);
     });
   });
-  // Self-improvement runs after sampling and benchmark scoring so every new
-  // failing result is visible in the same post-commit pass. `generateProposals`
-  // still applies the factory threshold and creates nothing when no group is
-  // eligible.
+  // Self-improvement reads `scorer_results`, so it waits for this run's own
+  // sampling pass — which suspends on the judge in live mode. It does not wait
+  // for benchmark scoring, and does not need to: benchmark runs are skipped
+  // above, and a trial is a measurement sample, never delivery work.
+  // `generateProposals` still applies the factory threshold.
   //
   // A benchmark trial is a measurement sample, not delivery work: letting it
   // generate proposals would open PRs and move headline metrics, which is

@@ -1027,11 +1027,11 @@ export async function handleTrialRunFinished(
       ? 'CANCELLED'
       : 'FAILED';
 
-  let recorded = false;
-  db.transaction((tx) => {
-    // A cancel can land while a live judge is awaiting its provider. It wins:
-    // the trial is already CANCELLED, and overwriting it would score a trial the
-    // operator stopped.
+  const outcome = db.transaction((tx) => {
+    // A live judge suspends for as long as its provider takes, and a cancel or a
+    // second handler can land inside that window. Re-read both rows: a trial
+    // that is no longer in flight is not ours to finish, and overwriting a
+    // CANCELLED trial would score one the operator stopped.
     const current = tx
       .select()
       .from(benchmarkTrials)
@@ -1042,7 +1042,10 @@ export async function handleTrialRunFinished(
       .from(benchmarkRuns)
       .where(eq(benchmarkRuns.id, benchmarkRun.id))
       .get();
-    if (!current || current.status === 'CANCELLED' || currentRun?.status === 'CANCELLED') return;
+    const inFlight = current?.status === 'RUNNING' || current?.status === 'PENDING';
+    if (!current || !inFlight || currentRun?.status === 'CANCELLED') {
+      return { recorded: false, current, cancelled: current?.status === 'CANCELLED' };
+    }
     tx.update(benchmarkTrials)
       .set({
         status,
@@ -1074,9 +1077,15 @@ export async function handleTrialRunFinished(
         scorers: scores.length,
       },
     });
-    recorded = true;
+    return { recorded: true, current, cancelled: false };
   });
-  if (!recorded) return;
+  if (!outcome.recorded) {
+    // The trial was stopped while the provider call was in flight. Its spend is
+    // still real, and the early-return path that normally records it is already
+    // behind us, so it is recorded here.
+    if (outcome.cancelled && outcome.current) recordCancelledTrialCost(db, outcome.current, run);
+    return;
+  }
 
   // A cancelled benchmark run keeps whatever finished before the cancel.
   if (benchmarkRun.status === 'CANCELLED') return;

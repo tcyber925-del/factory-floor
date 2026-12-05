@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { judgeLive } from '../../src/core/live/judge';
+import { eq } from 'drizzle-orm';
 import { createArtifact, listArtifactsForRun } from '../../src/core/artifacts';
 import { cancelBenchmarkRun, handleTrialRunFinished } from '../../src/core/benchmarks';
 import { getRun } from '../../src/core/runs';
@@ -13,10 +14,12 @@ import {
   dispatchScorer,
   listScorerResults,
   maybeSample,
+  updateScorer,
   type ScorerJudgeConfig,
 } from '../../src/core/scorers';
 import type { Db } from '../../src/db/client';
 import { createDb } from '../../src/db/client';
+import { scorerResults } from '../../src/db/schema';
 import { migrate } from '../../src/db/migrate';
 import type { ScorerDto } from '../../src/shared/types';
 
@@ -265,6 +268,25 @@ describe('judgeLive', () => {
     sqlite.close();
   });
 
+  it('redacts a config credential the judge does not itself use', async () => {
+    const { sqlite, db, addRun } = fixture();
+    makeScorer(db);
+    const runId = addRun('run_1');
+    stubFetch(() =>
+      completion(JSON.stringify({ classification: 'good', reasoning: 'checked with ln-key-123' })),
+    );
+
+    const results = await maybeSample(db, getRun(db, runId)!, {
+      ...judgeConfig(),
+      linearApiKey: 'ln-key-123',
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0]!.reasoning).not.toContain('ln-key-123');
+    expect(results[0]!.reasoning).toContain('***');
+    sqlite.close();
+  });
+
   it('fails instead of coercing a label the scorer does not declare', async () => {
     const { sqlite, db, addRun } = fixture();
     const scorer = makeScorer(db);
@@ -407,14 +429,58 @@ describe('scorer judge selection', () => {
     await handleTrialRunFinished(db, { publish: () => undefined }, run, judgeConfig());
 
     const trial = sqlite
-      .prepare("select status, score from benchmark_trials where id = 'btrial_1'")
-      .get() as { status: string; score: number | null };
+      .prepare("select status, score, cost_cents as costCents from benchmark_trials where id = 'btrial_1'")
+      .get() as { status: string; score: number | null; costCents: number };
     expect(trial.status).toBe('CANCELLED');
     expect(trial.score).toBeNull();
     const finished = sqlite
       .prepare("select count(*) as n from audit_log where action = 'benchmark.trial_finished'")
       .get() as { n: number };
     expect(finished.n).toBe(0);
+    // The trial's spend is still real and must not be dropped with the score.
+    expect(trial.costCents).toBe(10);
+    const costAudit = sqlite
+      .prepare("select count(*) as n from audit_log where action = 'benchmark.trial_cost_recorded'")
+      .get() as { n: number };
+    expect(costAudit.n).toBe(1);
+    sqlite.close();
+  });
+
+  it('refuses an on-demand dispatch whose scorer changed during the call', async () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const runId = addRun('run_1');
+    stubFetch(() => {
+      updateScorer(db, scorer.id, { labels: LABELS.filter((label) => label.value !== 'good') });
+      return completion(JSON.stringify({ classification: 'good', reasoning: 'fine' }));
+    });
+
+    await expect(dispatchScorer(db, scorer.id, runId, null, judgeConfig())).rejects.toThrow(
+      /no longer declares/,
+    );
+    expect(
+      db.select().from(scorerResults).where(eq(scorerResults.runId, runId)).all(),
+    ).toHaveLength(0);
+    sqlite.close();
+  });
+
+  it('drops a verdict whose label the scorer retired during the call', async () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const runId = addRun('run_1');
+    stubFetch(() => {
+      // The operator edits the scorer while the provider is thinking.
+      updateScorer(db, scorer.id, { labels: LABELS.filter((label) => label.value !== 'good') });
+      return completion(JSON.stringify({ classification: 'good', reasoning: 'fine' }));
+    });
+
+    const results = await maybeSample(db, getRun(db, runId)!, judgeConfig());
+
+    // The verdict no longer matches the scorer, so it is not persisted.
+    expect(results).toHaveLength(0);
+    expect(
+      db.select().from(scorerResults).where(eq(scorerResults.runId, runId)).all(),
+    ).toHaveLength(0);
     sqlite.close();
   });
 
