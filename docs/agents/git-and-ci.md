@@ -21,6 +21,9 @@ them, and do not treat their existence as evidence that Phase 4 is unmerged.
 - `checks` — typecheck, lint, `npm test`, build
 - `python-sdk` — installs Node and Python, then runs `python3 -m pytest sdk/python/tests -q`
   (the pytest fixture starts the API itself)
+- `a11y` — installs Chromium, runs the five-page axe gate (`npm run test:a11y`), uploads the report
+- `responsive` — installs Chromium, runs the 390/834/1440 px gate (`npm run test:responsive`),
+  uploads the report
 - `e2e` — installs Chromium, runs Playwright, uploads the report
 
 CI does not pin a test count, so it cannot go stale.

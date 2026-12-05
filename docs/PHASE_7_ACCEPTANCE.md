@@ -144,13 +144,15 @@ on the previous seed with `fac_demo_web has runs on too few days`.
 | `python3 -m pytest sdk/python/tests -q` | **6 passed** |
 
 CI (`.github/workflows/ci.yml`) runs `Deterministic checks` (typecheck, lint, test, build),
-`End-to-end`, and `Python SDK`. It does **not** run `test:a11y` or `test:responsive`.
+`End-to-end`, `Python SDK`, and — since the §8 gate was extended — `Accessibility`
+(`npm run test:a11y`) and `Responsive` (`npm run test:responsive`).
 
 ## What is manual, and what is not covered
 
-- **`npm run test:a11y` and `npm run test:responsive` are manual.** They are green locally and in
-  review, but a regression in either will not turn CI red. Adding them to CI is a change to the
-  gate in §8 and was left to the repository owner.
+- **`npm run test:a11y` and `npm run test:responsive` run in CI**, so a regression in either turns
+  the PR red. They were manual when this record was first written; the two jobs were added
+  afterwards. What stays manual is the *measurement* work: the route-wide audit and
+  `npm run screenshots`.
 - **`npm run screenshots` is manual** and deliberately excluded from `test:e2e`; otherwise every CI
   run would rewrite eight binaries.
 - **The route-wide a11y audit is env-gated** (`A11Y_AUDIT=1`) and is a measurement, not a gate.
