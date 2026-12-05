@@ -38,3 +38,13 @@ test('an invalid tree is rejected without mutating the factory', async ({ page }
   await page.getByRole('button', { name: 'Reset' }).click();
   await expect(page.getByLabel('File content')).toHaveValue(before);
 });
+
+test('the rich editor names its textbox', async ({ page }) => {
+  await loginLin(page);
+  await page.goto('/factories/demo-payments/definition');
+
+  // The CodeMirror contenteditable is the element axe reports as an unnamed
+  // input field; the wrapper drops aria-label, so the name must be applied to
+  // the editor's own content attributes.
+  await expect(page.getByRole('textbox', { name: /^Edit \S/ })).toBeVisible();
+});
