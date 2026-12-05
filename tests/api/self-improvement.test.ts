@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { finishRun } from '../../src/core/runs';
 import { createScorer } from '../../src/core/scorers';
 import {
@@ -21,6 +21,7 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const apps: TestContext[] = [];
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   while (apps.length) {
     const ctx = apps.pop();
     if (ctx) await closeApp(ctx);
@@ -308,6 +309,63 @@ describe('self-improvement API', () => {
     expect(proposals).toHaveLength(1);
     expect(proposals[0]?.status).toBe('OPEN');
     expect(proposalCount(ctx)).toBeGreaterThan(before);
+  });
+
+  it('waits for live sampling before it proposes', async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        await gate;
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                  message: {
+                    // Same pattern as the seeded failures, so the live verdict
+                    // lands in the same group and tips it over the threshold.
+                    content: JSON.stringify({
+                      classification: 'poor',
+                      reasoning: 'Completed run: no test output; no diff artifact.',
+                    }),
+                  },
+                },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }),
+    );
+    const ctx = await makeApp({ liveMode: true, env: { OPENAI_API_KEY: 'sk-test' } });
+    apps.push(ctx);
+    const factory = factoryFor(ctx);
+    const scorer = seedFailures(ctx, 2, '{}', {
+      scorer: createScorer(ctx.db, {
+        factoryId: factory.id,
+        name: `Quality ${randomUUID().slice(0, 8)}`,
+        labels: LABELS,
+        passingScore: 0.5,
+        samplingRate: 100,
+        agentNames: ['implementer'],
+        selfImprovement: true,
+        model: 'judge-model',
+        instructions: 'Grade strictly against the labels.',
+      }),
+    });
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const group = groupFor(await getGroups(ctx, cookie), scorer.uid);
+    const before = proposalCount(ctx, group.groupKey);
+
+    finishTriggerRun(ctx);
+    // The provider has not answered, so the third failing result does not exist
+    // yet. Proposing now would miss it — the ordering this test pins down.
+    expect(proposalCount(ctx, group.groupKey)).toBe(before);
+
+    release?.();
+    await vi.waitFor(() => expect(proposalCount(ctx, group.groupKey)).toBe(before + 1));
   });
 
   it('marks the proposal MERGED when its pull request is merged', async () => {
