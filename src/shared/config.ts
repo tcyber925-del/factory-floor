@@ -37,6 +37,11 @@ const EnvSchema = z.object({
   ALLOW_AGENT_COMMANDS: bool(true),
   HARNESS_DEMO_SPEED: z.coerce.number().positive().default(1),
   KEEP_WORKSPACES: bool(false),
+  /**
+   * Gates live harnesses, the live judge, and outbound sends. Off by default:
+   * an unset switch must never silently spend money or touch the network.
+   */
+  LIVE_MODE: bool(false),
   OPENAI_BASE_URL: optionalUrl,
   OPENAI_API_KEY: optionalString,
   OPENAI_MODEL: optionalString,
@@ -76,6 +81,12 @@ export interface Config {
   allowAgentCommands: boolean;
   demoSpeed: number;
   keepWorkspaces: boolean;
+  /**
+   * Opt-in switch for the live harnesses, the live judge, and outbound sends.
+   * Off by default; when false every live path behaves exactly as it does in
+   * demo mode.
+   */
+  liveMode: boolean;
   /**
    * Wall-clock budget for one run. Also the stale-run recovery threshold, so a
    * run killed by a crash is reclaimed on the same schedule.
@@ -144,6 +155,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowAgentCommands: parsed.ALLOW_AGENT_COMMANDS,
     demoSpeed: parsed.HARNESS_DEMO_SPEED,
     keepWorkspaces: parsed.KEEP_WORKSPACES,
+    liveMode: parsed.LIVE_MODE,
     runTimeoutMs: parsed.DEMO_MODE ? 15 * 60_000 : 60 * 60_000,
     sessionSecret: parsed.SESSION_SECRET,
     secretKey: parsed.FACTORY_SECRET_KEY,
