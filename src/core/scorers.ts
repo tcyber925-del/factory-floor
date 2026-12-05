@@ -25,11 +25,12 @@ import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { judgeLive, type LiveJudgeConfig } from './live/judge';
 
-type DbLike = Pick<Db, 'select' | 'insert' | 'update'>;
 import { redact } from './live/http';
 import { isBenchmarkRun, median } from './metrics';
 import { getRun, isTerminalRunStatus } from './runs';
 import { judge, type ScorerVerdict } from './scorer-judge';
+
+type DbLike = Pick<Db, 'select' | 'insert' | 'update'>;
 
 /**
  * The config the scorer judge reads. `Config` satisfies it structurally, so a
@@ -532,12 +533,10 @@ export async function maybeSample(
         // model picked, and persisting it would break the scorer's own contract.
         const current = getScorerById(tx, item.scorer.id);
         if (!current) continue;
-        if (!current.labels.some((label) => label.value === item.verdict.classification)) {
-          console.error(
-            `[scorers] scorer ${current.uid} no longer declares "${item.verdict.classification}"; verdict dropped`,
-          );
-          continue;
-        }
+        // The verdict carries a score and a passing flag derived from the
+        // snapshot, so the whole assertion has to run again: an edit that keeps
+        // the label but changes its score makes the verdict stale too.
+        assertScorerVerdict(current, item.verdict);
         const existing = resultForPair(tx, current.id, run.id);
         if (existing) {
           slots[item.index] = toResultDto(existing);
@@ -639,12 +638,19 @@ function writeDispatchResult(
     if (!current) {
       throw new AppError('conflict', 'Scorer was removed while the run was judged', 409);
     }
-    if (!current.labels.some((label) => label.value === verdict.classification)) {
-      throw new AppError(
-        'conflict',
-        `Scorer no longer declares "${verdict.classification}"`,
-        409,
-      );
+    // A verdict is only valid against the definition it was judged by. An edit
+    // during the await can retire the label, or change its score or the
+    // passing threshold, so re-run the full assertion.
+    assertScorerVerdict(current, verdict);
+    // A cancel can land during the same await. Scoring a stopped trial would
+    // contradict the guarantee that a late completion cannot score it.
+    const trial = tx
+      .select()
+      .from(benchmarkTrials)
+      .where(eq(benchmarkTrials.runId, prepared.run.id))
+      .get();
+    if (trial?.status === 'CANCELLED') {
+      throw new AppError('conflict', 'The benchmark trial was cancelled', 409);
     }
     const result = upsertResult(tx, current, prepared.run, verdict, createdAt);
     writeAudit(tx, {

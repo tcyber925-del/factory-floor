@@ -268,6 +268,41 @@ describe('judgeLive', () => {
     sqlite.close();
   });
 
+  it('drops a verdict whose label score the scorer changed during the call', async () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const runId = addRun('run_1');
+    stubFetch(() => {
+      updateScorer(db, scorer.id, {
+        labels: LABELS.map((label) => (label.value === 'good' ? { ...label, score: 2 } : label)),
+        passingScore: 1,
+      });
+      return completion(JSON.stringify({ classification: 'good', reasoning: 'fine' }));
+    });
+
+    const results = await maybeSample(db, getRun(db, runId)!, judgeConfig());
+
+    // The label still exists, but its score moved, so the stored verdict would
+    // no longer satisfy the scorer's own assertion.
+    expect(results).toHaveLength(0);
+    sqlite.close();
+  });
+
+  it('bounds the reasoning a provider can store', async () => {
+    const { sqlite, db, addRun } = fixture();
+    makeScorer(db);
+    const runId = addRun('run_1');
+    stubFetch(() =>
+      completion(JSON.stringify({ classification: 'good', reasoning: 'x'.repeat(50_000) })),
+    );
+
+    const results = await maybeSample(db, getRun(db, runId)!, judgeConfig());
+
+    expect(results).toHaveLength(1);
+    expect(results[0]!.reasoning.length).toBeLessThanOrEqual(4_001);
+    sqlite.close();
+  });
+
   it('redacts a config credential the judge does not itself use', async () => {
     const { sqlite, db, addRun } = fixture();
     makeScorer(db);
@@ -439,6 +474,11 @@ describe('scorer judge selection', () => {
     expect(finished.n).toBe(0);
     // The trial's spend is still real and must not be dropped with the score.
     expect(trial.costCents).toBe(10);
+    // And it is not scored: the provider answered after the cancel, so the
+    // verdict must not land in scorer_results.
+    expect(
+      db.select().from(scorerResults).where(eq(scorerResults.runId, 'run_1')).all(),
+    ).toHaveLength(0);
     const costAudit = sqlite
       .prepare("select count(*) as n from audit_log where action = 'benchmark.trial_cost_recorded'")
       .get() as { n: number };
@@ -456,7 +496,7 @@ describe('scorer judge selection', () => {
     });
 
     await expect(dispatchScorer(db, scorer.id, runId, null, judgeConfig())).rejects.toThrow(
-      /no longer declares/,
+      /not one of the scorer labels/,
     );
     expect(
       db.select().from(scorerResults).where(eq(scorerResults.runId, runId)).all(),

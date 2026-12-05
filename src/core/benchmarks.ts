@@ -923,6 +923,15 @@ function mean(values: readonly number[]): number | null {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
+function trialWasCancelled(db: Db, trialId: string): boolean {
+  const row = db
+    .select()
+    .from(benchmarkTrials)
+    .where(eq(benchmarkTrials.id, trialId))
+    .get();
+  return row?.status === 'CANCELLED';
+}
+
 /**
  * A cancel marks a trial CANCELLED before its run stops, so the normal path
  * never copies the run's cost. It is still real spend, and a cancelled
@@ -1006,6 +1015,9 @@ export async function handleTrialRunFinished(
   const scores: number[] = [];
   if (succeeded) {
     for (const scorerId of parseJson<string[]>(benchmarkRun.scorerIds, [])) {
+      // A cancel can land while an earlier scorer is awaiting its provider. Stop
+      // dispatching rather than scoring the rest of a stopped trial.
+      if (trialWasCancelled(db, trial.id)) break;
       try {
         // Live mode suspends here; with it off the deterministic path runs to
         // completion synchronously, so the trial write below is still visible

@@ -124,9 +124,17 @@ async function requestVerdict(
     passing: label.score >= input.scorer.passingScore,
     // A successful answer is persisted and returned by the results route, so it
     // gets the same scrubbing as a failure reason: a provider can echo a key
-    // inside its own justification.
-    reasoning: redact(raw.reasoning, secrets),
+    // inside its own justification. It is also stored, so its size is bounded.
+    reasoning: bounded(redact(raw.reasoning, secrets)),
   };
+}
+
+const MAX_REASONING_CHARS = 4_000;
+
+function bounded(reasoning: string): string {
+  return reasoning.length <= MAX_REASONING_CHARS
+    ? reasoning
+    : `${reasoning.slice(0, MAX_REASONING_CHARS)}…`;
 }
 
 function buildEvidencePrompt(input: LiveJudgeInput): string {
