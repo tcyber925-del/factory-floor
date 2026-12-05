@@ -185,6 +185,21 @@ describe('githubCommentSender', () => {
     ).rejects.toThrow(/status 403: Resource not accessible by integration/);
   });
 
+  it('reports the status alone when the error body is not JSON', async () => {
+    const server = await start((_request, response) => {
+      response.writeHead(502, { 'content-type': 'text/html' });
+      response.end('<html>Bad gateway</html>');
+    });
+
+    await expect(
+      githubCommentSender({ repo: 'acme/payments', number: 42, baseUrl: server.baseUrl })({
+        provider: 'github',
+        body: 'shipped',
+        token: 'ghp-test',
+      }),
+    ).rejects.toThrow(/status 502$/);
+  });
+
   it('fails on a non-2xx status', async () => {
     const server = await start((_request, response) => {
       response.writeHead(403, { 'content-type': 'application/json' });

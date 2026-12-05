@@ -34,6 +34,8 @@ export interface CreateMessageInput {
   agentId: string | null;
   metadata?: Record<string, unknown>;
   createdAt?: string;
+  /** When the row was written, if a caller suspended before writing it. */
+  writtenAt?: string;
   actorUserId?: string | null;
 }
 
@@ -47,6 +49,9 @@ export function createMessage(db: Db, input: CreateMessageInput): MessageSummary
  */
 export function writeMessage(tx: DbLike, input: CreateMessageInput): MessageSummary {
   const timestamp = input.createdAt ?? new Date().toISOString();
+  // A caller that suspends before writing (a live send) can pass the time it
+  // actually wrote, so `work_items.updated_at` is never backdated.
+  const writtenAt = input.writtenAt ?? timestamp;
   const id = newId.conversation();
   tx.insert(conversations)
     .values({
@@ -59,7 +64,7 @@ export function writeMessage(tx: DbLike, input: CreateMessageInput): MessageSumm
       createdAt: timestamp,
     })
     .run();
-  tx.update(workItems).set({ updatedAt: timestamp }).where(eq(workItems.id, input.workItemId)).run();
+  tx.update(workItems).set({ updatedAt: writtenAt }).where(eq(workItems.id, input.workItemId)).run();
   writeAudit(tx, {
     actorUserId: input.actorUserId ?? null,
     action: 'work_item.message.created',

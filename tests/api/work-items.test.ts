@@ -191,6 +191,7 @@ describe('work item API', () => {
     // A rejected notification must not lose the reply itself.
     expect(response.statusCode).toBe(201);
     expect(response.json().outbound.status).toBe('FAILED');
+    expect(response.json().outbound.error).toContain('channel_not_found');
     expect(ctx.db.select().from(outboxMessages).all()[0]!.error).toContain('channel_not_found');
     await closeApp(ctx);
   });
@@ -242,6 +243,9 @@ describe('work item API', () => {
 
     expect(response.statusCode).toBe(201);
     expect(response.json().outbound.status).toBe('FAILED');
+    // The reason has to reach the client, not just the database: the reply
+    // toast is the only place an operator sees it.
+    expect(response.json().outbound.error).toBe('target not configured');
     expect(ctx.db.select().from(outboxMessages).all()[0]!.error).toBe('target not configured');
     await closeApp(ctx);
   });

@@ -245,7 +245,7 @@ export function createWorkItemRoutes(deps: {
         // and the outbox row in one transaction, so the send never runs with the
         // database locked and the two rows cannot diverge.
         let message;
-        let outbound: { id: string; status: string } | undefined;
+        let outbound: { id: string; status: string; error: string | null } | undefined;
         if (!selection) {
           message = createMessage(db, {
             workItemId: workItem.id,
@@ -267,7 +267,7 @@ export function createWorkItemRoutes(deps: {
             requireSend: config.liveMode,
           });
           message = recorded.message;
-          outbound = { id: recorded.id, status: recorded.status };
+          outbound = { id: recorded.id, status: recorded.status, error: recorded.error };
         }
 
         events.publish({

@@ -37,6 +37,8 @@ export interface RecordOutboundInput {
 export interface RecordOutboundResult {
   id: string;
   status: OutboxStatus;
+  /** The stored reason a `FAILED` row carries, for callers that surface it. */
+  error: string | null;
   conversationId: string;
   message: MessageSummary;
 }
@@ -46,7 +48,9 @@ export async function recordOutbound(
   input: RecordOutboundInput,
 ): Promise<RecordOutboundResult> {
   const now = input.now ?? (() => new Date().toISOString());
-  const timestamp = now();
+  // The reply time and the write time are different once a send suspends: using
+  // the reply time for `updated_at` would let a slow provider backdate it.
+  const requestedAt = now();
   const id = newId.outboxMessage();
 
   let status: OutboxStatus;
@@ -79,6 +83,7 @@ export async function recordOutbound(
     }
   }
 
+  const writtenAt = now();
   // The send already happened, so this transaction holds no network call. The
   // message and its outbox row are written together: the row shares the
   // message's audit entry, which is what the carve-out for `outbox_messages`
@@ -89,14 +94,17 @@ export async function recordOutbound(
       content: input.body,
       role: input.role ?? 'AGENT',
       agentId: null,
+      // Outbound fields last: a caller's metadata must not be able to make the
+      // message disagree with the outbox row.
       metadata: {
+        ...input.metadata,
         outbound: true,
         provider: input.provider,
         status,
         ...(error ? { error } : {}),
-        ...input.metadata,
       },
-      createdAt: timestamp,
+      createdAt: requestedAt,
+      writtenAt,
       actorUserId: input.actorUserId ?? null,
     });
     tx.insert(outboxMessages)
@@ -109,14 +117,14 @@ export async function recordOutbound(
         body: input.body,
         status,
         error,
-        attemptedAt: attempted ? timestamp : null,
-        createdAt: timestamp,
+        attemptedAt: attempted ? requestedAt : null,
+        createdAt: writtenAt,
       })
       .run();
     return written;
   });
 
-  return { id, status, conversationId: message.id, message };
+  return { id, status, error, conversationId: message.id, message };
 }
 
 export function listOutbound(db: Db, workItemId: string) {
