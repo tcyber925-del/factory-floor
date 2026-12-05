@@ -33,6 +33,22 @@ describe('health and security', () => {
     });
   });
 
+  it('reports why a live harness is unavailable, without an unknown status', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+    const response = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    const body = response.json() as {
+      harnesses: Record<string, string>;
+      harnessReasons: Record<string, string>;
+    };
+
+    expect(Object.values(body.harnesses)).not.toContain('unknown');
+    expect(body.harnesses.demo).toBe('available');
+    expect(body.harnesses['claude-code']).toBe('unavailable');
+    expect(body.harnessReasons['claude-code']).toContain('LIVE_MODE');
+    expect(body.harnessReasons.openai).toContain('LIVE_MODE');
+  });
+
   it('returns the error envelope for unknown routes', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
