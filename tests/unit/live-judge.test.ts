@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { judgeLive } from '../../src/core/live/judge';
+import { createArtifact, listArtifactsForRun } from '../../src/core/artifacts';
+import { cancelBenchmarkRun, handleTrialRunFinished } from '../../src/core/benchmarks';
 import { getRun } from '../../src/core/runs';
 import {
   assertScorerVerdict,
@@ -201,6 +206,65 @@ describe('judgeLive', () => {
     sqlite.close();
   });
 
+  it('redacts a key the provider echoes back inside a successful reasoning', async () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const run = getRun(db, addRun('run_1'))!;
+    stubFetch(() =>
+      completion(
+        JSON.stringify({ classification: 'good', reasoning: `checked with key ${SECRET}` }),
+      ),
+    );
+
+    const verdict = await judgeLive({
+      scorer,
+      run,
+      artifacts: [],
+      secrets: [],
+      config: judgeConfig(),
+    });
+
+    // The verdict is persisted and served by the results route, so a leaked key
+    // here is a leaked key everywhere.
+    expect(verdict.reasoning).toContain('***');
+    expect(verdict.reasoning).not.toContain(SECRET);
+    sqlite.close();
+  });
+
+  it('caps the total evidence sent to the provider', async () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const runId = addRun('run_1');
+    const run = getRun(db, runId)!;
+    for (let index = 0; index < 8; index += 1) {
+      createArtifact(db, {
+        runId,
+        kind: 'LOG',
+        name: `log-${index}.txt`,
+        content: 'x'.repeat(20_000),
+        dataDir: mkdtempSync(join(tmpdir(), 'judge-artifacts-')),
+      });
+    }
+    const { requests } = stubFetch(() =>
+      completion(JSON.stringify({ classification: 'good', reasoning: 'fine' })),
+    );
+
+    await judgeLive({
+      scorer,
+      run,
+      artifacts: listArtifactsForRun(db, runId),
+      secrets: [],
+      config: judgeConfig(),
+    });
+
+    const body = requests[0]?.body as { messages?: Array<{ content?: string }> };
+    const prompt = body.messages?.[1]?.content ?? '';
+    // Eight artifacts of 20k each would be 160k without a total bound.
+    expect(prompt.length).toBeLessThan(80_000);
+    expect(prompt).toContain('[evidence truncated]');
+    sqlite.close();
+  });
+
   it('fails instead of coercing a label the scorer does not declare', async () => {
     const { sqlite, db, addRun } = fixture();
     const scorer = makeScorer(db);
@@ -316,6 +380,41 @@ describe('scorer judge selection', () => {
     const reason = logged.mock.calls.flat().map(String).join(' ');
     expect(reason).toContain('***');
     expect(reason).not.toContain(SECRET);
+    sqlite.close();
+  });
+
+  it('keeps a trial cancelled when the cancel lands during the judge call', async () => {
+    const { sqlite, db, addRun } = fixture();
+    const scorer = makeScorer(db);
+    const runId = addRun('run_1');
+    sqlite.exec(`
+      insert into benchmarks (id,uid,factory_id,name) values ('bm_1','bench-1','fac_1','Bench');
+      insert into benchmark_tasks (id,benchmark_id,name,prompt)
+        values ('bt_1','bm_1','Task','Do the work');
+      insert into benchmark_runs (id,uid,benchmark_id,status,scorer_ids,started_at)
+        values ('br_1','benchrun-1','bm_1','RUNNING','${JSON.stringify([scorer.id])}','${START}');
+      insert into benchmark_trials (id,benchmark_run_id,task_id,run_id,status)
+        values ('btrial_1','br_1','bt_1','${runId}','RUNNING');
+      update runs set metadata = '{"trialId":"btrial_1"}' where id = '${runId}';
+    `);
+    const run = getRun(db, runId)!;
+    // The operator cancels while the judge is still waiting on the provider.
+    stubFetch(() => {
+      cancelBenchmarkRun(db, 'br_1', null);
+      return completion(JSON.stringify({ classification: 'good', reasoning: 'fine' }));
+    });
+
+    await handleTrialRunFinished(db, { publish: () => undefined }, run, judgeConfig());
+
+    const trial = sqlite
+      .prepare("select status, score from benchmark_trials where id = 'btrial_1'")
+      .get() as { status: string; score: number | null };
+    expect(trial.status).toBe('CANCELLED');
+    expect(trial.score).toBeNull();
+    const finished = sqlite
+      .prepare("select count(*) as n from audit_log where action = 'benchmark.trial_finished'")
+      .get() as { n: number };
+    expect(finished.n).toBe(0);
     sqlite.close();
   });
 

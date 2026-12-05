@@ -173,10 +173,20 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Automatic scorer sampling is another independent post-commit projection. It
   // runs only after the terminal run is durable, and `onRunFinished` swallows a
   // listener exception so a judge problem can never fail a completed run.
+  // In live mode sampling suspends on the judge, so the self-improvement
+  // listener below must be able to wait for this run's pass before it reads
+  // `scorer_results`. The map is keyed by run id and cleared once settled.
+  const samplingByRun = new Map<string, Promise<void>>();
   const detachScorerSampling = onRunFinished((run) => {
-    void maybeSample(deps.db, run, deps.config).catch((error: unknown) => {
-      console.error('[scorers] automatic sampling failed:', error);
-    });
+    const sampling = maybeSample(deps.db, run, deps.config)
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        console.error('[scorers] automatic sampling failed:', error);
+      })
+      .finally(() => {
+        samplingByRun.delete(run.id);
+      });
+    samplingByRun.set(run.id, sampling);
   });
   // A finished benchmark trial scores its run with the benchmark's own scorers
   // and starts the next trial. Like the other listeners it is post-commit, so a
@@ -196,10 +206,25 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // exactly what a trial must never do.
   const detachSelfImprovement = onRunFinished((run) => {
     if (isBenchmarkRun(run)) return;
-    generateProposals(deps.db, events, run.factoryId, {
-      dataDir: deps.config.dataDir,
-      logger: app.log,
-    });
+    const propose = (): void => {
+      try {
+        generateProposals(deps.db, events, run.factoryId, {
+          dataDir: deps.config.dataDir,
+          logger: app.log,
+        });
+      } catch (error) {
+        console.error('[self-improvement] proposal generation failed:', error);
+      }
+    };
+    // Demo sampling runs to completion synchronously inside `maybeSample`, so
+    // proposals keep their original timing there. Live sampling suspends on the
+    // judge, and only then must proposals wait for this run's pass.
+    const sampling = samplingByRun.get(run.id);
+    if (!deps.config.liveMode || !sampling) {
+      propose();
+      return;
+    }
+    void sampling.then(propose, propose);
   });
   app.addHook('onClose', async () => {
     detachMetricsCache();

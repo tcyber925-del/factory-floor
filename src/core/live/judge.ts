@@ -6,6 +6,7 @@ import { liveRequest, readJson, redact } from './http';
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const MAX_ARTIFACT_CHARS = 20_000;
+const MAX_TOTAL_EVIDENCE_CHARS = 60_000;
 const MAX_ERROR_BODY_CHARS = 500;
 
 export type LiveJudgeConfig = Pick<Config, 'liveMode' | 'openaiBaseUrl' | 'openaiApiKey'>;
@@ -121,7 +122,10 @@ async function requestVerdict(
     classification: label.value,
     score: label.score,
     passing: label.score >= input.scorer.passingScore,
-    reasoning: raw.reasoning,
+    // A successful answer is persisted and returned by the results route, so it
+    // gets the same scrubbing as a failure reason: a provider can echo a key
+    // inside its own justification.
+    reasoning: redact(raw.reasoning, secrets),
   };
 }
 
@@ -133,12 +137,18 @@ function buildEvidencePrompt(input: LiveJudgeInput): string {
     })
     .join('\n');
 
-  const evidence = hydrateArtifacts(input.artifacts)
+  const joined = hydrateArtifacts(input.artifacts)
     .map((artifact) => {
       const body = truncate(artifact.content ?? '');
       return `--- ${artifact.kind} ${artifact.name} ---\n${body}`;
     })
     .join('\n\n');
+  // Per-artifact truncation is not a bound: twenty artifacts of 20k still
+  // overflow the context and turn a gradeable run into a provider error.
+  const evidence =
+    joined.length > MAX_TOTAL_EVIDENCE_CHARS
+      ? `${joined.slice(0, MAX_TOTAL_EVIDENCE_CHARS)}\n[evidence truncated]`
+      : joined;
 
   return [
     'Grade one completed agent run against the scorer labels below.',

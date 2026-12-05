@@ -1027,7 +1027,22 @@ export async function handleTrialRunFinished(
       ? 'CANCELLED'
       : 'FAILED';
 
+  let recorded = false;
   db.transaction((tx) => {
+    // A cancel can land while a live judge is awaiting its provider. It wins:
+    // the trial is already CANCELLED, and overwriting it would score a trial the
+    // operator stopped.
+    const current = tx
+      .select()
+      .from(benchmarkTrials)
+      .where(eq(benchmarkTrials.id, trial.id))
+      .get();
+    const currentRun = tx
+      .select()
+      .from(benchmarkRuns)
+      .where(eq(benchmarkRuns.id, benchmarkRun.id))
+      .get();
+    if (!current || current.status === 'CANCELLED' || currentRun?.status === 'CANCELLED') return;
     tx.update(benchmarkTrials)
       .set({
         status,
@@ -1059,7 +1074,9 @@ export async function handleTrialRunFinished(
         scorers: scores.length,
       },
     });
+    recorded = true;
   });
+  if (!recorded) return;
 
   // A cancelled benchmark run keeps whatever finished before the cancel.
   if (benchmarkRun.status === 'CANCELLED') return;
