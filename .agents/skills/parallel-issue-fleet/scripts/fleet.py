@@ -445,17 +445,36 @@ def check_quota(need: int) -> dict:
     """Refuse a dispatch the account cannot pay for.
 
     The launch endpoint accepts a request it will later fail, so asking first
-    is the only way to fail cleanly instead of burning a start task.
+    is the only way to fail cleanly instead of burning a start task. A rejected
+    credential and an unavailable endpoint both leave the quota unknown, but
+    only the former means the key itself is dead, so the caller can tell them
+    apart instead of treating every probe failure as "try again later".
     """
     try:
         status = request("GET", "/api/quota/status")
     except ApiError as exc:
-        return {"checked": False, "reason": f"quota status unreadable: {exc}"}
+        return {
+            "checked": False,
+            "auth_failed": exc.status in (401, 403),
+            "reason": f"quota status unreadable: {exc}",
+        }
+    except ValueError as exc:
+        # A 200 carrying HTML instead of JSON is still an unreadable endpoint.
+        return {
+            "checked": False,
+            "auth_failed": False,
+            "reason": f"quota status was not JSON: {exc}",
+        }
     if not isinstance(status, dict) or "remaining" not in status:
-        return {"checked": False, "reason": "quota status did not report a remaining count"}
+        return {
+            "checked": False,
+            "auth_failed": False,
+            "reason": "quota status did not report a remaining count",
+        }
     remaining = status.get("remaining")
     return {
         "checked": True,
+        "auth_failed": False,
         "remaining": remaining,
         "daily_limit": status.get("daily_limit"),
         "used_today": status.get("used_today"),
@@ -691,6 +710,27 @@ def cmd_dispatch(args) -> None:
         )
 
     quota = check_quota(1)
+    if not quota.get("checked"):
+        allow_unknown = getattr(args, "allow_unknown_quota", False)
+        if not allow_unknown:
+            if quota.get("auth_failed"):
+                die(
+                    "quota probe failed authentication: "
+                    f"{quota.get('reason')}. Check OPENHANDS_API_KEY.",
+                    8,
+                )
+            die(
+                f"quota could not be verified: {quota.get('reason')}. "
+                "Pass --allow-unknown-quota to proceed without a verified quota.",
+                8,
+            )
+        warning = (
+            "quota could not be verified; proceeding because "
+            "--allow-unknown-quota was given"
+        )
+        if quota.get("auth_failed"):
+            warning += " (the probe failed authentication; check OPENHANDS_API_KEY)"
+        print(json.dumps({"warning": warning, "quota": quota}), file=sys.stderr)
     quota_exhausted = bool(quota.get("checked") and not quota.get("sufficient"))
 
     # Fallback: share a sandbox when the daily sandbox cap is reached. Attaching
@@ -1160,6 +1200,12 @@ def main() -> None:
     dispatch.add_argument(
         "--sandbox-id",
         help="pin the worker to this sandbox; implies --fallback and resumes it if paused",
+    )
+    dispatch.add_argument(
+        "--allow-unknown-quota",
+        action="store_true",
+        help="proceed when the quota probe fails (5xx, timeout, unreachable host, or a "
+        "rejected credential) instead of refusing with exit 8",
     )
     dispatch.set_defaults(func=cmd_dispatch)
 

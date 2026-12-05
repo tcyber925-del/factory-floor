@@ -42,7 +42,9 @@ Check these before dispatching anything. Each one has silently broken a run.
    `status: "ERROR"`, `detail: "Usage limit reached..."`, and `app_conversation_id: null`.
    No worker is created. `dispatch` checks `/api/quota/status` first and, when nothing remains,
    automatically switches to shared-sandbox fallback (see 2b) instead of failing. Verify with
-   `--dry-run` before planning a fleet.
+   `--dry-run` before planning a fleet. If the check itself fails, `dispatch` refuses with exit 8
+   rather than launching on an unknown quota; a 401/403 means the key is dead, and
+   `--allow-unknown-quota` is the explicit override.
 3. The repository has commits on the base branch. A repo with no `HEAD` produces a broken
    workspace.
 4. Every issue has a distinct file scope. Sandboxes stop filesystem collisions, not semantic ones.
@@ -206,6 +208,16 @@ Preview the exact payload without launching:
 ```bash
 python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --dry-run
 ```
+
+**The quota pre-check can refuse the dispatch.** Before building the payload, `dispatch` calls
+`/api/quota/status`. If the call fails with 401 or 403, the credential is dead: `dispatch` exits 8
+with `ok: false` and a message naming the authentication failure, and `--dry-run` fails the same
+way, so a dry run can no longer print a green plan with a dead key. Any other probe failure
+(5xx, timeout, unreachable host) also exits 8 because the quota is unknown. Pass
+`--allow-unknown-quota` to proceed anyway; it restores the previous behaviour and prints a warning
+to stderr. The flag also overrides an authentication failure, so use it only when you accept
+launching without a usable key. A quota that is readable but exhausted still takes the
+shared-sandbox fallback in 2b.
 
 `dispatch` polls the start task for up to `--wait` seconds (default 45, or 120 in fallback mode)
 and exits non-zero with `ok: false` when the worker never provisions. A launch returns
@@ -430,7 +442,8 @@ Deletion removes the sandbox and the worktree but **leaves remote branches** beh
 
 - **`scripts/fleet.py`** — `dispatch`, `status`, `diff`, `followup`, `delete`, `list`,
   `readiness`. Stdlib only; prints JSON. `dispatch` enforces `--max-workers` (default 4) and a
-  quota pre-check.
+  quota pre-check that refuses with exit 8 when the quota cannot be verified
+  (`--allow-unknown-quota` overrides).
 
 ### Tests
 
