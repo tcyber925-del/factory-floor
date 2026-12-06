@@ -567,7 +567,7 @@ export interface SandboxCommand {
   args: string[];
 }
 
-const READ_ONLY_SYSTEM_PATHS = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc'] as const;
+const READ_ONLY_SYSTEM_PATHS = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc', '/opt'] as const;
 
 /** Probes PATH for bwrap, the only backend that hides host reads. */
 export function findSandboxBackend(
@@ -589,6 +589,76 @@ function readOnlySystemPaths(): string[] {
   return READ_ONLY_SYSTEM_PATHS.filter((path) => existsSync(path));
 }
 
+interface WorktreeGitDirs {
+  gitDir: string;
+  commonDir: string;
+}
+
+/** Reads a linked worktree's `.git` file; a normal checkout returns null. */
+function worktreeGitDirs(workspace: string): WorktreeGitDirs | null {
+  const dotGit = join(workspace, '.git');
+  let info;
+  try {
+    info = statSync(dotGit);
+  } catch {
+    return null;
+  }
+  if (!info.isFile()) return null;
+  let content: string;
+  try {
+    content = readFileSync(dotGit, 'utf8');
+  } catch {
+    return null;
+  }
+  const match = /^\s*gitdir:\s*(.+?)\s*$/m.exec(content);
+  const raw = (match?.[1] ?? '').trim().replace(/^"|"$/g, '');
+  if (raw === '') return null;
+  const gitDir = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
+  let commonDir = gitDir;
+  try {
+    const rel = readFileSync(join(gitDir, 'commondir'), 'utf8').trim();
+    if (rel !== '') commonDir = resolve(gitDir, rel);
+  } catch {
+    const marker = `${sep}.git${sep}worktrees${sep}`;
+    const index = gitDir.indexOf(marker);
+    if (index > 0) commonDir = gitDir.slice(0, index + `${sep}.git`.length);
+  }
+  return { gitDir, commonDir };
+}
+
+function realDirectory(path: string): string | null {
+  try {
+    return statSync(path).isDirectory() ? realpathSync(path) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A linked worktree's `.git` is a file pointing at
+ * `<repo>/.git/worktrees/<id>`, outside the workspace. Bind the common dir
+ * read-only (objects, refs, config) and the worktree gitdir writable (index).
+ * Reads, status, diff, log, and index writes work; commands that write refs,
+ * such as `git commit`, must use the commit tool instead of `run_command`.
+ * The whole repository root is never bound.
+ */
+function gitSandboxArgs(workspace: string): string[] {
+  const dirs = worktreeGitDirs(workspace);
+  if (!dirs) return [];
+  const root = resolve(workspace);
+  const inside = (path: string) => path === root || path.startsWith(root + sep);
+  const args: string[] = [];
+  const commonSource = realDirectory(dirs.commonDir);
+  const gitSource = realDirectory(dirs.gitDir);
+  if (commonSource && dirs.commonDir !== dirs.gitDir && !inside(dirs.commonDir)) {
+    args.push('--ro-bind', commonSource, dirs.commonDir);
+  }
+  if (gitSource && !inside(dirs.gitDir)) {
+    args.push('--bind', gitSource, dirs.gitDir);
+  }
+  return args;
+}
+
 /** A private HOME is fine only when it is not already inside the writable workspace. */
 function privateHome(home: string | undefined, workspace: string): string | null {
   if (!home || !isAbsolute(home) || home === '/' || home === '/tmp') return null;
@@ -599,10 +669,13 @@ function privateHome(home: string | undefined, workspace: string): string | null
 
 /**
  * Builds the bwrap invocation for one command. bwrap starts from an empty mount
- * namespace: the workspace is the only writable host path, system paths are
- * read-only, and `/tmp` plus a private HOME are ephemeral tmpfs mounts. Host
- * paths such as the server's `.env`, database, and sibling checkouts are not
- * mounted at all, so they cannot be read.
+ * namespace: the workspace and a linked worktree's gitdir are the writable host
+ * paths; system paths (including `/opt`) are read-only, and `/tmp` plus a private
+ * HOME are ephemeral tmpfs mounts. A linked worktree's git common dir is
+ * read-only, while its worktree gitdir is writable for the index. The nvm
+ * directory under the private HOME is read-only so nvm-installed toolchains
+ * resolve. Host paths such as the server's `.env`, database, and sibling
+ * checkouts are not mounted at all, so they cannot be read.
  */
 export function buildSandboxCommand(
   workspace: string,
@@ -613,7 +686,13 @@ export function buildSandboxCommand(
   for (const path of readOnlySystemPaths()) args.push('--ro-bind-try', path, path);
   args.push('--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp');
   const homePath = privateHome(home, workspace);
-  if (homePath) args.push('--tmpfs', homePath);
+  if (homePath) {
+    args.push('--tmpfs', homePath);
+    const nvmDir = join(homePath, '.nvm');
+    const nvmSource = realDirectory(nvmDir);
+    if (nvmSource) args.push('--ro-bind', nvmSource, nvmDir);
+  }
+  args.push(...gitSandboxArgs(workspace));
   args.push('--bind', workspace, workspace, '--chdir', workspace, 'bash', '-c', command);
   return { file: 'bwrap', args };
 }

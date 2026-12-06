@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   COMMAND_TIMEOUT_MS,
@@ -633,6 +633,89 @@ describe('live tool set', () => {
     expect(command.args).toContain('--ro-bind-try');
     expect(command.args).toContain('--unshare-all');
     expect(command.args.slice(-3)).toEqual(['bash', '-c', 'echo hi']);
+  });
+
+  it('does not add a git mount for a normal checkout', () => {
+    const command = buildSandboxCommand(workspace, 'echo hi', '/home/test');
+    expect(command.args.filter((arg) => arg === '--bind')).toHaveLength(1);
+    expect(command.args).not.toContain(join(workspace, '.git'));
+  });
+
+  it('binds a linked worktree gitdir writable and its common dir read-only', () => {
+    const repo = join(root, 'main-repo');
+    const worktree = join(root, 'linked-worktree');
+    mkdirSync(repo);
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test');
+    writeFileSync(join(repo, 'README.md'), '# repo\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'init');
+    git(repo, 'worktree', 'add', '-b', 'feature', worktree);
+
+    const gitDir = resolve(worktree, git(worktree, 'rev-parse', '--git-dir').trim());
+    const commonDir = resolve(worktree, git(worktree, 'rev-parse', '--git-common-dir').trim());
+    const command = buildSandboxCommand(worktree, 'echo hi', '/home/test');
+
+    const commonIndex = command.args.findIndex(
+      (arg, index) =>
+        arg === '--ro-bind' &&
+        command.args[index + 1] === realpathSync(commonDir) &&
+        command.args[index + 2] === commonDir,
+    );
+    expect(commonIndex).toBeGreaterThan(-1);
+
+    const gitIndex = command.args.findIndex(
+      (arg, index) =>
+        arg === '--bind' &&
+        command.args[index + 1] === realpathSync(gitDir) &&
+        command.args[index + 2] === gitDir,
+    );
+    expect(gitIndex).toBeGreaterThan(-1);
+    expect(gitIndex).toBeGreaterThan(commonIndex);
+    const workspaceIndex = command.args.findIndex(
+      (arg, index) =>
+        arg === '--bind' &&
+        command.args[index + 1] === worktree &&
+        command.args[index + 2] === worktree,
+    );
+    expect(workspaceIndex).toBeGreaterThan(-1);
+    expect(command.args).not.toContain(repo);
+  });
+
+  it('mounts /opt and nvm read-only only when they exist', () => {
+    const command = buildSandboxCommand(workspace, 'echo hi', '/home/test');
+    const optIndex = command.args.findIndex(
+      (arg, index) => arg === '--ro-bind-try' && command.args[index + 1] === '/opt',
+    );
+    expect(optIndex > -1).toBe(existsSync('/opt'));
+
+    const home = join(root, 'home-with-nvm');
+    const nvm = join(home, '.nvm');
+    mkdirSync(join(nvm, 'versions', 'node', 'v24'), { recursive: true });
+    const withNvm = buildSandboxCommand(workspace, 'echo hi', home);
+    const homeTmpfs = withNvm.args.findIndex(
+      (arg, index) => arg === '--tmpfs' && withNvm.args[index + 1] === home,
+    );
+    expect(homeTmpfs).toBeGreaterThan(-1);
+    const nvmIndex = withNvm.args.findIndex(
+      (arg, index) =>
+        arg === '--ro-bind' &&
+        withNvm.args[index + 1] === realpathSync(nvm) &&
+        withNvm.args[index + 2] === nvm,
+    );
+    expect(nvmIndex).toBeGreaterThan(-1);
+    expect(nvmIndex).toBeGreaterThan(homeTmpfs);
+
+    const bareHome = join(root, 'home-without-nvm');
+    mkdirSync(bareHome);
+    const withoutNvm = buildSandboxCommand(workspace, 'echo hi', bareHome);
+    expect(
+      withoutNvm.args.some(
+        (arg, index) =>
+          arg === '--ro-bind' && withoutNvm.args[index + 1] === join(bareHome, '.nvm'),
+      ),
+    ).toBe(false);
   });
 
   it('lists bwrap as the only sandbox backend', () => {
