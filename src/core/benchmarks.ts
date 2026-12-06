@@ -16,7 +16,11 @@ import { isHarnessAvailable } from './harness/registry';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { enqueueRun, requestRunCancel } from './runs';
-import { dispatchScorer } from './scorers';
+import {
+  dispatchScorer,
+  dispatchScorerDeterministic,
+  type ScorerJudgeConfig,
+} from './scorers';
 import { createWorkItem, transitionWorkItem, type EventPublisher } from './work-items';
 
 /**
@@ -919,6 +923,15 @@ function mean(values: readonly number[]): number | null {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
+function trialWasCancelled(db: Db, trialId: string): boolean {
+  const row = db
+    .select()
+    .from(benchmarkTrials)
+    .where(eq(benchmarkTrials.id, trialId))
+    .get();
+  return row?.status === 'CANCELLED';
+}
+
 /**
  * A cancel marks a trial CANCELLED before its run stops, so the normal path
  * never copies the run's cost. It is still real spend, and a cancelled
@@ -954,7 +967,12 @@ function recordCancelledTrialCost(db: Db, trial: BenchmarkTrialRow, run: RunDto)
  * scorers, records the outcome, and starts the next trial. Idempotent: a trial
  * that is no longer RUNNING is ignored, so re-observing a run cannot double-score.
  */
-export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunDto): void {
+export async function handleTrialRunFinished(
+  db: Db,
+  events: EventPublisher,
+  run: RunDto,
+  config: ScorerJudgeConfig = { liveMode: false },
+): Promise<void> {
   const trialId = run.metadata.trialId;
   if (typeof trialId !== 'string' || trialId.length === 0) return;
   const trial = db.select().from(benchmarkTrials).where(eq(benchmarkTrials.id, trialId)).get();
@@ -997,8 +1015,18 @@ export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunD
   const scores: number[] = [];
   if (succeeded) {
     for (const scorerId of parseJson<string[]>(benchmarkRun.scorerIds, [])) {
+      // A cancel can land while an earlier scorer is awaiting its provider. Stop
+      // dispatching rather than scoring the rest of a stopped trial.
+      if (trialWasCancelled(db, trial.id)) break;
       try {
-        scores.push(dispatchScorer(db, scorerId, run.id, null).score);
+        // Live mode suspends here; with it off the deterministic path runs to
+        // completion synchronously, so the trial write below is still visible
+        // to a caller that only awaited `finishRun`.
+        scores.push(
+          config.liveMode
+            ? (await dispatchScorer(db, scorerId, run.id, null, config)).score
+            : dispatchScorerDeterministic(db, scorerId, run.id, null).score,
+        );
       } catch (error) {
         // One malformed scorer must not stop the trial from being recorded.
         console.error(`[benchmarks] scoring trial ${trial.id} with ${scorerId} failed:`, error);
@@ -1011,7 +1039,25 @@ export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunD
       ? 'CANCELLED'
       : 'FAILED';
 
-  db.transaction((tx) => {
+  const outcome = db.transaction((tx) => {
+    // A live judge suspends for as long as its provider takes, and a cancel or a
+    // second handler can land inside that window. Re-read both rows: a trial
+    // that is no longer in flight is not ours to finish, and overwriting a
+    // CANCELLED trial would score one the operator stopped.
+    const current = tx
+      .select()
+      .from(benchmarkTrials)
+      .where(eq(benchmarkTrials.id, trial.id))
+      .get();
+    const currentRun = tx
+      .select()
+      .from(benchmarkRuns)
+      .where(eq(benchmarkRuns.id, benchmarkRun.id))
+      .get();
+    const inFlight = current?.status === 'RUNNING' || current?.status === 'PENDING';
+    if (!current || !inFlight || currentRun?.status === 'CANCELLED') {
+      return { recorded: false, current, cancelled: current?.status === 'CANCELLED' };
+    }
     tx.update(benchmarkTrials)
       .set({
         status,
@@ -1043,7 +1089,15 @@ export function handleTrialRunFinished(db: Db, events: EventPublisher, run: RunD
         scorers: scores.length,
       },
     });
+    return { recorded: true, current, cancelled: false };
   });
+  if (!outcome.recorded) {
+    // The trial was stopped while the provider call was in flight. Its spend is
+    // still real, and the early-return path that normally records it is already
+    // behind us, so it is recorded here.
+    if (outcome.cancelled && outcome.current) recordCancelledTrialCost(db, outcome.current, run);
+    return;
+  }
 
   // A cancelled benchmark run keeps whatever finished before the cancel.
   if (benchmarkRun.status === 'CANCELLED') return;

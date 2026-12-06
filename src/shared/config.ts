@@ -115,6 +115,39 @@ export interface Config {
   teamsWebhookUrl?: string;
 }
 
+/**
+ * Every value that must never reach a log, an audit row, a stored verdict or a
+ * response body. Kept next to the fields themselves so a new credential cannot
+ * be added without appearing here.
+ */
+export const SECRET_FIELDS = [
+  'sessionSecret',
+  'secretKey',
+  'openaiApiKey',
+  'anthropicApiKey',
+  'githubToken',
+  'githubWebhookSecret',
+  'slackSigningSecret',
+  'slackBotToken',
+  'linearApiKey',
+  'linearWebhookSecret',
+  'jiraWebhookSecret',
+  'jiraApiToken',
+  'gitlabToken',
+  'gitlabWebhookSecret',
+  'azureDevOpsToken',
+  'azureDevOpsWebhookSecret',
+  'teamsWebhookUrl',
+] as const;
+
+export type SecretField = (typeof SECRET_FIELDS)[number];
+
+export function secretValues(config: Partial<Pick<Config, SecretField>>): string[] {
+  return SECRET_FIELDS.map((field) => config[field]).filter(
+    (value): value is string => typeof value === 'string' && value !== '',
+  );
+}
+
 export type RuntimeConfig = Config & { sessionSecret: string; secretKey: string };
 
 function resolveDataDir(dbPath: string): string {
