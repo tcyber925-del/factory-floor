@@ -471,6 +471,8 @@ const SAFE_GIT_ARGS = [
   'core.fsmonitor=false',
   '-c',
   'core.pager=cat',
+  '-c',
+  'core.worktreeConfig=false',
 ] as const;
 
 function safeGitEnv(): NodeJS.ProcessEnv {
@@ -713,8 +715,25 @@ function gitSandboxArgs(workspace: string, repoDir?: string): string[] {
   const args: string[] = [];
   if (commonSource !== gitSource && !inside(dirs.commonDir)) {
     args.push('--ro-bind', commonSource, dirs.commonDir);
+    // The common dir holds remote credentials in config and history in logs.
+    // Keep the object/ref data git needs, but hide config, reflogs, hooks,
+    // submodule configs, and other worktrees from the sandbox.
+    if (existsSync(join(commonSource, 'config'))) {
+      args.push('--ro-bind', '/dev/null', join(dirs.commonDir, 'config'));
+    }
+    for (const hidden of ['logs', 'hooks', 'modules']) {
+      if (existsSync(join(commonSource, hidden))) {
+        args.push('--tmpfs', join(dirs.commonDir, hidden));
+      }
+    }
+    if (existsSync(join(commonSource, 'worktrees'))) {
+      args.push('--tmpfs', join(dirs.commonDir, 'worktrees'));
+    }
   }
   if (!inside(dirs.gitDir)) {
+    if (existsSync(join(commonSource, 'worktrees'))) {
+      args.push('--dir', dirs.gitDir);
+    }
     args.push('--bind', gitSource, dirs.gitDir);
   }
   return args;

@@ -665,14 +665,36 @@ describe('live tool set', () => {
     );
     expect(commonIndex).toBeGreaterThan(-1);
 
+    const configIndex = command.args.findIndex(
+      (arg, index) =>
+        arg === '--ro-bind' &&
+        command.args[index + 1] === '/dev/null' &&
+        command.args[index + 2] === join(commonDir, 'config'),
+    );
+    expect(configIndex).toBeGreaterThan(commonIndex);
+
+    const worktreesTmpfs = command.args.findIndex(
+      (arg, index) => arg === '--tmpfs' && command.args[index + 1] === join(commonDir, 'worktrees'),
+    );
+    expect(worktreesTmpfs).toBeGreaterThan(configIndex);
+
+    const gitDirCreated = command.args.findIndex(
+      (arg, index) => arg === '--dir' && command.args[index + 1] === gitDir,
+    );
+    expect(gitDirCreated).toBeGreaterThan(worktreesTmpfs);
+
+    const logsTmpfs = command.args.findIndex(
+      (arg, index) => arg === '--tmpfs' && command.args[index + 1] === join(commonDir, 'logs'),
+    );
+    expect(logsTmpfs).toBeGreaterThan(-1);
+
     const gitIndex = command.args.findIndex(
       (arg, index) =>
         arg === '--bind' &&
         command.args[index + 1] === realpathSync(gitDir) &&
         command.args[index + 2] === gitDir,
     );
-    expect(gitIndex).toBeGreaterThan(-1);
-    expect(gitIndex).toBeGreaterThan(commonIndex);
+    expect(gitIndex).toBeGreaterThan(gitDirCreated);
     const workspaceIndex = command.args.findIndex(
       (arg, index) =>
         arg === '--bind' &&
