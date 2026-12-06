@@ -15,7 +15,7 @@ import type {
 } from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
-import { pushBranch } from './git';
+import { assertPushableBranch, pushBranch } from './git';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { forgePrEnabled, openForgePr } from './live/forge';
@@ -282,16 +282,35 @@ export async function openPr(
 }
 
 /**
- * The async tail shared by `openPr` and self-improvement: push the branch, open
- * the forge PR, then write the real number and URL onto the existing row.
+ * The async tail shared by `openPr` and self-improvement: validate the branch,
+ * push it, open the forge PR, then write the real number and URL onto the
+ * existing row.
  *
  * Never throws. A push or provider failure is recorded on the row (a `checks`
  * entry) and in the audit log, and the row stays as it was — a failed forge must
- * not fabricate a number or fail the run (design D2). Benchmark trials keep
- * their local row but never reach the forge: a measurement sample is not
+ * not fabricate a number or fail the run (design D2). A failure while recording
+ * that outcome is logged and the unchanged row is returned. Benchmark trials
+ * keep their local row but never reach the forge: a measurement sample is not
  * delivery work.
  */
 export async function publishForgePr(
+  db: Db,
+  events: EventPublisher,
+  pr: PullRequestDto,
+  forge: ForgeSettings,
+): Promise<ForgePublication> {
+  try {
+    return await publishForgePrInner(db, events, pr, forge);
+  } catch (error) {
+    // The provider may have opened a PR; the unchanged row retries and adopts
+    // it through the 422 path.
+    const message = redact(errorMessage(error), [forge.githubToken]);
+    console.error(`[pull-requests] forge outcome could not be recorded: ${message}`);
+    return { pr, published: false };
+  }
+}
+
+async function publishForgePrInner(
   db: Db,
   events: EventPublisher,
   pr: PullRequestDto,
@@ -333,6 +352,7 @@ export async function publishForgePr(
   }
 
   try {
+    assertPushableBranch(forge.repoDir, pr.branch, pr.baseBranch);
     await pushBranch(forge.repoDir, pr.branch, { remoteUrl: repository.cloneUrl!, token });
   } catch (error) {
     return {

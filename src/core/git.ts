@@ -36,6 +36,35 @@ export function branchExists(repoDir: string, branch: string): boolean {
   }
 }
 
+const PROTECTED_BRANCHES = new Set(['main', 'master']);
+
+/**
+ * The branch comes from the harness's result payload, so treat it as untrusted:
+ * it must be a syntactically valid local ref, must not be the base branch, and
+ * must exist in the checkout. This keeps option-like or revision-like strings
+ * out of git argv and stops a misreported branch from pushing main.
+ */
+export function assertPushableBranch(
+  repoDir: string,
+  branch: string,
+  baseBranch: string,
+): void {
+  if (branch === '' || branch.startsWith('-')) {
+    throw new Error(`branch ${JSON.stringify(branch)} is not a safe local branch name`);
+  }
+  if (branch === baseBranch || PROTECTED_BRANCHES.has(branch)) {
+    throw new Error(`branch ${branch} is the base branch and cannot be pushed`);
+  }
+  try {
+    run(repoDir, ['check-ref-format', `refs/heads/${branch}`]);
+  } catch {
+    throw new Error(`branch ${JSON.stringify(branch)} is not a safe local branch name`);
+  }
+  if (!branchExists(repoDir, branch)) {
+    throw new Error(`branch ${branch} does not exist in the local checkout`);
+  }
+}
+
 /**
  * Creates `branch` at `base` with one empty commit, so a seeded PR has a real
  * ref to merge. A no-op when the branch already exists, and a missing `base`
@@ -159,7 +188,14 @@ export function isGithubHttpsRemote(remoteUrl: string): boolean {
   } catch {
     return false;
   }
-  return url.protocol === 'https:' && url.hostname.toLowerCase() === GITHUB_HOST;
+  return (
+    url.protocol === 'https:' &&
+    url.hostname.toLowerCase() === GITHUB_HOST &&
+    url.username === '' &&
+    url.password === '' &&
+    url.search === '' &&
+    url.hash === ''
+  );
 }
 
 /**

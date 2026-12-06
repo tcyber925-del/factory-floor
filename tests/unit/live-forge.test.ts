@@ -4,12 +4,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { createWorkItem } from '../../src/core/work-items';
 import { newId, uuid } from '../../src/core/ids';
-import { openPr } from '../../src/core/pull-requests';
+import { openLocalPr, openPr, publishForgePr } from '../../src/core/pull-requests';
 import { forgePrEnabled, openForgePr } from '../../src/core/live/forge';
 import { pushBranch } from '../../src/core/git';
 import { auditLog, pullRequests } from '../../src/db/schema';
@@ -206,6 +207,18 @@ describe('forge gate', () => {
     );
     expect(forgePrEnabled({ ...base, cloneUrl: '/tmp/remote.git' })).toBe(false);
     expect(forgePrEnabled({ ...base, cloneUrl: 'not a url' })).toBe(false);
+    expect(
+      forgePrEnabled({
+        ...base,
+        cloneUrl: 'https://user:pass@github.com/acme/payments.git',
+      }),
+    ).toBe(false);
+    expect(
+      forgePrEnabled({ ...base, cloneUrl: 'https://github.com/acme/payments.git?x=1' }),
+    ).toBe(false);
+    expect(
+      forgePrEnabled({ ...base, cloneUrl: 'https://github.com/acme/payments.git#x' }),
+    ).toBe(false);
   });
 });
 
@@ -457,6 +470,134 @@ describe('openPr', () => {
     const actions = db.select().from(auditLog).all().map((row) => row.action);
     expect(actions).toContain('pull_request.opened');
     expect(actions.some((action) => action.startsWith('pull_request.forge_'))).toBe(false);
+    sqlite.close();
+  });
+
+  it('records a forge failure and keeps the row DRAFT when the branch is missing', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput('missing-branch'), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.url).toBeNull();
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(JSON.stringify(pr.checks)).toContain('does not exist in the local checkout');
+    expect(() => git(remote, ['rev-parse', '--verify', 'refs/heads/missing-branch'])).toThrow();
+    const failure = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.forge_failed');
+    expect(failure).toBeDefined();
+    sqlite.close();
+  });
+
+  it('records a forge failure for an invalid branch name before it reaches git', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput('bad..branch'), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.url).toBeNull();
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(JSON.stringify(pr.checks)).toContain('not a safe local branch name');
+    sqlite.close();
+  });
+
+  it('records a forge failure when the harness reports the base branch', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput('main'), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.url).toBeNull();
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(JSON.stringify(pr.checks)).toContain('is the base branch');
+    sqlite.close();
+  });
+
+  it('does not throw when recording the forge outcome fails', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal('fetch', vi.fn(async () => forgeResponse(7)));
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const local = openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    const transaction = vi.spyOn(db, 'transaction').mockImplementation(() => {
+      throw new Error('audit unavailable');
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await publishForgePr(db, events, local, {
+        liveMode: true,
+        githubToken: 'ghp-test',
+        repoDir: source.path,
+      });
+
+      expect(result.published).toBe(false);
+      expect(result.pr.url).toBeNull();
+      expect(consoleError).toHaveBeenCalled();
+    } finally {
+      transaction.mockRestore();
+      consoleError.mockRestore();
+    }
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, local.id)).get()!;
+    expect(row.status).toBe('DRAFT');
+    expect(row.url).toBeNull();
     sqlite.close();
   });
 
