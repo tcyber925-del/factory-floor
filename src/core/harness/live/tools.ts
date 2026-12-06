@@ -29,20 +29,20 @@ export const COMMAND_TIMEOUT_MS = 10 * 60_000;
 /** The only inherited environment keys; everything else is dropped (design D4). */
 export const CHILD_ENV_ALLOWLIST = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'CI'] as const;
 
-/** Sandbox backends probed at runtime, in preference order. */
-export const SANDBOX_BACKENDS = ['bwrap', 'firejail', 'nsjail'] as const;
+/** The only backend that starts from an empty mount namespace and hides host reads. */
+export const SANDBOX_BACKENDS = ['bwrap'] as const;
 
 export type SandboxBackend = (typeof SANDBOX_BACKENDS)[number];
 
 /**
- * `auto` is the production mode: a backend must be installed or `run_command`
- * fails closed. `none` is a test-only seam that runs bash directly; production
- * code never selects it.
+ * `auto` is the production mode: bwrap must be installed or `run_command` fails
+ * closed. `none` is a test-only seam that runs bash directly; production code
+ * never selects it, and the seam is ignored outside a test process.
  */
 export type SandboxMode = 'auto' | 'none';
 
 export const NO_SANDBOX_REASON =
-  'run_command is unavailable: no sandbox backend is installed (looked for bwrap, firejail, nsjail). Install one to enable commands.';
+  'run_command is unavailable: the bwrap sandbox backend is not installed. Install bubblewrap to enable commands.';
 
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', 'test-results']);
 const MAX_READ_CHARS = 200_000;
@@ -109,9 +109,9 @@ export interface LiveToolOptions {
    */
   redactionValues?: string[];
   /**
-   * Test seam. The production default is `auto`, which probes for bwrap,
-   * firejail, or nsjail and fails closed when none is installed. `none` runs
-   * bash directly and must only be selected by tests.
+   * Test seam. The production default is `auto`, which probes for bwrap and
+   * fails closed when it is not installed. `none` runs bash directly and is
+   * only honoured when `NODE_ENV=test` or `VITEST` is set.
    */
   sandbox?: SandboxMode;
 }
@@ -191,7 +191,7 @@ const DEFINITIONS: ToolDefinition[] = [
   {
     name: 'run_command',
     description:
-      'Run a shell command sandboxed to the workspace. Disabled when ALLOW_AGENT_COMMANDS is false. Fails closed when no sandbox backend (bwrap, firejail, nsjail) is installed. Times out after 10 minutes.',
+      'Run a shell command sandboxed to the workspace. Disabled when ALLOW_AGENT_COMMANDS is false. Fails closed when bwrap is not installed. Times out after 10 minutes.',
     parameters: {
       type: 'object',
       properties: { command: stringSchema('Command to run with bash -c.') },
@@ -473,7 +473,7 @@ export interface SandboxCommand {
 
 const READ_ONLY_SYSTEM_PATHS = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc'] as const;
 
-/** Probes PATH for the first available sandbox backend, in preference order. */
+/** Probes PATH for bwrap, the only backend that hides host reads. */
 export function findSandboxBackend(
   pathValue: string | undefined = process.env.PATH,
 ): SandboxBackend | null {
@@ -481,6 +481,12 @@ export function findSandboxBackend(
     if (binaryOnPath(backend, pathValue)) return backend;
   }
   return null;
+}
+
+/** The `none` seam is only valid inside a test process. */
+function resolveSandboxMode(mode: SandboxMode | undefined): SandboxMode {
+  if (mode !== 'none') return 'auto';
+  return process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST) ? 'none' : 'auto';
 }
 
 function readOnlySystemPaths(): string[] {
@@ -496,60 +502,24 @@ function privateHome(home: string | undefined, workspace: string): string | null
 }
 
 /**
- * Builds the backend invocation for one command. The workspace is the only
- * host path mounted writable; the system paths are read-only and `/tmp` plus a
- * private HOME are ephemeral tmpfs mounts, so a command cannot read the
- * server's `.env`, database, or sibling checkouts.
+ * Builds the bwrap invocation for one command. bwrap starts from an empty mount
+ * namespace: the workspace is the only writable host path, system paths are
+ * read-only, and `/tmp` plus a private HOME are ephemeral tmpfs mounts. Host
+ * paths such as the server's `.env`, database, and sibling checkouts are not
+ * mounted at all, so they cannot be read.
  */
 export function buildSandboxCommand(
-  backend: SandboxBackend,
   workspace: string,
   command: string,
   home?: string,
 ): SandboxCommand {
-  if (backend === 'bwrap') {
-    const args = ['--die-with-parent', '--unshare-all', '--new-session'];
-    for (const path of readOnlySystemPaths()) args.push('--ro-bind-try', path, path);
-    args.push('--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp');
-    const homePath = privateHome(home, workspace);
-    if (homePath) args.push('--tmpfs', homePath);
-    args.push('--bind', workspace, workspace, '--chdir', workspace, 'bash', '-c', command);
-    return { file: 'bwrap', args };
-  }
-
-  if (backend === 'firejail') {
-    return {
-      file: 'firejail',
-      args: [
-        '--quiet',
-        '--noprofile',
-        '--private',
-        '--private-tmp',
-        '--read-only=/',
-        `--read-write=${workspace}`,
-        '--net=none',
-        '--caps.drop=all',
-        'bash',
-        '-c',
-        command,
-      ],
-    };
-  }
-
-  const args = [
-    '--mode',
-    'o',
-    '--keep_env',
-    '--chroot',
-    '/',
-    '--cwd',
-    workspace,
-    '--tmpfs_size',
-    '67108864',
-  ];
-  for (const path of readOnlySystemPaths()) args.push('--bindmount_ro', path);
-  args.push('--bindmount', workspace, '--', '/bin/bash', '-c', command);
-  return { file: 'nsjail', args };
+  const args = ['--die-with-parent', '--unshare-all', '--new-session'];
+  for (const path of readOnlySystemPaths()) args.push('--ro-bind-try', path, path);
+  args.push('--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp');
+  const homePath = privateHome(home, workspace);
+  if (homePath) args.push('--tmpfs', homePath);
+  args.push('--bind', workspace, workspace, '--chdir', workspace, 'bash', '-c', command);
+  return { file: 'bwrap', args };
 }
 
 function runShell(
@@ -563,9 +533,8 @@ function runShell(
   let args = ['-c', command];
 
   if (sandbox === 'auto') {
-    const backend = findSandboxBackend();
-    if (!backend) return Promise.resolve({ ok: false, output: NO_SANDBOX_REASON });
-    const built = buildSandboxCommand(backend, ctx.workspace, command, env.HOME);
+    if (!findSandboxBackend()) return Promise.resolve({ ok: false, output: NO_SANDBOX_REASON });
+    const built = buildSandboxCommand(ctx.workspace, command, env.HOME);
     file = built.file;
     args = built.args;
   }
@@ -623,7 +592,7 @@ export function createLiveToolSession(
   options: LiveToolOptions = {},
 ): LiveToolSession {
   const commandTimeoutMs = options.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
-  const sandboxMode = options.sandbox ?? 'auto';
+  const sandboxMode = resolveSandboxMode(options.sandbox);
   const primary = primaryRepository(ctx.repositories);
   const baseBranch = ctx.run.baseBranch ?? primary?.defaultBranch ?? 'main';
   const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);

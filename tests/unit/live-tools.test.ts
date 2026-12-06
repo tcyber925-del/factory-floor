@@ -397,16 +397,31 @@ describe('live tool set', () => {
     expect(session.state.commands[0]?.ok).toBe(false);
   });
 
-  it('fails closed when no sandbox backend is installed', async () => {
+  it('fails closed when bwrap is not installed', async () => {
     const emptyPath = join(root, 'empty-path');
     mkdirSync(emptyPath);
     vi.stubEnv('PATH', emptyPath);
     const session = createSession(baseContext(workspace), { sandbox: 'auto' });
     const result = await session.execute('run_command', { command: 'echo hi' });
     expect(result.ok).toBe(false);
-    expect(result.output).toContain('no sandbox backend');
-    for (const backend of SANDBOX_BACKENDS) expect(result.output).toContain(backend);
+    expect(result.output).toContain('bwrap');
+    expect(result.output).toContain('not installed');
+    expect(result.output).not.toContain('firejail');
+    expect(result.output).not.toContain('nsjail');
     expect(session.state.commands[0]?.ok).toBe(false);
+  });
+
+  it('ignores the test-only sandbox seam outside tests', async () => {
+    const emptyPath = join(root, 'empty-path');
+    mkdirSync(emptyPath);
+    vi.stubEnv('PATH', emptyPath);
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VITEST', '');
+    const session = createSession(baseContext(workspace), { sandbox: 'none' });
+    const result = await session.execute('run_command', { command: 'echo hi' });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('bwrap');
+    expect(result.output).toContain('not installed');
   });
 
   it('routes a command through the detected backend, not bash directly', async () => {
@@ -442,7 +457,7 @@ describe('live tool set', () => {
   });
 
   it('builds a bwrap command with only the workspace writable', () => {
-    const command = buildSandboxCommand('bwrap', workspace, 'echo hi', '/home/test');
+    const command = buildSandboxCommand(workspace, 'echo hi', '/home/test');
     expect(command.file).toBe('bwrap');
     expect(command.args.filter((arg) => arg === '--bind')).toHaveLength(1);
     const bind = command.args.indexOf('--bind');
@@ -452,33 +467,22 @@ describe('live tool set', () => {
     expect(command.args.slice(-3)).toEqual(['bash', '-c', 'echo hi']);
   });
 
-  it('builds a firejail command with the workspace writable', () => {
-    const command = buildSandboxCommand('firejail', workspace, 'echo hi');
-    expect(command.file).toBe('firejail');
-    expect(command.args).toContain('--read-only=/');
-    expect(command.args).toContain(`--read-write=${workspace}`);
-    expect(command.args).toContain('--private-tmp');
-    expect(command.args.slice(-3)).toEqual(['bash', '-c', 'echo hi']);
+  it('lists bwrap as the only sandbox backend', () => {
+    expect(SANDBOX_BACKENDS).toEqual(['bwrap']);
   });
 
-  it('builds an nsjail command with only the workspace writable', () => {
-    const command = buildSandboxCommand('nsjail', workspace, 'echo hi');
-    expect(command.file).toBe('nsjail');
-    expect(command.args.filter((arg) => arg === '--bindmount')).toHaveLength(1);
-    const bind = command.args.indexOf('--bindmount');
-    expect(command.args[bind + 1]).toBe(workspace);
-    expect(command.args[command.args.indexOf('--cwd') + 1]).toBe(workspace);
-    expect(command.args).toContain('--bindmount_ro');
-    expect(command.args.slice(-4)).toEqual(['--', '/bin/bash', '-c', 'echo hi']);
-  });
-
-  it('detects a sandbox backend on PATH', () => {
+  it('detects bwrap on PATH and ignores firejail and nsjail', () => {
     const bin = join(root, 'bin');
     mkdirSync(bin);
-    for (const backend of SANDBOX_BACKENDS) {
+    for (const backend of ['firejail', 'nsjail']) {
       writeFileSync(join(bin, backend), '#!/bin/sh\nexit 0\n');
       chmodSync(join(bin, backend), 0o755);
     }
+    expect(findSandboxBackend(bin)).toBeNull();
+
+    const bwrap = join(bin, 'bwrap');
+    writeFileSync(bwrap, '#!/bin/sh\nexit 0\n');
+    chmodSync(bwrap, 0o755);
     expect(findSandboxBackend(bin)).toBe('bwrap');
     expect(findSandboxBackend(join(root, 'no-such-path'))).toBeNull();
   });
