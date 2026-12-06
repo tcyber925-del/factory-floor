@@ -1,0 +1,675 @@
+import { execFile, execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { commitAll } from '../../git';
+import { redact } from '../../live/http';
+import { branchNameFor, primaryRepository } from '../../workspaces';
+import type { HarnessContext, PullRequestInput } from '../types';
+
+/** Spec §10.3: the tool loop is capped at 40 steps and 15 minutes per run. */
+export const MAX_TOOL_STEPS = 40;
+export const MAX_TOOL_DURATION_MS = 15 * 60_000;
+
+/** Spec §10.3: one `run_command` may run for at most 10 minutes. */
+export const COMMAND_TIMEOUT_MS = 10 * 60_000;
+
+/** The only inherited environment keys; everything else is dropped (design D4). */
+export const CHILD_ENV_ALLOWLIST = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'CI'] as const;
+
+const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', 'test-results']);
+const MAX_READ_CHARS = 200_000;
+const MAX_COMMAND_OUTPUT = 10 * 1024 * 1024;
+const DEFAULT_LIST_LIMIT = 500;
+const DEFAULT_SEARCH_LIMIT = 100;
+
+export const LIVE_TOOL_NAMES = [
+  'list_files',
+  'read_file',
+  'write_file',
+  'apply_patch',
+  'search_files',
+  'run_command',
+  'git_status',
+  'git_diff',
+  'git_log',
+  'create_branch',
+  'commit',
+  'open_pull_request',
+  'read_skill',
+  'post_message',
+] as const;
+
+export type LiveToolName = (typeof LIVE_TOOL_NAMES)[number];
+
+export interface ToolDefinition {
+  name: LiveToolName;
+  description: string;
+  /** Provider-neutral JSON Schema; the protocol adapter maps it per provider. */
+  parameters: Record<string, unknown>;
+}
+
+export interface ToolResult {
+  ok: boolean;
+  output: string;
+}
+
+export interface CommandRecord {
+  command: string;
+  ok: boolean;
+  output: string;
+}
+
+export interface LiveToolState {
+  branch: string;
+  baseBranch: string;
+  commitSha: string | null;
+  pullRequest: PullRequestInput | null;
+  commands: CommandRecord[];
+  messages: string[];
+}
+
+export interface LiveToolOptions {
+  /**
+   * Test seam only. Production always uses `COMMAND_TIMEOUT_MS`; a tool input
+   * must never be able to raise the 10-minute cap.
+   */
+  commandTimeoutMs?: number;
+}
+
+export interface LiveToolSession {
+  definitions: ToolDefinition[];
+  state: LiveToolState;
+  execute(name: string, input: unknown): Promise<ToolResult>;
+}
+
+class ToolRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ToolRefusal';
+  }
+}
+
+function stringSchema(description: string): Record<string, unknown> {
+  return { type: 'string', description };
+}
+
+const DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'list_files',
+    description: 'List files in the workspace, optionally under a subdirectory.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: stringSchema('Directory or file relative to the workspace root. Defaults to the root.'),
+        max: { type: 'number', description: 'Maximum number of paths to return (default 500).' },
+      },
+    },
+  },
+  {
+    name: 'read_file',
+    description: 'Read a text file inside the workspace.',
+    parameters: {
+      type: 'object',
+      properties: { path: stringSchema('File path relative to the workspace root.') },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'write_file',
+    description: 'Create or overwrite a text file inside the workspace.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: stringSchema('File path relative to the workspace root.'),
+        content: stringSchema('Full file content to write.'),
+      },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'apply_patch',
+    description: 'Apply a unified diff to the workspace.',
+    parameters: {
+      type: 'object',
+      properties: { patch: stringSchema('A unified diff, as produced by `git diff`.') },
+      required: ['patch'],
+    },
+  },
+  {
+    name: 'search_files',
+    description: 'Search file contents inside the workspace with a regular expression.',
+    parameters: {
+      type: 'object',
+      properties: {
+        pattern: stringSchema('JavaScript regular expression.'),
+        path: stringSchema('Directory or file to search. Defaults to the workspace root.'),
+        max_results: { type: 'number', description: 'Maximum matches (default 100).' },
+      },
+      required: ['pattern'],
+    },
+  },
+  {
+    name: 'run_command',
+    description:
+      'Run a shell command in the workspace. Disabled when ALLOW_AGENT_COMMANDS is false. Times out after 10 minutes.',
+    parameters: {
+      type: 'object',
+      properties: { command: stringSchema('Command to run with bash -lc.') },
+      required: ['command'],
+    },
+  },
+  {
+    name: 'git_status',
+    description: 'Show `git status --porcelain` for the workspace.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'git_diff',
+    description: 'Show a git diff and its stat, optionally against a base revision.',
+    parameters: {
+      type: 'object',
+      properties: {
+        base: stringSchema('Optional base revision; compares `base...HEAD`.'),
+      },
+    },
+  },
+  {
+    name: 'git_log',
+    description: 'Show recent commits in the workspace.',
+    parameters: {
+      type: 'object',
+      properties: { limit: { type: 'number', description: 'Number of commits (default 10, max 50).' } },
+    },
+  },
+  {
+    name: 'create_branch',
+    description: 'Create and check out a new branch in the workspace.',
+    parameters: {
+      type: 'object',
+      properties: { name: stringSchema('Branch name, e.g. factory/abcdef12-fix.') },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'commit',
+    description: 'Stage every change in the workspace and create a commit.',
+    parameters: {
+      type: 'object',
+      properties: { message: stringSchema('Commit message.') },
+      required: ['message'],
+    },
+  },
+  {
+    name: 'open_pull_request',
+    description: 'Record the pull request to open for the committed branch.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: stringSchema('Pull request title.'),
+        body: stringSchema('Pull request body, in Markdown.'),
+      },
+      required: ['title', 'body'],
+    },
+  },
+  {
+    name: 'read_skill',
+    description: 'Read one of the skills available to this agent.',
+    parameters: {
+      type: 'object',
+      properties: { name: stringSchema('Skill name.') },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'post_message',
+    description: 'Post a progress message to the run event log.',
+    parameters: {
+      type: 'object',
+      properties: { message: stringSchema('Message to post.') },
+      required: ['message'],
+    },
+  },
+];
+
+/**
+ * Resolves `candidate` inside `workspace`, refusing traversal (`..`), absolute
+ * paths elsewhere, and symlinks that leave the workspace.
+ */
+export function resolveInsideWorkspace(workspace: string, candidate: string): string {
+  if (typeof candidate !== 'string' || candidate.trim() === '') {
+    throw new ToolRefusal('A path is required.');
+  }
+  const root = resolve(workspace);
+  const full = isAbsolute(candidate) ? resolve(candidate) : resolve(root, candidate);
+  if (full !== root && !full.startsWith(root + sep)) {
+    throw new ToolRefusal(`Refusing path outside the workspace: ${candidate}`);
+  }
+  const rel = relative(root, full);
+  if (rel === '.git' || rel.startsWith(`.git${sep}`)) {
+    throw new ToolRefusal('Refusing to access .git internals.');
+  }
+
+  let probe = full;
+  while (!existsSync(probe) && probe !== dirname(probe)) probe = dirname(probe);
+  try {
+    const realRoot = realpathSync(root);
+    const realProbe = realpathSync(probe);
+    if (realProbe !== realRoot && !realProbe.startsWith(realRoot + sep)) {
+      throw new ToolRefusal(`Refusing path outside the workspace: ${candidate}`);
+    }
+  } catch (error) {
+    if (error instanceof ToolRefusal) throw error;
+    // The workspace itself may not exist yet; the lexical check still holds.
+  }
+  return full;
+}
+
+/** Builds the scrubbed child environment: the allowlist plus `ctx.secrets`. */
+export function buildChildEnv(
+  source: NodeJS.ProcessEnv,
+  secrets: Record<string, string>,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of CHILD_ENV_ALLOWLIST) {
+    const value = source[key];
+    if (value !== undefined) env[key] = value;
+  }
+  for (const [key, value] of Object.entries(secrets)) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) env[key] = value;
+  }
+  return env;
+}
+
+function requireString(args: Record<string, unknown>, key: string): string {
+  const value = args[key];
+  if (typeof value !== 'string' || value === '') {
+    throw new ToolRefusal(`${key} must be a non-empty string.`);
+  }
+  return value;
+}
+
+function optionalString(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value === '') {
+    throw new ToolRefusal(`${key} must be a non-empty string when provided.`);
+  }
+  return value;
+}
+
+function optionalNumber(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new ToolRefusal(`${key} must be a number when provided.`);
+  }
+  return value;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+function git(workspace: string, args: string[]): string {
+  return execFileSync('git', args, {
+    cwd: workspace,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function gitOutcome(workspace: string, args: string[]): ToolResult {
+  try {
+    return { ok: true, output: git(workspace, args) || '(no output)' };
+  } catch (error) {
+    return { ok: false, output: errorText(error) };
+  }
+}
+
+function errorText(error: unknown): string {
+  const record = error as { stdout?: string; stderr?: string; message?: string };
+  return (
+    `${record.stdout ?? ''}${record.stderr ?? ''}${record.message ?? ''}`.trim() || 'command failed'
+  );
+}
+
+function currentBranch(workspace: string): string {
+  try {
+    const branch = git(workspace, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+    return branch === 'HEAD' ? '' : branch;
+  } catch {
+    return '';
+  }
+}
+
+function walkFiles(root: string, start: string, max: number): string[] {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    if (files.length >= max) return;
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort()) {
+      if (files.length >= max) return;
+      if (IGNORED_DIRS.has(entry)) continue;
+      const full = join(dir, entry);
+      let isDir = false;
+      try {
+        const info = lstatSync(full);
+        // A symlink can point outside the workspace; do not follow it.
+        if (info.isSymbolicLink()) continue;
+        isDir = info.isDirectory();
+      } catch {
+        continue;
+      }
+      if (isDir) walk(full);
+      else files.push(relative(root, full).split(sep).join('/'));
+    }
+  };
+  walk(start);
+  return files;
+}
+
+function patchPaths(patch: string): string[] {
+  const paths: string[] = [];
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+      if (match) {
+        const left = match[1];
+        const right = match[2];
+        if (left) paths.push(left);
+        if (right) paths.push(right);
+      }
+      continue;
+    }
+    if (!line.startsWith('+++ ') && !line.startsWith('--- ')) continue;
+    const raw = (line.slice(4).split('\t')[0] ?? '').replace(/^[ab]\//, '');
+    if (raw === '' || raw === '/dev/null') continue;
+    paths.push(raw);
+  }
+  return paths;
+}
+
+function formatDuration(ms: number): string {
+  return ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms}ms`;
+}
+
+function runShell(ctx: HarnessContext, command: string, timeoutMs: number): Promise<ToolResult> {
+  const env = buildChildEnv(process.env, ctx.secrets);
+  return new Promise((resolvePromise) => {
+    let aborted = false;
+    const child = execFile(
+      'bash',
+      ['-c', command],
+      {
+        cwd: ctx.workspace,
+        env,
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        maxBuffer: MAX_COMMAND_OUTPUT,
+      },
+      (error, stdout, stderr) => {
+        ctx.signal.removeEventListener('abort', onAbort);
+        const output = `${stdout ?? ''}${stderr ?? ''}`;
+        if (!error) {
+          resolvePromise({ ok: true, output: output || '(no output)' });
+          return;
+        }
+        if (aborted) {
+          resolvePromise({ ok: false, output: `${output}\nCommand aborted.` });
+          return;
+        }
+        if ((error as { killed?: boolean }).killed) {
+          resolvePromise({
+            ok: false,
+            output: `${output}\nCommand timed out after ${formatDuration(timeoutMs)}.`,
+          });
+          return;
+        }
+        resolvePromise({ ok: false, output: output || errorText(error) });
+      },
+    );
+    const onAbort = () => {
+      aborted = true;
+      child.kill('SIGKILL');
+    };
+    if (ctx.signal.aborted) onAbort();
+    else ctx.signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * The shared tool set for live harnesses (spec §10.3). Every tool is confined to
+ * `ctx.workspace`; mutating tools and `run_command` are disabled when
+ * `ALLOW_AGENT_COMMANDS` is false.
+ */
+export function createLiveToolSession(
+  ctx: HarnessContext,
+  options: LiveToolOptions = {},
+): LiveToolSession {
+  const commandTimeoutMs = options.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
+  const primary = primaryRepository(ctx.repositories);
+  const baseBranch = primary?.defaultBranch ?? 'main';
+  const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+  const initialBranch =
+    currentBranch(ctx.workspace) || branchNameFor(ctx.workItem.uid, slug || 'work');
+  const secrets = Object.values(ctx.secrets).filter((value) => value !== '');
+
+  const state: LiveToolState = {
+    branch: initialBranch,
+    baseBranch,
+    commitSha: null,
+    pullRequest: null,
+    commands: [],
+    messages: [],
+  };
+
+  const requireWritable = () => {
+    if (!ctx.allowCommands) {
+      throw new ToolRefusal(
+        'ALLOW_AGENT_COMMANDS is false; the live harness is read-only and cannot modify the workspace.',
+      );
+    }
+  };
+
+  async function execute(name: string, input: unknown): Promise<ToolResult> {
+    const args =
+      typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
+    try {
+      switch (name) {
+        case 'list_files': {
+          const target = optionalString(args, 'path');
+          const full = target
+            ? resolveInsideWorkspace(ctx.workspace, target)
+            : resolve(ctx.workspace);
+          const max = clamp(optionalNumber(args, 'max') ?? DEFAULT_LIST_LIMIT, 1, 2000);
+          const stat = existsSync(full) ? statSync(full) : null;
+          const files = stat?.isDirectory()
+            ? walkFiles(ctx.workspace, full, max)
+            : stat?.isFile()
+              ? [relative(ctx.workspace, full).split(sep).join('/')]
+              : [];
+          return { ok: true, output: files.length > 0 ? files.join('\n') : '(no files)' };
+        }
+
+        case 'read_file': {
+          const full = resolveInsideWorkspace(ctx.workspace, requireString(args, 'path'));
+          const content = readFileSync(full, 'utf8');
+          return {
+            ok: true,
+            output:
+              content.length <= MAX_READ_CHARS
+                ? content
+                : `${content.slice(0, MAX_READ_CHARS)}\n[truncated]`,
+          };
+        }
+
+        case 'write_file': {
+          requireWritable();
+          const full = resolveInsideWorkspace(ctx.workspace, requireString(args, 'path'));
+          const content = requireString(args, 'content');
+          mkdirSync(dirname(full), { recursive: true });
+          writeFileSync(full, content);
+          return { ok: true, output: `Wrote ${Buffer.byteLength(content, 'utf8')} bytes.` };
+        }
+
+        case 'apply_patch': {
+          requireWritable();
+          const patch = requireString(args, 'patch');
+          for (const path of patchPaths(patch)) resolveInsideWorkspace(ctx.workspace, path);
+          try {
+            execFileSync('git', ['apply', '--whitespace=nowarn', '-'], {
+              cwd: ctx.workspace,
+              input: patch,
+              encoding: 'utf8',
+              stdio: ['pipe', 'pipe', 'pipe'],
+            });
+            return { ok: true, output: 'Patch applied.' };
+          } catch (error) {
+            return { ok: false, output: errorText(error) };
+          }
+        }
+
+        case 'search_files': {
+          const pattern = requireString(args, 'pattern');
+          let regex: RegExp;
+          try {
+            regex = new RegExp(pattern, 'i');
+          } catch {
+            throw new ToolRefusal(`Invalid regular expression: ${pattern}`);
+          }
+          const target = optionalString(args, 'path');
+          const start = target
+            ? resolveInsideWorkspace(ctx.workspace, target)
+            : resolve(ctx.workspace);
+          const max = clamp(optionalNumber(args, 'max_results') ?? DEFAULT_SEARCH_LIMIT, 1, 500);
+          const matches: string[] = [];
+          for (const file of walkFiles(ctx.workspace, start, 5000)) {
+            if (matches.length >= max) break;
+            let content: string;
+            try {
+              content = readFileSync(join(ctx.workspace, file), 'utf8');
+            } catch {
+              continue;
+            }
+            const lines = content.split('\n');
+            for (let index = 0; index < lines.length && matches.length < max; index += 1) {
+              const line = lines[index] ?? '';
+              if (regex.test(line)) matches.push(`${file}:${index + 1}: ${line.trim()}`);
+            }
+          }
+          return { ok: true, output: matches.length > 0 ? matches.join('\n') : '(no matches)' };
+        }
+
+        case 'run_command': {
+          requireWritable();
+          const command = requireString(args, 'command');
+          const result = await runShell(ctx, command, commandTimeoutMs);
+          const output = redact(result.output, secrets);
+          state.commands.push({ command, ok: result.ok, output });
+          return { ok: result.ok, output };
+        }
+
+        case 'git_status':
+          return gitOutcome(ctx.workspace, ['status', '--porcelain=v1']);
+
+        case 'git_diff': {
+          const base = optionalString(args, 'base');
+          if (base !== undefined && (!/^[A-Za-z0-9._/-]+$/.test(base) || base.startsWith('-'))) {
+            throw new ToolRefusal(`Invalid base revision: ${base}`);
+          }
+          const range = base ? `${base}...HEAD` : null;
+          const stat = gitOutcome(ctx.workspace, range ? ['diff', '--stat', range] : ['diff', '--stat']);
+          const patch = gitOutcome(ctx.workspace, range ? ['diff', range] : ['diff']);
+          return { ok: stat.ok && patch.ok, output: `${stat.output}\n\n${patch.output}` };
+        }
+
+        case 'git_log': {
+          const limit = clamp(optionalNumber(args, 'limit') ?? 10, 1, 50);
+          return gitOutcome(ctx.workspace, ['log', '--oneline', `-n${limit}`]);
+        }
+
+        case 'create_branch': {
+          requireWritable();
+          const name = requireString(args, 'name');
+          if (name.startsWith('-') || name === baseBranch || name === 'main' || name === 'master') {
+            throw new ToolRefusal(`Refusing to create branch ${JSON.stringify(name)}.`);
+          }
+          try {
+            git(ctx.workspace, ['check-ref-format', '--branch', name]);
+          } catch {
+            throw new ToolRefusal(`Invalid branch name: ${name}`);
+          }
+          const result = gitOutcome(ctx.workspace, ['checkout', '-b', name]);
+          if (result.ok) state.branch = name;
+          return result;
+        }
+
+        case 'commit': {
+          requireWritable();
+          const message = requireString(args, 'message');
+          try {
+            state.commitSha = commitAll(ctx.workspace, message);
+            state.branch = currentBranch(ctx.workspace) || state.branch;
+            return { ok: true, output: `Committed ${state.commitSha}` };
+          } catch (error) {
+            return { ok: false, output: errorText(error) };
+          }
+        }
+
+        case 'open_pull_request': {
+          requireWritable();
+          state.pullRequest = {
+            title: requireString(args, 'title'),
+            body: requireString(args, 'body'),
+            branch: state.branch,
+            baseBranch,
+          };
+          return { ok: true, output: `Pull request recorded for ${state.branch}.` };
+        }
+
+        case 'read_skill': {
+          const name = requireString(args, 'name');
+          const skill =
+            ctx.skills.find((entry) => entry.name === name) ??
+            ctx.skills.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+          if (!skill) {
+            const available = ctx.skills.map((entry) => entry.name).join(', ') || '(none)';
+            return { ok: false, output: `No skill named ${name}. Available: ${available}` };
+          }
+          return { ok: true, output: skill.content.slice(0, MAX_READ_CHARS) };
+        }
+
+        case 'post_message': {
+          const message = redact(requireString(args, 'message'), secrets);
+          state.messages.push(message);
+          await ctx.emit({ type: 'message', title: message.slice(0, 200) });
+          return { ok: true, output: 'Message posted.' };
+        }
+
+        default:
+          return { ok: false, output: `Unknown tool: ${name}` };
+      }
+    } catch (error) {
+      if (error instanceof ToolRefusal) return { ok: false, output: error.message };
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, output: redact(message, secrets) };
+    }
+  }
+
+  return { definitions: DEFINITIONS, state, execute };
+}

@@ -1,0 +1,449 @@
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  COMMAND_TIMEOUT_MS,
+  MAX_TOOL_DURATION_MS,
+  MAX_TOOL_STEPS,
+  createLiveToolSession,
+} from '../../src/core/harness/live/tools';
+import type { HarnessContext, HarnessEvent } from '../../src/core/harness/types';
+
+const NOW = '2026-01-01T00:00:00.000Z';
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function baseContext(workspace: string, overrides: Partial<HarnessContext> = {}): HarnessContext {
+  const base: HarnessContext = {
+    run: {
+      id: 'run_1',
+      uid: 'run-1',
+      factoryId: 'fac_1',
+      workItemId: 'wi_1',
+      parentRunId: null,
+      agentId: 'agt_1',
+      title: 'Add a file',
+      prompt: 'Add src/added.ts',
+      stage: 'IMPLEMENT',
+      status: 'INPROGRESS',
+      source: 'MANUAL',
+      createdByUserId: null,
+      harness: 'openai',
+      model: null,
+      workerHost: null,
+      branch: null,
+      baseBranch: 'main',
+      commitSha: null,
+      pullRequestId: null,
+      inputTokens: null,
+      outputTokens: null,
+      costCents: null,
+      error: null,
+      queuedAt: NOW,
+      cancelRequested: false,
+      timeoutAt: null,
+      startedAt: NOW,
+      finishedAt: null,
+      metadata: {},
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    workItem: {
+      id: 'wi_1',
+      uid: 'abcdef12-0000-4000-8000-000000000000',
+      factoryId: 'fac_1',
+      factoryUid: 'factory-1',
+      factoryName: 'Payments',
+      title: 'Add a file',
+      prompt: 'Add src/added.ts',
+      stage: 'IMPLEMENT',
+      status: 'ACTIVE',
+      checkpoint: 'NONE',
+      priority: 'MEDIUM',
+      requesterUserId: 'usr_1',
+      labels: [],
+      revisionCount: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+      completedAt: null,
+    },
+    factory: { id: 'fac_1', uid: 'factory-1', name: 'Payments', alias: 'payments', settings: {} },
+    agent: {
+      id: 'agt_1',
+      uid: 'agent-1',
+      factoryId: 'fac_1',
+      name: 'implementer',
+      displayName: 'Implementer',
+      agentType: 'IMPLEMENT',
+      description: '',
+      instructions: '',
+      model: null,
+      harness: 'openai',
+      authSecretId: null,
+      runnerId: null,
+      runnerName: null,
+      environmentId: null,
+      environmentName: null,
+      enabled: true,
+      isDefault: false,
+      settings: {},
+      metadata: {},
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    repositories: [
+      {
+        id: 'repo_1',
+        factoryId: 'fac_1',
+        owner: 'acme',
+        name: 'payments',
+        codeForge: 'GITHUB',
+        defaultBranch: 'main',
+        localPath: null,
+        cloneUrl: null,
+        isPrimary: true,
+        createdAt: NOW,
+      },
+    ],
+    workspace,
+    instructions: 'Follow the repository conventions.',
+    skills: [],
+    secrets: {},
+    allowCommands: true,
+    hasVerifyAgent: false,
+    demoSpeed: 0,
+    signal: new AbortController().signal,
+    emit: async () => {},
+  };
+  return { ...base, ...overrides };
+}
+
+describe('live tool set', () => {
+  let root: string;
+  let workspace: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'live-tools-'));
+    workspace = join(root, 'repo');
+    mkdirSync(workspace);
+    git(workspace, 'init', '-b', 'main');
+    git(workspace, 'config', 'user.email', 'test@example.com');
+    git(workspace, 'config', 'user.name', 'Test');
+    writeFileSync(join(workspace, 'README.md'), '# Payments\n');
+    mkdirSync(join(workspace, 'src'));
+    writeFileSync(join(workspace, 'src/index.ts'), 'export const value = 1;\n');
+    git(workspace, 'add', '-A');
+    git(workspace, 'commit', '-m', 'chore: init');
+    git(workspace, 'checkout', '-b', 'factory/test');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('publishes exactly the fourteen spec tools', () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    expect(session.definitions.map((definition) => definition.name).sort()).toEqual(
+      [
+        'apply_patch',
+        'commit',
+        'create_branch',
+        'git_diff',
+        'git_log',
+        'git_status',
+        'list_files',
+        'open_pull_request',
+        'post_message',
+        'read_file',
+        'read_skill',
+        'run_command',
+        'search_files',
+        'write_file',
+      ].sort(),
+    );
+  });
+
+  it('fixes the spec limits as constants', () => {
+    expect(MAX_TOOL_STEPS).toBe(40);
+    expect(MAX_TOOL_DURATION_MS).toBe(15 * 60_000);
+    expect(COMMAND_TIMEOUT_MS).toBe(10 * 60_000);
+  });
+
+  it('refuses every path tool when the path escapes with ..', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const outside = '../escaped.txt';
+
+    const read = await session.execute('read_file', { path: outside });
+    expect(read.ok).toBe(false);
+    expect(read.output).toContain('outside the workspace');
+
+    const write = await session.execute('write_file', { path: outside, content: 'x' });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('outside the workspace');
+    expect(existsSync(join(root, 'escaped.txt'))).toBe(false);
+
+    const list = await session.execute('list_files', { path: '..' });
+    expect(list.ok).toBe(false);
+    expect(list.output).toContain('outside the workspace');
+
+    const search = await session.execute('search_files', { pattern: 'x', path: '..' });
+    expect(search.ok).toBe(false);
+    expect(search.output).toContain('outside the workspace');
+  });
+
+  it('refuses every path tool when given an absolute path outside the workspace', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const outside = join(root, 'outside.txt');
+
+    const read = await session.execute('read_file', { path: outside });
+    expect(read.ok).toBe(false);
+    expect(read.output).toContain('outside the workspace');
+
+    const write = await session.execute('write_file', { path: outside, content: 'x' });
+    expect(write.ok).toBe(false);
+    expect(existsSync(outside)).toBe(false);
+
+    const list = await session.execute('list_files', { path: root });
+    expect(list.ok).toBe(false);
+    expect(list.output).toContain('outside the workspace');
+
+    const search = await session.execute('search_files', { pattern: 'x', path: root });
+    expect(search.ok).toBe(false);
+    expect(search.output).toContain('outside the workspace');
+
+    const patch = [
+      '--- /dev/null',
+      `+++ ${outside}`,
+      '@@ -0,0 +1 @@',
+      '+x',
+      '',
+    ].join('\n');
+    const applied = await session.execute('apply_patch', { patch });
+    expect(applied.ok).toBe(false);
+    expect(applied.output).toContain('outside the workspace');
+    expect(existsSync(outside)).toBe(false);
+  });
+
+  it('refuses to read .git internals', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const result = await session.execute('read_file', { path: '.git/config' });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('.git');
+  });
+
+  it('does not follow a symlink that leaves the workspace', async () => {
+    writeFileSync(join(root, 'outside.txt'), 'outside\n');
+    symlinkSync(root, join(workspace, 'escape'));
+    const session = createLiveToolSession(baseContext(workspace));
+
+    const list = await session.execute('list_files', {});
+    expect(list.ok).toBe(true);
+    expect(list.output).not.toContain('escape/');
+
+    const read = await session.execute('read_file', { path: 'escape/outside.txt' });
+    expect(read.ok).toBe(false);
+    expect(read.output).toContain('outside the workspace');
+  });
+
+  it('refuses an apply_patch that targets a path outside the workspace', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const patch = [
+      'diff --git a/../escape.txt b/../escape.txt',
+      '--- a/../escape.txt',
+      '+++ b/../escape.txt',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+      '',
+    ].join('\n');
+    const result = await session.execute('apply_patch', { patch });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('outside the workspace');
+    expect(existsSync(join(root, 'escape.txt'))).toBe(false);
+  });
+
+  it('reads and writes inside the workspace', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const write = await session.execute('write_file', {
+      path: 'src/added.ts',
+      content: 'export const added = 1;\n',
+    });
+    expect(write.ok).toBe(true);
+    expect(readFileSync(join(workspace, 'src/added.ts'), 'utf8')).toBe(
+      'export const added = 1;\n',
+    );
+
+    const read = await session.execute('read_file', { path: 'src/added.ts' });
+    expect(read.ok).toBe(true);
+    expect(read.output).toBe('export const added = 1;\n');
+
+    const list = await session.execute('list_files', { path: 'src' });
+    expect(list.ok).toBe(true);
+    expect(list.output).toContain('src/added.ts');
+
+    const search = await session.execute('search_files', { pattern: 'added' });
+    expect(search.ok).toBe(true);
+    expect(search.output).toContain('src/added.ts:1');
+  });
+
+  it('applies a patch inside the workspace', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const patch = [
+      'diff --git a/added.txt b/added.txt',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/added.txt',
+      '@@ -0,0 +1 @@',
+      '+hello',
+      '',
+    ].join('\n');
+    const result = await session.execute('apply_patch', { patch });
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(workspace, 'added.txt'), 'utf8')).toBe('hello\n');
+  });
+
+  it('refuses run_command and mutating tools when commands are disabled', async () => {
+    const session = createLiveToolSession(baseContext(workspace, { allowCommands: false }));
+    const run = await session.execute('run_command', { command: 'echo hi' });
+    expect(run.ok).toBe(false);
+    expect(run.output).toContain('ALLOW_AGENT_COMMANDS');
+
+    const write = await session.execute('write_file', { path: 'x.txt', content: 'x' });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('ALLOW_AGENT_COMMANDS');
+    expect(existsSync(join(workspace, 'x.txt'))).toBe(false);
+  });
+
+  it('runs a command in the workspace and only passes the environment allowlist', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'sk-env-openai-secret');
+    vi.stubEnv('GITHUB_TOKEN', 'gh-env-token-secret');
+    vi.stubEnv('SESSION_SECRET', 'session-env-secret');
+    const session = createLiveToolSession(baseContext(workspace));
+
+    const cwd = await session.execute('run_command', { command: 'pwd' });
+    expect(cwd.ok).toBe(true);
+    expect(cwd.output.trim()).toBe(realpathSync(workspace));
+
+    const env = await session.execute('run_command', {
+      command: 'node -e "console.log(JSON.stringify(process.env))"',
+    });
+    expect(env.ok).toBe(true);
+    const child = JSON.parse(env.output) as Record<string, string>;
+    expect(child.PATH).toBeTruthy();
+    expect(child.OPENAI_API_KEY).toBeUndefined();
+    expect(child.GITHUB_TOKEN).toBeUndefined();
+    expect(child.SESSION_SECRET).toBeUndefined();
+    expect(env.output).not.toContain('sk-env-openai-secret');
+    expect(env.output).not.toContain('gh-env-token-secret');
+    expect(env.output).not.toContain('session-env-secret');
+  });
+
+  it('passes configured secrets to the child environment', async () => {
+    const session = createLiveToolSession(
+      baseContext(workspace, { secrets: { AGENT_TOKEN: 'configured-secret' } }),
+    );
+    const result = await session.execute('run_command', {
+      command:
+        'node -e "require(\'fs\').writeFileSync(\'token.txt\', process.env.AGENT_TOKEN ?? \'\')"',
+    });
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(workspace, 'token.txt'), 'utf8')).toBe('configured-secret');
+  });
+
+  it('times out a command at the configured cap', async () => {
+    const session = createLiveToolSession(baseContext(workspace), { commandTimeoutMs: 50 });
+    const result = await session.execute('run_command', {
+      command: 'node -e "setTimeout(() => {}, 5000)"',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('timed out');
+    expect(session.state.commands).toHaveLength(1);
+    expect(session.state.commands[0]?.ok).toBe(false);
+  });
+
+  it('commits, reports git evidence, and records a pull request', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    await session.execute('write_file', {
+      path: 'src/change.ts',
+      content: 'export const change = 1;\n',
+    });
+
+    const commit = await session.execute('commit', { message: 'feat: add change' });
+    expect(commit.ok).toBe(true);
+    expect(session.state.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(git(workspace, 'rev-parse', 'HEAD').trim()).toBe(session.state.commitSha);
+
+    const diff = await session.execute('git_diff', { base: 'main' });
+    expect(diff.ok).toBe(true);
+    expect(diff.output).toContain('src/change.ts');
+
+    const log = await session.execute('git_log', { limit: 5 });
+    expect(log.ok).toBe(true);
+    expect(log.output).toContain('feat: add change');
+
+    const status = await session.execute('git_status', {});
+    expect(status.ok).toBe(true);
+
+    const pr = await session.execute('open_pull_request', {
+      title: 'Add change',
+      body: 'Body',
+    });
+    expect(pr.ok).toBe(true);
+    expect(session.state.pullRequest).toEqual({
+      title: 'Add change',
+      body: 'Body',
+      branch: 'factory/test',
+      baseBranch: 'main',
+    });
+  });
+
+  it('creates a branch and tracks it', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const result = await session.execute('create_branch', { name: 'factory/test-2' });
+    expect(result.ok).toBe(true);
+    expect(session.state.branch).toBe('factory/test-2');
+    expect(git(workspace, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('factory/test-2');
+
+    const refused = await session.execute('create_branch', { name: 'main' });
+    expect(refused.ok).toBe(false);
+  });
+
+  it('reads skills and posts messages', async () => {
+    const events: HarnessEvent[] = [];
+    const session = createLiveToolSession(
+      baseContext(workspace, {
+        skills: [{ name: 'design-system', content: 'Use the tokens.' }],
+        emit: async (event) => {
+          events.push(event);
+        },
+      }),
+    );
+
+    const skill = await session.execute('read_skill', { name: 'design-system' });
+    expect(skill.ok).toBe(true);
+    expect(skill.output).toBe('Use the tokens.');
+
+    const missing = await session.execute('read_skill', { name: 'nope' });
+    expect(missing.ok).toBe(false);
+    expect(missing.output).toContain('Available: design-system');
+
+    const posted = await session.execute('post_message', { message: 'Working on it' });
+    expect(posted.ok).toBe(true);
+    expect(events).toEqual([{ type: 'message', title: 'Working on it' }]);
+    expect(session.state.messages).toEqual(['Working on it']);
+  });
+});
