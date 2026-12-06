@@ -53,6 +53,7 @@ export interface ForgePr {
 interface PullRequestResponse {
   number?: unknown;
   html_url?: unknown;
+  state?: unknown;
 }
 
 interface GithubErrorResponse {
@@ -133,9 +134,21 @@ const ALREADY_EXISTS = 'a pull request already exists';
 function isAlreadyExists(body: string): boolean {
   try {
     const parsed = JSON.parse(body) as GithubErrorResponse;
-    return (
+    if (
       typeof parsed.message === 'string' &&
       parsed.message.toLowerCase().includes(ALREADY_EXISTS)
+    ) {
+      return true;
+    }
+    // GitHub puts the real reason under errors[] for a 422: the top-level
+    // message is only "Validation Failed".
+    return (
+      Array.isArray(parsed.errors) &&
+      parsed.errors.some((entry) => {
+        if (typeof entry !== 'object' || entry === null) return false;
+        const message = (entry as { message?: unknown }).message;
+        return typeof message === 'string' && message.toLowerCase().includes(ALREADY_EXISTS);
+      })
     );
   } catch {
     return false;
@@ -163,19 +176,25 @@ async function findExistingForgePr(
   if (response.status < 200 || response.status >= 300) return null;
   const payload = readJson<unknown>(response.body);
   if (!Array.isArray(payload)) return null;
-  for (const entry of payload) {
-    const pr = toForgePr(entry);
-    if (pr) return pr;
-  }
-  return null;
+  const candidates = payload
+    .map(toForgePr)
+    .filter((pr): pr is ForgePrCandidate => pr !== null);
+  // The head filter can return closed PRs from earlier branches. Prefer an
+  // open one, then fall back to any match.
+  const chosen = candidates.find((pr) => pr.state === 'open') ?? candidates[0];
+  return chosen ? { number: chosen.number, url: chosen.url } : null;
 }
 
-function toForgePr(value: unknown): ForgePr | null {
+interface ForgePrCandidate extends ForgePr {
+  state: string | null;
+}
+
+function toForgePr(value: unknown): ForgePrCandidate | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { number, html_url: url } = value as Partial<PullRequestResponse>;
+  const { number, html_url: url, state } = value as Partial<PullRequestResponse>;
   if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return null;
   if (typeof url !== 'string' || url === '') return null;
-  return { number, url };
+  return { number, url, state: typeof state === 'string' ? state : null };
 }
 
 /** The provider's own `message`, when the error body carries one. */

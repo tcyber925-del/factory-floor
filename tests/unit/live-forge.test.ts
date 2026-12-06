@@ -288,6 +288,52 @@ describe('openForgePr', () => {
     }
   });
 
+  it('falls back to the first match when no open PR is returned', async () => {
+    const server = await stubServer((request, response) => {
+      if (request.method === 'POST') {
+        response.writeHead(422, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                code: 'custom',
+                field: 'head',
+                message: 'A pull request already exists for acme:feature.',
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify([
+          { number: 4, html_url: 'https://github.com/acme/payments/pull/4', state: 'closed' },
+        ]),
+      );
+    });
+    try {
+      const opened = await openForgePr({
+        owner: 'acme',
+        repo: 'payments',
+        branch: 'feature',
+        baseBranch: 'main',
+        title: 'Add refunds',
+        body: '',
+        draft: true,
+        token: 'ghp-test',
+        baseUrl: server.baseUrl,
+      });
+
+      expect(opened).toEqual({ number: 4, url: 'https://github.com/acme/payments/pull/4' });
+      expect(server.requests.map((request) => request.method)).toEqual(['POST', 'GET']);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('rejects a 2xx body that is not a pull request object', async () => {
     const server = await stubServer((_request, response) => {
       response.writeHead(201, { 'content-type': 'application/json' });
@@ -589,14 +635,25 @@ describe('openPr', () => {
       .fn()
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({ message: 'A pull request already exists for acme:feature.' }),
+          JSON.stringify({
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                code: 'custom',
+                field: 'head',
+                message: 'A pull request already exists for acme:feature.',
+              },
+            ],
+          }),
           { status: 422, headers: { 'content-type': 'application/json' } },
         ),
       )
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify([
-            { number: 9, html_url: 'https://github.com/acme/payments/pull/9' },
+            { number: 8, html_url: 'https://github.com/acme/payments/pull/8', state: 'closed' },
+            { number: 9, html_url: 'https://github.com/acme/payments/pull/9', state: 'open' },
           ]),
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),
