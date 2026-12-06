@@ -26,7 +26,7 @@ import { commitAll, createWorktree, diffAgainstBase, removeWorktree } from './gi
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { isBenchmarkRun } from './metrics';
-import { openLocalPr } from './pull-requests';
+import { openLocalPr, publishForgePr } from './pull-requests';
 import { createWorkItem, type EventPublisher } from './work-items';
 import { primaryRepository, proposalWorkspacePathFor, repoPathFor } from './workspaces';
 
@@ -49,6 +49,12 @@ export interface CreateProposalOptions {
   actorUserId?: string | null;
   /** Overrides the default first-repository selection. */
   repositoryId?: string;
+  /** Opt-in live forge; off unless the caller supplies it from `RuntimeConfig`. */
+  liveMode?: boolean;
+  /** GitHub credential for the live forge. */
+  githubToken?: string;
+  /** Test seam: override the GitHub API origin. */
+  forgeBaseUrl?: string;
 }
 
 export interface GenerateProposalsOptions extends CreateProposalOptions {
@@ -422,13 +428,16 @@ function writeSuggestionDocument(
  * anything is written: a caller cannot turn a fabricated or stale group into a
  * proposal, and a group below the threshold is refused. Nothing is ever merged
  * or applied; the PR is a draft for human review.
+ *
+ * The local rows commit first; the live forge (push + provider call) runs after
+ * that transaction, so no network call holds the SQLite write lock (design D7).
  */
-export function createProposal(
+export async function createProposal(
   db: Db,
   events: EventPublisher,
   group: Pick<FailureGroupDto, 'factoryId' | 'groupKey'>,
   options: CreateProposalOptions,
-): SelfImprovementProposalDto {
+): Promise<SelfImprovementProposalDto> {
   const current = groupFailures(db, group.factoryId).find(
     (candidate) => candidate.groupKey === group.groupKey,
   );
@@ -679,17 +688,27 @@ export function createProposal(
   if (created === null) {
     throw new AppError('internal_error', 'The proposal writes did not complete', 500);
   }
-  events.publish({
-    type: 'pr.updated',
-    factoryId: current.factoryId,
-    factoryUid: factory.uid,
-    workItemUid: created.workItem.uid,
-    data: {
-      prUid: created.pr.uid,
-      number: created.pr.number,
-      status: created.pr.status,
-    },
+  const forged = await publishForgePr(db, events, created.pr, {
+    liveMode: options.liveMode === true,
+    githubToken: options.githubToken,
+    repoDir: repoPathFor(repository, options.dataDir),
+    baseUrl: options.forgeBaseUrl,
   });
+  // `publishForgePr` publishes its own update when it changes the row; the
+  // local-create event is only needed when the forge path did not run.
+  if (!forged.published) {
+    events.publish({
+      type: 'pr.updated',
+      factoryId: current.factoryId,
+      factoryUid: factory.uid,
+      workItemUid: created.workItem.uid,
+      data: {
+        prUid: created.pr.uid,
+        number: created.pr.number,
+        status: created.pr.status,
+      },
+    });
+  }
 
   const row = db
     .select()
@@ -706,12 +725,12 @@ export function createProposal(
  * `(factory_id, group_key)` index is the real guard. Per-group operational
  * errors are logged and skipped so one bad repository cannot block the rest.
  */
-export function generateProposals(
+export async function generateProposals(
   db: Db,
   events: EventPublisher,
   factoryId: string,
   options: GenerateProposalsOptions,
-): GenerateProposalsResult {
+): Promise<GenerateProposalsResult> {
   const created: SelfImprovementProposalDto[] = [];
   const skipped: string[] = [];
   for (const group of groupFailures(db, factoryId)) {
@@ -720,7 +739,7 @@ export function generateProposals(
       continue;
     }
     try {
-      created.push(createProposal(db, events, group, options));
+      created.push(await createProposal(db, events, group, options));
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       // An internal error is a bug, not a per-group operational failure.

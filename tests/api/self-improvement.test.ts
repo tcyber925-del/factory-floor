@@ -301,12 +301,21 @@ describe('self-improvement API', () => {
     const before = proposalCount(ctx);
     finishTriggerRun(ctx);
 
+    // Proposal generation is async now (it may await a live forge), so the
+    // listener returns before the row lands.
+    await vi.waitFor(() => {
+      const proposals = ctx.db
+        .select()
+        .from(selfImprovementProposals)
+        .where(eq(selfImprovementProposals.groupKey, group.groupKey))
+        .all();
+      expect(proposals).toHaveLength(1);
+    });
     const proposals = ctx.db
       .select()
       .from(selfImprovementProposals)
       .where(eq(selfImprovementProposals.groupKey, group.groupKey))
       .all();
-    expect(proposals).toHaveLength(1);
     expect(proposals[0]?.status).toBe('OPEN');
     expect(proposalCount(ctx)).toBeGreaterThan(before);
   });

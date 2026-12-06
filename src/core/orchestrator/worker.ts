@@ -17,7 +17,7 @@ import { createArtifact } from '../artifacts';
 import { createWorktree, diffAgainstBase, removeWorktree } from '../git';
 import { getHarness } from '../harness/registry';
 import type { HarnessContext, HarnessEvent, HarnessResult } from '../harness/types';
-import { openLocalPr } from '../pull-requests';
+import { openPr } from '../pull-requests';
 import { claimNextRun, enqueueRun, finishRun, getRun, recordRunEvent, startRun } from '../runs';
 import { revealSecret } from '../secrets';
 import { branchNameFor, primaryRepository, repoPathFor, workspacePathFor } from '../workspaces';
@@ -38,6 +38,10 @@ export interface WorkerDeps {
   runTimeoutMs: number;
   /** How often to re-read the run row while the harness executes. */
   cancelPollMs?: number;
+  /** Opt-in live forge; off unless the caller supplies it from `RuntimeConfig`. */
+  liveMode?: boolean;
+  /** GitHub credential for the live forge. */
+  githubToken?: string;
 }
 
 /** One construction of `WorkerDeps` for every caller that starts runs. */
@@ -55,6 +59,8 @@ export function buildWorkerDeps(input: {
     demoSpeed: input.config.demoSpeed,
     keepWorkspaces: input.config.keepWorkspaces,
     runTimeoutMs: input.config.runTimeoutMs,
+    liveMode: input.config.liveMode,
+    githubToken: input.config.githubToken,
   };
 }
 
@@ -554,21 +560,30 @@ async function finalizeSuccessfulRun(
 
   let pullRequestId: string | null = null;
   if (result.pullRequest && primaryRepo) {
-    const pr = openLocalPr(deps.db, deps.events, {
-      factoryId: run.factoryId,
-      workItemId: workItem.id,
-      runId,
-      repositoryId: primaryRepo.id,
-      title: result.pullRequest.title,
-      body: result.pullRequest.body,
-      branch: result.pullRequest.branch,
-      baseBranch: result.pullRequest.baseBranch,
-      diff: diff?.diff ?? '',
-      additions: diff?.additions ?? 0,
-      deletions: diff?.deletions ?? 0,
-      filesChanged: diff?.filesChanged ?? 0,
-      authorType: 'AGENT',
-    });
+    const pr = await openPr(
+      deps.db,
+      deps.events,
+      {
+        factoryId: run.factoryId,
+        workItemId: workItem.id,
+        runId,
+        repositoryId: primaryRepo.id,
+        title: result.pullRequest.title,
+        body: result.pullRequest.body,
+        branch: result.pullRequest.branch,
+        baseBranch: result.pullRequest.baseBranch,
+        diff: diff?.diff ?? '',
+        additions: diff?.additions ?? 0,
+        deletions: diff?.deletions ?? 0,
+        filesChanged: diff?.filesChanged ?? 0,
+        authorType: 'AGENT',
+      },
+      {
+        liveMode: deps.liveMode === true,
+        githubToken: deps.githubToken,
+        repoDir: input.repoDir,
+      },
+    );
     pullRequestId = pr.id;
   }
 

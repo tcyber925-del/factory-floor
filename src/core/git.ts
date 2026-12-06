@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, type ExecFileOptions } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -33,6 +33,35 @@ export function branchExists(repoDir: string, branch: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+const PROTECTED_BRANCHES = new Set(['main', 'master']);
+
+/**
+ * The branch comes from the harness's result payload, so treat it as untrusted:
+ * it must be a syntactically valid local ref, must not be the base branch, and
+ * must exist in the checkout. This keeps option-like or revision-like strings
+ * out of git argv and stops a misreported branch from pushing main.
+ */
+export function assertPushableBranch(
+  repoDir: string,
+  branch: string,
+  baseBranch: string,
+): void {
+  if (branch === '' || branch.startsWith('-')) {
+    throw new Error(`branch ${JSON.stringify(branch)} is not a safe local branch name`);
+  }
+  if (branch === baseBranch || PROTECTED_BRANCHES.has(branch)) {
+    throw new Error(`branch ${branch} is the base branch and cannot be pushed`);
+  }
+  try {
+    run(repoDir, ['check-ref-format', `refs/heads/${branch}`]);
+  } catch {
+    throw new Error(`branch ${JSON.stringify(branch)} is not a safe local branch name`);
+  }
+  if (!branchExists(repoDir, branch)) {
+    throw new Error(`branch ${branch} does not exist in the local checkout`);
   }
 }
 
@@ -136,6 +165,114 @@ export function assertRepoRoot(workspace: string): void {
 
 export function currentSha(workspace: string): string {
   return run(workspace, ['rev-parse', 'HEAD']).trim();
+}
+
+export interface PushBranchOptions {
+  /** Remote to push to; a clone URL in production. */
+  remoteUrl: string;
+  /** GitHub token, sent as an HTTP header rather than embedded in the URL. */
+  token?: string;
+}
+
+const GITHUB_HOST = 'github.com';
+
+/**
+ * The forge credential is server-wide, so the push remote must be GitHub over
+ * TLS. `clone_url` is editor-writable, and git would otherwise send the
+ * Authorization header to whatever host the URL names.
+ */
+export function isGithubHttpsRemote(remoteUrl: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(remoteUrl);
+  } catch {
+    return false;
+  }
+  return (
+    url.protocol === 'https:' &&
+    url.hostname.toLowerCase() === GITHUB_HOST &&
+    url.username === '' &&
+    url.password === '' &&
+    url.search === '' &&
+    url.hash === ''
+  );
+}
+
+/**
+ * Binds the push to the repository the API call names. `clone_url` is
+ * editor-writable, so a URL for another repo would push the branch somewhere
+ * the PR does not reference; only the exact owner/name path is accepted, and
+ * the returned URL is canonical.
+ */
+export function canonicalGithubRemote(
+  cloneUrl: string,
+  owner: string,
+  name: string,
+): string | null {
+  if (!isGithubHttpsRemote(cloneUrl)) return null;
+  const path = new URL(cloneUrl).pathname
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '');
+  if (path.toLowerCase() !== `/${owner}/${name}`.toLowerCase()) return null;
+  return `https://github.com/${owner}/${name}.git`;
+}
+
+/**
+ * Pushes `branch` to `remoteUrl` as the same branch name.
+ *
+ * The token travels in `GIT_CONFIG_*` environment variables, not in argv or the
+ * remote configuration, so it never appears in `ps` output or a persisted
+ * remote. The header is scoped to `https://github.com/`, not global, so it
+ * cannot be replayed against another host. `GIT_TERMINAL_PROMPT=0` makes a
+ * rejected credential fail immediately instead of waiting for input on a
+ * server. The push is async and bounded: a hung remote must not block the
+ * Fastify event loop that shares this process.
+ */
+export async function pushBranch(
+  repoDir: string,
+  branch: string,
+  options: PushBranchOptions,
+): Promise<void> {
+  assertRepoRoot(repoDir);
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  if (options.token) {
+    if (!isGithubHttpsRemote(options.remoteUrl)) {
+      throw new Error(
+        'refusing to push with a token to a remote that is not https://github.com/',
+      );
+    }
+    const basic = Buffer.from(`x-access-token:${options.token}`).toString('base64');
+    env.GIT_CONFIG_COUNT = '1';
+    env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraHeader';
+    env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${basic}`;
+  }
+  try {
+    await runAsync('git', ['push', options.remoteUrl, `refs/heads/${branch}:refs/heads/${branch}`], {
+      cwd: repoDir,
+      encoding: 'utf8',
+      env,
+      timeout: 120_000,
+      killSignal: 'SIGKILL',
+    });
+  } catch (error) {
+    throw new Error(`git push of ${branch} failed${describeGitFailure(error)}`);
+  }
+}
+
+function runAsync(file: string, args: string[], options: ExecFileOptions): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, options, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+function describeGitFailure(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'stderr' in error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    const text = Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr ?? '');
+    const detail = text.replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (detail !== '') return `: ${detail}`;
+  }
+  return '';
 }
 
 export interface DiffResult {
