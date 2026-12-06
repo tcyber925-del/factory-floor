@@ -1,5 +1,5 @@
 import type { Config } from '../../../shared/config';
-import { loadConfig } from '../../../shared/config';
+import { loadConfig, secretValues } from '../../../shared/config';
 import { diffAgainstBase } from '../../git';
 import { liveRequest, readJson, redact } from '../../live/http';
 import { binaryOnPath, probeHarness } from '../../live/probe';
@@ -20,6 +20,13 @@ import {
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const MAX_ERROR_BODY_CHARS = 500;
+const MAX_TOOL_RESULT_CHARS = 20_000;
+
+function boundToolOutput(output: string): string {
+  return output.length > MAX_TOOL_RESULT_CHARS
+    ? `${output.slice(0, MAX_TOOL_RESULT_CHARS)}\n[truncated]`
+    : output;
+}
 
 export type OpenAIConfig = Pick<
   Config,
@@ -148,10 +155,17 @@ export class OpenAIHarness implements Harness {
     } catch (error) {
       return { available: false, reason: errorMessage(error) };
     }
-    return probeHarness('openai', {
+    const probe = await probeHarness('openai', {
       config,
       isOnPath: (binary) => binaryOnPath(binary, process.env.PATH),
     });
+    if (probe.available && !config.openaiModel) {
+      return {
+        available: false,
+        reason: 'OPENAI_MODEL is not set; configure it to run the OpenAI-compatible harness.',
+      };
+    }
+    return probe;
   }
 
   async run(ctx: HarnessContext): Promise<HarnessResult> {
@@ -161,7 +175,7 @@ export class OpenAIHarness implements Harness {
     } catch (error) {
       return failed(errorMessage(error));
     }
-    const secrets = [...Object.values(ctx.secrets), config.openaiApiKey];
+    const secrets = [...Object.values(ctx.secrets), ...secretValues(config)];
     try {
       return await this.loop(ctx, config, secrets);
     } catch (error) {
@@ -187,7 +201,10 @@ export class OpenAIHarness implements Harness {
     const emit = async (event: HarnessEvent) => {
       await ctx.emit({ ...event, payload: { ...event.payload, harness: 'openai' } });
     };
-    const tools = createLiveToolSession({ ...ctx, emit }, this.options.toolOptions);
+    const tools = createLiveToolSession(
+      { ...ctx, emit },
+      { ...this.options.toolOptions, redactionValues: secretValues(config) },
+    );
     const baseUrl = (config.openaiBaseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
     const maxSteps = this.options.maxSteps ?? MAX_TOOL_STEPS;
     const maxDurationMs = this.options.maxDurationMs ?? MAX_TOOL_DURATION_MS;
@@ -280,7 +297,7 @@ export class OpenAIHarness implements Harness {
           }
         }
         const outcome = await tools.execute(call.function.name, parsed);
-        const output = redact(outcome.output, secrets);
+        const output = boundToolOutput(redact(outcome.output, secrets));
         transcript.push(`tool ${call.function.name} ${outcome.ok ? 'ok' : 'error'}: ${output}`);
         messages.push({ role: 'tool', tool_call_id: call.id, content: output });
       }

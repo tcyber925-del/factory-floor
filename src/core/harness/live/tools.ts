@@ -1,10 +1,13 @@
 import { execFile, execFileSync } from 'node:child_process';
 import {
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   statSync,
   writeFileSync,
@@ -27,6 +30,7 @@ export const CHILD_ENV_ALLOWLIST = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'CI'] as c
 
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', 'test-results']);
 const MAX_READ_CHARS = 200_000;
+const MAX_SEARCH_FILE_BYTES = 1_000_000;
 const MAX_COMMAND_OUTPUT = 10 * 1024 * 1024;
 const DEFAULT_LIST_LIMIT = 500;
 const DEFAULT_SEARCH_LIMIT = 100;
@@ -83,6 +87,11 @@ export interface LiveToolOptions {
    * must never be able to raise the 10-minute cap.
    */
   commandTimeoutMs?: number;
+  /**
+   * Additional values to redact from tool output (design D5). The harness passes
+   * the config-resident secrets here; they are never added to the child env.
+   */
+  redactionValues?: string[];
 }
 
 export interface LiveToolSession {
@@ -163,7 +172,7 @@ const DEFINITIONS: ToolDefinition[] = [
       'Run a shell command in the workspace. Disabled when ALLOW_AGENT_COMMANDS is false. Times out after 10 minutes.',
     parameters: {
       type: 'object',
-      properties: { command: stringSchema('Command to run with bash -lc.') },
+      properties: { command: stringSchema('Command to run with bash -c.') },
       required: ['command'],
     },
   },
@@ -253,8 +262,7 @@ export function resolveInsideWorkspace(workspace: string, candidate: string): st
   if (full !== root && !full.startsWith(root + sep)) {
     throw new ToolRefusal(`Refusing path outside the workspace: ${candidate}`);
   }
-  const rel = relative(root, full);
-  if (rel === '.git' || rel.startsWith(`.git${sep}`)) {
+  if (hasGitComponent(relative(root, full))) {
     throw new ToolRefusal('Refusing to access .git internals.');
   }
 
@@ -266,11 +274,20 @@ export function resolveInsideWorkspace(workspace: string, candidate: string): st
     if (realProbe !== realRoot && !realProbe.startsWith(realRoot + sep)) {
       throw new ToolRefusal(`Refusing path outside the workspace: ${candidate}`);
     }
+    // A symlinked component (or a nested repository) can hide `.git` behind a
+    // harmless-looking path, so check the resolved path too.
+    if (hasGitComponent(relative(realRoot, realProbe))) {
+      throw new ToolRefusal('Refusing to access .git internals.');
+    }
   } catch (error) {
     if (error instanceof ToolRefusal) throw error;
     // The workspace itself may not exist yet; the lexical check still holds.
   }
   return full;
+}
+
+function hasGitComponent(path: string): boolean {
+  return path.split(sep).includes('.git');
 }
 
 /** Builds the scrubbed child environment: the allowlist plus `ctx.secrets`. */
@@ -295,6 +312,26 @@ function requireString(args: Record<string, unknown>, key: string): string {
     throw new ToolRefusal(`${key} must be a non-empty string.`);
   }
   return value;
+}
+
+function requireStringAllowEmpty(args: Record<string, unknown>, key: string): string {
+  const value = args[key];
+  if (typeof value !== 'string') {
+    throw new ToolRefusal(`${key} must be a string.`);
+  }
+  return value;
+}
+
+function readBounded(path: string): string {
+  const fd = openSync(path, 'r');
+  try {
+    const buffer = Buffer.alloc(MAX_READ_CHARS + 1);
+    const bytes = readSync(fd, buffer, 0, MAX_READ_CHARS + 1, 0);
+    const content = buffer.subarray(0, Math.min(bytes, MAX_READ_CHARS)).toString('utf8');
+    return bytes > MAX_READ_CHARS ? `${content}\n[truncated]` : content;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function optionalString(args: Record<string, unknown>, key: string): string | undefined {
@@ -463,11 +500,13 @@ export function createLiveToolSession(
 ): LiveToolSession {
   const commandTimeoutMs = options.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
   const primary = primaryRepository(ctx.repositories);
-  const baseBranch = primary?.defaultBranch ?? 'main';
+  const baseBranch = ctx.run.baseBranch ?? primary?.defaultBranch ?? 'main';
   const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
   const initialBranch =
     currentBranch(ctx.workspace) || branchNameFor(ctx.workItem.uid, slug || 'work');
-  const secrets = Object.values(ctx.secrets).filter((value) => value !== '');
+  const secrets = [...Object.values(ctx.secrets), ...(options.redactionValues ?? [])].filter(
+    (value) => value !== '',
+  );
 
   const state: LiveToolState = {
     branch: initialBranch,
@@ -479,6 +518,11 @@ export function createLiveToolSession(
   };
 
   const requireWritable = () => {
+    if (ctx.run.stage === 'TRIAGE') {
+      throw new ToolRefusal(
+        'Mutating tools are disabled for TRIAGE runs, which share the primary repository checkout.',
+      );
+    }
     if (!ctx.allowCommands) {
       throw new ToolRefusal(
         'ALLOW_AGENT_COMMANDS is false; the live harness is read-only and cannot modify the workspace.',
@@ -508,20 +552,13 @@ export function createLiveToolSession(
 
         case 'read_file': {
           const full = resolveInsideWorkspace(ctx.workspace, requireString(args, 'path'));
-          const content = readFileSync(full, 'utf8');
-          return {
-            ok: true,
-            output:
-              content.length <= MAX_READ_CHARS
-                ? content
-                : `${content.slice(0, MAX_READ_CHARS)}\n[truncated]`,
-          };
+          return { ok: true, output: readBounded(full) };
         }
 
         case 'write_file': {
           requireWritable();
           const full = resolveInsideWorkspace(ctx.workspace, requireString(args, 'path'));
-          const content = requireString(args, 'content');
+          const content = requireStringAllowEmpty(args, 'content');
           mkdirSync(dirname(full), { recursive: true });
           writeFileSync(full, content);
           return { ok: true, output: `Wrote ${Buffer.byteLength(content, 'utf8')} bytes.` };
@@ -558,11 +595,26 @@ export function createLiveToolSession(
             : resolve(ctx.workspace);
           const max = clamp(optionalNumber(args, 'max_results') ?? DEFAULT_SEARCH_LIMIT, 1, 500);
           const matches: string[] = [];
-          for (const file of walkFiles(ctx.workspace, start, 5000)) {
+          let isFile = false;
+          try {
+            isFile = statSync(start).isFile();
+          } catch {
+            isFile = false;
+          }
+          const files = isFile
+            ? [relative(ctx.workspace, start).split(sep).join('/')]
+            : walkFiles(ctx.workspace, start, 5000);
+          for (const file of files) {
             if (matches.length >= max) break;
+            const full = join(ctx.workspace, file);
+            try {
+              if (statSync(full).size > MAX_SEARCH_FILE_BYTES) continue;
+            } catch {
+              continue;
+            }
             let content: string;
             try {
-              content = readFileSync(join(ctx.workspace, file), 'utf8');
+              content = readFileSync(full, 'utf8');
             } catch {
               continue;
             }

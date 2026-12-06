@@ -446,4 +446,99 @@ describe('live tool set', () => {
     expect(events).toEqual([{ type: 'message', title: 'Working on it' }]);
     expect(session.state.messages).toEqual(['Working on it']);
   });
+
+  it('refuses a symlink that hides .git behind a harmless path', async () => {
+    symlinkSync(join(workspace, '.git'), join(workspace, 'docs'));
+    const session = createLiveToolSession(baseContext(workspace));
+
+    const read = await session.execute('read_file', { path: 'docs/config' });
+    expect(read.ok).toBe(false);
+    expect(read.output).toContain('.git');
+
+    const write = await session.execute('write_file', { path: 'docs/config', content: 'x' });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('.git');
+  });
+
+  it('refuses a nested .git directory', async () => {
+    mkdirSync(join(workspace, 'sub', '.git'), { recursive: true });
+    writeFileSync(join(workspace, 'sub', '.git', 'config'), '[core]\n');
+    const session = createLiveToolSession(baseContext(workspace));
+
+    const read = await session.execute('read_file', { path: 'sub/.git/config' });
+    expect(read.ok).toBe(false);
+    expect(read.output).toContain('.git');
+  });
+
+  it('refuses mutating tools for TRIAGE runs', async () => {
+    const ctx = baseContext(workspace);
+    ctx.run.stage = 'TRIAGE';
+    const session = createLiveToolSession(ctx);
+
+    for (const [name, input] of [
+      ['write_file', { path: 'x.txt', content: 'x' }],
+      ['apply_patch', { patch: '--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+x\n' }],
+      ['create_branch', { name: 'factory/next' }],
+      ['commit', { message: 'x' }],
+      ['run_command', { command: 'echo hi' }],
+    ] as const) {
+      const result = await session.execute(name, input);
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain('TRIAGE');
+    }
+  });
+
+  it('uses the run base branch rather than the repository default', () => {
+    const ctx = baseContext(workspace);
+    ctx.run.baseBranch = 'release/1.0';
+    const session = createLiveToolSession(ctx);
+    expect(session.state.baseBranch).toBe('release/1.0');
+  });
+
+  it('redacts config-resident secrets supplied by the harness', async () => {
+    const events: HarnessEvent[] = [];
+    const session = createLiveToolSession(
+      baseContext(workspace, {
+        emit: async (event) => {
+          events.push(event);
+        },
+      }),
+      { redactionValues: ['ghp_config_secret'] },
+    );
+
+    const command = await session.execute('run_command', { command: 'echo ghp_config_secret' });
+    expect(command.ok).toBe(true);
+    expect(command.output).not.toContain('ghp_config_secret');
+
+    const posted = await session.execute('post_message', { message: 'token=ghp_config_secret' });
+    expect(posted.ok).toBe(true);
+    expect(JSON.stringify(events)).not.toContain('ghp_config_secret');
+    expect(session.state.messages.join('\n')).not.toContain('ghp_config_secret');
+  });
+
+  it('searches a single file when path names a file', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const result = await session.execute('search_files', {
+      pattern: 'value',
+      path: 'src/index.ts',
+    });
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain('src/index.ts:1');
+  });
+
+  it('writes an empty file', async () => {
+    const session = createLiveToolSession(baseContext(workspace));
+    const result = await session.execute('write_file', { path: 'empty.txt', content: '' });
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(workspace, 'empty.txt'), 'utf8')).toBe('');
+  });
+
+  it('truncates a large file instead of returning it whole', async () => {
+    writeFileSync(join(workspace, 'large.txt'), 'x'.repeat(250_000));
+    const session = createLiveToolSession(baseContext(workspace));
+    const result = await session.execute('read_file', { path: 'large.txt' });
+    expect(result.ok).toBe(true);
+    expect(result.output.endsWith('[truncated]')).toBe(true);
+    expect(result.output.length).toBeLessThan(210_000);
+  });
 });

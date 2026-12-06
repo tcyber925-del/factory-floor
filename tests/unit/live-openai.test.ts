@@ -216,6 +216,14 @@ describe('openai harness', () => {
     expect(ready).toEqual({ available: true });
   });
 
+  it('reports unavailable when OPENAI_MODEL is unset', async () => {
+    const result = await new OpenAIHarness({
+      config: config({ openaiModel: undefined }),
+    }).isAvailable();
+    expect(result.available).toBe(false);
+    expect(result.reason).toContain('OPENAI_MODEL');
+  });
+
   it('refuses to run without live mode, an API key, or a model', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -398,5 +406,27 @@ describe('openai harness', () => {
     );
     expect(result.status).toBe('SUCCEEDED');
     expect(events).toContainEqual({ type: 'message', title: 'Working', payload: { harness: 'openai' } });
+  });
+
+  it('bounds a large tool result before sending it back to the provider', async () => {
+    writeFileSync(join(workspace, 'large.txt'), 'x'.repeat(30_000));
+    const requests = stubFetch([
+      completion({ content: null, tool_calls: [toolCall('read_file', { path: 'large.txt' })] }),
+      completion({
+        content: null,
+        tool_calls: [toolCall('commit', { message: 'chore: big' }, 'call_2')],
+      }),
+      completion({ content: 'Read a large file.' }),
+    ]);
+
+    await new OpenAIHarness({ config: config() }).run(baseContext(workspace));
+
+    const secondMessages = requests[1]?.body?.messages as Array<{
+      role: string;
+      content?: string;
+    }>;
+    const toolMessage = secondMessages.find((message) => message.role === 'tool');
+    expect(toolMessage?.content).toContain('[truncated]');
+    expect((toolMessage?.content ?? '').length).toBeLessThan(21_000);
   });
 });
