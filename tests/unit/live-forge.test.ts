@@ -676,6 +676,51 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('clears the failed forge check after a successful retry', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal('fetch', vi.fn(async () => forgeResponse(7)));
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const failed = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      {
+        liveMode: true,
+        githubToken: 'ghp-test',
+        repoDir: join(tempDir('wf-forge-missing-'), 'gone'),
+      },
+    );
+    expect(failed.status).toBe('DRAFT');
+    expect(JSON.stringify(failed.checks)).toContain('push failed');
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('OPEN');
+    expect(pr.number).toBe(7);
+    expect(pr.url).toBe('https://github.com/acme/payments/pull/7');
+    const checks = pr.checks as Array<{ name: string; status?: string }>;
+    expect(
+      checks.filter((check) => check.name === 'forge' && check.status === 'failure'),
+    ).toHaveLength(0);
+    expect(checks.filter((check) => check.name === 'forge')).toHaveLength(1);
+    expect(checks.find((check) => check.name === 'forge')?.status).toBe('success');
+    sqlite.close();
+  });
+
   it('does not throw when recording the forge outcome fails', async () => {
     const source = sourceRepo();
     const remote = bareRemote();

@@ -419,12 +419,7 @@ function recordForgeFailure(
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
     if (!row) return;
-    const checks = parseJson<unknown[]>(row.checks, []).filter(
-      (entry) =>
-        typeof entry !== 'object' ||
-        entry === null ||
-        (entry as { name?: unknown }).name !== 'forge',
-    );
+    const checks = withoutForgeCheck(parseJson<unknown[]>(row.checks, []));
     const update: { status?: 'DRAFT'; checks: string } = {
       checks: JSON.stringify([...checks, { name: 'forge', status: 'failure', summary: message }]),
     };
@@ -443,6 +438,15 @@ function recordForgeFailure(
   return publishRefreshed(db, events, pr);
 }
 
+function withoutForgeCheck(checks: unknown[]): unknown[] {
+  return checks.filter(
+    (entry) =>
+      typeof entry !== 'object' ||
+      entry === null ||
+      (entry as { name?: unknown }).name !== 'forge',
+  );
+}
+
 function recordForgeSuccess(
   db: Db,
   events: EventPublisher,
@@ -450,6 +454,8 @@ function recordForgeSuccess(
   opened: { number: number; url: string },
 ): PullRequestDto {
   db.transaction((tx) => {
+    const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
+    const checks = withoutForgeCheck(parseJson<unknown[]>(row?.checks ?? '[]', []));
     const siblings = tx
       .select({ id: pullRequests.id, number: pullRequests.number })
       .from(pullRequests)
@@ -462,7 +468,14 @@ function recordForgeSuccess(
     let number = opened.number;
     while (taken.has(number)) number += 1;
     tx.update(pullRequests)
-      .set({ number, url: opened.url })
+      .set({
+        number,
+        url: opened.url,
+        checks: JSON.stringify([
+          ...checks,
+          { name: 'forge', status: 'success', summary: `opened #${opened.number}` },
+        ]),
+      })
       .where(eq(pullRequests.id, pr.id))
       .run();
     writeAudit(tx, {
