@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,8 +17,12 @@ import {
   COMMAND_TIMEOUT_MS,
   MAX_TOOL_DURATION_MS,
   MAX_TOOL_STEPS,
+  SANDBOX_BACKENDS,
+  buildSandboxCommand,
   createLiveToolSession,
+  findSandboxBackend,
 } from '../../src/core/harness/live/tools';
+import type { LiveToolOptions } from '../../src/core/harness/live/tools';
 import type { HarnessContext, HarnessEvent } from '../../src/core/harness/types';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -131,6 +136,10 @@ function baseContext(workspace: string, overrides: Partial<HarnessContext> = {})
   return { ...base, ...overrides };
 }
 
+function createSession(ctx: HarnessContext, options: LiveToolOptions = {}) {
+  return createLiveToolSession(ctx, { sandbox: 'none', ...options });
+}
+
 describe('live tool set', () => {
   let root: string;
   let workspace: string;
@@ -156,7 +165,7 @@ describe('live tool set', () => {
   });
 
   it('publishes exactly the fourteen spec tools', () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     expect(session.definitions.map((definition) => definition.name).sort()).toEqual(
       [
         'apply_patch',
@@ -184,7 +193,7 @@ describe('live tool set', () => {
   });
 
   it('refuses every path tool when the path escapes with ..', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const outside = '../escaped.txt';
 
     const read = await session.execute('read_file', { path: outside });
@@ -206,7 +215,7 @@ describe('live tool set', () => {
   });
 
   it('refuses every path tool when given an absolute path outside the workspace', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const outside = join(root, 'outside.txt');
 
     const read = await session.execute('read_file', { path: outside });
@@ -239,7 +248,7 @@ describe('live tool set', () => {
   });
 
   it('refuses to read .git internals', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const result = await session.execute('read_file', { path: '.git/config' });
     expect(result.ok).toBe(false);
     expect(result.output).toContain('.git');
@@ -248,7 +257,7 @@ describe('live tool set', () => {
   it('does not follow a symlink that leaves the workspace', async () => {
     writeFileSync(join(root, 'outside.txt'), 'outside\n');
     symlinkSync(root, join(workspace, 'escape'));
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
 
     const list = await session.execute('list_files', {});
     expect(list.ok).toBe(true);
@@ -260,7 +269,7 @@ describe('live tool set', () => {
   });
 
   it('refuses an apply_patch that targets a path outside the workspace', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const patch = [
       'diff --git a/../escape.txt b/../escape.txt',
       '--- a/../escape.txt',
@@ -277,7 +286,7 @@ describe('live tool set', () => {
   });
 
   it('reads and writes inside the workspace', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const write = await session.execute('write_file', {
       path: 'src/added.ts',
       content: 'export const added = 1;\n',
@@ -301,7 +310,7 @@ describe('live tool set', () => {
   });
 
   it('applies a patch inside the workspace', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const patch = [
       'diff --git a/added.txt b/added.txt',
       'new file mode 100644',
@@ -317,7 +326,7 @@ describe('live tool set', () => {
   });
 
   it('refuses run_command and mutating tools when commands are disabled', async () => {
-    const session = createLiveToolSession(baseContext(workspace, { allowCommands: false }));
+    const session = createSession(baseContext(workspace, { allowCommands: false }));
     const run = await session.execute('run_command', { command: 'echo hi' });
     expect(run.ok).toBe(false);
     expect(run.output).toContain('ALLOW_AGENT_COMMANDS');
@@ -332,7 +341,7 @@ describe('live tool set', () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-env-openai-secret');
     vi.stubEnv('GITHUB_TOKEN', 'gh-env-token-secret');
     vi.stubEnv('SESSION_SECRET', 'session-env-secret');
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
 
     const cwd = await session.execute('run_command', { command: 'pwd' });
     expect(cwd.ok).toBe(true);
@@ -353,7 +362,7 @@ describe('live tool set', () => {
   });
 
   it('passes configured secrets to the child environment', async () => {
-    const session = createLiveToolSession(
+    const session = createSession(
       baseContext(workspace, { secrets: { AGENT_TOKEN: 'configured-secret' } }),
     );
     const result = await session.execute('run_command', {
@@ -365,7 +374,7 @@ describe('live tool set', () => {
   });
 
   it('times out a command at the configured cap', async () => {
-    const session = createLiveToolSession(baseContext(workspace), { commandTimeoutMs: 50 });
+    const session = createSession(baseContext(workspace), { commandTimeoutMs: 50 });
     const result = await session.execute('run_command', {
       command: 'node -e "setTimeout(() => {}, 5000)"',
     });
@@ -375,8 +384,107 @@ describe('live tool set', () => {
     expect(session.state.commands[0]?.ok).toBe(false);
   });
 
+  it('kills a command when the run is aborted', async () => {
+    const controller = new AbortController();
+    const session = createSession(baseContext(workspace, { signal: controller.signal }));
+    const pending = session.execute('run_command', {
+      command: 'node -e "setTimeout(() => {}, 5000)"',
+    });
+    setTimeout(() => controller.abort(), 50);
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('aborted');
+    expect(session.state.commands[0]?.ok).toBe(false);
+  });
+
+  it('fails closed when no sandbox backend is installed', async () => {
+    const emptyPath = join(root, 'empty-path');
+    mkdirSync(emptyPath);
+    vi.stubEnv('PATH', emptyPath);
+    const session = createSession(baseContext(workspace), { sandbox: 'auto' });
+    const result = await session.execute('run_command', { command: 'echo hi' });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('no sandbox backend');
+    for (const backend of SANDBOX_BACKENDS) expect(result.output).toContain(backend);
+    expect(session.state.commands[0]?.ok).toBe(false);
+  });
+
+  it('routes a command through the detected backend, not bash directly', async () => {
+    const bin = join(root, 'fake-bin');
+    const argsFile = join(root, 'sandbox-args.txt');
+    mkdirSync(bin);
+    const fake = join(bin, 'bwrap');
+    writeFileSync(
+      fake,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsFile)}\necho sandboxed\n`,
+    );
+    chmodSync(fake, 0o755);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH ?? ''}`);
+    const session = createSession(baseContext(workspace), { sandbox: 'auto' });
+    const result = await session.execute('run_command', { command: 'echo hi' });
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain('sandboxed');
+    const args = readFileSync(argsFile, 'utf8').trimEnd().split('\n');
+    expect(args).toContain('--bind');
+    expect(args).toContain(workspace);
+    expect(args.slice(-3)).toEqual(['bash', '-c', 'echo hi']);
+  });
+
+  it('cannot read a sibling secret through run_command', async () => {
+    writeFileSync(join(root, 'secret.txt'), 'TOP-SECRET\n');
+    const session = createLiveToolSession(baseContext(workspace), { sandbox: 'auto' });
+    const result = await session.execute('run_command', {
+      command: 'cd .. && cat ../secret.txt',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.output).not.toContain('TOP-SECRET');
+    expect(readFileSync(join(root, 'secret.txt'), 'utf8')).toContain('TOP-SECRET');
+  });
+
+  it('builds a bwrap command with only the workspace writable', () => {
+    const command = buildSandboxCommand('bwrap', workspace, 'echo hi', '/home/test');
+    expect(command.file).toBe('bwrap');
+    expect(command.args.filter((arg) => arg === '--bind')).toHaveLength(1);
+    const bind = command.args.indexOf('--bind');
+    expect(command.args.slice(bind + 1, bind + 3)).toEqual([workspace, workspace]);
+    expect(command.args).toContain('--ro-bind-try');
+    expect(command.args).toContain('--unshare-all');
+    expect(command.args.slice(-3)).toEqual(['bash', '-c', 'echo hi']);
+  });
+
+  it('builds a firejail command with the workspace writable', () => {
+    const command = buildSandboxCommand('firejail', workspace, 'echo hi');
+    expect(command.file).toBe('firejail');
+    expect(command.args).toContain('--read-only=/');
+    expect(command.args).toContain(`--read-write=${workspace}`);
+    expect(command.args).toContain('--private-tmp');
+    expect(command.args.slice(-3)).toEqual(['bash', '-c', 'echo hi']);
+  });
+
+  it('builds an nsjail command with only the workspace writable', () => {
+    const command = buildSandboxCommand('nsjail', workspace, 'echo hi');
+    expect(command.file).toBe('nsjail');
+    expect(command.args.filter((arg) => arg === '--bindmount')).toHaveLength(1);
+    const bind = command.args.indexOf('--bindmount');
+    expect(command.args[bind + 1]).toBe(workspace);
+    expect(command.args[command.args.indexOf('--cwd') + 1]).toBe(workspace);
+    expect(command.args).toContain('--bindmount_ro');
+    expect(command.args.slice(-4)).toEqual(['--', '/bin/bash', '-c', 'echo hi']);
+  });
+
+  it('detects a sandbox backend on PATH', () => {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    for (const backend of SANDBOX_BACKENDS) {
+      writeFileSync(join(bin, backend), '#!/bin/sh\nexit 0\n');
+      chmodSync(join(bin, backend), 0o755);
+    }
+    expect(findSandboxBackend(bin)).toBe('bwrap');
+    expect(findSandboxBackend(join(root, 'no-such-path'))).toBeNull();
+  });
+
   it('commits, reports git evidence, and records a pull request', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     await session.execute('write_file', {
       path: 'src/change.ts',
       content: 'export const change = 1;\n',
@@ -412,7 +520,7 @@ describe('live tool set', () => {
   });
 
   it('creates a branch and tracks it', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const result = await session.execute('create_branch', { name: 'factory/test-2' });
     expect(result.ok).toBe(true);
     expect(session.state.branch).toBe('factory/test-2');
@@ -424,7 +532,7 @@ describe('live tool set', () => {
 
   it('reads skills and posts messages', async () => {
     const events: HarnessEvent[] = [];
-    const session = createLiveToolSession(
+    const session = createSession(
       baseContext(workspace, {
         skills: [{ name: 'design-system', content: 'Use the tokens.' }],
         emit: async (event) => {
@@ -449,7 +557,7 @@ describe('live tool set', () => {
 
   it('refuses a symlink that hides .git behind a harmless path', async () => {
     symlinkSync(join(workspace, '.git'), join(workspace, 'docs'));
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
 
     const read = await session.execute('read_file', { path: 'docs/config' });
     expect(read.ok).toBe(false);
@@ -463,7 +571,7 @@ describe('live tool set', () => {
   it('refuses a nested .git directory', async () => {
     mkdirSync(join(workspace, 'sub', '.git'), { recursive: true });
     writeFileSync(join(workspace, 'sub', '.git', 'config'), '[core]\n');
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
 
     const read = await session.execute('read_file', { path: 'sub/.git/config' });
     expect(read.ok).toBe(false);
@@ -473,7 +581,7 @@ describe('live tool set', () => {
   it('refuses mutating tools for TRIAGE runs', async () => {
     const ctx = baseContext(workspace);
     ctx.run.stage = 'TRIAGE';
-    const session = createLiveToolSession(ctx);
+    const session = createSession(ctx);
 
     for (const [name, input] of [
       ['write_file', { path: 'x.txt', content: 'x' }],
@@ -491,13 +599,13 @@ describe('live tool set', () => {
   it('uses the run base branch rather than the repository default', () => {
     const ctx = baseContext(workspace);
     ctx.run.baseBranch = 'release/1.0';
-    const session = createLiveToolSession(ctx);
+    const session = createSession(ctx);
     expect(session.state.baseBranch).toBe('release/1.0');
   });
 
   it('redacts config-resident secrets supplied by the harness', async () => {
     const events: HarnessEvent[] = [];
-    const session = createLiveToolSession(
+    const session = createSession(
       baseContext(workspace, {
         emit: async (event) => {
           events.push(event);
@@ -517,7 +625,7 @@ describe('live tool set', () => {
   });
 
   it('searches a single file when path names a file', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const result = await session.execute('search_files', {
       pattern: 'value',
       path: 'src/index.ts',
@@ -527,7 +635,7 @@ describe('live tool set', () => {
   });
 
   it('writes an empty file', async () => {
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const result = await session.execute('write_file', { path: 'empty.txt', content: '' });
     expect(result.ok).toBe(true);
     expect(readFileSync(join(workspace, 'empty.txt'), 'utf8')).toBe('');
@@ -535,7 +643,7 @@ describe('live tool set', () => {
 
   it('truncates a large file instead of returning it whole', async () => {
     writeFileSync(join(workspace, 'large.txt'), 'x'.repeat(250_000));
-    const session = createLiveToolSession(baseContext(workspace));
+    const session = createSession(baseContext(workspace));
     const result = await session.execute('read_file', { path: 'large.txt' });
     expect(result.ok).toBe(true);
     expect(result.output.endsWith('[truncated]')).toBe(true);

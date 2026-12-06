@@ -277,7 +277,10 @@ describe('openai harness', () => {
       }),
     ]);
 
-    const result = await new OpenAIHarness({ config: config() }).run(baseContext(workspace));
+    const result = await new OpenAIHarness({
+      config: config(),
+      toolOptions: { sandbox: 'none' },
+    }).run(baseContext(workspace));
 
     expect(result.status).toBe('SUCCEEDED');
     expect(result.commitSha).toMatch(/^[0-9a-f]{40}$/);

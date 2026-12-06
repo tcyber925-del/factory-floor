@@ -15,6 +15,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { commitAll } from '../../git';
 import { redact } from '../../live/http';
+import { binaryOnPath } from '../../live/probe';
 import { branchNameFor, primaryRepository } from '../../workspaces';
 import type { HarnessContext, PullRequestInput } from '../types';
 
@@ -27,6 +28,21 @@ export const COMMAND_TIMEOUT_MS = 10 * 60_000;
 
 /** The only inherited environment keys; everything else is dropped (design D4). */
 export const CHILD_ENV_ALLOWLIST = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'CI'] as const;
+
+/** Sandbox backends probed at runtime, in preference order. */
+export const SANDBOX_BACKENDS = ['bwrap', 'firejail', 'nsjail'] as const;
+
+export type SandboxBackend = (typeof SANDBOX_BACKENDS)[number];
+
+/**
+ * `auto` is the production mode: a backend must be installed or `run_command`
+ * fails closed. `none` is a test-only seam that runs bash directly; production
+ * code never selects it.
+ */
+export type SandboxMode = 'auto' | 'none';
+
+export const NO_SANDBOX_REASON =
+  'run_command is unavailable: no sandbox backend is installed (looked for bwrap, firejail, nsjail). Install one to enable commands.';
 
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', 'test-results']);
 const MAX_READ_CHARS = 200_000;
@@ -92,6 +108,12 @@ export interface LiveToolOptions {
    * the config-resident secrets here; they are never added to the child env.
    */
   redactionValues?: string[];
+  /**
+   * Test seam. The production default is `auto`, which probes for bwrap,
+   * firejail, or nsjail and fails closed when none is installed. `none` runs
+   * bash directly and must only be selected by tests.
+   */
+  sandbox?: SandboxMode;
 }
 
 export interface LiveToolSession {
@@ -169,7 +191,7 @@ const DEFINITIONS: ToolDefinition[] = [
   {
     name: 'run_command',
     description:
-      'Run a shell command in the workspace. Disabled when ALLOW_AGENT_COMMANDS is false. Times out after 10 minutes.',
+      'Run a shell command sandboxed to the workspace. Disabled when ALLOW_AGENT_COMMANDS is false. Fails closed when no sandbox backend (bwrap, firejail, nsjail) is installed. Times out after 10 minutes.',
     parameters: {
       type: 'object',
       properties: { command: stringSchema('Command to run with bash -c.') },
@@ -444,13 +466,115 @@ function formatDuration(ms: number): string {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms}ms`;
 }
 
-function runShell(ctx: HarnessContext, command: string, timeoutMs: number): Promise<ToolResult> {
+export interface SandboxCommand {
+  file: string;
+  args: string[];
+}
+
+const READ_ONLY_SYSTEM_PATHS = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc'] as const;
+
+/** Probes PATH for the first available sandbox backend, in preference order. */
+export function findSandboxBackend(
+  pathValue: string | undefined = process.env.PATH,
+): SandboxBackend | null {
+  for (const backend of SANDBOX_BACKENDS) {
+    if (binaryOnPath(backend, pathValue)) return backend;
+  }
+  return null;
+}
+
+function readOnlySystemPaths(): string[] {
+  return READ_ONLY_SYSTEM_PATHS.filter((path) => existsSync(path));
+}
+
+/** A private HOME is fine only when it is not already inside the writable workspace. */
+function privateHome(home: string | undefined, workspace: string): string | null {
+  if (!home || !isAbsolute(home) || home === '/' || home === '/tmp') return null;
+  const rel = relative(workspace, home);
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return null;
+  return home;
+}
+
+/**
+ * Builds the backend invocation for one command. The workspace is the only
+ * host path mounted writable; the system paths are read-only and `/tmp` plus a
+ * private HOME are ephemeral tmpfs mounts, so a command cannot read the
+ * server's `.env`, database, or sibling checkouts.
+ */
+export function buildSandboxCommand(
+  backend: SandboxBackend,
+  workspace: string,
+  command: string,
+  home?: string,
+): SandboxCommand {
+  if (backend === 'bwrap') {
+    const args = ['--die-with-parent', '--unshare-all', '--new-session'];
+    for (const path of readOnlySystemPaths()) args.push('--ro-bind-try', path, path);
+    args.push('--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp');
+    const homePath = privateHome(home, workspace);
+    if (homePath) args.push('--tmpfs', homePath);
+    args.push('--bind', workspace, workspace, '--chdir', workspace, 'bash', '-c', command);
+    return { file: 'bwrap', args };
+  }
+
+  if (backend === 'firejail') {
+    return {
+      file: 'firejail',
+      args: [
+        '--quiet',
+        '--noprofile',
+        '--private',
+        '--private-tmp',
+        '--read-only=/',
+        `--read-write=${workspace}`,
+        '--net=none',
+        '--caps.drop=all',
+        'bash',
+        '-c',
+        command,
+      ],
+    };
+  }
+
+  const args = [
+    '--mode',
+    'o',
+    '--keep_env',
+    '--chroot',
+    '/',
+    '--cwd',
+    workspace,
+    '--tmpfs_size',
+    '67108864',
+  ];
+  for (const path of readOnlySystemPaths()) args.push('--bindmount_ro', path);
+  args.push('--bindmount', workspace, '--', '/bin/bash', '-c', command);
+  return { file: 'nsjail', args };
+}
+
+function runShell(
+  ctx: HarnessContext,
+  command: string,
+  timeoutMs: number,
+  sandbox: SandboxMode,
+): Promise<ToolResult> {
   const env = buildChildEnv(process.env, ctx.secrets);
+  let file = 'bash';
+  let args = ['-c', command];
+
+  if (sandbox === 'auto') {
+    const backend = findSandboxBackend();
+    if (!backend) return Promise.resolve({ ok: false, output: NO_SANDBOX_REASON });
+    const built = buildSandboxCommand(backend, ctx.workspace, command, env.HOME);
+    file = built.file;
+    args = built.args;
+  }
+
   return new Promise((resolvePromise) => {
     let aborted = false;
     const child = execFile(
-      'bash',
-      ['-c', command],
+      file,
+      args,
       {
         cwd: ctx.workspace,
         env,
@@ -499,6 +623,7 @@ export function createLiveToolSession(
   options: LiveToolOptions = {},
 ): LiveToolSession {
   const commandTimeoutMs = options.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
+  const sandboxMode = options.sandbox ?? 'auto';
   const primary = primaryRepository(ctx.repositories);
   const baseBranch = ctx.run.baseBranch ?? primary?.defaultBranch ?? 'main';
   const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
@@ -630,7 +755,7 @@ export function createLiveToolSession(
         case 'run_command': {
           requireWritable();
           const command = requireString(args, 'command');
-          const result = await runShell(ctx, command, commandTimeoutMs);
+          const result = await runShell(ctx, command, commandTimeoutMs, sandboxMode);
           const output = redact(result.output, secrets);
           state.commands.push({ command, ok: result.ok, output });
           return { ok: result.ok, output };
