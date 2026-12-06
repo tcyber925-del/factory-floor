@@ -131,7 +131,9 @@ POST   /api/v1/app-conversations/{id}/switch_profile
 POST   /api/v1/app-conversations/{id}/switch_acp_model
 ```
 
-`DELETE` returned 200 and removed the sandbox and worktree. **Branches are not deleted.**
+`DELETE` returned 200 and removed the sandbox and worktree for an own-sandbox conversation. For a
+shared-sandbox worker it removes only the conversation; remove the worktree yourself. **Branches
+are not deleted.**
 
 ## Failures worth recognising
 

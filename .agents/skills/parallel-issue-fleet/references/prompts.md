@@ -28,8 +28,11 @@ Responsibilities:
    not your own reading of the issue. If the issue has no triage block, review against the
    issue's written acceptance criteria and say in your report that no independent criteria
    existed.
-8. Send corrections with scripts/fleet.py followup. Do not rewrite a worker's branch yourself.
-9. Report completed, blocked, failed, and pending work.
+8. Send corrections with scripts/fleet.py followup to the same worker sandbox. Do not create a
+   replacement worker and do not rewrite a worker's branch yourself.
+9. Run the repository's full verification gate yourself before approving a diff; do not rely on
+   the worker's report alone.
+10. Report completed, blocked, failed, and pending work.
 
 Constraints:
 - Do not merge any pull request. Merging is a human action.
@@ -107,8 +110,10 @@ Check:
    and note that none were independently established.
 2. Does it touch only the files the issue scoped?
 3. Do the tests actually exercise the change, and do the reported results match the diff?
-4. Are there secrets, credentials, or debug artifacts in the diff?
-5. Does it conflict with any other in-flight worker's files?
+4. Run the repository's full gate (typecheck, lint, test, build) and compare with the worker's
+   report.
+5. Are there secrets, credentials, or debug artifacts in the diff?
+6. Does it conflict with any other in-flight worker's files?
 
 Report: approve, or a list of blocking findings with file and line. Do not merge.
 ```

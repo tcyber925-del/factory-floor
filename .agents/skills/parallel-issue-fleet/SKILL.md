@@ -54,6 +54,9 @@ Check these before dispatching anything. Each one has silently broken a run.
 
 ## The workflow
 
+The end-to-end checklist is `references/workflow.md`; the sections below explain why each step
+exists.
+
 ### 1. Plan
 
 Build a dependency graph over the issues. Keep only issues whose file scope does not overlap.
@@ -312,7 +315,8 @@ Review against the issue's `### Acceptance Criteria` list from its triage block 
 [Readiness](#1a-readiness--run-triage-first)). Those criteria are independent of the worker's
 reading, which is what lets review catch a misread issue rather than confirm it. When there is no
 triage block, say so in the report: the review then rests on your own reading, and that limitation
-belongs in the record.
+belongs in the record. Run the repository's full gate yourself in a clean checkout (typecheck,
+lint, test, build) and compare it with the worker's report; do not rely on the report alone.
 
 `diff` reads `git/changes`, which needs no parameters and returns `[{status, path}, ...]`.
 `git/diff` requires a `path`; the script only calls it when one is given. A `404`
@@ -338,6 +342,13 @@ needed, reports `run: true` for an idle worker (`run: false` when the worker is 
 message queues), then confirms `execution_status: running` — calling the conversation's own
 `/run` endpoint if the server did not start it. Check that field: anything other than `running`
 means the followup did not take.
+
+**Rerun the fix in the same worker sandbox.** A correction goes to the worker that produced the
+diff; do not create a replacement worker and do not edit its branch yourself. Keep the message
+non-empty: a message read from a file under `/tmp` can be lost across a container reset, and
+`send-message` still returns success. Pass the text inline and assert its length before sending.
+If the worker finishes immediately, read the stored `MessageEvent` text; an empty message makes the
+agent repeat its final response.
 
 #### Draft pull requests and the advisory review
 
@@ -415,8 +426,11 @@ python3 scripts/fleet.py delete --conv <id>   # one worker
 python3 scripts/fleet.py delete --all         # every worker in the ledger
 ```
 
-Deletion removes the sandbox and the worktree but **leaves remote branches** behind. Delete
-`issue/<n>-*` branches yourself once a PR is merged or abandoned.
+For an own-sandbox worker, deletion removes the conversation, the sandbox, and the worktree. For a
+shared-sandbox worker (`--fallback`), it removes only the conversation: the shared sandbox and its
+worktree remain, so remove the worktree explicitly (`git worktree remove <path>` then
+`git worktree prune`). Both modes **leave remote branches** behind. Delete `issue/<n>-*` branches
+yourself once a PR is merged or abandoned.
 
 ## Rules that prevent real damage
 
@@ -435,6 +449,8 @@ Deletion removes the sandbox and the worktree but **leaves remote branches** beh
 
 ### Reference files
 
+- **`references/workflow.md`** — the end-to-end checklist: preflight, dispatch, isolation, review,
+  rerun in the same sandbox, integrate, and post-merge cleanup.
 - **`references/cloud-api.md`** — endpoints, payloads, status codes, and observed quirks.
 - **`references/prompts.md`** — coordinator and worker prompts, ready to adapt.
 
