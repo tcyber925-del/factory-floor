@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -266,6 +267,173 @@ describe('live tool set', () => {
     const read = await session.execute('read_file', { path: 'escape/outside.txt' });
     expect(read.ok).toBe(false);
     expect(read.output).toContain('outside the workspace');
+  });
+
+  it('refuses a dangling symlink to an outside file', async () => {
+    const outside = join(root, 'outside-created.txt');
+    symlinkSync(outside, join(workspace, 'dangling-outside'));
+    const session = createSession(baseContext(workspace));
+
+    const write = await session.execute('write_file', {
+      path: 'dangling-outside',
+      content: 'x',
+    });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('dangling symlink');
+    expect(existsSync(outside)).toBe(false);
+  });
+
+  it('refuses a dangling symlink into .git', async () => {
+    symlinkSync(join(workspace, '.git', 'newfile'), join(workspace, 'dangling-git'));
+    const session = createSession(baseContext(workspace));
+
+    const write = await session.execute('write_file', {
+      path: 'dangling-git',
+      content: 'x',
+    });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('.git');
+    expect(existsSync(join(workspace, '.git', 'newfile'))).toBe(false);
+  });
+
+  it('refuses a nested dangling symlink that points outside', async () => {
+    const outside = join(root, 'nested-outside.txt');
+    mkdirSync(join(workspace, 'nested'));
+    symlinkSync('../../nested-outside.txt', join(workspace, 'nested', 'link'));
+    const session = createSession(baseContext(workspace));
+
+    const write = await session.execute('write_file', {
+      path: 'nested/link',
+      content: 'x',
+    });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('dangling symlink');
+    expect(existsSync(outside)).toBe(false);
+  });
+
+  it('refuses a path through a dangling symlink directory', async () => {
+    const outside = join(root, 'outside-dir');
+    symlinkSync(outside, join(workspace, 'dangling-dir'));
+    const session = createSession(baseContext(workspace));
+
+    const write = await session.execute('write_file', {
+      path: 'dangling-dir/new.txt',
+      content: 'x',
+    });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('dangling symlink');
+    expect(existsSync(outside)).toBe(false);
+  });
+
+  it('refuses to write through a symlink that leaves the workspace', async () => {
+    const outside = join(root, 'outside.txt');
+    writeFileSync(outside, 'outside\n');
+    symlinkSync(outside, join(workspace, 'outside-link'));
+    const session = createSession(baseContext(workspace));
+
+    const write = await session.execute('write_file', {
+      path: 'outside-link',
+      content: 'changed\n',
+    });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('outside the workspace');
+    expect(readFileSync(outside, 'utf8')).toBe('outside\n');
+  });
+
+  it('reads through a symlink that resolves inside the workspace', async () => {
+    writeFileSync(join(workspace, 'target.txt'), 'inside\n');
+    symlinkSync('target.txt', join(workspace, 'inside-link'));
+    const session = createSession(baseContext(workspace));
+
+    const read = await session.execute('read_file', { path: 'inside-link' });
+    expect(read.ok).toBe(true);
+    expect(read.output).toBe('inside\n');
+  });
+
+  it('follows a symlink target with .. in kernel order', async () => {
+    mkdirSync(join(workspace, 'sub', 'deeper'), { recursive: true });
+    writeFileSync(join(workspace, 'target.txt'), 'inside\n');
+    symlinkSync(join(workspace, 'sub', 'deeper'), join(workspace, 'inside'));
+    symlinkSync('inside/../../target.txt', join(workspace, 'link'));
+    const session = createSession(baseContext(workspace));
+
+    const read = await session.execute('read_file', { path: 'link' });
+    expect(read.ok).toBe(true);
+    expect(read.output).toBe('inside\n');
+  });
+
+  it('refuses a symlink target whose .. escapes the workspace', async () => {
+    mkdirSync(join(workspace, 'sub'), { recursive: true });
+    const outside = join(root, 'outside.txt');
+    writeFileSync(outside, 'OUTSIDE\n');
+    symlinkSync('sub/../../outside.txt', join(workspace, 'link'));
+    const session = createSession(baseContext(workspace));
+
+    const read = await session.execute('read_file', { path: 'link' });
+    expect(read.ok).toBe(false);
+    expect(read.output).toContain('outside the workspace');
+    expect(read.output).not.toContain('OUTSIDE');
+  });
+
+  it('writes through an intermediate symlink that resolves inside the workspace', async () => {
+    mkdirSync(join(workspace, 'real-dir'));
+    symlinkSync('real-dir', join(workspace, 'dir-link'));
+    const session = createSession(baseContext(workspace));
+
+    const write = await session.execute('write_file', {
+      path: 'dir-link/new.txt',
+      content: 'x',
+    });
+    expect(write.ok).toBe(true);
+    expect(readFileSync(join(workspace, 'real-dir', 'new.txt'), 'utf8')).toBe('x');
+  });
+
+  it('refuses to write through a final symlink even when it resolves inside', async () => {
+    writeFileSync(join(workspace, 'target.txt'), 'old\n');
+    symlinkSync('target.txt', join(workspace, 'final-link'));
+    const session = createSession(baseContext(workspace));
+
+    const write = await session.execute('write_file', {
+      path: 'final-link',
+      content: 'new\n',
+    });
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('symlink');
+    expect(readFileSync(join(workspace, 'target.txt'), 'utf8')).toBe('old\n');
+  });
+
+  it('refuses an apply_patch that creates or changes a symlink', async () => {
+    const session = createSession(baseContext(workspace));
+    const create = [
+      'diff --git a/link b/link',
+      'new file mode 120000',
+      'index 0000000..1234567',
+      '--- /dev/null',
+      '+++ b/link',
+      '@@ -0,0 +1 @@',
+      '+../../outside.txt',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n');
+    const created = await session.execute('apply_patch', { patch: create });
+    expect(created.ok).toBe(false);
+    expect(created.output).toContain('symlink');
+    expect(() => lstatSync(join(workspace, 'link'))).toThrow();
+
+    const change = [
+      'diff --git a/link b/link',
+      'index 1234567..89abcde 120000',
+      '--- a/link',
+      '+++ b/link',
+      '@@ -1 +1 @@',
+      '-old-target',
+      '+new-target',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n');
+    const changed = await session.execute('apply_patch', { patch: change });
+    expect(changed.ok).toBe(false);
+    expect(changed.output).toContain('symlink');
   });
 
   it('refuses an apply_patch that targets a path outside the workspace', async () => {

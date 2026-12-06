@@ -1,12 +1,14 @@
 import { execFile, execFileSync } from 'node:child_process';
 import {
   closeSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   readSync,
   realpathSync,
   statSync,
@@ -273,7 +275,12 @@ const DEFINITIONS: ToolDefinition[] = [
 
 /**
  * Resolves `candidate` inside `workspace`, refusing traversal (`..`), absolute
- * paths elsewhere, and symlinks that leave the workspace.
+ * paths elsewhere, and symlinks that leave the workspace. Every existing
+ * component is checked with `lstat`/`readlink`: a symlink must resolve to an
+ * existing path inside the workspace, so a dangling link cannot be used to
+ * create a file outside it. The lexical path is returned for callers that
+ * expect workspace-relative paths; `write_file` additionally uses
+ * `O_NOFOLLOW` on the final component.
  */
 export function resolveInsideWorkspace(workspace: string, candidate: string): string {
   if (typeof candidate !== 'string' || candidate.trim() === '') {
@@ -288,24 +295,104 @@ export function resolveInsideWorkspace(workspace: string, candidate: string): st
     throw new ToolRefusal('Refusing to access .git internals.');
   }
 
-  let probe = full;
-  while (!existsSync(probe) && probe !== dirname(probe)) probe = dirname(probe);
+  let realRoot: string;
   try {
-    const realRoot = realpathSync(root);
-    const realProbe = realpathSync(probe);
-    if (realProbe !== realRoot && !realProbe.startsWith(realRoot + sep)) {
-      throw new ToolRefusal(`Refusing path outside the workspace: ${candidate}`);
-    }
-    // A symlinked component (or a nested repository) can hide `.git` behind a
-    // harmless-looking path, so check the resolved path too.
-    if (hasGitComponent(relative(realRoot, realProbe))) {
-      throw new ToolRefusal('Refusing to access .git internals.');
-    }
-  } catch (error) {
-    if (error instanceof ToolRefusal) throw error;
+    realRoot = realpathSync(root);
+  } catch {
     // The workspace itself may not exist yet; the lexical check still holds.
+    return full;
   }
+  validatePathComponents(realRoot, root, full, candidate);
   return full;
+}
+
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as NodeJS.ErrnoException).code === 'ENOENT'
+  );
+}
+
+function assertNoGit(realRoot: string, target: string): void {
+  if (hasGitComponent(relative(realRoot, target))) {
+    throw new ToolRefusal('Refusing to access .git internals.');
+  }
+}
+
+function assertInside(realRoot: string, target: string, candidate: string): void {
+  if (target !== realRoot && !target.startsWith(realRoot + sep)) {
+    throw new ToolRefusal(`Refusing path outside the workspace: ${candidate}`);
+  }
+  assertNoGit(realRoot, target);
+}
+
+function validatePathComponents(
+  realRoot: string,
+  root: string,
+  full: string,
+  candidate: string,
+): void {
+  const rel = relative(root, full);
+  if (rel === '') return;
+  resolveComponents(realRoot, rel, realRoot, candidate);
+}
+
+/**
+ * Resolves `path` one component at a time, following symlinks and applying
+ * `..` to the already-resolved path. `realpathSync` normalises `..` before
+ * following a symlink, so a target such as `inside/../outside` can be reported
+ * as inside even when the kernel resolves it outside. This walk matches the
+ * kernel's order and refuses a resolved target that leaves the workspace. A
+ * symlink target that does not exist is refused as dangling even when its
+ * lexical target looks inside.
+ */
+function resolveComponents(
+  start: string,
+  path: string,
+  realRoot: string,
+  candidate: string,
+  fromSymlink = false,
+  depth = 0,
+): string {
+  const components = path.split(sep);
+  let current = isAbsolute(path) ? sep : start;
+  for (let index = 0; index < components.length; index += 1) {
+    const component = components[index] ?? '';
+    if (component === '' || component === '.') continue;
+    if (component === '..') {
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, component);
+    let info;
+    try {
+      info = lstatSync(next);
+    } catch (error) {
+      if (isNotFound(error)) {
+        if (fromSymlink) {
+          throw new ToolRefusal(`Refusing to follow a dangling symlink: ${candidate}`);
+        }
+        const rest = components.slice(index).filter((part) => part !== '' && part !== '.');
+        const result = join(current, ...rest);
+        assertInside(realRoot, result, candidate);
+        return result;
+      }
+      throw new ToolRefusal(`Refusing to access ${candidate}: ${errorText(error)}`);
+    }
+    if (info.isSymbolicLink()) {
+      if (depth >= 40) {
+        throw new ToolRefusal(`Refusing to follow too many symlinks: ${candidate}`);
+      }
+      const target = readlinkSync(next);
+      current = resolveComponents(dirname(next), target, realRoot, candidate, true, depth + 1);
+      continue;
+    }
+    current = next;
+    assertNoGit(realRoot, current);
+  }
+  assertInside(realRoot, current, candidate);
+  return current;
 }
 
 function hasGitComponent(path: string): boolean {
@@ -460,6 +547,15 @@ function patchPaths(patch: string): string[] {
     paths.push(raw);
   }
   return paths;
+}
+
+function patchTouchesSymlink(patch: string): boolean {
+  return patch.split('\n').some((line) => {
+    if (/^(?:new file mode|new mode|old mode|deleted file mode)\s+120000[ \t]*\r?$/.test(line)) {
+      return true;
+    }
+    return /^index [0-9a-f]+\.\.[0-9a-f]+ 120000[ \t]*\r?$/.test(line);
+  });
 }
 
 function formatDuration(ms: number): string {
@@ -651,16 +747,40 @@ export function createLiveToolSession(
 
         case 'write_file': {
           requireWritable();
-          const full = resolveInsideWorkspace(ctx.workspace, requireString(args, 'path'));
+          const candidate = requireString(args, 'path');
+          const full = resolveInsideWorkspace(ctx.workspace, candidate);
           const content = requireStringAllowEmpty(args, 'content');
-          mkdirSync(dirname(full), { recursive: true });
-          writeFileSync(full, content);
+          const parent = dirname(full);
+          mkdirSync(parent, { recursive: true });
+          const realRoot = realpathSync(ctx.workspace);
+          resolveComponents(realRoot, relative(ctx.workspace, parent), realRoot, candidate);
+          let fd: number;
+          try {
+            fd = openSync(
+              full,
+              constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
+              0o666,
+            );
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+              throw new ToolRefusal(`Refusing to write through a symlink: ${candidate}`);
+            }
+            throw error;
+          }
+          try {
+            writeFileSync(fd, content);
+          } finally {
+            closeSync(fd);
+          }
           return { ok: true, output: `Wrote ${Buffer.byteLength(content, 'utf8')} bytes.` };
         }
 
         case 'apply_patch': {
           requireWritable();
           const patch = requireString(args, 'patch');
+          if (patchTouchesSymlink(patch)) {
+            throw new ToolRefusal('Refusing a patch that creates or changes a symlink.');
+          }
           for (const path of patchPaths(patch)) resolveInsideWorkspace(ctx.workspace, path);
           try {
             execFileSync('git', ['apply', '--whitespace=nowarn', '-'], {
