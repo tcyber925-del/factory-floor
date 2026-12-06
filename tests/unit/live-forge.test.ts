@@ -564,6 +564,118 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('returns a reused row to DRAFT and replaces the stale forge check when the forge fails', async () => {
+    const source = sourceRepo();
+    const missing = join(tempDir('wf-forge-missing-'), 'gone.git');
+    routeGithubTo(source.path, missing);
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const first = openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    db.update(pullRequests)
+      .set({
+        checks: JSON.stringify([
+          { name: 'forge', status: 'failure', summary: 'stale' },
+          { name: 'ci', status: 'success', summary: 'ok' },
+        ]),
+      })
+      .where(eq(pullRequests.id, first.id))
+      .run();
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.url).toBeNull();
+    expect(fetchStub).not.toHaveBeenCalled();
+    const checks = pr.checks as Array<{ name: string; summary?: string }>;
+    expect(checks.filter((check) => check.name === 'forge')).toHaveLength(1);
+    expect(checks.find((check) => check.name === 'forge')?.summary).toContain('push failed');
+    expect(checks.filter((check) => check.name === 'ci')).toHaveLength(1);
+    const failures = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'pull_request.forge_failed');
+    expect(failures).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('records a forge failure when the clone URL names a different repository', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    git(source.path, [
+      'config',
+      `url.file://${remote}.insteadOf`,
+      'https://github.com/other/repo.git',
+    ]);
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture('https://github.com/other/repo.git');
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.url).toBeNull();
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(JSON.stringify(pr.checks)).toContain('does not match its owner and name');
+    expect(() => git(remote, ['rev-parse', '--verify', 'refs/heads/feature'])).toThrow();
+    sqlite.close();
+  });
+
+  it('pushes to the canonical github.com URL, not the raw clone URL', async () => {
+    const source = sourceRepo();
+    const canonical = bareRemote();
+    const raw = bareRemote();
+    routeGithubTo(source.path, canonical);
+    git(source.path, [
+      'config',
+      `url.file://${raw}.insteadOf`,
+      'https://github.com/Acme/Payments/',
+    ]);
+    vi.stubGlobal('fetch', vi.fn(async () => forgeResponse(7)));
+    const { sqlite, db, events } = fixture('https://github.com/Acme/Payments/');
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.url).toBe('https://github.com/acme/payments/pull/7');
+    expect(git(canonical, ['rev-parse', '--verify', 'refs/heads/feature']).trim()).toHaveLength(40);
+    expect(() => git(raw, ['rev-parse', '--verify', 'refs/heads/feature'])).toThrow();
+    sqlite.close();
+  });
+
   it('does not throw when recording the forge outcome fails', async () => {
     const source = sourceRepo();
     const remote = bareRemote();

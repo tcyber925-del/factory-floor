@@ -199,6 +199,25 @@ export function isGithubHttpsRemote(remoteUrl: string): boolean {
 }
 
 /**
+ * Binds the push to the repository the API call names. `clone_url` is
+ * editor-writable, so a URL for another repo would push the branch somewhere
+ * the PR does not reference; only the exact owner/name path is accepted, and
+ * the returned URL is canonical.
+ */
+export function canonicalGithubRemote(
+  cloneUrl: string,
+  owner: string,
+  name: string,
+): string | null {
+  if (!isGithubHttpsRemote(cloneUrl)) return null;
+  const path = new URL(cloneUrl).pathname
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '');
+  if (path.toLowerCase() !== `/${owner}/${name}`.toLowerCase()) return null;
+  return `https://github.com/${owner}/${name}.git`;
+}
+
+/**
  * Pushes `branch` to `remoteUrl` as the same branch name.
  *
  * The token travels in `GIT_CONFIG_*` environment variables, not in argv or the

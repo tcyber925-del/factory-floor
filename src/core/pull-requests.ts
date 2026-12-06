@@ -15,7 +15,7 @@ import type {
 } from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
-import { assertPushableBranch, pushBranch } from './git';
+import { assertPushableBranch, canonicalGithubRemote, pushBranch } from './git';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { forgePrEnabled, openForgePr } from './live/forge';
@@ -351,9 +351,23 @@ async function publishForgePrInner(
     };
   }
 
+  const remoteUrl = canonicalGithubRemote(repository.cloneUrl!, repository.owner, repository.name);
+  if (!remoteUrl) {
+    return {
+      pr: recordForgeFailure(
+        db,
+        events,
+        pr,
+        'the repository clone URL does not match its owner and name',
+        secrets,
+      ),
+      published: true,
+    };
+  }
+
   try {
     assertPushableBranch(forge.repoDir, pr.branch, pr.baseBranch);
-    await pushBranch(forge.repoDir, pr.branch, { remoteUrl: repository.cloneUrl!, token });
+    await pushBranch(forge.repoDir, pr.branch, { remoteUrl, token });
   } catch (error) {
     return {
       pr: recordForgeFailure(db, events, pr, `push failed: ${errorMessage(error)}`, secrets),
@@ -405,13 +419,19 @@ function recordForgeFailure(
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
     if (!row) return;
-    const checks = parseJson<unknown[]>(row.checks, []);
-    tx.update(pullRequests)
-      .set({
-        checks: JSON.stringify([...checks, { name: 'forge', status: 'failure', summary: message }]),
-      })
-      .where(eq(pullRequests.id, pr.id))
-      .run();
+    const checks = parseJson<unknown[]>(row.checks, []).filter(
+      (entry) =>
+        typeof entry !== 'object' ||
+        entry === null ||
+        (entry as { name?: unknown }).name !== 'forge',
+    );
+    const update: { status?: 'DRAFT'; checks: string } = {
+      checks: JSON.stringify([...checks, { name: 'forge', status: 'failure', summary: message }]),
+    };
+    // openLocalPr flips a reused DRAFT row to OPEN. A failed forge must leave
+    // it DRAFT again, or criterion 5 no longer holds on the second stage.
+    if (row.status === 'OPEN' && row.url === null) update.status = 'DRAFT';
+    tx.update(pullRequests).set(update).where(eq(pullRequests.id, pr.id)).run();
     writeAudit(tx, {
       actorUserId: null,
       action: 'pull_request.forge_failed',
