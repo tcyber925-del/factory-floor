@@ -138,6 +138,51 @@ export function currentSha(workspace: string): string {
   return run(workspace, ['rev-parse', 'HEAD']).trim();
 }
 
+export interface PushBranchOptions {
+  /** Remote to push to; a clone URL in production, a local path in tests. */
+  remoteUrl: string;
+  /** GitHub token, sent as an HTTP header rather than embedded in the URL. */
+  token?: string;
+}
+
+/**
+ * Pushes `branch` to `remoteUrl` as the same branch name.
+ *
+ * The token travels in `GIT_CONFIG_*` environment variables, not in argv or the
+ * remote configuration, so it never appears in `ps` output or a persisted
+ * remote. `GIT_TERMINAL_PROMPT=0` makes a rejected credential fail immediately
+ * instead of waiting for input on a server.
+ */
+export function pushBranch(repoDir: string, branch: string, options: PushBranchOptions): void {
+  assertRepoRoot(repoDir);
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  if (options.token) {
+    const basic = Buffer.from(`x-access-token:${options.token}`).toString('base64');
+    env.GIT_CONFIG_COUNT = '1';
+    env.GIT_CONFIG_KEY_0 = 'http.extraHeader';
+    env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${basic}`;
+  }
+  try {
+    execFileSync(
+      'git',
+      ['push', options.remoteUrl, `refs/heads/${branch}:refs/heads/${branch}`],
+      { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env },
+    );
+  } catch (error) {
+    throw new Error(`git push of ${branch} failed${describeGitFailure(error)}`);
+  }
+}
+
+function describeGitFailure(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'stderr' in error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    const text = Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr ?? '');
+    const detail = text.replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (detail !== '') return `: ${detail}`;
+  }
+  return '';
+}
+
 export interface DiffResult {
   diff: string;
   stat: string;

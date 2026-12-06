@@ -132,7 +132,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createScorerRoutes({ db: deps.db, config: deps.config }));
   await app.register(createBenchmarkRoutes({ db: deps.db, events }));
   await app.register(
-    createSelfImprovementRoutes({ db: deps.db, dataDir: deps.config.dataDir }),
+    createSelfImprovementRoutes({
+      db: deps.db,
+      dataDir: deps.config.dataDir,
+      liveMode: deps.config.liveMode,
+      githubToken: deps.config.githubToken,
+    }),
   );
   await app.register(createAttentionRoutes({ db: deps.db, events }));
   await app.register(createAutomationRoutes({ db: deps.db }));
@@ -207,11 +212,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // exactly what a trial must never do.
   const detachSelfImprovement = onRunFinished((run) => {
     if (isBenchmarkRun(run)) return;
-    const propose = (): void => {
+    const propose = async (): Promise<void> => {
       try {
-        generateProposals(deps.db, events, run.factoryId, {
+        await generateProposals(deps.db, events, run.factoryId, {
           dataDir: deps.config.dataDir,
           logger: app.log,
+          liveMode: deps.config.liveMode,
+          githubToken: deps.config.githubToken,
         });
       } catch (error) {
         console.error('[self-improvement] proposal generation failed:', error);
@@ -222,7 +229,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // judge, and only then must proposals wait for this run's pass.
     const sampling = samplingByRun.get(run.id);
     if (!deps.config.liveMode || !sampling) {
-      propose();
+      void propose();
       return;
     }
     void sampling.then(propose, propose);

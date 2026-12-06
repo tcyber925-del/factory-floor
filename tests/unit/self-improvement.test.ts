@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_FAILED_RUN_THRESHOLD,
   createProposal,
@@ -35,6 +35,10 @@ import { AppError } from '../../src/shared/errors';
 const START = '2026-01-01T00:00:00.000Z';
 const THRESHOLD = 3;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 interface FixtureOptions {
   threshold?: number;
@@ -269,7 +273,7 @@ describe('failure grouping', () => {
     expect(groups.find((group) => group.agentName === 'reviewer')?.count).toBe(1);
   });
 
-  it('does not create a group or proposal from benchmark trial failures', () => {
+  it('does not create a group or proposal from benchmark trial failures', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     const scorer = makeScorer(db, { name: 'Benchmark only' });
     for (const id of ['run_bm_1', 'run_bm_2', 'run_bm_3']) {
@@ -284,7 +288,7 @@ describe('failure grouping', () => {
     }
 
     expect(groupFailures(db, 'fac_1')).toEqual([]);
-    const generated = generateProposals(db, new EventBus(), 'fac_1', {
+    const generated = await generateProposals(db, new EventBus(), 'fac_1', {
       dataDir,
       actorUserId: 'usr_1',
     });
@@ -322,7 +326,7 @@ describe('failure grouping', () => {
 });
 
 describe('proposal creation', () => {
-  it('creates a real work item, branch, commit, and draft PR without touching main', () => {
+  it('creates a real work item, branch, commit, and draft PR without touching main', async () => {
     const { db, dataDir, repoPath, addRun, addResult } = fixture();
     const scorer = makeScorer(db, { name: 'Tests must run' });
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -332,7 +336,7 @@ describe('proposal creation', () => {
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
 
-    const proposal = createProposal(db, events, group, {
+    const proposal = await createProposal(db, events, group, {
       dataDir,
       actorUserId: 'usr_1',
     });
@@ -385,22 +389,73 @@ describe('proposal creation', () => {
     expect(audit[0]?.subjectId).toBe(proposal.id);
   });
 
-  it('creates exactly one proposal per group and skips it on a re-run', () => {
+  it('pushes and opens the forge PR after the proposal transaction commits', async () => {
+    const { db, sqlite, dataDir, addRun, addResult } = fixture();
+    const remote = join(mkdtempSync(join(tmpdir(), 'wf-forge-remote-')), 'remote.git');
+    execFileSync('git', ['init', '--bare', remote], { cwd: dataDir, encoding: 'utf8' });
+    db.update(repositories).set({ cloneUrl: remote }).where(eq(repositories.id, 'repo_1')).run();
+    const scorer = makeScorer(db, { name: 'Live forge' });
+    for (const id of ['run_1', 'run_2', 'run_3']) {
+      addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
+    }
+    const group = groupFailures(db, 'fac_1')[0]!;
+    const events = new EventBus();
+    let transactionOpenAtFetch: boolean | null = null;
+    const fetchStub = vi.fn(async () => {
+      transactionOpenAtFetch = sqlite.inTransaction;
+      // The local rows must be committed before the provider is called.
+      expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
+      return new Response(
+        JSON.stringify({
+          number: 12,
+          html_url: 'https://github.com/acme/payments-api/pull/12',
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchStub);
+
+    const proposal = await createProposal(db, events, group, {
+      dataDir,
+      actorUserId: 'usr_1',
+      liveMode: true,
+      githubToken: 'ghp-test',
+    });
+
+    expect(transactionOpenAtFetch).toBe(false);
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+    expect(proposal.pullRequest?.number).toBe(12);
+    expect(proposal.pullRequest?.url).toBe('https://github.com/acme/payments-api/pull/12');
+    const pr = db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.id, proposal.pullRequestId!))
+      .get()!;
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.number).toBe(12);
+    expect(git(remote, ['rev-parse', '--verify', `refs/heads/${pr.branch}`]).trim()).toHaveLength(
+      40,
+    );
+    const actions = db.select().from(auditLog).all().map((row) => row.action);
+    expect(actions).toContain('pull_request.forge_opened');
+  });
+
+  it('creates exactly one proposal per group and skips it on a re-run', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     const scorer = makeScorer(db);
     for (const id of ['run_1', 'run_2', 'run_3']) {
       addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });
     }
     const events = new EventBus();
-    const first = generateProposals(db, events, 'fac_1', { dataDir, actorUserId: 'usr_1' });
+    const first = await generateProposals(db, events, 'fac_1', { dataDir, actorUserId: 'usr_1' });
     expect(first.created).toHaveLength(1);
-    const second = generateProposals(db, events, 'fac_1', { dataDir, actorUserId: 'usr_1' });
+    const second = await generateProposals(db, events, 'fac_1', { dataDir, actorUserId: 'usr_1' });
     expect(second.created).toHaveLength(0);
     expect(second.skipped).toContain(first.created[0]!.groupKey);
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
   });
 
-  it('reuses an already-committed suggestion when a failed attempt is retried', () => {
+  it('reuses an already-committed suggestion when a failed attempt is retried', async () => {
     const { db, dataDir, repoPath, addRun, addResult } = fixture();
     const scorer = makeScorer(db, { name: 'Retry safe' });
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -408,7 +463,7 @@ describe('proposal creation', () => {
     }
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const first = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     const firstPr = db
       .select()
       .from(pullRequests)
@@ -426,7 +481,7 @@ describe('proposal creation', () => {
     db.delete(workItems).where(eq(workItems.id, firstWorkItemId)).run();
     db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
 
-    const second = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const second = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     expect(second.uid).not.toBe(first.uid);
     expect(second.groupKey).toBe(first.groupKey);
     const secondPr = db
@@ -443,7 +498,7 @@ describe('proposal creation', () => {
     expect(existsSync(staleWorkspace)).toBe(false);
   });
 
-  it('recovers when the main repo is left on the proposal branch', () => {
+  it('recovers when the main repo is left on the proposal branch', async () => {
     const { db, dataDir, repoPath, addRun, addResult } = fixture();
     const scorer = makeScorer(db, { name: 'Main branch left' });
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -451,7 +506,7 @@ describe('proposal creation', () => {
     }
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const first = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     const firstPr = db
       .select()
       .from(pullRequests)
@@ -464,12 +519,12 @@ describe('proposal creation', () => {
     db.delete(workItems).where(eq(workItems.id, firstPr.workItemId)).run();
     db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
 
-    const second = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const second = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     expect(second.uid).not.toBe(first.uid);
     expect(git(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('main');
   });
 
-  it('prunes a stale worktree registration whose directory disappeared', () => {
+  it('prunes a stale worktree registration whose directory disappeared', async () => {
     const { db, dataDir, repoPath, addRun, addResult } = fixture();
     const scorer = makeScorer(db, { name: 'Prune stale' });
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -477,7 +532,7 @@ describe('proposal creation', () => {
     }
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const first = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     const firstPr = db
       .select()
       .from(pullRequests)
@@ -492,12 +547,12 @@ describe('proposal creation', () => {
     db.delete(workItems).where(eq(workItems.id, firstPr.workItemId)).run();
     db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
 
-    const second = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const second = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     expect(second.uid).not.toBe(first.uid);
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
   });
 
-  it('replaces an unregistered leftover workspace directory', () => {
+  it('replaces an unregistered leftover workspace directory', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     const scorer = makeScorer(db, { name: 'Leftover dir' });
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -505,7 +560,7 @@ describe('proposal creation', () => {
     }
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const first = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     const firstPr = db
       .select()
       .from(pullRequests)
@@ -519,12 +574,12 @@ describe('proposal creation', () => {
     db.delete(workItems).where(eq(workItems.id, firstPr.workItemId)).run();
     db.delete(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).run();
 
-    const second = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const second = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     expect(second.uid).not.toBe(first.uid);
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
   });
 
-  it('lets a closed proposal stop blocking its failure group', () => {
+  it('lets a closed proposal stop blocking its failure group', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     const scorer = makeScorer(db, { name: 'Closed no block' });
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -532,7 +587,7 @@ describe('proposal creation', () => {
     }
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    const first = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const first = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     updatePrStatus(db, events, first.pullRequestId!, 'CLOSED', 'usr_1');
     expect(
       db.select().from(selfImprovementProposals).where(eq(selfImprovementProposals.id, first.id)).get()
@@ -554,7 +609,7 @@ describe('proposal creation', () => {
     expect(reopened.proposedUid).toBeNull();
     expect(reopened.eligible).toBe(true);
 
-    const second = createProposal(db, events, reopened, { dataDir, actorUserId: 'usr_1' });
+    const second = await createProposal(db, events, reopened, { dataDir, actorUserId: 'usr_1' });
     expect(second.uid).not.toBe(first.uid);
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(2);
     expect(
@@ -563,7 +618,7 @@ describe('proposal creation', () => {
     ).toBe('CLOSED');
   });
 
-  it('logs and skips a conflicting group without aborting the others', () => {
+  it('logs and skips a conflicting group without aborting the others', async () => {
     const { db, sqlite, dataDir, addRun, addResult } = fixture();
     const firstScorer = makeScorer(db, { name: 'Conflict A' });
     const secondScorer = makeScorer(db, { name: 'Conflict B' });
@@ -586,7 +641,7 @@ describe('proposal creation', () => {
       end;
     `);
     const warnings: Array<{ obj: unknown; msg: string }> = [];
-    const result = generateProposals(db, new EventBus(), 'fac_1', {
+    const result = await generateProposals(db, new EventBus(), 'fac_1', {
       dataDir,
       logger: { warn: (obj, msg) => warnings.push({ obj, msg }) },
     });
@@ -596,7 +651,7 @@ describe('proposal creation', () => {
     expect((warnings[0]?.obj as { code?: string }).code).toBe('conflict');
   });
 
-  it('rolls back the work item and PR when the proposal insert conflicts', () => {
+  it('rolls back the work item and PR when the proposal insert conflicts', async () => {
     const { db, sqlite, dataDir, addRun, addResult } = fixture();
     const scorer = makeScorer(db);
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -620,7 +675,7 @@ describe('proposal creation', () => {
 
     let error: unknown;
     try {
-      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+      await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     } catch (caught) {
       error = caught;
     }
@@ -631,7 +686,7 @@ describe('proposal creation', () => {
     expect(db.select().from(pullRequests).all()).toHaveLength(0);
   });
 
-  it('rejects relative and application-checkout repository paths', () => {
+  it('rejects relative and application-checkout repository paths', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     const scorer = makeScorer(db);
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -644,7 +699,7 @@ describe('proposal creation', () => {
       db.update(repositories).set({ localPath }).where(eq(repositories.id, 'repo_1')).run();
       let error: unknown;
       try {
-        createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+        await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
       } catch (caught) {
         error = caught;
       }
@@ -656,21 +711,21 @@ describe('proposal creation', () => {
     expect(db.select().from(pullRequests).all()).toHaveLength(0);
   });
 
-  it('refuses a group below the threshold and records nothing', () => {
+  it('refuses a group below the threshold and records nothing', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     const scorer = makeScorer(db);
     addResult({ scorerId: scorer.id, runId: addRun({ id: 'run_1' }), reasoning: FAILING });
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    expect(() => createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' })).toThrow(
-      /threshold/,
-    );
+    await expect(
+      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' }),
+    ).rejects.toThrow(/threshold/);
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(0);
     expect(db.select().from(workItems).all()).toHaveLength(1);
     expect(db.select().from(pullRequests).all()).toHaveLength(0);
   });
 
-  it('refuses a second proposal for the same group with a conflict', () => {
+  it('refuses a second proposal for the same group with a conflict', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     const scorer = makeScorer(db);
     for (const id of ['run_1', 'run_2', 'run_3']) {
@@ -678,10 +733,10 @@ describe('proposal creation', () => {
     }
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     let error: unknown;
     try {
-      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+      await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     } catch (caught) {
       error = caught;
     }
@@ -690,7 +745,7 @@ describe('proposal creation', () => {
     expect(db.select().from(selfImprovementProposals).all()).toHaveLength(1);
   });
 
-  it('reports repository_unavailable instead of claiming a PR when the repo is missing', () => {
+  it('reports repository_unavailable instead of claiming a PR when the repo is missing', async () => {
     const missing = join(mkdtempSync(join(tmpdir(), 'wf-missing-')), 'gone');
     const { db, dataDir, repoPath, addRun, addResult } = fixture({ repoPath: missing });
     rmSync(repoPath, { recursive: true, force: true });
@@ -702,7 +757,7 @@ describe('proposal creation', () => {
     const events = new EventBus();
     let error: unknown;
     try {
-      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+      await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     } catch (caught) {
       error = caught;
     }
@@ -713,7 +768,7 @@ describe('proposal creation', () => {
     expect(db.select().from(pullRequests).all()).toHaveLength(0);
   });
 
-  it('targets the primary repository when a factory has more than one', () => {
+  it('targets the primary repository when a factory has more than one', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     const secondaryPath = join(dataDir, 'repos', 'primary-api');
     materializeRepo({
@@ -742,7 +797,7 @@ describe('proposal creation', () => {
     }
     const group = groupFailures(db, 'fac_1')[0]!;
     const events = new EventBus();
-    const proposal = createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+    const proposal = await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     const pr = db
       .select()
       .from(pullRequests)
@@ -754,7 +809,7 @@ describe('proposal creation', () => {
     ).toHaveLength(40);
   });
 
-  it('reports repository_required when the factory has no repository', () => {
+  it('reports repository_required when the factory has no repository', async () => {
     const { db, dataDir, addRun, addResult } = fixture();
     db.delete(repositories).where(eq(repositories.id, 'repo_1')).run();
     const scorer = makeScorer(db);
@@ -765,7 +820,7 @@ describe('proposal creation', () => {
     const events = new EventBus();
     let error: unknown;
     try {
-      createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
+      await createProposal(db, events, group, { dataDir, actorUserId: 'usr_1' });
     } catch (caught) {
       error = caught;
     }

@@ -20,7 +20,12 @@ const CreateBody = z.object({
   groupKey: z.string().trim().min(1).max(500),
 });
 
-export function createSelfImprovementRoutes(deps: { db: Db; dataDir: string }) {
+export function createSelfImprovementRoutes(deps: {
+  db: Db;
+  dataDir: string;
+  liveMode?: boolean;
+  githubToken?: string;
+}) {
   const { db } = deps;
 
   return async function selfImprovementRoutes(app: FastifyInstance): Promise<void> {
@@ -55,9 +60,11 @@ export function createSelfImprovementRoutes(deps: { db: Db; dataDir: string }) {
           (candidate) => candidate.groupKey === body.groupKey,
         );
         if (!group) throw new AppError('resource_not_found', 'Failure group not found', 404);
-        const proposal = createProposal(db, app.domainEvents, group, {
+        const proposal = await createProposal(db, app.domainEvents, group, {
           dataDir: deps.dataDir,
           actorUserId: request.auth?.id ?? null,
+          liveMode: deps.liveMode,
+          githubToken: deps.githubToken,
         });
         reply.code(201);
         return { proposal };

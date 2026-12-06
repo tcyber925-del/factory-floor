@@ -1,6 +1,12 @@
 import { and, desc, eq, lt, or } from 'drizzle-orm';
 import type { Db } from '../db/client';
-import { factories, pullRequests, selfImprovementProposals, workItems } from '../db/schema';
+import {
+  factories,
+  pullRequests,
+  repositories,
+  selfImprovementProposals,
+  workItems,
+} from '../db/schema';
 import type {
   PullRequestAuthor,
   PullRequestDto,
@@ -9,8 +15,11 @@ import type {
 } from '../shared/types';
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
+import { pushBranch } from './git';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
+import { forgePrEnabled, openForgePr } from './live/forge';
+import { redact } from './live/http';
 import type { EventPublisher } from './work-items';
 
 function toDto(row: typeof pullRequests.$inferSelect): PullRequestDto {
@@ -238,6 +247,192 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
     data: { prUid: uid, number: pr.number, status: pr.status },
   });
   return pr;
+}
+
+export interface ForgeSettings {
+  liveMode: boolean;
+  githubToken?: string;
+  /** Local clone whose branch ref is pushed; null when the run had no checkout. */
+  repoDir: string | null;
+  /** Test seam: override the GitHub API origin. */
+  baseUrl?: string;
+}
+
+/**
+ * Creates the local PR row, then pushes and opens the forge PR when live mode,
+ * a token, and a clone URL are all present (spec §10.4). The network work runs
+ * after `openLocalPr` commits, so no `fetch` or `git push` holds the write lock.
+ */
+export async function openPr(
+  db: Db,
+  events: EventPublisher,
+  input: OpenLocalPrInput,
+  forge: ForgeSettings,
+): Promise<PullRequestDto> {
+  const pr = openLocalPr(db, events, input);
+  return publishForgePr(db, events, pr, forge);
+}
+
+/**
+ * The async tail shared by `openPr` and self-improvement: push the branch, open
+ * the forge PR, then write the real number and URL onto the existing row.
+ *
+ * Never throws. A push or provider failure is recorded on the row (a `checks`
+ * entry) and in the audit log, and the row stays as it was — a failed forge must
+ * not fabricate a number or fail the run (design D2).
+ */
+export async function publishForgePr(
+  db: Db,
+  events: EventPublisher,
+  pr: PullRequestDto,
+  forge: ForgeSettings,
+): Promise<PullRequestDto> {
+  if (pr.url !== null) return pr;
+  const repository = db
+    .select()
+    .from(repositories)
+    .where(eq(repositories.id, pr.repositoryId))
+    .get();
+  if (!repository) return pr;
+  if (
+    !forgePrEnabled({
+      liveMode: forge.liveMode,
+      token: forge.githubToken,
+      cloneUrl: repository.cloneUrl,
+      codeForge: repository.codeForge,
+    })
+  ) {
+    return pr;
+  }
+  const token = forge.githubToken!;
+  if (!forge.repoDir) {
+    return recordForgeFailure(
+      db,
+      events,
+      pr,
+      'the local repository checkout is not available',
+      token,
+    );
+  }
+
+  try {
+    pushBranch(forge.repoDir, pr.branch, { remoteUrl: repository.cloneUrl!, token });
+  } catch (error) {
+    return recordForgeFailure(db, events, pr, `push failed: ${errorMessage(error)}`, token);
+  }
+
+  let opened: { number: number; url: string };
+  try {
+    opened = await openForgePr({
+      owner: repository.owner,
+      repo: repository.name,
+      branch: pr.branch,
+      baseBranch: pr.baseBranch,
+      title: pr.title,
+      body: pr.body,
+      draft: pr.status === 'DRAFT',
+      token,
+      baseUrl: forge.baseUrl,
+    });
+  } catch (error) {
+    return recordForgeFailure(
+      db,
+      events,
+      pr,
+      `pull request creation failed: ${errorMessage(error)}`,
+      token,
+    );
+  }
+
+  return recordForgeSuccess(db, events, pr, opened);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function recordForgeFailure(
+  db: Db,
+  events: EventPublisher,
+  pr: PullRequestDto,
+  reason: string,
+  token: string,
+): PullRequestDto {
+  const message = redact(reason, [token]);
+  db.transaction((tx) => {
+    const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
+    if (!row) return;
+    const checks = parseJson<unknown[]>(row.checks, []);
+    tx.update(pullRequests)
+      .set({
+        checks: JSON.stringify([...checks, { name: 'forge', status: 'failure', summary: message }]),
+      })
+      .where(eq(pullRequests.id, pr.id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'pull_request.forge_failed',
+      subjectType: 'pull_request',
+      subjectId: pr.id,
+      detail: { uid: pr.uid, branch: pr.branch, reason: message },
+    });
+  });
+  return publishRefreshed(db, events, pr);
+}
+
+function recordForgeSuccess(
+  db: Db,
+  events: EventPublisher,
+  pr: PullRequestDto,
+  opened: { number: number; url: string },
+): PullRequestDto {
+  db.transaction((tx) => {
+    const siblings = tx
+      .select({ id: pullRequests.id, number: pullRequests.number })
+      .from(pullRequests)
+      .where(eq(pullRequests.repositoryId, pr.repositoryId))
+      .all();
+    const taken = new Set(siblings.filter((row) => row.id !== pr.id).map((row) => row.number));
+    // `pull_requests_repo_number_idx` is unique on (repository_id, number). A
+    // forge number that a local row already uses is bumped to the next free
+    // number rather than thrown; the audit keeps the provider's own number.
+    let number = opened.number;
+    while (taken.has(number)) number += 1;
+    tx.update(pullRequests)
+      .set({ number, url: opened.url })
+      .where(eq(pullRequests.id, pr.id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'pull_request.forge_opened',
+      subjectType: 'pull_request',
+      subjectId: pr.id,
+      detail: {
+        uid: pr.uid,
+        branch: pr.branch,
+        number,
+        forgeNumber: opened.number,
+        url: opened.url,
+      },
+    });
+  });
+  return publishRefreshed(db, events, pr);
+}
+
+function publishRefreshed(db: Db, events: EventPublisher, pr: PullRequestDto): PullRequestDto {
+  const updated = getPr(db, pr.id) ?? pr;
+  const factory = db.select().from(factories).where(eq(factories.id, updated.factoryId)).get();
+  const workItem = db.select().from(workItems).where(eq(workItems.id, updated.workItemId)).get();
+  if (factory && workItem) {
+    events.publish({
+      type: 'pr.updated',
+      factoryId: updated.factoryId,
+      factoryUid: factory.uid,
+      workItemUid: workItem.uid,
+      data: { prUid: updated.uid, number: updated.number, status: updated.status },
+    });
+  }
+  return updated;
 }
 
 export function updatePrStatus(
