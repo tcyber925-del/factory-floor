@@ -390,10 +390,12 @@ describe('proposal creation', () => {
   });
 
   it('pushes and opens the forge PR after the proposal transaction commits', async () => {
-    const { db, sqlite, dataDir, addRun, addResult } = fixture();
+    const { db, sqlite, dataDir, repoPath, addRun, addResult } = fixture();
     const remote = join(mkdtempSync(join(tmpdir(), 'wf-forge-remote-')), 'remote.git');
     execFileSync('git', ['init', '--bare', remote], { cwd: dataDir, encoding: 'utf8' });
-    db.update(repositories).set({ cloneUrl: remote }).where(eq(repositories.id, 'repo_1')).run();
+    const cloneUrl = 'https://github.com/acme/payments-api.git';
+    git(repoPath, ['config', `url.file://${remote}.insteadOf`, cloneUrl]);
+    db.update(repositories).set({ cloneUrl }).where(eq(repositories.id, 'repo_1')).run();
     const scorer = makeScorer(db, { name: 'Live forge' });
     for (const id of ['run_1', 'run_2', 'run_3']) {
       addResult({ scorerId: scorer.id, runId: addRun({ id }), reasoning: FAILING });

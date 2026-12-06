@@ -139,10 +139,27 @@ export function currentSha(workspace: string): string {
 }
 
 export interface PushBranchOptions {
-  /** Remote to push to; a clone URL in production, a local path in tests. */
+  /** Remote to push to; a clone URL in production. */
   remoteUrl: string;
   /** GitHub token, sent as an HTTP header rather than embedded in the URL. */
   token?: string;
+}
+
+const GITHUB_HOST = 'github.com';
+
+/**
+ * The forge credential is server-wide, so the push remote must be GitHub over
+ * TLS. `clone_url` is editor-writable, and git would otherwise send the
+ * Authorization header to whatever host the URL names.
+ */
+export function isGithubHttpsRemote(remoteUrl: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(remoteUrl);
+  } catch {
+    return false;
+  }
+  return url.protocol === 'https:' && url.hostname.toLowerCase() === GITHUB_HOST;
 }
 
 /**
@@ -150,9 +167,11 @@ export interface PushBranchOptions {
  *
  * The token travels in `GIT_CONFIG_*` environment variables, not in argv or the
  * remote configuration, so it never appears in `ps` output or a persisted
- * remote. `GIT_TERMINAL_PROMPT=0` makes a rejected credential fail immediately
- * instead of waiting for input on a server. The push is async and bounded: a
- * hung remote must not block the Fastify event loop that shares this process.
+ * remote. The header is scoped to `https://github.com/`, not global, so it
+ * cannot be replayed against another host. `GIT_TERMINAL_PROMPT=0` makes a
+ * rejected credential fail immediately instead of waiting for input on a
+ * server. The push is async and bounded: a hung remote must not block the
+ * Fastify event loop that shares this process.
  */
 export async function pushBranch(
   repoDir: string,
@@ -162,9 +181,14 @@ export async function pushBranch(
   assertRepoRoot(repoDir);
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   if (options.token) {
+    if (!isGithubHttpsRemote(options.remoteUrl)) {
+      throw new Error(
+        'refusing to push with a token to a remote that is not https://github.com/',
+      );
+    }
     const basic = Buffer.from(`x-access-token:${options.token}`).toString('base64');
     env.GIT_CONFIG_COUNT = '1';
-    env.GIT_CONFIG_KEY_0 = 'http.extraHeader';
+    env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraHeader';
     env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${basic}`;
   }
   try {

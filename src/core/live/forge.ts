@@ -1,4 +1,5 @@
 import { AppError } from '../../shared/errors';
+import { isGithubHttpsRemote } from '../git';
 import { liveRequest, readJson, redact } from './http';
 
 const DEFAULT_BASE_URL = 'https://api.github.com';
@@ -13,8 +14,10 @@ export interface ForgeGateInput {
 
 /**
  * The live forge runs only when the operator opted in, a credential exists, and
- * the repository carries a clone URL. A repository with only a local path has no
- * remote to push to, so it keeps the local-only path (spec §10.4).
+ * the repository carries an https GitHub clone URL. A repository with only a
+ * local path has no remote to push to, so it keeps the local-only path (spec
+ * §10.4). Any other host is rejected: the push would otherwise send the
+ * server-wide token to a URL an editor can choose.
  */
 export function forgePrEnabled(input: ForgeGateInput): boolean {
   return (
@@ -23,7 +26,8 @@ export function forgePrEnabled(input: ForgeGateInput): boolean {
     input.token.trim() !== '' &&
     typeof input.cloneUrl === 'string' &&
     input.cloneUrl.trim() !== '' &&
-    input.codeForge === 'GITHUB'
+    input.codeForge === 'GITHUB' &&
+    isGithubHttpsRemote(input.cloneUrl)
   );
 }
 
@@ -87,6 +91,17 @@ export async function openForgePr(input: OpenForgePrInput): Promise<ForgePr> {
   }
 
   if (response.status < 200 || response.status >= 300) {
+    // A crash between the provider creating the PR and the local commit leaves
+    // url=null; every retry then gets 422 "already exists". Adopt that PR
+    // instead of recording a permanent failure.
+    if (response.status === 422 && isAlreadyExists(response.body)) {
+      try {
+        const existing = await findExistingForgePr(input, baseUrl);
+        if (existing) return existing;
+      } catch {
+        // Fall through to the provider's 422 so the row records the real error.
+      }
+    }
     throw redactedFailure(
       new Error(
         `GitHub rejected the pull request with status ${response.status}${describeGithubError(response.body)}`,
@@ -110,6 +125,56 @@ export async function openForgePr(input: OpenForgePrInput): Promise<ForgePr> {
   if (typeof url !== 'string' || url === '') {
     throw new AppError('resource_unavailable', 'GitHub returned no pull request URL', 502);
   }
+  return { number, url };
+}
+
+const ALREADY_EXISTS = 'a pull request already exists';
+
+function isAlreadyExists(body: string): boolean {
+  try {
+    const parsed = JSON.parse(body) as GithubErrorResponse;
+    return (
+      typeof parsed.message === 'string' &&
+      parsed.message.toLowerCase().includes(ALREADY_EXISTS)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function findExistingForgePr(
+  input: OpenForgePrInput,
+  baseUrl: string,
+): Promise<ForgePr | null> {
+  const query = new URLSearchParams({
+    head: `${input.owner}:${input.branch}`,
+    state: 'all',
+  });
+  const response = await liveRequest({
+    url: `${baseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls?${query.toString()}`,
+    method: 'GET',
+    headers: {
+      authorization: `Bearer ${input.token}`,
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28',
+      'user-agent': 'factory-floor',
+    },
+  });
+  if (response.status < 200 || response.status >= 300) return null;
+  const payload = readJson<unknown>(response.body);
+  if (!Array.isArray(payload)) return null;
+  for (const entry of payload) {
+    const pr = toForgePr(entry);
+    if (pr) return pr;
+  }
+  return null;
+}
+
+function toForgePr(value: unknown): ForgePr | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { number, html_url: url } = value as Partial<PullRequestResponse>;
+  if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return null;
+  if (typeof url !== 'string' || url === '') return null;
   return { number, url };
 }
 

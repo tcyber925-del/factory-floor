@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,7 @@ import { auditLog, pullRequests } from '../../src/db/schema';
 import { EventBus } from '../../src/server/events';
 
 const START = '2026-01-01T00:00:00.000Z';
+const GITHUB_CLONE = 'https://github.com/acme/payments.git';
 
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -58,6 +59,27 @@ function sourceRepo(): { path: string; branch: string } {
   git(path, ['commit', '-m', 'feat: refund']);
   git(path, ['checkout', 'main']);
   return { path, branch: 'feature' };
+}
+
+/** Rewrites the GitHub clone URL to a local bare repo so pushes stay offline. */
+function routeGithubTo(sourcePath: string, target: string): void {
+  git(sourcePath, ['config', `url.file://${target}.insteadOf`, GITHUB_CLONE]);
+}
+
+/** A fake `git` that records the push environment instead of touching a remote. */
+function fakeGit(bin: string, log: string): void {
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh
+if [ "$1" = "rev-parse" ] && [ "$2" = "--show-toplevel" ]; then
+  pwd -P
+  exit 0
+fi
+printf '%s\\n%s\\n%s\\n' "$1" "$GIT_CONFIG_KEY_0" "$GIT_CONFIG_VALUE_0" > "${log}"
+exit 0
+`,
+    { mode: 0o755 },
+  );
 }
 
 function fixture(cloneUrl: string | null) {
@@ -155,7 +177,7 @@ describe('forge gate', () => {
     const base = {
       liveMode: true,
       token: 'ghp-test',
-      cloneUrl: 'https://github.com/acme/payments.git',
+      cloneUrl: GITHUB_CLONE,
       codeForge: 'GITHUB',
     };
     expect(forgePrEnabled(base)).toBe(true);
@@ -165,6 +187,25 @@ describe('forge gate', () => {
     expect(forgePrEnabled({ ...base, cloneUrl: null })).toBe(false);
     expect(forgePrEnabled({ ...base, cloneUrl: '   ' })).toBe(false);
     expect(forgePrEnabled({ ...base, codeForge: 'GITLAB' })).toBe(false);
+  });
+
+  it('rejects a clone URL that is not https on github.com', () => {
+    const base = {
+      liveMode: true,
+      token: 'ghp-test',
+      cloneUrl: GITHUB_CLONE,
+      codeForge: 'GITHUB',
+    };
+    expect(forgePrEnabled({ ...base, cloneUrl: 'http://github.com/acme/payments.git' })).toBe(false);
+    expect(forgePrEnabled({ ...base, cloneUrl: 'https://gitlab.com/acme/payments.git' })).toBe(false);
+    expect(
+      forgePrEnabled({ ...base, cloneUrl: 'https://github.com.evil.test/acme/payments.git' }),
+    ).toBe(false);
+    expect(forgePrEnabled({ ...base, cloneUrl: 'https://gist.github.com/acme/payments.git' })).toBe(
+      false,
+    );
+    expect(forgePrEnabled({ ...base, cloneUrl: '/tmp/remote.git' })).toBe(false);
+    expect(forgePrEnabled({ ...base, cloneUrl: 'not a url' })).toBe(false);
   });
 });
 
@@ -276,8 +317,9 @@ describe('pushBranch', () => {
   it('pushes the branch to the remote', async () => {
     const remote = bareRemote();
     const source = sourceRepo();
+    routeGithubTo(source.path, remote);
 
-    await pushBranch(source.path, source.branch, { remoteUrl: remote, token: 'ghp-test' });
+    await pushBranch(source.path, source.branch, { remoteUrl: GITHUB_CLONE, token: 'ghp-test' });
 
     expect(git(remote, ['rev-parse', '--verify', 'refs/heads/feature']).trim()).toHaveLength(40);
   });
@@ -285,10 +327,58 @@ describe('pushBranch', () => {
   it('throws a diagnosable error when the push fails', async () => {
     const source = sourceRepo();
     const missing = join(tempDir('wf-forge-missing-'), 'gone.git');
+    routeGithubTo(source.path, missing);
 
     await expect(
-      pushBranch(source.path, source.branch, { remoteUrl: missing, token: 'ghp-test' }),
+      pushBranch(source.path, source.branch, { remoteUrl: GITHUB_CLONE, token: 'ghp-test' }),
     ).rejects.toThrow(/git push of feature failed/);
+  });
+
+  it('refuses a token push to a non-GitHub or non-HTTPS remote', async () => {
+    const bin = tempDir('wf-forge-bin-');
+    const log = join(tempDir('wf-forge-log-'), 'push.log');
+    fakeGit(bin, log);
+    const source = sourceRepo();
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin}:${oldPath ?? ''}`;
+    try {
+      await expect(
+        pushBranch(source.path, 'feature', {
+          remoteUrl: 'http://github.com/acme/payments.git',
+          token: 'ghp-test',
+        }),
+      ).rejects.toThrow(/not https:\/\/github\.com/);
+      await expect(
+        pushBranch(source.path, 'feature', {
+          remoteUrl: 'https://gitlab.com/acme/payments.git',
+          token: 'ghp-test',
+        }),
+      ).rejects.not.toThrow(/ghp-test/);
+    } finally {
+      process.env.PATH = oldPath;
+    }
+    // The rejection happens before `git push` runs, so no header is sent.
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it('scopes the token header to github.com', async () => {
+    const bin = tempDir('wf-forge-bin-');
+    const log = join(tempDir('wf-forge-log-'), 'push.log');
+    fakeGit(bin, log);
+    const source = sourceRepo();
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin}:${oldPath ?? ''}`;
+    try {
+      await pushBranch(source.path, 'feature', { remoteUrl: GITHUB_CLONE, token: 'ghp-test' });
+    } finally {
+      process.env.PATH = oldPath;
+    }
+
+    const [command, key, value] = readFileSync(log, 'utf8').split('\n');
+    expect(command).toBe('push');
+    expect(key).toBe('http.https://github.com/.extraHeader');
+    expect(value).toMatch(/^Authorization: Basic /);
+    expect(value).not.toContain('ghp-test');
   });
 });
 
@@ -298,7 +388,7 @@ describe('openPr', () => {
     const remote = bareRemote();
     const fetchStub = vi.fn(async () => forgeResponse(7));
     vi.stubGlobal('fetch', fetchStub);
-    const { sqlite, db, events } = fixture(remote);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {
       factoryId: 'fac_1',
       requesterUserId: 'usr_1',
@@ -327,7 +417,8 @@ describe('openPr', () => {
   it('pushes before it opens the PR and records the forge number', async () => {
     const source = sourceRepo();
     const remote = bareRemote();
-    const { sqlite, db, events } = fixture(remote);
+    routeGithubTo(source.path, remote);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {
       factoryId: 'fac_1',
       requesterUserId: 'usr_1',
@@ -375,7 +466,8 @@ describe('openPr', () => {
   it('bumps to the next free local number when the forge number collides', async () => {
     const source = sourceRepo();
     const remote = bareRemote();
-    const { sqlite, db, events } = fixture(remote);
+    routeGithubTo(source.path, remote);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {
       factoryId: 'fac_1',
       requesterUserId: 'usr_1',
@@ -426,7 +518,7 @@ describe('openPr', () => {
     const remote = bareRemote();
     const fetchStub = vi.fn(async () => forgeResponse(7));
     vi.stubGlobal('fetch', fetchStub);
-    const { sqlite, db, events } = fixture(remote);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {
       factoryId: 'fac_1',
       requesterUserId: 'usr_1',
@@ -454,9 +546,10 @@ describe('openPr', () => {
   it('stops before the API call when the push fails and keeps the row DRAFT', async () => {
     const source = sourceRepo();
     const missing = join(tempDir('wf-forge-missing-'), 'gone.git');
+    routeGithubTo(source.path, missing);
     const fetchStub = vi.fn(async () => forgeResponse(7));
     vi.stubGlobal('fetch', fetchStub);
-    const { sqlite, db, events } = fixture(missing);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {
       factoryId: 'fac_1',
       requesterUserId: 'usr_1',
@@ -488,9 +581,64 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('adopts the existing PR when GitHub reports it already exists', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const fetchStub = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ message: 'A pull request already exists for acme:feature.' }),
+          { status: 422, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            { number: 9, html_url: 'https://github.com/acme/payments/pull/9' },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(fetchStub).toHaveBeenCalledTimes(2);
+    const lookup = fetchStub.mock.calls[1]![0] as string;
+    expect(lookup).toContain('/repos/acme/payments/pulls?');
+    expect(lookup).toContain('head=acme%3Afeature');
+    expect(lookup).toContain('state=all');
+    expect(pr.number).toBe(9);
+    expect(pr.url).toBe('https://github.com/acme/payments/pull/9');
+    expect(pr.status).toBe('DRAFT');
+    const forgeAudit = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'pull_request.forge_opened');
+    expect(forgeAudit).toHaveLength(1);
+    expect(JSON.parse(forgeAudit[0]!.detail!)).toMatchObject({ number: 9, forgeNumber: 9 });
+    sqlite.close();
+  });
+
   it('records a provider failure without fabricating a number', async () => {
     const source = sourceRepo();
     const remote = bareRemote();
+    routeGithubTo(source.path, remote);
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response(JSON.stringify({ message: 'Validation Failed' }), {
@@ -498,7 +646,7 @@ describe('openPr', () => {
         headers: { 'content-type': 'application/json' },
       })),
     );
-    const { sqlite, db, events } = fixture(remote);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {
       factoryId: 'fac_1',
       requesterUserId: 'usr_1',
@@ -523,9 +671,10 @@ describe('openPr', () => {
   it('does not open a second PR for a row that already has a forge URL', async () => {
     const source = sourceRepo();
     const remote = bareRemote();
+    routeGithubTo(source.path, remote);
     const fetchStub = vi.fn(async () => forgeResponse(7));
     vi.stubGlobal('fetch', fetchStub);
-    const { sqlite, db, events } = fixture(remote);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {
       factoryId: 'fac_1',
       requesterUserId: 'usr_1',

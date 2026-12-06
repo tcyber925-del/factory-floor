@@ -8,9 +8,9 @@ import { deriveKey } from '../core/crypto';
 import { seed } from '../core/seed';
 import { recoverStaleRuns } from '../core/runs';
 import { startWorker, stopWorker } from '../core/orchestrator';
-import { buildWorkerDeps } from '../core/orchestrator/worker';
 import { startScheduler } from '../core/scheduler';
 import { buildApp } from './app';
+import { buildServerWorkerDeps } from './worker-deps';
 
 try {
   loadEnvFile();
@@ -40,7 +40,7 @@ async function main() {
   // §9.1: fail runs left INPROGRESS by a previous crash before claiming new work.
   recoverStaleRuns(db, app.domainEvents, { timeoutMs: config.runTimeoutMs });
   // Use the shared builder so the live settings cannot drift from the routes.
-  const workerDeps = buildWorkerDeps({ db, events: app.domainEvents, config });
+  const workerDeps = buildServerWorkerDeps({ db, events: app.domainEvents, config });
   startWorker(workerDeps);
 
   // §11.4: fires due cron schedules. Stopped on shutdown so a test that starts
