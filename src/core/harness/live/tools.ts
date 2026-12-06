@@ -14,11 +14,10 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { commitAll } from '../../git';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { redact } from '../../live/http';
 import { binaryOnPath } from '../../live/probe';
-import { branchNameFor, primaryRepository } from '../../workspaces';
+import { branchNameFor, primaryRepository, repoPathFor } from '../../workspaces';
 import type { HarnessContext, PullRequestInput } from '../types';
 
 /** Spec §10.3: the tool loop is capped at 40 steps and 15 minutes per run. */
@@ -465,11 +464,31 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
-function git(workspace: string, args: string[]): string {
-  return execFileSync('git', args, {
+const SAFE_GIT_ARGS = [
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.pager=cat',
+] as const;
+
+function safeGitEnv(): NodeJS.ProcessEnv {
+  return {
+    ...buildChildEnv(process.env, {}),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+  };
+}
+
+function git(workspace: string, args: string[], input?: string): string {
+  return execFileSync('git', [...SAFE_GIT_ARGS, ...args], {
     cwd: workspace,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    input,
+    env: safeGitEnv(),
   });
 }
 
@@ -495,6 +514,24 @@ function currentBranch(workspace: string): string {
   } catch {
     return '';
   }
+}
+
+function commitWorkspace(workspace: string, message: string): string {
+  const top = git(workspace, ['rev-parse', '--show-toplevel']).trim();
+  if (resolve(top) !== resolve(workspace)) {
+    throw new ToolRefusal('Workspace is not a Git repository root.');
+  }
+  git(workspace, ['add', '-A']);
+  git(workspace, [
+    '-c',
+    'user.name=Warp Factory',
+    '-c',
+    'user.email=factory@localhost',
+    'commit',
+    '-m',
+    message,
+  ]);
+  return git(workspace, ['rev-parse', 'HEAD']).trim();
 }
 
 function walkFiles(root: string, start: string, max: number): string[] {
@@ -599,7 +636,7 @@ function worktreeGitDirs(workspace: string): WorktreeGitDirs | null {
   const dotGit = join(workspace, '.git');
   let info;
   try {
-    info = statSync(dotGit);
+    info = lstatSync(dotGit);
   } catch {
     return null;
   }
@@ -614,14 +651,21 @@ function worktreeGitDirs(workspace: string): WorktreeGitDirs | null {
   const raw = (match?.[1] ?? '').trim().replace(/^"|"$/g, '');
   if (raw === '') return null;
   const gitDir = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
-  let commonDir = gitDir;
+  const marker = `${sep}.git${sep}worktrees${sep}`;
+  const markerIndex = gitDir.indexOf(marker);
+  if (markerIndex <= 0) return null;
+  const commonDir = gitDir.slice(0, markerIndex + `${sep}.git`.length);
+  const worktreeId = gitDir.slice(markerIndex + marker.length);
+  if (worktreeId === '' || worktreeId === '.' || worktreeId === '..' || worktreeId.includes(sep)) {
+    return null;
+  }
   try {
     const rel = readFileSync(join(gitDir, 'commondir'), 'utf8').trim();
-    if (rel !== '') commonDir = resolve(gitDir, rel);
+    // `commondir` is workspace-writable metadata; it may only agree with the
+    // path-derived common dir. A rewritten value must not redirect the bind.
+    if (rel !== '' && resolve(gitDir, rel) !== commonDir) return null;
   } catch {
-    const marker = `${sep}.git${sep}worktrees${sep}`;
-    const index = gitDir.indexOf(marker);
-    if (index > 0) commonDir = gitDir.slice(0, index + `${sep}.git`.length);
+    // The path derivation is authoritative when commondir is absent.
   }
   return { gitDir, commonDir };
 }
@@ -642,21 +686,104 @@ function realDirectory(path: string): string | null {
  * such as `git commit`, must use the commit tool instead of `run_command`.
  * The whole repository root is never bound.
  */
-function gitSandboxArgs(workspace: string): string[] {
+function gitSandboxArgs(workspace: string, repoDir?: string): string[] {
   const dirs = worktreeGitDirs(workspace);
   if (!dirs) return [];
   const root = resolve(workspace);
   const inside = (path: string) => path === root || path.startsWith(root + sep);
-  const args: string[] = [];
   const commonSource = realDirectory(dirs.commonDir);
   const gitSource = realDirectory(dirs.gitDir);
-  if (commonSource && dirs.commonDir !== dirs.gitDir && !inside(dirs.commonDir)) {
+  if (!commonSource || !gitSource) return [];
+  if (basename(commonSource) !== '.git') return [];
+  const worktreesRoot = join(commonSource, 'worktrees');
+  const worktreeRel = relative(worktreesRoot, gitSource);
+  if (
+    worktreeRel === '' ||
+    worktreeRel === '..' ||
+    worktreeRel.startsWith(`..${sep}`) ||
+    isAbsolute(worktreeRel) ||
+    worktreeRel.includes(sep)
+  ) {
+    return [];
+  }
+  if (repoDir) {
+    const expectedCommon = realDirectory(join(resolve(repoDir), '.git'));
+    if (!expectedCommon || expectedCommon !== commonSource) return [];
+  }
+  const args: string[] = [];
+  if (commonSource !== gitSource && !inside(dirs.commonDir)) {
     args.push('--ro-bind', commonSource, dirs.commonDir);
   }
-  if (gitSource && !inside(dirs.gitDir)) {
+  if (!inside(dirs.gitDir)) {
     args.push('--bind', gitSource, dirs.gitDir);
   }
   return args;
+}
+
+/** The data dir implied by `<dataDir>/workspaces/<runId>`, when it matches. */
+function inferDataDir(workspace: string): string | null {
+  const parent = dirname(workspace);
+  return basename(parent) === 'workspaces' ? dirname(parent) : null;
+}
+
+/** The primary repository path from trusted context, when it can be derived. */
+function trustedRepoDir(ctx: HarnessContext): string | undefined {
+  const primary = primaryRepository(ctx.repositories);
+  if (!primary) return undefined;
+  if (primary.localPath) return primary.localPath;
+  const dataDir = inferDataDir(ctx.workspace);
+  return dataDir ? repoPathFor(primary, dataDir) : undefined;
+}
+
+/**
+ * Host Git tools read `.git` directly, so a sandboxed command must not be able
+ * to redirect them to an arbitrary gitdir. Accept a normal checkout or a
+ * structurally valid worktree, and require it to belong to the expected repo.
+ */
+function assertTrustedWorkspaceGit(workspace: string, repoDir?: string): void {
+  const dotGit = join(workspace, '.git');
+  let info;
+  try {
+    info = lstatSync(dotGit);
+  } catch {
+    throw new ToolRefusal('Refusing to use a workspace without a .git entry.');
+  }
+  if (info.isDirectory()) {
+    if (repoDir) {
+      const expected = realDirectory(join(resolve(repoDir), '.git'));
+      const actual = realDirectory(dotGit);
+      if (!expected || actual !== expected) {
+        throw new ToolRefusal('Refusing to use an untrusted .git directory.');
+      }
+    }
+    return;
+  }
+  if (!info.isFile()) {
+    throw new ToolRefusal('Refusing to use an untrusted .git entry.');
+  }
+  const dirs = worktreeGitDirs(workspace);
+  if (!dirs) throw new ToolRefusal('Refusing to use an untrusted .git entry.');
+  const commonSource = realDirectory(dirs.commonDir);
+  const gitSource = realDirectory(dirs.gitDir);
+  if (!commonSource || !gitSource || basename(commonSource) !== '.git') {
+    throw new ToolRefusal('Refusing to use an untrusted .git entry.');
+  }
+  const worktreeRel = relative(join(commonSource, 'worktrees'), gitSource);
+  if (
+    worktreeRel === '' ||
+    worktreeRel === '..' ||
+    worktreeRel.startsWith(`..${sep}`) ||
+    isAbsolute(worktreeRel) ||
+    worktreeRel.includes(sep)
+  ) {
+    throw new ToolRefusal('Refusing to use an untrusted .git entry.');
+  }
+  if (repoDir) {
+    const expectedCommon = realDirectory(join(resolve(repoDir), '.git'));
+    if (!expectedCommon || expectedCommon !== commonSource) {
+      throw new ToolRefusal('Refusing to use an untrusted .git entry.');
+    }
+  }
 }
 
 /** A private HOME is fine only when it is not already inside the writable workspace. */
@@ -681,6 +808,7 @@ export function buildSandboxCommand(
   workspace: string,
   command: string,
   home?: string,
+  repoDir?: string,
 ): SandboxCommand {
   const args = ['--die-with-parent', '--unshare-all', '--new-session'];
   for (const path of readOnlySystemPaths()) args.push('--ro-bind-try', path, path);
@@ -692,7 +820,7 @@ export function buildSandboxCommand(
     const nvmSource = realDirectory(nvmDir);
     if (nvmSource) args.push('--ro-bind', nvmSource, nvmDir);
   }
-  args.push(...gitSandboxArgs(workspace));
+  args.push(...gitSandboxArgs(workspace, repoDir));
   args.push('--bind', workspace, workspace, '--chdir', workspace, 'bash', '-c', command);
   return { file: 'bwrap', args };
 }
@@ -709,7 +837,7 @@ function runShell(
 
   if (sandbox === 'auto') {
     if (!findSandboxBackend()) return Promise.resolve({ ok: false, output: NO_SANDBOX_REASON });
-    const built = buildSandboxCommand(ctx.workspace, command, env.HOME);
+    const built = buildSandboxCommand(ctx.workspace, command, env.HOME, trustedRepoDir(ctx));
     file = built.file;
     args = built.args;
   }
@@ -769,6 +897,7 @@ export function createLiveToolSession(
   const commandTimeoutMs = options.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
   const sandboxMode = resolveSandboxMode(options.sandbox);
   const primary = primaryRepository(ctx.repositories);
+  const repoDir = trustedRepoDir(ctx);
   const baseBranch = ctx.run.baseBranch ?? primary?.defaultBranch ?? 'main';
   const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
   const initialBranch =
@@ -856,18 +985,14 @@ export function createLiveToolSession(
 
         case 'apply_patch': {
           requireWritable();
+          assertTrustedWorkspaceGit(ctx.workspace, repoDir);
           const patch = requireString(args, 'patch');
           if (patchTouchesSymlink(patch)) {
             throw new ToolRefusal('Refusing a patch that creates or changes a symlink.');
           }
           for (const path of patchPaths(patch)) resolveInsideWorkspace(ctx.workspace, path);
           try {
-            execFileSync('git', ['apply', '--whitespace=nowarn', '-'], {
-              cwd: ctx.workspace,
-              input: patch,
-              encoding: 'utf8',
-              stdio: ['pipe', 'pipe', 'pipe'],
-            });
+            git(ctx.workspace, ['apply', '--whitespace=nowarn', '-'], patch);
             return { ok: true, output: 'Patch applied.' };
           } catch (error) {
             return { ok: false, output: errorText(error) };
@@ -930,9 +1055,11 @@ export function createLiveToolSession(
         }
 
         case 'git_status':
+          assertTrustedWorkspaceGit(ctx.workspace, repoDir);
           return gitOutcome(ctx.workspace, ['status', '--porcelain=v1']);
 
         case 'git_diff': {
+          assertTrustedWorkspaceGit(ctx.workspace, repoDir);
           const base = optionalString(args, 'base');
           if (base !== undefined && (!/^[A-Za-z0-9._/-]+$/.test(base) || base.startsWith('-'))) {
             throw new ToolRefusal(`Invalid base revision: ${base}`);
@@ -944,12 +1071,14 @@ export function createLiveToolSession(
         }
 
         case 'git_log': {
+          assertTrustedWorkspaceGit(ctx.workspace, repoDir);
           const limit = clamp(optionalNumber(args, 'limit') ?? 10, 1, 50);
           return gitOutcome(ctx.workspace, ['log', '--oneline', `-n${limit}`]);
         }
 
         case 'create_branch': {
           requireWritable();
+          assertTrustedWorkspaceGit(ctx.workspace, repoDir);
           const name = requireString(args, 'name');
           if (name.startsWith('-') || name === baseBranch || name === 'main' || name === 'master') {
             throw new ToolRefusal(`Refusing to create branch ${JSON.stringify(name)}.`);
@@ -966,9 +1095,14 @@ export function createLiveToolSession(
 
         case 'commit': {
           requireWritable();
+          assertTrustedWorkspaceGit(ctx.workspace, repoDir);
+          const branch = currentBranch(ctx.workspace);
+          if (branch === '' || branch === 'main' || branch === 'master' || branch !== state.branch) {
+            throw new ToolRefusal(`Refusing to commit on branch ${branch || '(detached HEAD)'}.`);
+          }
           const message = requireString(args, 'message');
           try {
-            state.commitSha = commitAll(ctx.workspace, message);
+            state.commitSha = commitWorkspace(ctx.workspace, message);
             state.branch = currentBranch(ctx.workspace) || state.branch;
             return { ok: true, output: `Committed ${state.commitSha}` };
           } catch (error) {

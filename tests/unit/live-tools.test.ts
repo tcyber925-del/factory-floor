@@ -655,7 +655,7 @@ describe('live tool set', () => {
 
     const gitDir = resolve(worktree, git(worktree, 'rev-parse', '--git-dir').trim());
     const commonDir = resolve(worktree, git(worktree, 'rev-parse', '--git-common-dir').trim());
-    const command = buildSandboxCommand(worktree, 'echo hi', '/home/test');
+    const command = buildSandboxCommand(worktree, 'echo hi', '/home/test', repo);
 
     const commonIndex = command.args.findIndex(
       (arg, index) =>
@@ -681,6 +681,110 @@ describe('live tool set', () => {
     );
     expect(workspaceIndex).toBeGreaterThan(-1);
     expect(command.args).not.toContain(repo);
+  });
+
+  it('does not mount arbitrary host paths from a poisoned .git file', () => {
+    const poisoned = join(root, 'poisoned-workspace');
+    mkdirSync(poisoned);
+    writeFileSync(join(poisoned, '.git'), 'gitdir: /\n');
+    const command = buildSandboxCommand(poisoned, 'echo hi');
+    expect(command.args.filter((arg) => arg === '--bind')).toHaveLength(1);
+    expect(command.args.filter((arg) => arg === '--ro-bind')).toHaveLength(0);
+  });
+
+  it('does not mount a worktree whose commondir is rewritten outside the repo', () => {
+    const repo = join(root, 'commondir-repo');
+    const worktree = join(root, 'commondir-worktree');
+    mkdirSync(repo);
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test');
+    writeFileSync(join(repo, 'README.md'), '# repo\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'init');
+    git(repo, 'worktree', 'add', '-b', 'feature', worktree);
+    const gitDir = resolve(worktree, git(worktree, 'rev-parse', '--git-dir').trim());
+    writeFileSync(join(gitDir, 'commondir'), '/\n');
+    const command = buildSandboxCommand(worktree, 'echo hi', undefined, repo);
+    expect(command.args.filter((arg) => arg === '--bind')).toHaveLength(1);
+    expect(command.args.filter((arg) => arg === '--ro-bind')).toHaveLength(0);
+  });
+
+  it('does not mount a worktree gitdir outside the expected repository', () => {
+    const repoA = join(root, 'repo-a');
+    const worktreeA = join(root, 'worktree-a');
+    const repoB = join(root, 'repo-b');
+    const worktreeB = join(root, 'worktree-b');
+    for (const [repo, worktree, branch] of [
+      [repoA, worktreeA, 'feature-a'],
+      [repoB, worktreeB, 'feature-b'],
+    ] as const) {
+      mkdirSync(repo);
+      git(repo, 'init', '-b', 'main');
+      git(repo, 'config', 'user.email', 'test@example.com');
+      git(repo, 'config', 'user.name', 'Test');
+      writeFileSync(join(repo, 'README.md'), '# repo\n');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-m', 'init');
+      git(repo, 'worktree', 'add', '-b', branch, worktree);
+    }
+    const gitDirB = resolve(worktreeB, git(worktreeB, 'rev-parse', '--git-dir').trim());
+    writeFileSync(join(worktreeA, '.git'), `gitdir: ${gitDirB}\n`);
+    const command = buildSandboxCommand(worktreeA, 'echo hi', undefined, repoA);
+    expect(command.args.filter((arg) => arg === '--bind')).toHaveLength(1);
+    expect(command.args.filter((arg) => arg === '--ro-bind')).toHaveLength(0);
+  });
+
+  it('refuses host git tools when .git is replaced with an arbitrary path', async () => {
+    const session = createSession(baseContext(workspace));
+    rmSync(join(workspace, '.git'), { recursive: true, force: true });
+    writeFileSync(join(workspace, '.git'), 'gitdir: /\n');
+    const result = await session.execute('git_status', {});
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('untrusted');
+  });
+
+  it('refuses to commit when a writable worktree HEAD is rewritten to main', async () => {
+    const repo = join(root, 'commit-repo');
+    const worktree = join(root, 'commit-worktree');
+    mkdirSync(repo);
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test');
+    writeFileSync(join(repo, 'README.md'), '# repo\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'init');
+    const mainSha = git(repo, 'rev-parse', 'HEAD').trim();
+    git(repo, 'worktree', 'add', '-b', 'feature', worktree);
+    const gitDir = resolve(worktree, git(worktree, 'rev-parse', '--git-dir').trim());
+    const ctx = baseContext(worktree, {
+      repositories: [{ ...baseContext(worktree).repositories[0]!, localPath: repo }],
+    });
+    const session = createSession(ctx);
+    writeFileSync(join(gitDir, 'HEAD'), 'ref: refs/heads/main\n');
+    const result = await session.execute('commit', { message: 'should not commit' });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('Refusing to commit');
+    expect(git(repo, 'rev-parse', 'refs/heads/main').trim()).toBe(mainSha);
+  });
+
+  it('runs host git status in a valid worktree', async () => {
+    const repo = join(root, 'status-repo');
+    const worktree = join(root, 'status-worktree');
+    mkdirSync(repo);
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test');
+    writeFileSync(join(repo, 'README.md'), '# repo\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'init');
+    git(repo, 'worktree', 'add', '-b', 'feature', worktree);
+    const ctx = baseContext(worktree, {
+      repositories: [{ ...baseContext(worktree).repositories[0]!, localPath: repo }],
+    });
+    const session = createSession(ctx);
+    const result = await session.execute('git_status', {});
+    expect(result.ok).toBe(true);
   });
 
   it('mounts /opt and nvm read-only only when they exist', () => {
