@@ -95,9 +95,15 @@ export async function openForgePr(input: OpenForgePrInput): Promise<ForgePr> {
     );
   }
 
-  const payload = readJson<PullRequestResponse>(response.body);
-  const number = payload.number;
-  const url = payload.html_url;
+  const payload = readJson<unknown>(response.body);
+  if (typeof payload !== 'object' || payload === null) {
+    throw new AppError(
+      'resource_unavailable',
+      'GitHub returned an unexpected pull request payload',
+      502,
+    );
+  }
+  const { number, html_url: url } = payload as Partial<PullRequestResponse>;
   if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) {
     throw new AppError('resource_unavailable', 'GitHub returned no pull request number', 502);
   }

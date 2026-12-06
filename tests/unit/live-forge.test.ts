@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { createWorkItem } from '../../src/core/work-items';
+import { newId, uuid } from '../../src/core/ids';
 import { openPr } from '../../src/core/pull-requests';
 import { forgePrEnabled, openForgePr } from '../../src/core/live/forge';
 import { pushBranch } from '../../src/core/git';
@@ -245,25 +246,49 @@ describe('openForgePr', () => {
       await server.close();
     }
   });
+
+  it('rejects a 2xx body that is not a pull request object', async () => {
+    const server = await stubServer((_request, response) => {
+      response.writeHead(201, { 'content-type': 'application/json' });
+      response.end('null');
+    });
+    try {
+      await expect(
+        openForgePr({
+          owner: 'acme',
+          repo: 'payments',
+          branch: 'feature',
+          baseBranch: 'main',
+          title: 'Add refunds',
+          body: '',
+          draft: true,
+          token: 'ghp-test',
+          baseUrl: server.baseUrl,
+        }),
+      ).rejects.toThrow(/unexpected pull request payload/);
+    } finally {
+      await server.close();
+    }
+  });
 });
 
 describe('pushBranch', () => {
-  it('pushes the branch to the remote', () => {
+  it('pushes the branch to the remote', async () => {
     const remote = bareRemote();
     const source = sourceRepo();
 
-    pushBranch(source.path, source.branch, { remoteUrl: remote, token: 'ghp-test' });
+    await pushBranch(source.path, source.branch, { remoteUrl: remote, token: 'ghp-test' });
 
     expect(git(remote, ['rev-parse', '--verify', 'refs/heads/feature']).trim()).toHaveLength(40);
   });
 
-  it('throws a diagnosable error when the push fails', () => {
+  it('throws a diagnosable error when the push fails', async () => {
     const source = sourceRepo();
     const missing = join(tempDir('wf-forge-missing-'), 'gone.git');
 
-    expect(() =>
+    await expect(
       pushBranch(source.path, source.branch, { remoteUrl: missing, token: 'ghp-test' }),
-    ).toThrow(/git push of feature failed/);
+    ).rejects.toThrow(/git push of feature failed/);
   });
 });
 
@@ -359,8 +384,8 @@ describe('openPr', () => {
     });
     db.insert(pullRequests)
       .values({
-        id: 'pr_existing',
-        uid: 'pr-existing',
+        id: newId.pullRequest(),
+        uid: uuid(),
         factoryId: 'fac_1',
         workItemId: item.id,
         runId: null,
@@ -393,6 +418,36 @@ describe('openPr', () => {
       .all()
       .filter((row) => row.action === 'pull_request.forge_opened');
     expect(JSON.parse(forgeAudit[0]!.detail!)).toMatchObject({ number: 6, forgeNumber: 5 });
+    sqlite.close();
+  });
+
+  it('keeps a benchmark trial local and never calls the forge', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(remote);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Benchmark trial',
+      prompt: 'Measure it',
+      sourceRef: { benchmarkRunId: 'bm_test' },
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(pr.url).toBeNull();
+    expect(pr.status).toBe('DRAFT');
+    expect(() => git(remote, ['rev-parse', '--verify', 'refs/heads/feature'])).toThrow();
+    const actions = db.select().from(auditLog).all().map((row) => row.action);
+    expect(actions.some((action) => action.startsWith('pull_request.forge_'))).toBe(false);
     sqlite.close();
   });
 

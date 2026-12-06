@@ -696,7 +696,7 @@ export async function createProposal(
   });
   // `publishForgePr` publishes its own update when it changes the row; the
   // local-create event is only needed when the forge path did not run.
-  if (forged === created.pr) {
+  if (!forged.published) {
     events.publish({
       type: 'pr.updated',
       factoryId: current.factoryId,

@@ -20,6 +20,7 @@ import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { forgePrEnabled, openForgePr } from './live/forge';
 import { redact } from './live/http';
+import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
 import type { EventPublisher } from './work-items';
 
 function toDto(row: typeof pullRequests.$inferSelect): PullRequestDto {
@@ -258,6 +259,12 @@ export interface ForgeSettings {
   baseUrl?: string;
 }
 
+export interface ForgePublication {
+  pr: PullRequestDto;
+  /** True when this call published its own `pr.updated` event. */
+  published: boolean;
+}
+
 /**
  * Creates the local PR row, then pushes and opens the forge PR when live mode,
  * a token, and a clone URL are all present (spec §10.4). The network work runs
@@ -270,7 +277,8 @@ export async function openPr(
   forge: ForgeSettings,
 ): Promise<PullRequestDto> {
   const pr = openLocalPr(db, events, input);
-  return publishForgePr(db, events, pr, forge);
+  const result = await publishForgePr(db, events, pr, forge);
+  return result.pr;
 }
 
 /**
@@ -279,21 +287,23 @@ export async function openPr(
  *
  * Never throws. A push or provider failure is recorded on the row (a `checks`
  * entry) and in the audit log, and the row stays as it was — a failed forge must
- * not fabricate a number or fail the run (design D2).
+ * not fabricate a number or fail the run (design D2). Benchmark trials keep
+ * their local row but never reach the forge: a measurement sample is not
+ * delivery work.
  */
 export async function publishForgePr(
   db: Db,
   events: EventPublisher,
   pr: PullRequestDto,
   forge: ForgeSettings,
-): Promise<PullRequestDto> {
-  if (pr.url !== null) return pr;
+): Promise<ForgePublication> {
+  if (pr.url !== null) return { pr, published: false };
   const repository = db
     .select()
     .from(repositories)
     .where(eq(repositories.id, pr.repositoryId))
     .get();
-  if (!repository) return pr;
+  if (!repository) return { pr, published: false };
   if (
     !forgePrEnabled({
       liveMode: forge.liveMode,
@@ -302,23 +312,33 @@ export async function publishForgePr(
       codeForge: repository.codeForge,
     })
   ) {
-    return pr;
+    return { pr, published: false };
   }
+  const workItem = db.select().from(workItems).where(eq(workItems.id, pr.workItemId)).get();
+  if (isBenchmarkWorkItem(workItem?.sourceRef)) return { pr, published: false };
+
   const token = forge.githubToken!;
+  const secrets = [token, repository.cloneUrl];
   if (!forge.repoDir) {
-    return recordForgeFailure(
-      db,
-      events,
-      pr,
-      'the local repository checkout is not available',
-      token,
-    );
+    return {
+      pr: recordForgeFailure(
+        db,
+        events,
+        pr,
+        'the local repository checkout is not available',
+        secrets,
+      ),
+      published: true,
+    };
   }
 
   try {
-    pushBranch(forge.repoDir, pr.branch, { remoteUrl: repository.cloneUrl!, token });
+    await pushBranch(forge.repoDir, pr.branch, { remoteUrl: repository.cloneUrl!, token });
   } catch (error) {
-    return recordForgeFailure(db, events, pr, `push failed: ${errorMessage(error)}`, token);
+    return {
+      pr: recordForgeFailure(db, events, pr, `push failed: ${errorMessage(error)}`, secrets),
+      published: true,
+    };
   }
 
   let opened: { number: number; url: string };
@@ -335,16 +355,19 @@ export async function publishForgePr(
       baseUrl: forge.baseUrl,
     });
   } catch (error) {
-    return recordForgeFailure(
-      db,
-      events,
-      pr,
-      `pull request creation failed: ${errorMessage(error)}`,
-      token,
-    );
+    return {
+      pr: recordForgeFailure(
+        db,
+        events,
+        pr,
+        `pull request creation failed: ${errorMessage(error)}`,
+        secrets,
+      ),
+      published: true,
+    };
   }
 
-  return recordForgeSuccess(db, events, pr, opened);
+  return { pr: recordForgeSuccess(db, events, pr, opened), published: true };
 }
 
 function errorMessage(error: unknown): string {
@@ -356,9 +379,9 @@ function recordForgeFailure(
   events: EventPublisher,
   pr: PullRequestDto,
   reason: string,
-  token: string,
+  secrets: Array<string | undefined | null>,
 ): PullRequestDto {
-  const message = redact(reason, [token]);
+  const message = redact(reason, secrets);
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
     if (!row) return;

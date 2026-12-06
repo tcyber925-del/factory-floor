@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, type ExecFileOptions } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -151,9 +151,14 @@ export interface PushBranchOptions {
  * The token travels in `GIT_CONFIG_*` environment variables, not in argv or the
  * remote configuration, so it never appears in `ps` output or a persisted
  * remote. `GIT_TERMINAL_PROMPT=0` makes a rejected credential fail immediately
- * instead of waiting for input on a server.
+ * instead of waiting for input on a server. The push is async and bounded: a
+ * hung remote must not block the Fastify event loop that shares this process.
  */
-export function pushBranch(repoDir: string, branch: string, options: PushBranchOptions): void {
+export async function pushBranch(
+  repoDir: string,
+  branch: string,
+  options: PushBranchOptions,
+): Promise<void> {
   assertRepoRoot(repoDir);
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   if (options.token) {
@@ -163,14 +168,22 @@ export function pushBranch(repoDir: string, branch: string, options: PushBranchO
     env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${basic}`;
   }
   try {
-    execFileSync(
-      'git',
-      ['push', options.remoteUrl, `refs/heads/${branch}:refs/heads/${branch}`],
-      { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env },
-    );
+    await runAsync('git', ['push', options.remoteUrl, `refs/heads/${branch}:refs/heads/${branch}`], {
+      cwd: repoDir,
+      encoding: 'utf8',
+      env,
+      timeout: 120_000,
+      killSignal: 'SIGKILL',
+    });
   } catch (error) {
     throw new Error(`git push of ${branch} failed${describeGitFailure(error)}`);
   }
+}
+
+function runAsync(file: string, args: string[], options: ExecFileOptions): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, options, (error) => (error ? reject(error) : resolve()));
+  });
 }
 
 function describeGitFailure(error: unknown): string {
