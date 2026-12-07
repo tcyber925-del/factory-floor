@@ -4,7 +4,9 @@ import { runs } from '../../src/db/schema';
 import { createWorkItem } from '../../src/core/work-items';
 import { enqueueRun, finishRun } from '../../src/core/runs';
 import { recordRunEvent } from '../../src/core/run-events';
-import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+import { buildWorkerDeps } from '../../src/core/orchestrator/worker';
+import { runOnce } from '../../src/core/orchestrator';
+import { closeApp, loginAs, makeApp, testConfig, type TestContext } from './helpers';
 
 const PAYMENTS = 'fac_demo_payments';
 const DOCS = 'fac_demo_docs';
@@ -251,6 +253,52 @@ describe('run routes', () => {
       payload: { prompt: 'try again' },
     });
     expect(response.statusCode).toBe(409);
+  });
+
+  it('fails a run whose live harness is unavailable with an error event, not a thrown exception', async () => {
+    const item = createWorkItem(ctx.db, {
+      factoryId: PAYMENTS,
+      requesterUserId: 'usr_sam',
+      title: 'Live run',
+      prompt: 'Do the live work',
+    });
+    ctx.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    const run = enqueueRun(ctx.db, ctx.events, {
+      factoryId: PAYMENTS,
+      workItemId: item.id,
+      agentId: agentId(PAYMENTS, 'IMPLEMENT'),
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+      harness: 'openai',
+    });
+    const deps = buildWorkerDeps({
+      db: ctx.db,
+      events: ctx.events,
+      config: testConfig(ctx.dataDir),
+    });
+    // Resolving (not rejecting) is the point: an escaping exception would leave
+    // the run INPROGRESS and hold the worker's single execution slot.
+    const finished = await runOnce(deps);
+    expect(finished?.status).toBe('FAILED');
+
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/runs/${run.uid}`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as {
+      run: { status: string };
+      events: { type: string; title: string }[];
+    };
+    expect(body.run.status).toBe('FAILED');
+    expect(body.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'error', title: 'Harness unavailable' }),
+      ]),
+    );
   });
 
   it('returns 404 for an unknown run', async () => {

@@ -295,6 +295,30 @@ describe('orchestrator worker', () => {
     expect(row.status).toBe('FAILED');
   });
 
+  it('an unavailable live harness fails with an error event instead of throwing out of the worker', async () => {
+    const item = makeItem();
+    f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+      harness: 'openai',
+    });
+    // A rejection here would escape `runOnce` and leave the run INPROGRESS.
+    const run = await runOnce(f.deps);
+    expect(run!.status).toBe('FAILED');
+    const error = f.db
+      .select()
+      .from(runEvents)
+      .all()
+      .find((row) => row.runId === run!.id && row.type === 'error');
+    expect(error?.title).toBe('Harness unavailable');
+    expect(run!.error).toBeTruthy();
+  });
+
   it('cancels a run that was cancelled before it started', async () => {
     const item = makeItem();
     const run = enqueueRun(f.db, f.events, {

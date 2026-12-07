@@ -313,7 +313,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     emit,
   } = input;
 
-  const harness = getHarness(run.harness ?? agent.harness);
+  const harness = getHarness(run.harness ?? agent.harness, { liveMode: deps.liveMode === true });
   const availability = await harness.isAvailable();
   if (!availability.available) {
     await emit({ type: 'error', title: 'Harness unavailable', detail: availability.reason ?? '' });
