@@ -12,6 +12,11 @@ import type { RunStage } from '../../src/shared/types';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const API_KEY = 'sk-ant-test-secret';
+const FACTORY_ID = 'fac_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+const FACTORY_UID = '22222222-2222-4222-8222-222222222222';
+const WORK_ITEM_ID = 'wi_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+const AGENT_ID = 'agt_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+const RUN_ID = 'run_01ARZ3NDEKTSV4RRFFQ69G5FAV';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -29,12 +34,12 @@ function config(overrides: Partial<AnthropicConfig> = {}): AnthropicConfig {
 function baseContext(workspace: string, overrides: Partial<HarnessContext> = {}): HarnessContext {
   const base: HarnessContext = {
     run: {
-      id: 'run_01J9Z8Y7X6W5V4T3S2R1Q0P9M8',
+      id: RUN_ID,
       uid: '11111111-1111-4111-8111-111111111111',
-      factoryId: 'fac_1',
-      workItemId: 'wi_1',
+      factoryId: FACTORY_ID,
+      workItemId: WORK_ITEM_ID,
       parentRunId: null,
-      agentId: 'agt_1',
+      agentId: AGENT_ID,
       title: 'Add a file',
       prompt: 'Add src/added.ts',
       stage: 'IMPLEMENT',
@@ -62,10 +67,10 @@ function baseContext(workspace: string, overrides: Partial<HarnessContext> = {})
       updatedAt: NOW,
     },
     workItem: {
-      id: 'wi_1',
+      id: WORK_ITEM_ID,
       uid: 'abcdef12-0000-4000-8000-000000000000',
-      factoryId: 'fac_1',
-      factoryUid: 'factory-1',
+      factoryId: FACTORY_ID,
+      factoryUid: FACTORY_UID,
       factoryName: 'Payments',
       title: 'Add a file',
       prompt: 'Add src/added.ts',
@@ -81,16 +86,16 @@ function baseContext(workspace: string, overrides: Partial<HarnessContext> = {})
       completedAt: null,
     },
     factory: {
-      id: 'fac_01J9Z8Y7X6W5V4T3S2R1Q0P9M8',
-      uid: '22222222-2222-4222-8222-222222222222',
+      id: FACTORY_ID,
+      uid: FACTORY_UID,
       name: 'Payments',
       alias: 'payments',
       settings: {},
     },
     agent: {
-      id: 'agt_01J9Z8Y7X6W5V4T3S2R1Q0P9M8',
+      id: AGENT_ID,
       uid: '33333333-3333-4333-8333-333333333333',
-      factoryId: 'fac_1',
+      factoryId: FACTORY_ID,
       name: 'implementer',
       displayName: 'Implementer',
       agentType: 'IMPLEMENT',
@@ -113,7 +118,7 @@ function baseContext(workspace: string, overrides: Partial<HarnessContext> = {})
     repositories: [
       {
         id: 'repo_1',
-        factoryId: 'fac_1',
+        factoryId: FACTORY_ID,
         owner: 'acme',
         name: 'payments',
         codeForge: 'GITHUB',
@@ -462,6 +467,48 @@ describe('anthropic harness', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('aborts an in-flight provider request when the run is cancelled', async () => {
+    const controller = new AbortController();
+    let requestSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+      requestSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        const onAbort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        if (init?.signal?.aborted) onAbort();
+        else init?.signal?.addEventListener('abort', onAbort, { once: true });
+        controller.abort();
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await new AnthropicHarness({
+      config: config(),
+      baseUrl: 'https://anthropic.test/v1',
+    }).run(baseContext(workspace, { signal: controller.signal }));
+
+    expect(requestSignal).toBeInstanceOf(AbortSignal);
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('aborted');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails a response truncated at max_tokens instead of reporting success', async () => {
+    stubFetch([
+      {
+        status: 200,
+        body: JSON.stringify({ content: [text('Partial answer')], stop_reason: 'max_tokens' }),
+      },
+    ]);
+
+    const result = await new AnthropicHarness({
+      config: config(),
+      baseUrl: 'https://anthropic.test/v1',
+    }).run(stageContext(workspace, 'REVIEW'));
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('max_tokens');
+  });
+
   it('redacts a ctx.secrets value echoed through a tool result and artifact', async () => {
     const secret = 'ctx-secret-value-123';
     const requests = stubFetch([
@@ -523,7 +570,7 @@ describe('anthropic harness', () => {
     expect(requests[0]?.body?.system).toContain('TRIAGE run');
   });
 
-  it.each(['REVIEW', 'VERIFY'] as const)(
+  it.each(['SPEC', 'REVIEW', 'VERIFY'] as const)(
     'succeeds a %s run without a commit',
     async (stage) => {
       const requests = stubFetch([message([text(`${stage} complete.`)])]);

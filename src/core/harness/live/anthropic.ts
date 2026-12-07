@@ -76,6 +76,7 @@ interface MessagesRequestMessage {
 
 interface MessagesResponse {
   content?: unknown;
+  stop_reason?: unknown;
   usage?: { input_tokens?: unknown; output_tokens?: unknown };
 }
 
@@ -226,18 +227,30 @@ export class AnthropicHarness implements Harness {
       return failed('ANTHROPIC_MODEL is not set; configure it to run the Anthropic harness.');
     }
 
-    const emit = async (event: HarnessEvent) => {
-      await ctx.emit({ ...event, payload: { ...event.payload, harness: 'anthropic' } });
-    };
-    const tools = createLiveToolSession(
-      { ...ctx, emit },
-      { ...this.options.toolOptions, redactionValues: secretValues(config) },
-    );
     const baseUrl = (this.options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
     const maxSteps = this.options.maxSteps ?? MAX_TOOL_STEPS;
     const maxDurationMs = this.options.maxDurationMs ?? MAX_TOOL_DURATION_MS;
     const now = this.options.now ?? Date.now;
     const startedAt = now();
+
+    // The loop deadline aborts an in-flight request or command, so a long tool
+    // call cannot push the run past its 15-minute budget.
+    const deadline = new AbortController();
+    const signal = AbortSignal.any([ctx.signal, deadline.signal]);
+    const timeLimitFailure = () =>
+      failed(`The tool loop exceeded its ${Math.round(maxDurationMs / 60_000)}-minute time limit.`);
+    const abortFailure = () =>
+      deadline.signal.aborted && !ctx.signal.aborted
+        ? timeLimitFailure()
+        : failed('The run was aborted.');
+
+    const emit = async (event: HarnessEvent) => {
+      await ctx.emit({ ...event, payload: { ...event.payload, harness: 'anthropic' } });
+    };
+    const tools = createLiveToolSession(
+      { ...ctx, emit, signal },
+      { ...this.options.toolOptions, redactionValues: secretValues(config) },
+    );
 
     const system = systemPrompt(ctx, tools.state.branch, tools.state.baseBranch);
     const messages: MessagesRequestMessage[] = [
@@ -252,87 +265,98 @@ export class AnthropicHarness implements Harness {
     let outputTokens = 0;
     let finalText = '';
 
-    for (;;) {
-      if (ctx.signal.aborted) return failed('The run was aborted.');
-      if (steps >= maxSteps) {
-        return failed(`The tool loop exceeded its ${maxSteps}-step limit.`);
-      }
-      if (now() - startedAt >= maxDurationMs) {
-        return failed(
-          `The tool loop exceeded its ${Math.round(maxDurationMs / 60_000)}-minute time limit.`,
-        );
-      }
-      steps += 1;
+    const deadlineTimer = setTimeout(() => deadline.abort(), maxDurationMs);
+    try {
+      for (;;) {
+        if (signal.aborted) return abortFailure();
+        if (steps >= maxSteps) {
+          return failed(`The tool loop exceeded its ${maxSteps}-step limit.`);
+        }
+        if (now() - startedAt >= maxDurationMs) return timeLimitFailure();
+        steps += 1;
 
-      // Non-streaming Messages requests can legitimately outlive the shared
-      // 30-second default while producing up to MAX_OUTPUT_TOKENS; bound the
-      // request by what is left of the loop budget instead.
-      const remainingMs = maxDurationMs - (now() - startedAt);
-      const response = await liveRequest({
-        url: `${baseUrl}/messages`,
-        method: 'POST',
-        timeoutMs: Math.max(1, remainingMs),
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': config.anthropicApiKey,
-          'anthropic-version': ANTHROPIC_VERSION,
-        },
-        body: JSON.stringify({
-          model: config.anthropicModel,
-          max_tokens: MAX_OUTPUT_TOKENS,
-          temperature: 0,
-          system,
-          messages,
-          tools: providerTools(tools.definitions),
-        }),
-      });
-
-      if (response.status < 200 || response.status >= 300) {
-        const detail = redact(response.body, secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
-        return failed(
-          `Anthropic provider returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
-        );
-      }
-      if (ctx.signal.aborted) return failed('The run was aborted.');
-
-      const payload = readJson<MessagesResponse>(response.body);
-      const content = normalizeContent(payload.content);
-      if (!content) {
-        return failed('Anthropic provider returned no content.');
-      }
-      inputTokens += numberOrZero(payload.usage?.input_tokens);
-      outputTokens += numberOrZero(payload.usage?.output_tokens);
-
-      const text = content
-        .filter((block): block is TextBlock => block.type === 'text')
-        .map((block) => block.text)
-        .join('')
-        .trim();
-      if (text !== '') transcript.push(`assistant: ${text}`);
-      const toolUses = content.filter(
-        (block): block is ToolUseBlock => block.type === 'tool_use',
-      );
-      if (toolUses.length === 0) {
-        finalText = text;
-        break;
-      }
-
-      messages.push({ role: 'assistant', content });
-
-      const results: ToolResultBlock[] = [];
-      for (const use of toolUses) {
-        if (ctx.signal.aborted) return failed('The run was aborted.');
-        const outcome = await tools.execute(use.name, use.input);
-        const output = boundToolOutput(redact(outcome.output, secrets));
-        transcript.push(`tool ${use.name} ${outcome.ok ? 'ok' : 'error'}: ${output}`);
-        results.push({
-          type: 'tool_result',
-          tool_use_id: use.id,
-          content: output,
-          ...(outcome.ok ? {} : { is_error: true }),
+        // Non-streaming Messages requests can legitimately outlive the shared
+        // 30-second default while producing up to MAX_OUTPUT_TOKENS; bound the
+        // request by what is left of the loop budget instead.
+        const remainingMs = maxDurationMs - (now() - startedAt);
+        const response = await liveRequest({
+          url: `${baseUrl}/messages`,
+          method: 'POST',
+          timeoutMs: Math.max(1, remainingMs),
+          signal,
+          headers: {
+            'content-type': 'application/json',
+            'x-api-key': config.anthropicApiKey,
+            'anthropic-version': ANTHROPIC_VERSION,
+          },
+          body: JSON.stringify({
+            model: config.anthropicModel,
+            max_tokens: MAX_OUTPUT_TOKENS,
+            temperature: 0,
+            system,
+            messages,
+            tools: providerTools(tools.definitions),
+          }),
+        }).catch((error: unknown) => {
+          if (signal.aborted) return null;
+          throw error;
         });
+        if (!response) return abortFailure();
+
+        if (response.status < 200 || response.status >= 300) {
+          const detail = redact(response.body, secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
+          return failed(
+            `Anthropic provider returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
+          );
+        }
+        if (signal.aborted) return abortFailure();
+
+        const payload = readJson<MessagesResponse>(response.body);
+        const content = normalizeContent(payload.content);
+        if (!content) {
+          return failed('Anthropic provider returned no content.');
+        }
+        if (payload.stop_reason === 'max_tokens') {
+          return failed('Anthropic response was truncated at the max_tokens limit.');
+        }
+        inputTokens += numberOrZero(payload.usage?.input_tokens);
+        outputTokens += numberOrZero(payload.usage?.output_tokens);
+
+        const text = content
+          .filter((block): block is TextBlock => block.type === 'text')
+          .map((block) => block.text)
+          .join('')
+          .trim();
+        if (text !== '') transcript.push(`assistant: ${text}`);
+        const toolUses = content.filter(
+          (block): block is ToolUseBlock => block.type === 'tool_use',
+        );
+        if (toolUses.length === 0) {
+          finalText = text;
+          break;
+        }
+
+        messages.push({ role: 'assistant', content });
+
+        const results: ToolResultBlock[] = [];
+        for (const use of toolUses) {
+          if (signal.aborted) return abortFailure();
+          const outcome = await tools.execute(use.name, use.input);
+          const output = boundToolOutput(redact(outcome.output, secrets));
+          transcript.push(`tool ${use.name} ${outcome.ok ? 'ok' : 'error'}: ${output}`);
+          results.push({
+            type: 'tool_result',
+            tool_use_id: use.id,
+            content: output,
+            ...(outcome.ok ? {} : { is_error: true }),
+          });
+          if (signal.aborted) return abortFailure();
+          if (now() - startedAt >= maxDurationMs) return timeLimitFailure();
+        }
+        messages.push({ role: 'user', content: results });
       }
-      messages.push({ role: 'user', content: results });
+    } finally {
+      clearTimeout(deadlineTimer);
     }
 
     if (finalText === '') {

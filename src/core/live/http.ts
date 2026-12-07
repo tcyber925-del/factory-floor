@@ -8,6 +8,8 @@ interface LiveRequestInput {
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
+  /** Cancels an in-flight request; combined with the timeout signal. */
+  signal?: AbortSignal;
 }
 
 interface LiveResponse {
@@ -18,13 +20,15 @@ interface LiveResponse {
 
 export async function liveRequest(input: LiveRequestInput): Promise<LiveResponse> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
 
   try {
     const response = await fetch(input.url, {
       method: input.method,
       headers: input.headers,
       body: input.body,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
     const body = await response.text();
     const headers: Record<string, string> = {};
@@ -33,6 +37,9 @@ export async function liveRequest(input: LiveRequestInput): Promise<LiveResponse
     });
     return { status: response.status, headers, body };
   } catch (caught) {
+    if (input.signal?.aborted) {
+      throw new AppError('resource_unavailable', `Request to ${input.url} was aborted`, 502);
+    }
     if (isAbort(caught)) {
       throw new AppError(
         'infrastructure_timeout',
