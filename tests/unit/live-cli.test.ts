@@ -228,7 +228,7 @@ describe('CLI harnesses', () => {
     expect(result.reason).toMatch(/live mode is off/i);
   });
 
-  it('runs claude, receives the decrypted secret, and returns the commit and diff', async () => {
+  it('runs claude, maps the agent secret, and returns the commit and diff', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-env-openai-secret');
     vi.stubEnv('SESSION_SECRET', 'session-env-secret');
     writeScript('claude', [
@@ -241,7 +241,7 @@ describe('CLI harnesses', () => {
       `echo "$4" > ${out('arg4.txt')}`,
       "printf 'export const added = 1;\\n' > added.ts",
       'git add -A',
-      "git -c user.name=Test -c user.email=test@example.com commit -m 'feat: add added.ts' >/dev/null",
+      "git commit -m 'feat: add added.ts' >/dev/null",
       `printf '%s\\n' '{"type":"result","result":"Implemented the change."}'`,
     ]);
 
@@ -249,7 +249,7 @@ describe('CLI harnesses', () => {
     const harness = createCliHarness('claude-code', { config: config() });
     const result = await harness.run(
       baseContext(workspace, {
-        secrets: { ANTHROPIC_API_KEY: SECRET },
+        secrets: { 'My Agent': SECRET },
         emit: async (event) => {
           events.push(event);
         },
@@ -285,21 +285,29 @@ describe('CLI harnesses', () => {
     expect(JSON.stringify(events)).not.toContain(SECRET);
   });
 
-  it('runs codex exec with the work-item prompt', async () => {
+  it('runs codex exec, maps the agent secret, and passes the work-item prompt', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'sk-env-openai-secret');
+    vi.stubEnv('SESSION_SECRET', 'session-env-secret');
     writeScript('codex', [
+      `printf '%s' "\${OPENAI_API_KEY-}" > ${out('secret.txt')}`,
+      `printf '%s' "\${SESSION_SECRET-}" > ${out('session.txt')}`,
       `echo "$1" > ${out('arg1.txt')}`,
       `echo "$2" > ${out('prompt.txt')}`,
       "printf 'export const added = 2;\\n' > added.txt",
       'git add -A',
-      "git -c user.name=Test -c user.email=test@example.com commit -m 'feat: add added.txt' >/dev/null",
+      "git commit -m 'feat: add added.txt' >/dev/null",
       "printf 'Codex completed.\\n'",
     ]);
 
-    const result = await createCliHarness('codex', { config: config() }).run(baseContext(workspace));
+    const result = await createCliHarness('codex', { config: config() }).run(
+      baseContext(workspace, { secrets: { 'My Agent': SECRET } }),
+    );
 
     expect(result.status).toBe('SUCCEEDED');
     expect(result.summary).toBe('Codex completed.');
     expect(result.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(readFileSync(out('secret.txt'), 'utf8')).toBe(SECRET);
+    expect(readFileSync(out('session.txt'), 'utf8')).toBe('');
     expect(readFileSync(out('arg1.txt'), 'utf8').trim()).toBe('exec');
     expect(readFileSync(out('prompt.txt'), 'utf8')).toContain('Add src/added.ts');
     const diff = result.artifacts.find((artifact) => artifact.kind === 'DIFF');
@@ -320,7 +328,7 @@ describe('CLI harnesses', () => {
     const events: HarnessEvent[] = [];
     const result = await createCliHarness('claude-code', { config: config() }).run(
       baseContext(workspace, {
-        secrets: { ANTHROPIC_API_KEY: SECRET },
+        secrets: { 'My Agent': SECRET },
         emit: async (event) => {
           events.push(event);
         },
@@ -375,18 +383,115 @@ describe('CLI harnesses', () => {
     expect(result.artifacts.some((artifact) => artifact.kind === 'DIFF')).toBe(false);
   });
 
-  it('succeeds a read-only run without a commit', async () => {
-    writeScript('claude', [`printf '%s\\n' '{"type":"result","result":"Triage complete."}'`]);
+  it('refuses a TRIAGE run before spawning the CLI', async () => {
+    const pidFile = out('triage-pid.txt');
+    writeScript('claude', [
+      `echo $$ > ${pidFile}`,
+      `printf '%s\\n' '{"type":"result","result":"Triage complete."}'`,
+    ]);
 
     const result = await createCliHarness('claude-code', { config: config() }).run(
-      stageContext(workspace, 'TRIAGE', { allowCommands: false }),
+      stageContext(workspace, 'TRIAGE'),
+    );
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('TRIAGE');
+    expect(existsSync(pidFile)).toBe(false);
+  });
+
+  it('refuses a read-only run before spawning the CLI', async () => {
+    const pidFile = out('readonly-pid.txt');
+    writeScript('claude', [
+      `echo $$ > ${pidFile}`,
+      `printf '%s\\n' '{"type":"result","result":"Read-only complete."}'`,
+    ]);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      baseContext(workspace, { allowCommands: false }),
+    );
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('ALLOW_AGENT_COMMANDS');
+    expect(existsSync(pidFile)).toBe(false);
+  });
+
+  it('does not return a pull request for a non-IMPLEMENT run', async () => {
+    writeScript('claude', [
+      "printf 'export const added = 3;\\n' > added.txt",
+      'git add -A',
+      "git commit -m 'feat: add added.txt' >/dev/null",
+      `printf '%s\\n' '{"type":"result","result":"Review complete."}'`,
+    ]);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      stageContext(workspace, 'REVIEW'),
     );
 
     expect(result.status).toBe('SUCCEEDED');
-    expect(result.summary).toBe('Triage complete.');
-    expect(result.commitSha).toBeUndefined();
+    expect(result.commitSha).toMatch(/^[0-9a-f]{40}$/);
     expect(result.pullRequest).toBeUndefined();
-    expect(result.artifacts.some((artifact) => artifact.kind === 'DIFF')).toBe(false);
+    expect(result.artifacts.some((artifact) => artifact.kind === 'DIFF')).toBe(true);
+  });
+
+  it('does not return a pull request on the base branch', async () => {
+    git(workspace, 'checkout', 'main');
+    writeScript('claude', [
+      "printf 'export const added = 4;\\n' > added.txt",
+      'git add -A',
+      "git commit -m 'feat: add added.txt' >/dev/null",
+      `printf '%s\\n' '{"type":"result","result":"Review complete."}'`,
+    ]);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      stageContext(workspace, 'REVIEW'),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(result.pullRequest).toBeUndefined();
+  });
+
+  it('fails a non-IMPLEMENT run with an empty final message', async () => {
+    writeScript('claude', ['exit 0']);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      stageContext(workspace, 'REVIEW'),
+    );
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('empty final message');
+  });
+
+  it('detects a commit when the repository had no prior HEAD', async () => {
+    const empty = join(root, 'empty-repo');
+    mkdirSync(empty);
+    git(empty, 'init', '-b', 'factory/empty');
+    writeScript('claude', [
+      "printf 'export const added = 5;\\n' > added.txt",
+      'git add -A',
+      "git commit -m 'feat: add added.txt' >/dev/null",
+      `printf '%s\\n' '{"type":"result","result":"Review complete."}'`,
+    ]);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      stageContext(empty, 'REVIEW'),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.commitSha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('settles a spawn failure without waiting for a close event', async () => {
+    const file = join(binDir, 'claude');
+    writeFileSync(file, '#!/nonexistent/interpreter\n');
+    chmodSync(file, 0o755);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      baseContext(workspace),
+    );
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('could not be started');
   });
 
   it('fails when the CLI exceeds the run time limit', async () => {

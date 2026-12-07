@@ -50,6 +50,22 @@ const SPECS: Record<CliHarnessId, CliSpec> = {
   },
 };
 
+/** The env var each CLI reads its credential from. */
+const CLI_CREDENTIAL_ENV: Record<CliHarnessId, string> = {
+  'claude-code': 'ANTHROPIC_API_KEY',
+  codex: 'OPENAI_API_KEY',
+};
+
+/** The CLI commits on our behalf; CI and a server host have no global identity. */
+const GIT_IDENTITY_ENV = {
+  GIT_AUTHOR_NAME: 'Warp Factory',
+  GIT_AUTHOR_EMAIL: 'factory@localhost',
+  GIT_COMMITTER_NAME: 'Warp Factory',
+  GIT_COMMITTER_EMAIL: 'factory@localhost',
+} as const;
+
+const PROTECTED_BRANCHES = new Set(['main', 'master']);
+
 interface CliRunResult {
   code: number | null;
   signal: NodeJS.Signals | null;
@@ -142,13 +158,66 @@ function gitValue(workspace: string, args: string[]): string | null {
   }
 }
 
-function headSha(workspace: string): string | null {
-  return gitValue(workspace, ['rev-parse', 'HEAD']);
+function revParse(workspace: string, ref: string): string | null {
+  return gitValue(workspace, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
 }
 
 function currentBranch(workspace: string): string | null {
   const branch = gitValue(workspace, ['rev-parse', '--abbrev-ref', 'HEAD']);
   return branch === null || branch === '' || branch === 'HEAD' ? null : branch;
+}
+
+/**
+ * A commit exists when HEAD moved. A repository with no prior HEAD (an unborn
+ * branch) has nothing to compare against, so fall back to the base branch when
+ * it exists; otherwise any HEAD is the commit the CLI made.
+ */
+function detectCommit(
+  workspace: string,
+  beforeSha: string | null,
+  afterSha: string | null,
+  baseBranch: string,
+): string | null {
+  if (afterSha === null) return null;
+  if (beforeSha !== null) return afterSha !== beforeSha ? afterSha : null;
+  const baseSha = revParse(workspace, baseBranch);
+  return baseSha === null || baseSha !== afterSha ? afterSha : null;
+}
+
+function isPushableBranch(branch: string, baseBranch: string): boolean {
+  return branch !== '' && branch !== baseBranch && !PROTECTED_BRANCHES.has(branch);
+}
+
+/**
+ * TRIAGE runs share the primary repository checkout, and a read-only run must
+ * not mutate anything. The CLI has full host shell privileges, so the only
+ * safe option is to refuse before spawning rather than rely on the prompt.
+ */
+function unsafeRunReason(ctx: HarnessContext, label: string): string | null {
+  if (ctx.run.stage === 'TRIAGE') {
+    return `The ${label} CLI is not run for TRIAGE: TRIAGE runs share the primary repository checkout and must not mutate it.`;
+  }
+  if (!ctx.allowCommands) {
+    return `The ${label} CLI is not run when ALLOW_AGENT_COMMANDS is false: the run is read-only.`;
+  }
+  return null;
+}
+
+/**
+ * The CLI credential is stored under the agent's name in `ctx.secrets`, not
+ * under the provider variable. Map the value to the variable the CLI reads,
+ * and never inherit the server's own provider keys.
+ */
+function cliChildEnv(ctx: HarnessContext, id: CliHarnessId): NodeJS.ProcessEnv {
+  const expected = CLI_CREDENTIAL_ENV[id];
+  const direct = ctx.secrets[expected];
+  const credential =
+    direct !== undefined && direct !== ''
+      ? direct
+      : Object.values(ctx.secrets).find((value) => value !== '');
+  const env = buildChildEnv(process.env, {});
+  if (credential !== undefined) env[expected] = credential;
+  return { ...env, ...GIT_IDENTITY_ENV };
 }
 
 /**
@@ -215,6 +284,15 @@ function runCli(
     if (ctx.signal.aborted) onAbort();
     else ctx.signal.addEventListener('abort', onAbort, { once: true });
 
+    let settled = false;
+    const settle = (result: CliRunResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ctx.signal.removeEventListener('abort', onAbort);
+      resolve(result);
+    };
+
     child.stdout?.on('data', (chunk: Buffer | string) => {
       stdout = tail(stdout, chunk.toString(), MAX_STDOUT_CHARS);
     });
@@ -223,11 +301,11 @@ function runCli(
     });
     child.on('error', (error) => {
       spawnError = error;
+      // A spawn failure may never emit `close`, so settle here as well.
+      settle({ code: null, signal: null, stdout, stderr, aborted, timedOut, spawnError });
     });
     child.on('close', (code, signal) => {
-      clearTimeout(timer);
-      ctx.signal.removeEventListener('abort', onAbort);
-      resolve({ code, signal, stdout, stderr, aborted, timedOut, spawnError });
+      settle({ code, signal, stdout, stderr, aborted, timedOut, spawnError });
     });
   });
 }
@@ -235,8 +313,15 @@ function runCli(
 /**
  * A CLI harness (spec §10.3) that spawns `claude -p … --output-format
  * stream-json` or `codex exec …` in the run workspace. The credential is the
- * decrypted `ctx.secrets` value; the child receives the same allowlisted
- * environment as the HTTP harnesses' `run_command`, never `process.env`.
+ * decrypted `ctx.secrets` value, mapped to the variable the CLI reads; the
+ * child receives the same allowlisted environment as the HTTP harnesses'
+ * `run_command`, never `process.env`.
+ *
+ * Trust boundary: the CLI is an ordinary host process in the run workspace. It
+ * is not jailed like the HTTP harness's `run_command`; it can read whatever the
+ * server user can read. Wave 4 accepts that boundary because the CLI is
+ * operator-installed and authenticated. #132 (registry wiring) must revisit it
+ * before the harness is exposed as a general option.
  */
 export class CliHarness implements Harness {
   readonly id: CliHarnessId;
@@ -274,6 +359,8 @@ export class CliHarness implements Harness {
     } catch (error) {
       return failed(errorMessage(error));
     }
+    const refusal = unsafeRunReason(ctx, this.label);
+    if (refusal !== null) return failed(refusal);
     const secrets = [...Object.values(ctx.secrets), ...secretValues(config)];
     const probe = await this.isAvailable();
     if (!probe.available) {
@@ -294,8 +381,9 @@ export class CliHarness implements Harness {
     const baseBranch = ctx.run.baseBranch ?? primary?.defaultBranch ?? 'main';
     const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
     const fallbackBranch = ctx.run.branch ?? branchNameFor(ctx.workItem.uid, slug || 'work');
-    const beforeSha = headSha(ctx.workspace);
-    const env = buildChildEnv(process.env, ctx.secrets);
+    const requireCommit = ctx.allowCommands && ctx.run.stage === 'IMPLEMENT';
+    const beforeSha = revParse(ctx.workspace, 'HEAD');
+    const env = cliChildEnv(ctx, this.id);
     const maxDurationMs = this.options.maxDurationMs ?? MAX_TOOL_DURATION_MS;
 
     await emit({ type: 'message', title: `${this.label} started` });
@@ -348,10 +436,17 @@ export class CliHarness implements Harness {
     }
 
     const finalText = redact(extractFinalText(result.stdout, this.id), secrets);
-    const afterSha = headSha(ctx.workspace);
-    const commitSha = beforeSha !== null && afterSha !== null && beforeSha !== afterSha ? afterSha : null;
-    const branch = currentBranch(ctx.workspace) ?? fallbackBranch;
-    const requireCommit = ctx.allowCommands && ctx.run.stage === 'IMPLEMENT';
+    if (!requireCommit && finalText === '') {
+      return {
+        ...failed('The CLI returned an empty final message.'),
+        artifacts: [logArtifact],
+      };
+    }
+
+    const afterSha = revParse(ctx.workspace, 'HEAD');
+    const commitSha = detectCommit(ctx.workspace, beforeSha, afterSha, baseBranch);
+    const actualBranch = currentBranch(ctx.workspace);
+    const branch = actualBranch ?? fallbackBranch;
 
     if (requireCommit && commitSha === null) {
       return {
@@ -401,11 +496,16 @@ export class CliHarness implements Harness {
 
     const summary = finalText === '' ? '(no output)' : finalText;
     const pullRequest =
-      commitSha !== null && diff !== null && diff.filesChanged > 0
+      requireCommit &&
+      actualBranch !== null &&
+      isPushableBranch(actualBranch, baseBranch) &&
+      commitSha !== null &&
+      diff !== null &&
+      diff.filesChanged > 0
         ? {
             title: redact(ctx.workItem.title, secrets),
             body: redact(`${finalText}\n\n\`\`\`\n${diff.stat.trim()}\n\`\`\``, secrets),
-            branch,
+            branch: actualBranch,
             baseBranch,
           }
         : undefined;
