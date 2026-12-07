@@ -297,6 +297,9 @@ interface ExecuteRunInput {
 }
 
 async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<RunDto> {
+  // One source of truth when the resolved config is present; the legacy field
+  // remains for callers that build deps by hand.
+  const liveMode = deps.config?.liveMode ?? deps.liveMode === true;
   const {
     run,
     runId,
@@ -317,7 +320,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
   } = input;
 
   const harness = getHarness(run.harness ?? agent.harness, {
-    liveMode: deps.liveMode,
+    liveMode,
     config: deps.config,
   });
   const availability = await harness.isAvailable();
@@ -585,7 +588,7 @@ async function finalizeSuccessfulRun(
         authorType: 'AGENT',
       },
       {
-        liveMode: deps.liveMode === true,
+        liveMode: deps.config?.liveMode ?? deps.liveMode === true,
         githubToken: deps.githubToken,
         repoDir: input.repoDir,
       },

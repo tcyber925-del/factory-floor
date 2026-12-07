@@ -338,7 +338,7 @@ describe('orchestrator worker', () => {
     const run = await runOnce({
       ...f.deps,
       liveMode: true,
-      config: loadConfig({ LIVE_MODE: 'true', DATABASE_URL: 'file::memory:' }),
+      config: loadConfig({ LIVE_MODE: 'true', DATABASE_URL: `file:${join(f.dataDir, 'config.db')}` }),
     });
     expect(run!.status).toBe('FAILED');
     const error = f.db

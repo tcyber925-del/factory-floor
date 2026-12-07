@@ -227,7 +227,7 @@ describe('demo harness', () => {
       LIVE_MODE: 'true',
       OPENAI_API_KEY: 'sk-test',
       OPENAI_MODEL: 'gpt-test',
-      DATABASE_URL: 'file::memory:',
+      DATABASE_URL: `file:${join(root, 'config.db')}`,
     });
     const harness = getHarness('openai', { config });
     expect(harness.id).toBe('openai');
