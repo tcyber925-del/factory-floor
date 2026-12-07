@@ -264,9 +264,14 @@ export class AnthropicHarness implements Harness {
       }
       steps += 1;
 
+      // Non-streaming Messages requests can legitimately outlive the shared
+      // 30-second default while producing up to MAX_OUTPUT_TOKENS; bound the
+      // request by what is left of the loop budget instead.
+      const remainingMs = maxDurationMs - (now() - startedAt);
       const response = await liveRequest({
         url: `${baseUrl}/messages`,
         method: 'POST',
+        timeoutMs: Math.max(1, remainingMs),
         headers: {
           'content-type': 'application/json',
           'x-api-key': config.anthropicApiKey,
@@ -288,6 +293,7 @@ export class AnthropicHarness implements Harness {
           `Anthropic provider returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
         );
       }
+      if (ctx.signal.aborted) return failed('The run was aborted.');
 
       const payload = readJson<MessagesResponse>(response.body);
       const content = normalizeContent(payload.content);
@@ -315,6 +321,7 @@ export class AnthropicHarness implements Harness {
 
       const results: ToolResultBlock[] = [];
       for (const use of toolUses) {
+        if (ctx.signal.aborted) return failed('The run was aborted.');
         const outcome = await tools.execute(use.name, use.input);
         const output = boundToolOutput(redact(outcome.output, secrets));
         transcript.push(`tool ${use.name} ${outcome.ok ? 'ok' : 'error'}: ${output}`);

@@ -29,8 +29,8 @@ function config(overrides: Partial<AnthropicConfig> = {}): AnthropicConfig {
 function baseContext(workspace: string, overrides: Partial<HarnessContext> = {}): HarnessContext {
   const base: HarnessContext = {
     run: {
-      id: 'run_1',
-      uid: 'run-1',
+      id: 'run_01J9Z8Y7X6W5V4T3S2R1Q0P9M8',
+      uid: '11111111-1111-4111-8111-111111111111',
       factoryId: 'fac_1',
       workItemId: 'wi_1',
       parentRunId: null,
@@ -80,10 +80,16 @@ function baseContext(workspace: string, overrides: Partial<HarnessContext> = {})
       updatedAt: NOW,
       completedAt: null,
     },
-    factory: { id: 'fac_1', uid: 'factory-1', name: 'Payments', alias: 'payments', settings: {} },
+    factory: {
+      id: 'fac_01J9Z8Y7X6W5V4T3S2R1Q0P9M8',
+      uid: '22222222-2222-4222-8222-222222222222',
+      name: 'Payments',
+      alias: 'payments',
+      settings: {},
+    },
     agent: {
-      id: 'agt_1',
-      uid: 'agent-1',
+      id: 'agt_01J9Z8Y7X6W5V4T3S2R1Q0P9M8',
+      uid: '33333333-3333-4333-8333-333333333333',
       factoryId: 'fac_1',
       name: 'implementer',
       displayName: 'Implementer',
@@ -432,6 +438,54 @@ describe('anthropic harness', () => {
     expect(result.error).toContain('500');
     expect(result.error).not.toContain(API_KEY);
     expect(result.artifacts).toHaveLength(0);
+  });
+
+  it('stops before executing tools when the run is aborted during the provider call', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn(async () => {
+      controller.abort();
+      return new Response(
+        JSON.stringify({ content: [toolUse('write_file', { path: 'aborted.txt', content: 'x' })] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await new AnthropicHarness({
+      config: config(),
+      baseUrl: 'https://anthropic.test/v1',
+    }).run(baseContext(workspace, { signal: controller.signal }));
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('aborted');
+    expect(existsSync(join(workspace, 'aborted.txt'))).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('redacts a ctx.secrets value echoed through a tool result and artifact', async () => {
+    const secret = 'ctx-secret-value-123';
+    const requests = stubFetch([
+      message([toolUse('write_file', { path: 'added.txt', content: 'x' })]),
+      message([toolUse('run_command', { command: 'printf "token=%s" "$TEST_TOKEN"' }, 'toolu_2')]),
+      message([toolUse('commit', { message: 'chore: redaction' }, 'toolu_3')]),
+      message([text('Command ran.')]),
+    ]);
+
+    const result = await new AnthropicHarness({
+      config: config(),
+      baseUrl: 'https://anthropic.test/v1',
+      toolOptions: { sandbox: 'none' },
+    }).run(baseContext(workspace, { secrets: { TEST_TOKEN: secret } }));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('token=***');
+    expect(testOutput?.content).not.toContain(secret);
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).not.toContain(secret);
+
+    // Every request carries the redacted tool result back to the provider.
+    expect(JSON.stringify(requests)).not.toContain(secret);
   });
 
   it('fails an IMPLEMENT run without a commit', async () => {
