@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAIHarness, type OpenAIConfig } from '../../src/core/harness/live/openai';
 import type { HarnessContext, HarnessEvent } from '../../src/core/harness/types';
+import type { RunStage } from '../../src/shared/types';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const API_KEY = 'sk-test-secret';
@@ -126,6 +127,18 @@ function baseContext(workspace: string, overrides: Partial<HarnessContext> = {})
     emit: async () => {},
   };
   return { ...base, ...overrides };
+}
+
+function stageContext(
+  workspace: string,
+  stage: RunStage,
+  overrides: Partial<HarnessContext> = {},
+): HarnessContext {
+  const base = baseContext(workspace, overrides);
+  return {
+    ...base,
+    run: { ...base.run, stage },
+  };
 }
 
 interface Reply {
@@ -304,6 +317,9 @@ describe('openai harness', () => {
     expect(first?.headers.authorization).toBe(`Bearer ${API_KEY}`);
     expect(first?.body?.model).toBe('gpt-test');
     expect(first?.body?.tools).toHaveLength(14);
+    const systemMessage = (first?.body?.messages as Array<{ role: string; content: string }>)[0];
+    expect(systemMessage?.content).toContain('IMPLEMENT run');
+    expect(systemMessage?.content).toContain('commit');
 
     const secondMessages = requests[1]?.body?.messages as Array<{
       role: string;
@@ -376,14 +392,91 @@ describe('openai harness', () => {
     expect(result.artifacts).toHaveLength(0);
   });
 
-  it('fails when the model finishes without a commit', async () => {
+  it('fails an IMPLEMENT run without a commit', async () => {
     stubFetch([completion({ content: 'Nothing to do.' })]);
 
     const result = await new OpenAIHarness({ config: config() }).run(baseContext(workspace));
     expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('IMPLEMENT');
     expect(result.error).toContain('without committing');
     expect(result.artifacts.some((artifact) => artifact.kind === 'LOG')).toBe(true);
     expect(result.artifacts.some((artifact) => artifact.kind === 'DIFF')).toBe(false);
+  });
+
+  it('succeeds a TRIAGE run without a commit and refuses mutating tools', async () => {
+    const requests = stubFetch([
+      completion({
+        content: null,
+        tool_calls: [toolCall('write_file', { path: 'triage.txt', content: 'x' })],
+      }),
+      completion({ content: 'Triage complete; no change was allowed.' }),
+    ]);
+
+    const result = await new OpenAIHarness({ config: config() }).run(
+      stageContext(workspace, 'TRIAGE'),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.summary).toBe('Triage complete; no change was allowed.');
+    expect(result.commitSha).toBeUndefined();
+    expect(result.pullRequest).toBeUndefined();
+    expect(result.artifacts.some((artifact) => artifact.kind === 'DIFF')).toBe(false);
+    expect(existsSync(join(workspace, 'triage.txt'))).toBe(false);
+
+    const systemMessage = (requests[0]?.body?.messages as Array<{ role: string; content: string }>)[0];
+    expect(systemMessage?.content).toContain('TRIAGE run');
+    expect(systemMessage?.content).not.toContain('succeeds only when it leaves a commit');
+  });
+
+  it.each(['REVIEW', 'VERIFY'] as const)(
+    'succeeds a %s run without a commit',
+    async (stage) => {
+      const requests = stubFetch([completion({ content: `${stage} complete.` })]);
+
+      const result = await new OpenAIHarness({ config: config() }).run(
+        stageContext(workspace, stage),
+      );
+
+      expect(result.status).toBe('SUCCEEDED');
+      expect(result.summary).toBe(`${stage} complete.`);
+      expect(result.commitSha).toBeUndefined();
+      expect(result.pullRequest).toBeUndefined();
+      expect(result.artifacts.some((artifact) => artifact.kind === 'DIFF')).toBe(false);
+
+      const systemMessage = (requests[0]?.body?.messages as Array<{
+        role: string;
+        content: string;
+      }>)[0];
+      expect(systemMessage?.content).toContain(`${stage} run`);
+    },
+  );
+
+  it('succeeds a read-only run without a commit', async () => {
+    const requests = stubFetch([
+      completion({
+        content: null,
+        tool_calls: [toolCall('run_command', { command: 'echo should-not-run' })],
+      }),
+      completion({ content: 'Read-only inspection complete.' }),
+    ]);
+
+    const result = await new OpenAIHarness({ config: config() }).run(
+      stageContext(workspace, 'IMPLEMENT', { allowCommands: false }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.summary).toBe('Read-only inspection complete.');
+    expect(result.commitSha).toBeUndefined();
+    expect(result.pullRequest).toBeUndefined();
+    expect(result.artifacts.some((artifact) => artifact.kind === 'DIFF')).toBe(false);
+    expect(
+      result.artifacts.some(
+        (artifact) => artifact.kind === 'TEST_OUTPUT' && artifact.content.includes('should-not-run'),
+      ),
+    ).toBe(false);
+
+    const systemMessage = (requests[0]?.body?.messages as Array<{ role: string; content: string }>)[0];
+    expect(systemMessage?.content).toContain('read-only');
   });
 
   it('stamps tool events with the openai harness id', async () => {

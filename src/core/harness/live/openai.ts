@@ -107,19 +107,28 @@ function providerTools(definitions: ToolDefinition[]): unknown[] {
 
 function systemPrompt(ctx: HarnessContext, branch: string, baseBranch: string): string {
   const skills = ctx.skills.map((skill) => skill.name).join(', ') || '(none)';
+  const stage = ctx.run.stage;
+  const guidance = !ctx.allowCommands
+    ? 'Commands are disabled, so this is a read-only run: inspect the repository with the read-only tools and finish with a clear summary; no commit or diff is required.'
+    : requiresCommit(ctx)
+      ? 'This is an IMPLEMENT run: use the tools to inspect the repository, make the change, run tests, commit, and open a pull request. Leave a commit and a non-empty diff against the base branch, or the run fails.'
+      : `This is a ${stage} run: use the tools to inspect the repository and produce the stage output. Finish with a clear summary; a commit and diff are not required.`;
   return [
     `You are ${ctx.agent.displayName} (${ctx.agent.agentType}) working inside a factory.`,
     ctx.instructions,
     `Workspace: ${ctx.workspace}`,
     `Current branch: ${branch}. Base branch: ${baseBranch}.`,
-    'Use the tools to inspect the repository, make the change, run tests, commit, and open a pull request.',
+    guidance,
     'Stay inside the workspace. Do not modify anything outside it.',
-    'A run succeeds only when it leaves a commit; a run without a commit has no DIFF evidence and fails.',
     `Skills available through read_skill: ${skills}.`,
     'When the work is complete, reply with a short summary and stop calling tools.',
   ]
     .filter((part) => part.trim() !== '')
     .join('\n\n');
+}
+
+function requiresCommit(ctx: HarnessContext): boolean {
+  return ctx.allowCommands && ctx.run.stage === 'IMPLEMENT';
 }
 
 function commandLog(
@@ -314,34 +323,47 @@ export class OpenAIHarness implements Harness {
       mime: 'text/plain',
     };
     const state = tools.state;
-    if (!state.commitSha) {
+    const requireCommit = requiresCommit(ctx);
+    if (requireCommit && !state.commitSha) {
       return {
         ...failed(
-          'The model finished without committing; a live run must produce a commit and a DIFF.',
+          'This IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.',
         ),
         artifacts: [logArtifact],
       };
     }
 
-    let diff;
-    try {
-      diff = diffAgainstBase(ctx.workspace, state.baseBranch);
-    } catch (error) {
-      return {
-        ...failed(`Could not compute the run diff: ${redact(errorMessage(error), secrets)}`),
-        artifacts: [logArtifact],
-      };
+    let diff: ReturnType<typeof diffAgainstBase> | null = null;
+    if (state.commitSha) {
+      try {
+        diff = diffAgainstBase(ctx.workspace, state.baseBranch);
+      } catch (error) {
+        if (requireCommit) {
+          return {
+            ...failed(`Could not compute the run diff: ${redact(errorMessage(error), secrets)}`),
+            artifacts: [logArtifact],
+          };
+        }
+      }
     }
-    if (diff.filesChanged === 0) {
+    if (requireCommit && (!diff || diff.filesChanged === 0)) {
       return {
-        ...failed('The committed run produced no diff against the base branch.'),
+        ...failed('The committed IMPLEMENT run produced no diff against the base branch.'),
         artifacts: [logArtifact],
       };
     }
 
-    const artifacts: ArtifactInput[] = [
-      { kind: 'DIFF', name: 'diff.patch', content: redact(diff.diff, secrets), mime: 'text/x-patch' },
-    ];
+    // Non-IMPLEMENT stages succeed on a non-empty final message; no extra
+    // artifact type is defined for TRIAGE/SPEC/REVIEW/VERIFY yet.
+    const artifacts: ArtifactInput[] = [];
+    if (diff && diff.filesChanged > 0) {
+      artifacts.push({
+        kind: 'DIFF',
+        name: 'diff.patch',
+        content: redact(diff.diff, secrets),
+        mime: 'text/x-patch',
+      });
+    }
     const testOutput =
       state.commands.length > 0
         ? commandLog(state.commands)
@@ -361,20 +383,22 @@ export class OpenAIHarness implements Harness {
           title: redact(state.pullRequest.title, secrets),
           body: redact(state.pullRequest.body, secrets),
         }
-      : {
-          title: ctx.workItem.title,
-          body: redact(`${finalText}\n\n\`\`\`\n${diff.stat.trim()}\n\`\`\``, secrets),
-          branch: state.branch,
-          baseBranch: state.baseBranch,
-        };
+      : requireCommit && diff
+        ? {
+            title: ctx.workItem.title,
+            body: redact(`${finalText}\n\n\`\`\`\n${diff.stat.trim()}\n\`\`\``, secrets),
+            branch: state.branch,
+            baseBranch: state.baseBranch,
+          }
+        : undefined;
 
     return {
       summary,
       artifacts,
       branch: state.branch,
       baseBranch: state.baseBranch,
-      commitSha: state.commitSha,
-      pullRequest,
+      ...(state.commitSha ? { commitSha: state.commitSha } : {}),
+      ...(pullRequest ? { pullRequest } : {}),
       inputTokens,
       outputTokens,
       status: 'SUCCEEDED',

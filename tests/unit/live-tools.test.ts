@@ -757,6 +757,36 @@ describe('live tool set', () => {
     expect(command.args.filter((arg) => arg === '--ro-bind')).toHaveLength(0);
   });
 
+  it('rejects a sibling worktree gitdir in mounts and host git', async () => {
+    const repo = join(root, 'sibling-repo');
+    const worktreeA = join(root, 'run-a');
+    const worktreeB = join(root, 'run-b');
+    mkdirSync(repo);
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test');
+    writeFileSync(join(repo, 'README.md'), '# repo\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'init');
+    git(repo, 'worktree', 'add', '-b', 'feature-a', worktreeA);
+    git(repo, 'worktree', 'add', '-b', 'feature-b', worktreeB);
+
+    const gitDirB = resolve(worktreeB, git(worktreeB, 'rev-parse', '--git-dir').trim());
+    const ctx = baseContext(worktreeA, {
+      repositories: [{ ...baseContext(worktreeA).repositories[0]!, localPath: repo }],
+    });
+    const session = createSession(ctx);
+    writeFileSync(join(worktreeA, '.git'), `gitdir: ${gitDirB}\n`);
+
+    const command = buildSandboxCommand(worktreeA, 'echo hi', undefined, repo);
+    expect(command.args.filter((arg) => arg === '--bind')).toHaveLength(1);
+    expect(command.args.filter((arg) => arg === '--ro-bind')).toHaveLength(0);
+
+    const result = await session.execute('git_status', {});
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('does not match');
+  });
+
   it('refuses host git tools when .git is replaced with an arbitrary path', async () => {
     const session = createSession(baseContext(workspace));
     rmSync(join(workspace, '.git'), { recursive: true, force: true });

@@ -696,6 +696,7 @@ function gitSandboxArgs(workspace: string, repoDir?: string): string[] {
   const commonSource = realDirectory(dirs.commonDir);
   const gitSource = realDirectory(dirs.gitDir);
   if (!commonSource || !gitSource) return [];
+  if (basename(dirs.gitDir) !== basename(root)) return [];
   if (basename(commonSource) !== '.git') return [];
   const worktreesRoot = join(commonSource, 'worktrees');
   const worktreeRel = relative(worktreesRoot, gitSource);
@@ -796,6 +797,11 @@ function assertTrustedWorkspaceGit(workspace: string, repoDir?: string): void {
     worktreeRel.includes(sep)
   ) {
     throw new ToolRefusal('Refusing to use an untrusted .git entry.');
+  }
+  if (basename(dirs.gitDir) !== basename(resolve(workspace))) {
+    throw new ToolRefusal(
+      'Refusing to use a worktree gitdir that does not match the workspace.',
+    );
   }
   if (repoDir) {
     const expectedCommon = realDirectory(join(resolve(repoDir), '.git'));
