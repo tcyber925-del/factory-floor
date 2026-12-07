@@ -17,6 +17,8 @@ const FACTORY_UID = '22222222-2222-4222-8222-222222222222';
 const WORK_ITEM_ID = 'wi_01ARZ3NDEKTSV4RRFFQ69G5FAV';
 const AGENT_ID = 'agt_01ARZ3NDEKTSV4RRFFQ69G5FAV';
 const RUN_ID = 'run_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+const USER_ID = 'usr_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+const REPOSITORY_ID = 'repo_01ARZ3NDEKTSV4RRFFQ69G5FAV';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -78,7 +80,7 @@ function baseContext(workspace: string, overrides: Partial<HarnessContext> = {})
       status: 'ACTIVE',
       checkpoint: 'NONE',
       priority: 'MEDIUM',
-      requesterUserId: 'usr_1',
+      requesterUserId: USER_ID,
       labels: [],
       revisionCount: 0,
       createdAt: NOW,
@@ -117,7 +119,7 @@ function baseContext(workspace: string, overrides: Partial<HarnessContext> = {})
     },
     repositories: [
       {
-        id: 'repo_1',
+        id: REPOSITORY_ID,
         factoryId: FACTORY_ID,
         owner: 'acme',
         name: 'payments',
@@ -226,6 +228,7 @@ describe('anthropic harness', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
@@ -423,6 +426,33 @@ describe('anthropic harness', () => {
       baseUrl: 'https://anthropic.test/v1',
       now,
     }).run(baseContext(workspace));
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('15-minute');
+  });
+
+  it('aborts an in-flight request when the 15-minute deadline fires', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = new AnthropicHarness({
+      config: config(),
+      baseUrl: 'https://anthropic.test/v1',
+    }).run(baseContext(workspace));
+
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    const result = await pending;
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.status).toBe('FAILED');
     expect(result.error).toContain('15-minute');
   });
