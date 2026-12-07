@@ -15,6 +15,7 @@ import { writeAudit } from './audit';
 import { isHarnessAvailable } from './harness/registry';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
+import type { ProbeConfig } from './live/probe';
 import { enqueueRun, requestRunCancel } from './runs';
 import {
   dispatchScorer,
@@ -622,6 +623,7 @@ export function launchBenchmark(
   db: Db,
   events: EventPublisher,
   input: LaunchBenchmarkInput,
+  config: ProbeConfig = { liveMode: false },
 ): BenchmarkRunDto {
   const suite = db.select().from(benchmarks).where(eq(benchmarks.id, input.benchmarkId)).get();
   if (!suite) throw new AppError('resource_not_found', 'Benchmark not found', 404);
@@ -724,7 +726,7 @@ export function launchBenchmark(
     });
   });
 
-  advanceBenchmarkRun(db, events, runId);
+  advanceBenchmarkRun(db, events, runId, config);
   return getBenchmarkRun(db, runId)!;
 }
 
@@ -771,6 +773,7 @@ function startTrial(
   events: EventPublisher,
   run: BenchmarkRunRow,
   trial: BenchmarkTrialRow,
+  config: ProbeConfig,
 ): boolean {
   const task = db.select().from(benchmarkTasks).where(eq(benchmarkTasks.id, trial.taskId)).get();
   if (!task) {
@@ -788,7 +791,7 @@ function startTrial(
     return false;
   }
   const configuration = trialConfiguration(trial.configuration);
-  if (!isHarnessAvailable(configuration.harness)) {
+  if (!isHarnessAvailable(configuration.harness, { config })) {
     // No run row is created: the trial fails with the honest reason instead of
     // producing a score for work that never executed.
     markTrialFailed(db, trial.id, `harness unavailable: ${configuration.harness}`);
@@ -900,7 +903,12 @@ function finalizeIfComplete(db: Db, benchmarkRunId: string): void {
  * nothing is left. Called at launch and after every trial run finishes, so
  * concurrency 1 (the default) yields a sequential run.
  */
-export function advanceBenchmarkRun(db: Db, events: EventPublisher, benchmarkRunId: string): void {
+export function advanceBenchmarkRun(
+  db: Db,
+  events: EventPublisher,
+  benchmarkRunId: string,
+  config: ProbeConfig = { liveMode: false },
+): void {
   const run = db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, benchmarkRunId)).get();
   if (!run) return;
   if (run.status === 'CANCELLED' || run.status === 'SUCCEEDED' || run.status === 'FAILED') return;
@@ -913,7 +921,7 @@ export function advanceBenchmarkRun(db: Db, events: EventPublisher, benchmarkRun
   for (const trial of trialsOf(db, run.id)) {
     if (running >= run.concurrency) break;
     if (trial.status !== 'PENDING') continue;
-    if (startTrial(db, events, run, trial)) running += 1;
+    if (startTrial(db, events, run, trial, config)) running += 1;
   }
   finalizeIfComplete(db, run.id);
 }
@@ -972,6 +980,7 @@ export async function handleTrialRunFinished(
   events: EventPublisher,
   run: RunDto,
   config: ScorerJudgeConfig = { liveMode: false },
+  harnessConfig: ProbeConfig = { liveMode: false },
 ): Promise<void> {
   const trialId = run.metadata.trialId;
   if (typeof trialId !== 'string' || trialId.length === 0) return;
@@ -1101,7 +1110,7 @@ export async function handleTrialRunFinished(
 
   // A cancelled benchmark run keeps whatever finished before the cancel.
   if (benchmarkRun.status === 'CANCELLED') return;
-  advanceBenchmarkRun(db, events, benchmarkRun.id);
+  advanceBenchmarkRun(db, events, benchmarkRun.id, harnessConfig);
 }
 
 /**

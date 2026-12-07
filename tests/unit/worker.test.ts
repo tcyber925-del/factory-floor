@@ -120,6 +120,7 @@ function fixture(): Fixture {
     demoSpeed: 0,
     keepWorkspaces: false,
     runTimeoutMs: 15 * 60_000,
+    liveMode: false,
   };
   return { sqlite, db, events, deps, dataDir, repoDir };
 }
@@ -337,7 +338,7 @@ describe('orchestrator worker', () => {
     const run = await runOnce({
       ...f.deps,
       liveMode: true,
-      config: loadConfig({ LIVE_MODE: 'true' }),
+      config: loadConfig({ LIVE_MODE: 'true', DATABASE_URL: 'file::memory:' }),
     });
     expect(run!.status).toBe('FAILED');
     const error = f.db
