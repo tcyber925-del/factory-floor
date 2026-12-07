@@ -182,7 +182,7 @@ describe('demo harness', () => {
   it('registry returns the demo harness and reports live harnesses unavailable', async () => {
     const demo = getHarness('demo');
     expect(await demo.isAvailable()).toEqual({ available: true });
-    const openai = getHarness('openai');
+    const openai = getHarness('openai', { liveMode: false });
     const availability = await openai.isAvailable();
     expect(availability.available).toBe(false);
     expect(availability.reason).toBeTruthy();

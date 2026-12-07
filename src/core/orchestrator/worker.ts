@@ -317,7 +317,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
   } = input;
 
   const harness = getHarness(run.harness ?? agent.harness, {
-    liveMode: deps.liveMode === true,
+    liveMode: deps.liveMode,
     config: deps.config,
   });
   const availability = await harness.isAvailable();

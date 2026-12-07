@@ -65,7 +65,9 @@ export function getHarness(
 ): Harness {
   const key = normalizeHarness(id ?? 'demo');
   if (key === 'demo') return new DemoHarness();
-  if (!isLiveHarnessId(key)) return createLiveStub('openai', `Unknown harness "${key}"`);
+  if (!isLiveHarnessId(key)) {
+    return createLiveStub('openai', `Unknown harness "${key}"`, `Unknown harness "${key}".`);
+  }
   const config = options.config;
   const liveMode = options.liveMode ?? config?.liveMode ?? ambientConfig()?.liveMode ?? false;
   if (!liveMode) return createLiveStub(key, LIVE_LABELS[key]);
