@@ -275,7 +275,9 @@ describe('run routes', () => {
     const deps = buildWorkerDeps({
       db: ctx.db,
       events: ctx.events,
-      config: testConfig(ctx.dataDir),
+      // Live mode on but no OPENAI_API_KEY: the real harness's probe reports
+      // unavailable instead of the 501 stub.
+      config: testConfig(ctx.dataDir, { liveMode: true }),
     });
     // Resolving (not rejecting) is the point: an escaping exception would leave
     // the run INPROGRESS and hold the worker's single execution slot.
@@ -291,12 +293,16 @@ describe('run routes', () => {
     expect(response.statusCode).toBe(200);
     const body = response.json() as {
       run: { status: string };
-      events: { type: string; title: string }[];
+      events: { type: string; title: string; detail: string }[];
     };
     expect(body.run.status).toBe('FAILED');
     expect(body.events).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ type: 'error', title: 'Harness unavailable' }),
+        expect.objectContaining({
+          type: 'error',
+          title: 'Harness unavailable',
+          detail: expect.stringContaining('OPENAI_API_KEY'),
+        }),
       ]),
     );
   });

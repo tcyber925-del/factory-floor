@@ -39,6 +39,7 @@ import {
   resolveSpecReview,
 } from '../../src/core/orchestrator/gates';
 import { EventBus } from '../../src/server/events';
+import { loadConfig } from '../../src/shared/config';
 import type { Db } from '../../src/db/client';
 
 function git(cwd: string, ...args: string[]): string {
@@ -317,6 +318,35 @@ describe('orchestrator worker', () => {
       .find((row) => row.runId === run!.id && row.type === 'error');
     expect(error?.title).toBe('Harness unavailable');
     expect(run!.error).toBeTruthy();
+  });
+
+  it('fails a run when a real live harness lacks its credential', async () => {
+    const item = makeItem();
+    f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+      harness: 'openai',
+    });
+    // Live mode on but no OPENAI_API_KEY: this is the real harness's probe
+    // reporting unavailable, not the 501 stub.
+    const run = await runOnce({
+      ...f.deps,
+      liveMode: true,
+      config: loadConfig({ LIVE_MODE: 'true' }),
+    });
+    expect(run!.status).toBe('FAILED');
+    const error = f.db
+      .select()
+      .from(runEvents)
+      .all()
+      .find((row) => row.runId === run!.id && row.type === 'error');
+    expect(error?.title).toBe('Harness unavailable');
+    expect(error?.detail).toContain('OPENAI_API_KEY');
   });
 
   it('cancels a run that was cancelled before it started', async () => {

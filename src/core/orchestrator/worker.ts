@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import { agents, factories, repositories, runs, skills, workItems } from '../../db/schema';
-import type { RuntimeConfig } from '../../shared/config';
+import type { Config, RuntimeConfig } from '../../shared/config';
 import type {
   AgentDto,
   FactorySummary,
@@ -42,6 +42,8 @@ export interface WorkerDeps {
   liveMode?: boolean;
   /** GitHub credential for the live forge. */
   githubToken?: string;
+  /** Resolved app config, so a live harness reads the same settings as the worker. */
+  config?: Config;
 }
 
 /** One construction of `WorkerDeps` for every caller that starts runs. */
@@ -61,6 +63,7 @@ export function buildWorkerDeps(input: {
     runTimeoutMs: input.config.runTimeoutMs,
     liveMode: input.config.liveMode,
     githubToken: input.config.githubToken,
+    config: input.config,
   };
 }
 
@@ -313,7 +316,10 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     emit,
   } = input;
 
-  const harness = getHarness(run.harness ?? agent.harness, { liveMode: deps.liveMode === true });
+  const harness = getHarness(run.harness ?? agent.harness, {
+    liveMode: deps.liveMode === true,
+    config: deps.config,
+  });
   const availability = await harness.isAvailable();
   if (!availability.available) {
     await emit({ type: 'error', title: 'Harness unavailable', detail: availability.reason ?? '' });

@@ -207,6 +207,21 @@ describe('demo harness', () => {
     });
   });
 
+  it('normalizes the definition aliases before resolving', () => {
+    expect(getHarness('claude', { liveMode: true })).toMatchObject({ id: 'claude-code' });
+    expect(getHarness('oz', { liveMode: true })).toBeInstanceOf(DemoHarness);
+    expect(getHarness('oz', { liveMode: false })).toBeInstanceOf(DemoHarness);
+  });
+
+  it('does not treat inherited object names as live harness ids', async () => {
+    for (const id of ['constructor', 'toString', '__proto__']) {
+      const harness = getHarness(id, { liveMode: true });
+      expect(harness).toBeDefined();
+      await expect(harness.isAvailable()).resolves.toMatchObject({ available: false });
+      expect(isHarnessAvailable(id, { config: { liveMode: true } })).toBe(false);
+    }
+  });
+
   it('reaches the real harness the probe reports available', async () => {
     const config = loadConfig({
       LIVE_MODE: 'true',
@@ -237,10 +252,14 @@ describe('demo harness', () => {
   it('delegates availability to the credential probe', () => {
     const config = { liveMode: true, openaiApiKey: 'sk-test', anthropicApiKey: undefined };
     expect(isHarnessAvailable('demo', { config, isOnPath: () => false })).toBe(true);
+    expect(isHarnessAvailable('oz', { config, isOnPath: () => false })).toBe(true);
     expect(isHarnessAvailable('openai', { config, isOnPath: () => false })).toBe(true);
     expect(isHarnessAvailable('anthropic', { config, isOnPath: () => false })).toBe(false);
     expect(
       isHarnessAvailable('claude-code', { config, isOnPath: (binary) => binary === 'claude' }),
+    ).toBe(true);
+    expect(
+      isHarnessAvailable('claude', { config, isOnPath: (binary) => binary === 'claude' }),
     ).toBe(true);
     expect(isHarnessAvailable('codex', { config, isOnPath: () => false })).toBe(false);
     expect(isHarnessAvailable('unknown', { config, isOnPath: () => false })).toBe(false);
