@@ -123,8 +123,9 @@ both output formats and both specification sources:
 
 ```bash
 # save the body the API returned, then gate on the exit status
-gh api "repos/$REPO/issues/$N" -q .body > /tmp/issue.md
-python3 .agents/skills/parallel-issue-fleet/scripts/fleet.py readiness --body /tmp/issue.md
+mkdir -p .fleet
+gh api "repos/$REPO/issues/$N" -q .body > .fleet/issue-$N.md
+python3 scripts/fleet.py readiness --body .fleet/issue-$N.md
 # -> {"ready": true,  "source": "triage",  "reason": null, "criteria": [...]}   exit 0
 # -> {"ready": true,  "source": "written", "reason": "...", "criteria": [...]}  exit 0
 # -> {"ready": false, "source": null,      "reason": "...", "criteria": []}     exit 1
@@ -289,9 +290,12 @@ Never trust that the request produced isolation. Read it back:
 python3 scripts/fleet.py status
 ```
 
-`status` reports `sandbox_collisions`. Any non-empty value means two workers share a filesystem:
-stop and fix the placement before continuing. This is not hypothetical. One conversation was
-observed sharing a sandbox created eight days earlier while `sandbox_grouping_strategy` read
+`status` reports `sandbox_collisions`. For own-sandbox workers, any non-empty value means two
+workers share a filesystem: stop and fix the placement before continuing. In `--fallback` mode
+every worker shares one sandbox id, so collisions are expected: read `mode` and `deleted` on the
+workers and rely on `verify-isolation` instead. Deleted rows can keep a `sandbox_id`, so ignore
+them when reading the collision list. This is not hypothetical. One conversation was observed
+sharing a sandbox created eight days earlier while `sandbox_grouping_strategy` read
 `NO_GROUPING`. The setting expresses intent, not enforcement.
 
 Poll until workers reach a terminal state:
@@ -347,8 +351,8 @@ means the followup did not take.
 diff; do not create a replacement worker and do not edit its branch yourself. Keep the message
 non-empty: a message read from a file under `/tmp` can be lost across a container reset, and
 `send-message` still returns success. Pass the text inline and assert its length before sending.
-If the worker finishes immediately, read the stored `MessageEvent` text; an empty message makes the
-agent repeat its final response.
+If the worker finishes immediately, check the `followup` response (`execution_status`,
+`response`); an empty message makes the agent repeat its final response.
 
 #### Draft pull requests and the advisory review
 
@@ -423,14 +427,16 @@ is a human action. The script deliberately has no merge command.
 
 ```bash
 python3 scripts/fleet.py delete --conv <id>   # one worker
-python3 scripts/fleet.py delete --all         # every worker in the ledger
+python3 scripts/fleet.py delete --all         # every provisioned worker
 ```
 
-For an own-sandbox worker, deletion removes the conversation, the sandbox, and the worktree. For a
-shared-sandbox worker (`--fallback`), it removes only the conversation: the shared sandbox and its
-worktree remain, so remove the worktree explicitly (`git worktree remove <path>` then
-`git worktree prune`). Both modes **leave remote branches** behind. Delete `issue/<n>-*` branches
-yourself once a PR is merged or abandoned.
+For an own-sandbox worker, deletion removes the conversation and the sandbox. Cloud has no
+per-conversation worktree; in fallback mode the worktree lives in the shared sandbox. For a
+shared-sandbox worker (`--fallback`), deletion removes only the conversation: the shared sandbox
+and its worktree remain, so remove the worktree explicitly (`git worktree remove <path>` then
+`git worktree prune`). `delete --all` only targets entries with a `conversation_id`; failed or
+unprovisioned entries survive. Both modes **leave remote branches** behind. Delete `issue/<n>-*`
+branches yourself once a PR is merged or abandoned.
 
 ## Rules that prevent real damage
 

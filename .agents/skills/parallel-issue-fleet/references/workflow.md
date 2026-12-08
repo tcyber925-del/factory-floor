@@ -1,17 +1,21 @@
 # End-to-end workflow reference
 
 Use this checklist with `SKILL.md` and `references/prompts.md`. `SKILL.md` explains why each step
-exists; this file is the order and the hand-off points.
+exists; this file is the order and the hand-off points. Run the commands below from the skill
+directory (`.agents/skills/parallel-issue-fleet/`); `python3 scripts/fleet.py` is the canonical
+form.
 
 ## 0. Preflight
 
 - `OPENHANDS_API_KEY` is set in the coordinator.
-- `fleet.py dispatch --dry-run` for the first issue; confirm quota.
+- `python3 scripts/fleet.py dispatch --repo <owner/name> --issue <n> --slug <slug> --dry-run`
+  for the first issue; confirm quota.
 - For every issue, run the readiness gate and record the source:
 
   ```bash
-  gh api "repos/<owner>/<repo>/issues/<n>" -q .body > /tmp/issue.md
-  python3 .agents/skills/parallel-issue-fleet/scripts/fleet.py readiness --body /tmp/issue.md
+  mkdir -p .fleet
+  gh api "repos/<owner>/<repo>/issues/<n>" -q .body > .fleet/issue-<n>.md
+  python3 scripts/fleet.py readiness --body .fleet/issue-<n>.md
   ```
 
   Exit 0 is dispatchable. `source: "triage"` is an independent check; `source: "written"` is
@@ -21,7 +25,7 @@ exists; this file is the order and the hand-off points.
 
 ## 1. Dispatch one worker per issue
 
-- `fleet.py dispatch --repo <owner/name> --issue <n> --slug <slug> --base <base>`.
+- `python3 scripts/fleet.py dispatch --repo <owner/name> --issue <n> --slug <slug> --base <base>`.
 - Own sandbox is the default. Confirm every worker has a different `sandbox_id`.
 - If quota is exhausted, `--fallback` shares one sandbox and creates one worktree per worker.
   The brief requires `cd <worktree>` first, but `cd` is an instruction, not enforcement.
@@ -32,14 +36,17 @@ exists; this file is the order and the hand-off points.
 
 ## 2. Verify isolation
 
-- `fleet.py status`; `sandbox_collisions` must be empty.
-- For shared-sandbox workers, `fleet.py verify-isolation` (exit 11 means a base repo was
-  modified).
+- `python3 scripts/fleet.py status`; for own-sandbox workers, `sandbox_collisions` must be empty.
+  In `--fallback` mode every worker shares one sandbox id, so collisions are expected: read
+  `mode` and `deleted` on the workers and rely on `verify-isolation` instead. Deleted rows can
+  keep a `sandbox_id`, so ignore them when reading the collision list.
+- For shared-sandbox workers, `python3 scripts/fleet.py verify-isolation` (exit 11 means a base
+  repo was modified).
 - Never enter a worker's sandbox to review it.
 
 ## 3. Review
 
-- `fleet.py diff --conv <id>` for the whole changeset, `--path` for one file. A
+- `python3 scripts/fleet.py diff --conv <id>` for the whole changeset, `--path` for one file. A
   `degraded: true` result means file contents are unavailable; read the patch from the PR.
 - Review against the issue's acceptance criteria. If `readiness.source == "written"`, say in
   the report that the criteria were not independently established.
@@ -52,14 +59,15 @@ exists; this file is the order and the hand-off points.
 
 ## 4. Rerun a fix in the same worker sandbox
 
-- Send corrections with `fleet.py followup --conv <id> --message "<finding>"`.
+- Send corrections with `python3 scripts/fleet.py followup --conv <id> --message "<finding>"`.
 - Reuse the same conversation and sandbox. Do not create a replacement worker and do not edit
   the worker's branch yourself.
 - Keep the message non-empty. A message read from a file under `/tmp` can be lost across a
   container reset, and `send-message` still returns success. Pass the text inline and assert
   its length before sending.
-- After sending, confirm `execution_status: running`. If it is `finished` immediately, read the
-  stored `MessageEvent` text; an empty message makes the agent repeat its final response.
+- After sending, confirm `execution_status: running`. If it is `finished` immediately, check the
+  `followup` response (`execution_status`, `response`); an empty message makes the agent repeat
+  its final response.
 - Re-review the new head and rerun the gate.
 
 ## 5. Integrate
@@ -70,13 +78,15 @@ exists; this file is the order and the hand-off points.
 
 ## 6. Clean up after merge
 
-- Own-sandbox worker: `fleet.py delete --conv <id>` removes the conversation, its sandbox, and
-  its worktree.
-- Shared-sandbox worker: `fleet.py delete --conv <id>` removes only the conversation. Remove
-  the worktree in the shared sandbox explicitly (`git worktree remove <path>`), then
-  `git worktree prune`. Do not delete a sandbox another worker still uses.
+- Own-sandbox worker: `python3 scripts/fleet.py delete --conv <id>` removes the conversation and
+  its sandbox. Cloud has no per-conversation worktree; in fallback mode the worktree lives in the
+  shared sandbox.
+- Shared-sandbox worker: `python3 scripts/fleet.py delete --conv <id>` removes only the
+  conversation. Remove the worktree in the shared sandbox explicitly (`git worktree remove
+  <path>`), then `git worktree prune`. Do not delete a sandbox another worker still uses.
 - Delete the remote `issue/<n>-*` branch once the PR is merged or abandoned.
-- `fleet.py delete --all` clears every ledger worker; it does not delete remote branches.
+- `python3 scripts/fleet.py delete --all` clears every provisioned worker (entries with a
+  `conversation_id`); failed or unprovisioned entries survive. It does not delete remote branches.
 - Free slots only after the diff has been reviewed and the worker is no longer needed.
 
 ## Rules
