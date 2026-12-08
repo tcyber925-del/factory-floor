@@ -30,7 +30,8 @@ could not exercise a model. That is the result; it is not a pass for the harness
 ## Environment
 
 Measured with `LIVE_MODE=true` and the ambient environment. Secret values were never printed,
-stored in this file, or written to a repository path.
+stored in this file, or written to a repository path. The guard scans for the known provider token
+shapes; that scan is a heuristic, not a proof that an unrecognized credential shape is absent.
 
 | Input | State | Read by |
 |---|---|---|
@@ -149,9 +150,10 @@ Measured output (`measuredAt` `2026-12-08T17:11:53.463Z`):
 }
 ```
 
-The `FAILED` error is the stored, redacted form: `recordOutbound` runs the sender's message
-through `redact(message, [token])` before persisting it (`src/core/outbox.ts`). The token does not
-appear in the row, the message metadata, or this file. The Slack sender was **not exercised**
+The `FAILED` error is the stored, redacted form: `recordOutbound` runs the caught error through
+`redact(message, [token])` before persisting it (`src/core/outbox.ts`); the outbound body itself is
+persisted verbatim. The token does not appear in the row, the message metadata, or this file, and
+the guard scans for the known provider token shapes. The Slack sender was **not exercised**
 because `SLACK_BOT_TOKEN` is unset; the provider-specific senders and the selection rules are
 covered by `tests/unit/live-senders.test.ts` and `tests/unit/outbox.test.ts`.
 
@@ -187,9 +189,10 @@ repository's own `playwright.config.ts`; the browser was installed with
 `npx playwright install chromium` (Chromium 1254) for this run.
 
 The record is guarded by `tests/unit/live-mode-acceptance.test.ts`: it checks that this file
-exists, that every repository path it cites resolves, that the four harness ids and the judge
-section are present, and that the outbox ids keep their `obx_` shape. It does not assert that the
-gates passed, so a failing gate is still visible in the command output.
+exists, that every cited path under `src/`, `tests/`, `docs/`, `fixtures/`, `schemas/`, `sdk/`,
+`scripts/`, or `.github/` resolves, that the four harness ids and the judge section are present,
+and that the outbox ids keep their `obx_` shape. It does not assert that the gates passed, so a
+failing gate is still visible in the command output.
 
 ## What is still needed
 

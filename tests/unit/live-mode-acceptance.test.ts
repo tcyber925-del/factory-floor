@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 const path = 'docs/LIVE_MODE_ACCEPTANCE.md';
 const record = existsSync(path) ? readFileSync(path, 'utf8') : '';
 
-/** Committed repository roots the record may cite. */
+/** Committed repository roots the guard checks. */
 const PATH_ROOTS = ['src', 'tests', 'docs', 'fixtures', 'schemas', 'sdk', 'scripts', '.github'];
 
 const PATH_PATTERN = new RegExp(
@@ -71,7 +71,7 @@ describe('docs/LIVE_MODE_ACCEPTANCE.md', () => {
   });
 
   it('does not leave a placeholder where a measurement belongs', () => {
-    expect(record).not.toMatch(/pending|tbd|todo/i);
+    expect(record).not.toMatch(/\b(?:pending|tbd|todo)\b/i);
   });
 
   it('cites only repository paths that exist', () => {
@@ -82,7 +82,7 @@ describe('docs/LIVE_MODE_ACCEPTANCE.md', () => {
     }
   });
 
-  it('contains no provider credential', () => {
+  it('contains no known provider credential format', () => {
     for (const pattern of CREDENTIAL_PATTERNS) {
       expect(record, String(pattern)).not.toMatch(pattern);
     }
