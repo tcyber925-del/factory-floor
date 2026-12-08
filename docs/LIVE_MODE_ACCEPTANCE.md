@@ -5,10 +5,14 @@
 > result below was run for this record; nothing is inferred from a design document or a unit
 > test that uses a stubbed transport.
 
-This record closes Wave 6 of live mode (#117). It states what was actually exercised, what was
-not, and why. A claim is only marked **recorded** when this run produced the row or artifact it
-describes. Everything else is marked **not exercised** with the measured reason. No simulated or
-stubbed result is presented as a live run.
+This record is the Wave 6 acceptance record for live mode (#117, #135). It states what was
+actually exercised, what was not, and why. A claim is only marked **recorded** when this run
+produced the row or artifact it describes. Everything else is marked **not exercised** with the
+measured reason. No simulated or stubbed result is presented as a live run.
+
+The record does not claim Wave 6 is fully proven. The harness-run and model-judge claims remain
+open until an operator with the missing credentials records them; this environment could only
+prove the GitHub outbound path and the gates.
 
 ## Verdict
 
@@ -151,6 +155,10 @@ appear in the row, the message metadata, or this file. The Slack sender was **no
 because `SLACK_BOT_TOKEN` is unset; the provider-specific senders and the selection rules are
 covered by `tests/unit/live-senders.test.ts` and `tests/unit/outbox.test.ts`.
 
+The one-off script and its in-memory database are not committed, so the `FAILED` row and its
+stored error cannot be re-derived from this repository. That is a reproducibility limit of this
+record. The `SENT` row is externally verifiable at the comment URL.
+
 ## Forge pull requests
 
 **Not exercised.** `forgePrEnabled` (`src/core/live/forge.ts`) needs live mode, a token, a
@@ -170,7 +178,7 @@ codes and counts are the measured output, not a summary from an earlier phase.
 |---|---|
 | `npm run typecheck` | exit 0, no diagnostics |
 | `npm run lint` | exit 0, no warnings |
-| `npm test` | exit 0, **1262 tests in 95 files**, all passed |
+| `npm test` | exit 0, **1263 tests in 95 files**, all passed |
 | `npm run build` | exit 0; Vite built `dist/web`, then `tsc --noEmit` passed |
 | `npm run test:e2e` | exit 0, **41 passed** (1.2 m) |
 

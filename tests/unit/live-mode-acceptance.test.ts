@@ -4,11 +4,24 @@ import { describe, expect, it } from 'vitest';
 const path = 'docs/LIVE_MODE_ACCEPTANCE.md';
 const record = existsSync(path) ? readFileSync(path, 'utf8') : '';
 
+/** Committed repository roots the record may cite. */
+const PATH_ROOTS = ['src', 'tests', 'docs', 'fixtures', 'schemas', 'sdk', 'scripts', '.github'];
+
+const PATH_PATTERN = new RegExp(
+  `(?<![/\\w])(?:${PATH_ROOTS.map((root) => root.replace('.', '\\.')).join('|')})/[A-Za-z0-9_./-]+`,
+  'g',
+);
+
+const CREDENTIAL_PATTERNS = [
+  /gh[pousr]_[A-Za-z0-9]{20,}/,
+  /github_pat_[A-Za-z0-9_]{20,}/,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/,
+  /sk-[A-Za-z0-9_-]{20,}/,
+];
+
 /** Repository-relative paths the record cites, in prose or in backticks. */
 function citedPaths(markdown: string): string[] {
-  return [...markdown.matchAll(/\b(?:src|tests|docs)\/[A-Za-z0-9_./-]+/g)].map((match) =>
-    match[0].replace(/[.,;:]+$/, ''),
-  );
+  return [...markdown.matchAll(PATH_PATTERN)].map((match) => match[0].replace(/[.,;:]+$/, ''));
 }
 
 describe('docs/LIVE_MODE_ACCEPTANCE.md', () => {
@@ -58,7 +71,7 @@ describe('docs/LIVE_MODE_ACCEPTANCE.md', () => {
   });
 
   it('does not leave a placeholder where a measurement belongs', () => {
-    expect(record).not.toMatch(/PENDING|TBD|TODO/);
+    expect(record).not.toMatch(/pending|tbd|todo/i);
   });
 
   it('cites only repository paths that exist', () => {
@@ -70,13 +83,22 @@ describe('docs/LIVE_MODE_ACCEPTANCE.md', () => {
   });
 
   it('contains no provider credential', () => {
-    for (const pattern of [
-      /gh[pousr]_[A-Za-z0-9]{20,}/,
-      /github_pat_[A-Za-z0-9_]{20,}/,
-      /xox[baprs]-[A-Za-z0-9-]{10,}/,
-      /sk-[A-Za-z0-9]{20,}/,
-    ]) {
+    for (const pattern of CREDENTIAL_PATTERNS) {
       expect(record, String(pattern)).not.toMatch(pattern);
+    }
+  });
+
+  it('recognises the credential formats the guard claims to reject', () => {
+    for (const sample of [
+      'sk-proj-abcdefghijklmnopqrstuvwxyz012345',
+      'sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345',
+      'ghp_abcdefghijklmnopqrstuvwxyz012345',
+      'xoxb-123456789012-abcdefghijkl',
+    ]) {
+      expect(
+        CREDENTIAL_PATTERNS.some((pattern) => pattern.test(sample)),
+        sample,
+      ).toBe(true);
     }
   });
 });

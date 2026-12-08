@@ -147,7 +147,7 @@ failure fails the run (harness), writes no result row (judge), or writes a `FAIL
 | 3 Outbound | Slack and GitHub comment senders; real forge pull requests | #128, #136 |
 | 4 OpenAI harness | Bounded tool loop (fourteen spec tools, 40 steps, 15 minutes, 10 minutes per command) and the `openai` harness | #137 |
 | 5 Remaining harnesses | `anthropic` Messages harness; `claude-code` and `codex` CLI harnesses; registry wiring | #139, #138, #140 |
-| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 (`docs/LIVE_MODE_ACCEPTANCE.md`) |
+| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 (`docs/LIVE_MODE_ACCEPTANCE.md`; harness and judge runs outstanding) |
 
 The acceptance record is `docs/LIVE_MODE_ACCEPTANCE.md` (#135). `getHarness` returns the real
 implementation for a live id only when live mode is on and the stub otherwise; the worker checks
