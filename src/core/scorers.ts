@@ -6,6 +6,7 @@ import {
   agents,
   benchmarkRuns,
   benchmarkTrials,
+  factories,
   runs as runsTable,
   scorerResults,
   scorers,
@@ -63,6 +64,9 @@ function judgeSecrets(db: Db, run: RunDto, config: ScorerJudgeConfig): string[] 
  *
  * A secret that cannot be read is not silently dropped: the redaction set would
  * be incomplete, so the live judge fails closed instead of risking a leak.
+ * `loadSecrets` may skip an unreadable secret and hand the harness `{}`, but
+ * the judge also reads artifacts, so it cannot assume the value was never
+ * visible and is deliberately stricter.
  */
 function agentSecretValues(db: Db, run: RunDto, config: ScorerJudgeConfig): string[] {
   const agent = db.select().from(agents).where(eq(agents.id, run.agentId)).get();
@@ -79,8 +83,20 @@ function agentSecretValues(db: Db, run: RunDto, config: ScorerJudgeConfig): stri
     .from(secretsTable)
     .where(eq(secretsTable.id, agent.authSecretId))
     .get();
+  // A dangling id has no row, so there is no plaintext to redact.
   if (!row) return [];
-  if (row.factoryId !== null && row.factoryId !== run.factoryId) {
+  const factory = db.select().from(factories).where(eq(factories.id, run.factoryId)).get();
+  if (!factory) {
+    throw new AppError(
+      'resource_unavailable',
+      'The run factory is missing and the agent secret cannot be added to the redaction set',
+      503,
+    );
+  }
+  if (
+    row.teamId !== factory.teamId ||
+    (row.factoryId !== null && row.factoryId !== run.factoryId)
+  ) {
     throw new AppError(
       'resource_unavailable',
       'The run agent secret is not scoped to this factory and cannot be added to the redaction set',

@@ -15,6 +15,7 @@ import { loadConfig, type Config } from '../../src/shared/config';
 import { createSecret } from '../../src/core/secrets';
 import { deriveKey } from '../../src/core/crypto';
 import { listArtifactsForRun } from '../../src/core/artifacts';
+import { failureLog } from '../../src/core/harness/live/failure';
 import {
   createScorer,
   dispatchScorer,
@@ -325,6 +326,19 @@ describe('live redaction audit', () => {
     expect(
       f.db.select().from(scorerResults).where(eq(scorerResults.runId, runId)).all(),
     ).toHaveLength(0);
+  });
+
+  it('caps a large failure transcript while keeping the redacted error', () => {
+    const log = failureLog(
+      Array.from({ length: 10 }, () => 'x'.repeat(20_000)),
+      `provider rejected ${AGENT_SECRET}`,
+      [AGENT_SECRET],
+    );
+
+    expect(log.content).toContain('[earlier transcript truncated]');
+    expect(log.content).toContain('***');
+    expect(log.content).not.toContain(AGENT_SECRET);
+    expect(log.content.length).toBeLessThan(110_000);
   });
 
   it('fails closed when the run agent secret cannot be decrypted for redaction', async () => {
