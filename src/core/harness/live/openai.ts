@@ -70,6 +70,24 @@ function failed(summary: string, artifacts: ArtifactInput[] = []): HarnessResult
   return { summary, artifacts, status: 'FAILED', error: summary };
 }
 
+/**
+ * A provider error body is evidence of why a run failed, so it is persisted in
+ * the LOG artifact — redacted, because the provider is the likeliest place for
+ * a key to be echoed back.
+ */
+function failureLog(
+  transcript: readonly string[],
+  message: string,
+  secrets: Array<string | undefined>,
+): ArtifactInput {
+  return {
+    kind: 'LOG',
+    name: 'agent.log',
+    content: redact([...transcript, `error: ${message}`].join('\n'), secrets),
+    mime: 'text/plain',
+  };
+}
+
 function numberOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
@@ -266,9 +284,8 @@ export class OpenAIHarness implements Harness {
 
       if (response.status < 200 || response.status >= 300) {
         const detail = redact(response.body, secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
-        return failed(
-          `OpenAI provider returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
-        );
+        const message = `OpenAI provider returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`;
+        return { ...failed(message), artifacts: [failureLog(transcript, message, secrets)] };
       }
 
       const payload = readJson<ChatCompletionResponse>(response.body);
