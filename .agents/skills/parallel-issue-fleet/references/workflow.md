@@ -30,11 +30,12 @@ form.
 - Own sandbox is the default. Confirm every own-sandbox worker's `sandbox_id` is distinct from
   every other live worker.
 - When quota is exhausted, `dispatch` switches to `--fallback` automatically: it picks the first
-  RUNNING sandbox, which may be an own-sandbox worker's. Before falling back with own-sandbox
-  workers running, reserve an unused sandbox and pass `--sandbox-id <id>`, or the collision check
-  in step 2 refuses the fleet. Fallback creates one worktree per worker. Pass `--fallback` to
-  force it. The brief requires `cd <worktree>` first, but `cd` is an instruction, not
-  enforcement.
+  RUNNING sandbox, which may be an own-sandbox worker's. A new sandbox cannot be reserved while
+  quota is exhausted, so pin `--sandbox-id <id>` to a PAUSED or leftover sandbox from
+  `fleet.py sandboxes --status PAUSED` (resume is quota-free), or wait for the daily reset.
+  Otherwise the dispatch can collide with a running worker and the step 2 check refuses the
+  fleet. Fallback creates one worktree per worker. Pass `--fallback` to force it. The brief
+  requires `cd <worktree>` first, but `cd` is an instruction, not enforcement.
 - Keep the fleet at four provisioned workers unless `--max-workers` says otherwise.
 - The worker brief carries the issue number, the branch, the base, the repository rules
   (`AGENTS.md`), the verification instructions, the non-draft PR requirement, and the
@@ -51,7 +52,7 @@ form.
   with a single shared sandbox (exit 11 means a base repo was modified). With more than one
   shared sandbox (for example, workers pinned to different `--sandbox-id` values), the no-arg
   form checks other sandboxes' worktrees inside the first one and can report spurious rows; run
-  it once per worker with `--conv <id>` instead.
+  it once per shared-sandbox worker with `--conv <id>` instead.
 - Never enter a worker's sandbox to review it.
 
 ## 3. Review
@@ -90,17 +91,18 @@ form.
 ## 6. Clean up after merge
 
 - Own-sandbox worker: `python3 scripts/fleet.py delete --conv <id>` removes the conversation and
-  its sandbox. Cloud has no per-conversation worktree; in fallback mode the worktree lives in the
-  shared sandbox.
+  its sandbox. Cloud has no per-conversation worktree.
 - Shared-sandbox worker: `python3 scripts/fleet.py delete --conv <id>` removes only the
-  conversation. Look up the sandbox with `GET /api/v1/sandboxes?id=<sandbox_id>` for its
-  `AGENT_SERVER` URL and `session_api_key`; resume it first if it is `PAUSED`
-  (`POST /api/v1/sandboxes/{id}/resume`). Then remove the worktree with
+  conversation; the worktree lives in the shared sandbox. If the sandbox is `PAUSED`, resume it
+  first (`POST /api/v1/sandboxes/{id}/resume`), then re-read it with
+  `GET /api/v1/sandboxes?id=<sandbox_id>` for its current `AGENT_SERVER` URL and
+  `session_api_key`. Then remove the worktree with
   `POST {agent_server_url}/api/bash/execute_bash_command` (header `X-Session-API-Key`, body
   `{"command": "git -C <base_repo> worktree remove <path> && git -C <base_repo> worktree prune"}`).
-  `agent_bash` sets no working directory, so `git -C <base_repo>` is required; add `--force` only
-  when the worktree is dirty, which discards unmerged local edits. `fleet.py` has no cleanup
-  subcommand. Do not delete a sandbox another worker still uses.
+  `agent_bash` sets no working directory, so `git -C <base_repo>` is required; `--force` is
+  usually required after build/tests leave untracked artifacts, and it discards unmerged local
+  edits. `fleet.py` has no cleanup subcommand. Do not delete a sandbox another worker still
+  uses.
 - Delete the remote `issue/<n>-*` branch once the PR is merged or abandoned.
 - `python3 scripts/fleet.py delete --all` removes every entry with a `conversation_id` from the
   ledger, even if its `DELETE` call failed (a failed delete can orphan an untracked sandbox);

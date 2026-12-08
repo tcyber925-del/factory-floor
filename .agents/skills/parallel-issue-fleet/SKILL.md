@@ -244,9 +244,11 @@ python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --fallb
 python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --sandbox-id <id>
 ```
 
-Automatic fallback picks the first RUNNING sandbox, which may be an own-sandbox worker's. Before
-falling back with own-sandbox workers running, reserve an unused sandbox and pass
-`--sandbox-id <id>`; otherwise the collision check in step 3 refuses the fleet.
+Automatic fallback picks the first RUNNING sandbox, which may be an own-sandbox worker's. A new
+sandbox cannot be reserved while quota is exhausted, so pin `--sandbox-id <id>` to a PAUSED or
+leftover sandbox from `fleet.py sandboxes --status PAUSED` (resume is quota-free), or wait for
+the daily reset; otherwise the dispatch can collide with a running worker and the step 3 check
+refuses the fleet.
 
 `--sandbox-id` resumes the sandbox if it is paused. Resume does **not** consume quota, so this is
 the escape hatch when the cap is hit. Find candidates with:
@@ -275,8 +277,8 @@ python3 scripts/fleet.py verify-isolation --conv <id>
 
 The no-arg `verify-isolation` is only trustworthy with a single shared sandbox. With more than
 one (for example, workers pinned to different `--sandbox-id` values), it checks other sandboxes'
-worktrees inside the first one and can report spurious rows; run it once per worker with
-`--conv <id>` instead.
+worktrees inside the first one and can report spurious rows; run it once per shared-sandbox
+worker with `--conv <id>` instead.
 
 `verify-isolation` checks both directions and exits **11** when the shared checkout was modified:
 
@@ -442,19 +444,20 @@ python3 scripts/fleet.py delete --conv <id>   # one worker
 python3 scripts/fleet.py delete --all         # every provisioned worker; failed deletes still drop the entry
 ```
 
-For an own-sandbox worker, deletion removes the conversation and the sandbox. Cloud has no
-per-conversation worktree; in fallback mode the worktree lives in the shared sandbox. For a
-shared-sandbox worker (`--fallback`), deletion removes only the conversation: the shared sandbox
-and its worktree remain, so look up the sandbox with `GET /api/v1/sandboxes?id=<sandbox_id>` for
-its `AGENT_SERVER` URL and `session_api_key` (resume it first with
-`POST /api/v1/sandboxes/{id}/resume` if it is `PAUSED`), then remove the worktree through the
-agent-server bash endpoint (`POST /api/bash/execute_bash_command`; `git -C <base_repo> worktree
-remove <path>` then `git -C <base_repo> worktree prune`; add `--force` only for a dirty worktree,
-which discards unmerged local edits); `fleet.py` has no cleanup subcommand. `delete --all` removes
-every entry with a `conversation_id` from the ledger, even if its `DELETE` call failed; entries
-without a `conversation_id` survive. Remove shared worktrees before `delete --all`: it drops the
-`sandbox_id`/`worktree_path`/`base_repo` those cleanups need. Both modes **leave remote
-branches** behind. Delete `issue/<n>-*` branches yourself once a PR is merged or abandoned.
+For an own-sandbox worker, deletion removes the conversation and the sandbox; Cloud has no
+per-conversation worktree. For a shared-sandbox worker (`--fallback`), deletion removes only the
+conversation, and the worktree lives in the shared sandbox: the shared sandbox and its worktree
+remain. If the sandbox is `PAUSED`, resume it first (`POST /api/v1/sandboxes/{id}/resume`), then
+re-read it with `GET /api/v1/sandboxes?id=<sandbox_id>` for its current `AGENT_SERVER` URL and
+`session_api_key`. Then remove the worktree through the agent-server bash endpoint
+(`POST /api/bash/execute_bash_command`; `git -C <base_repo> worktree remove <path>` then
+`git -C <base_repo> worktree prune`; `--force` is usually required after build/tests leave
+untracked artifacts, and it discards unmerged local edits); `fleet.py` has no cleanup
+subcommand. `delete --all` removes every entry with a `conversation_id` from the ledger, even if
+its `DELETE` call failed; entries without a `conversation_id` survive. Remove shared worktrees
+before `delete --all`: it drops the `sandbox_id`/`worktree_path`/`base_repo` those cleanups
+need. Both modes **leave remote branches** behind. Delete `issue/<n>-*` branches yourself once a
+PR is merged or abandoned.
 
 ## Rules that prevent real damage
 
