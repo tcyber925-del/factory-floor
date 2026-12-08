@@ -1,12 +1,13 @@
 # Factory Floor
 
-A local-first software factory: a Fastify + SQLite + React application that turns tracked work
-into runs, reviews, and pull requests, with an audited trail for every mutation.
+A local-first software factory: a Fastify 5 + SQLite + React 19 application that turns tracked
+work into runs, reviews, and pull requests, with an audited trail for every mutation. This is a
+reconstruction of the Warp Factories concept. It is **not affiliated with Warp** and does not copy
+Warp assets, fonts, icons, or copy.
 
-This is a reconstruction of the Warp Factories concept. It is **not affiliated with Warp** and
-does not copy Warp assets, fonts, icons, or copy.
+## Quickstart
 
-## Phase 1: Foundation
+Demo mode needs no external credentials:
 
 ```bash
 cp .env.example .env
@@ -14,7 +15,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173/login and choose a demo user. Password: `factory`.
+Open http://localhost:5173/login and choose a demo user. The password is `factory`.
 
 | User | Email | Role |
 |---|---|---|
@@ -23,41 +24,86 @@ Open http://localhost:5173/login and choose a demo user. Password: `factory`.
 | Sam Rivera | sam@acme.dev | Factory user |
 | Vic Owen | vic@acme.dev | Viewer |
 
-The API runs on http://localhost:3001. Health: `curl http://localhost:3001/api/health`.
-It binds to loopback by default; set `HOST=0.0.0.0` to expose it beyond this machine.
+The API runs on http://localhost:3001. Health: `curl http://localhost:3001/api/health`. It binds
+to loopback by default; set `HOST=0.0.0.0` to expose it beyond this machine.
 
-Demo mode needs no external credentials. It generates `data/demo-session-secret` and
-`data/demo-factory-secret` on first start. Set `SESSION_SECRET` and `FACTORY_SECRET_KEY` to
-use explicit values. Non-demo mode requires both.
+Demo mode generates `data/demo-session-secret` and `data/demo-factory-secret` on first start. Set
+`SESSION_SECRET` and `FACTORY_SECRET_KEY` to use explicit values; non-demo mode requires both.
 
-For local production, build the SPA and set the browser origin:
+### Build and run
 
 ```bash
 npm run build
 PORT=3000 APP_URL=http://localhost:3000 npm start
 ```
 
-Then open http://localhost:3000.
+Then open http://localhost:3000. `npm start` serves the built SPA from `dist/web`, so the build
+must run first.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `npm run dev` | Vite + API with reload |
+| `npm run dev` | Vite (5173) + API (3001) with reload |
 | `npm run build` | Build the SPA and typecheck |
 | `npm start` | Production server (serves `dist/web`) |
 | `npm test` | Unit and API tests |
-| `npm run test:e2e` | Playwright tests |
-| `npm run setup:browsers` | Install Chromium |
+| `npm run test:e2e` | Playwright end-to-end tests |
+| `npm run test:a11y` | Accessibility gate for five core pages |
+| `npm run test:responsive` | Responsive gate at 390, 834, and 1440 px |
+| `npm run screenshots` | Capture the committed delivery screenshots |
+| `npm run setup:browsers` | Install Chromium for Playwright |
 | `npm run typecheck` | TypeScript check |
 | `npm run lint` | ESLint |
 | `npm run db:migrate` | Apply SQL migrations |
+| `npm run schemas:fetch` | Refresh vendored JSON Schemas |
+| `npm run cli -- <verb>` | Run the Factory CLI from source |
 
-## Phase 2: Domain and UI
+`docs/agents/commands.md` has the full script list, CLI verbs, environment variables, ports, and
+Playwright setup for browserless hosts.
 
-Phase 2 adds the domain schema, the definition pipeline, the internal app API, and the full UI.
-It covers factories, repositories, agents, routers, skills, runners, environments, secrets, MCP
-servers, integrations, definitions, work items, conversations, search, and server-sent events.
+## Architecture at a glance
+
+| Area | Where | What it does |
+|---|---|---|
+| Server | `src/server` | Fastify 5 app, app and v1 routes, auth, OpenAPI document |
+| Domain | `src/core` | Work items, orchestrator, harnesses, intake, definitions, measurement, live mode |
+| Database | `src/db` | SQLite with Drizzle ORM and SQL migrations |
+| Web | `src/web` | React 19 + Vite SPA |
+| Developer surface | `src/cli`, `src/mcp`, `src/sdk`, `sdk/python` | CLI, MCP server, TypeScript and Python SDKs |
+| Schemas | `schemas/warp`, `fixtures` | Vendored v1alpha1 JSON Schemas and definition fixtures |
+
+A work item moves through one stage chain:
+
+```
+TRIAGE → SPEC → [spec approval] → IMPLEMENT → REVIEW → [PR review] → [merge] → COMPLETE
+```
+
+`TRIAGE` and `SPEC` run unattended. `SPEC_APPROVAL`, `PR_REVIEW`, and `MERGE` are human gates:
+the item waits at `WAITING_ON_HUMAN` until a person acts. Every stage transition goes through one
+writer, and every mutation writes an audit row in the same transaction. The queue runs at most
+three runs globally and two per factory, with at most one stage-advancing run per work item.
+
+`demo` is the default harness. It is deterministic, needs no credentials, and produces a real
+commit, a real diff, and real test output in the run's worktree. Live harnesses (`openai`,
+`anthropic`, `claude-code`, `codex`), the model-backed judge, forge pull requests, and outbound
+sends are gated by `LIVE_MODE`, which is off by default; see
+[`docs/agents/status.md`](docs/agents/status.md) and the
+[live-mode design](docs/superpowers/specs/2026-12-05-live-mode-design.md).
+
+Runs execute in worktrees under `data/workspaces/<run-id>` checked out from repositories under
+`data/repos`. Branches are named `factory/<work-item-uid>-<slug>`. Git operations never touch the
+application repository, never force-push, and never resolve a merge conflict automatically: a
+conflict aborts the merge, keeps the pull request open, and surfaces it to a human. Merging is
+always a human action.
+
+Intake lets work arrive on its own: automations declare a provider event and a filter tree, a cron
+scheduler claims due schedules atomically, and webhooks authenticate over the raw bytes before the
+body is parsed. Measurement adds headline metrics, scorers, benchmarks, and self-improvement
+proposals. Definition trees own automations and webhooks; a `DEFINITION`-sourced automation or
+webhook is read-only through the API.
+
+### UI routes
 
 | Route | Page |
 |---|---|
@@ -77,107 +123,23 @@ servers, integrations, definitions, work items, conversations, search, and serve
 | `/factories/:uid/settings` | Identity, repositories, access, delete |
 | `/work-items/:uid` | Conversation, timeline, and live updates |
 
-The demo seeds three factories (Payments, Docs, Web) with 5 repositories, 12 agents, 2 routers,
-4 runners, 5 skills, 3 environments, 3 MCP servers, 4 secrets, 6 integrations, 8 work items, and
-24 conversation messages. The seed is deterministic and needs no external credentials.
-
-The local Git runner and orchestrator arrive in Phase 3. macOS and Windows runners are visible
-but not executable on this machine; only Linux executes locally.
-
-Run the browser suite with `npm run test:e2e` after `npm run setup:browsers`. The acceptance
-record and its commands are in `docs/PHASE_2_ACCEPTANCE.md`.
-
-## Phase 3: Orchestrator
-
-Phase 3 turns a work item into a chain of runs. A run is one stage of work — triage, spec,
-implement, review, verify — executed by an agent against a real Git worktree.
-
-### Run lifecycle
-
-```
-TRIAGE → SPEC → [spec approval] → IMPLEMENT → REVIEW → [PR review] → [merge] → COMPLETE
-```
-
-`TRIAGE` and `SPEC` run unattended. `SPEC_APPROVAL`, `PR_REVIEW`, and `MERGE` are human gates:
-the work item sits at `WAITING_ON_HUMAN` until a person acts. A blocking review sends the item
-back to `IMPLEMENT` and increments its revision count, up to three revisions. Every stage
-transition goes through one writer, and every mutation writes an audit row in the same
-transaction.
-
-The queue runs at most three runs globally and two per factory, with at most one
-stage-advancing run per work item. Claims are atomic, and stale `INPROGRESS` runs are recovered
-on startup with a run event and an attention item.
-
-### Demo harness
-
-`demo` is the default harness. It is deterministic, needs no credentials, and produces a real
-commit, a real diff, and real test output in the run's worktree. Every event it emits is
-labelled `harness: "demo"` so simulated work is never presented as a live model.
-
-`verify` drives a real browser or reports `BLOCKED`. It never reports a pass it did not
-observe.
-
-Live harnesses (`openai`, `anthropic`, `claude-code`, `codex`) report unavailable until live mode
-(post-spec; see `docs/agents/status.md`).
-
-### Local Git
-
-Runs execute in worktrees under `data/workspaces/<run-id>` checked out from the repositories
-under `data/repos`. Branches are named `factory/<work-item-uid>-<slug>`. Git operations never
-touch the application repository, never force-push, and never resolve a merge conflict
-automatically: a conflict aborts the merge, keeps the pull request open, and surfaces the
-conflict to a human. Merging is always a human action.
-
-Worktrees are removed after a run reaches a terminal state unless `KEEP_WORKSPACES=true`.
-
-### Routes
-
-| Route | Purpose |
-|---|---|
-| `POST /api/app/factories/:uid/work-items` | Create an item and dispatch its triage run |
-| `GET /api/app/work-items/:uid` | Work item with runs, pull requests, and the pending question |
-| `POST /api/app/work-items/:uid/approve-spec` | Approve the pending spec |
-| `POST /api/app/work-items/:uid/request-spec-changes` | Send the spec back for revision |
-| `POST /api/app/work-items/:uid/answer` | Answer a pending question |
-| `POST /api/app/work-items/:uid/merge` | Merge the pull request |
-| `POST /api/app/work-items/:uid/cancel` | Cancel the item and its active runs |
-| `GET /api/app/runs/:uid` | Run detail with events and artifacts |
-| `GET /api/app/runs/:uid/events` | Run event replay |
-| `POST /api/app/runs/:uid/cancel` | Request cancellation of one run |
-| `POST /api/app/runs/:uid/interrupt` | Interrupt one run |
-| `POST /api/app/runs/:uid/followups` | Queue a follow-up run at the same stage |
-| `GET /api/app/attention` | Attention items awaiting a human |
-| `POST /api/app/attention/:id/resolve` | Resolve an attention item |
-| `POST /api/app/attention/:id/undo` | Reopen an attention item |
-| `GET /api/app/events` | Server-sent events, including `run.event` |
-
-Cancelling a work item cancels its queued runs immediately and asks the worker to stop any
-run that is already executing. Cancelling a run sets a flag the worker checks, so a run that
-is already executing stops at the next check rather than instantly. Cancelling a *run* does
-not cancel the *work item*: the item is handed back as `WAITING_ON_HUMAN` with a `QUESTION`
-attention so a human can steer or retry it, and only `POST /api/app/work-items/:uid/cancel`
-moves an item to `CANCELLED`. Interrupting a run does the same and finishes the run
-`INTERRUPTED`.
-
-An agent identity gets `403` from approving a spec, requesting spec changes, merging, answering
-a question, and cancelling a work item.
-
-The acceptance record and its commands are in `docs/PHASE_3_ACCEPTANCE.md`.
+The demo seeds three factories (Payments, Docs, Web) deterministically; no external credentials
+are needed.
 
 ## Developer surface
 
-The v1 API describes itself. The app serves the OpenAPI document and a Scalar reference built
-from it, both without network access:
+The v1 API describes itself. The app serves the OpenAPI document and a Scalar reference built from
+it, both without network access:
 
 | URL | What it is |
 |---|---|
 | `/api/openapi.json` | The OpenAPI 3.1 document for every `/api/v1/*` route |
 | `/api/docs` | A Scalar reference rendered from that document |
 
-Every `/api/v1/*` route accepts an API key (`Authorization: Bearer wf_...`) or a browser
-session cookie (`wf_session`); without either it answers `401 authentication_required`. The demo
-UI has no API-key screen, so create a key with `POST /api/app/api-keys` (body
-`{ "name": "..." }`, session-authenticated), which returns the key once, and revoke it with
+Every `/api/v1/*` route accepts an API key (`Authorization: Bearer wf_...`) or a browser session
+cookie (`wf_session`); without either it answers `401 authentication_required`. The demo UI has no
+API-key screen, so create a key with `POST /api/app/api-keys` (body `{ "name": "..." }`,
+session-authenticated), which returns the key once, and revoke it with
 `DELETE /api/app/api-keys/:id`.
 
 These two calls work against `npm run dev` as-is: the first logs in as the seeded demo user and
@@ -248,7 +210,7 @@ returns every response body unchanged, so lists keep the `{ "data", "next_cursor
 | `schemas.catalog()` | `GET /api/v1/factory-files/schemas` |
 
 The Factory MCP server (HTTP and stdio) and the `factory` CLI round out the v1 surface, which
-these two SDKs mirror. The acceptance record and its commands are in `docs/PHASE_6_ACCEPTANCE.md`.
+these two SDKs mirror.
 
 ## Data
 
@@ -270,99 +232,37 @@ rm -rf data/workspaces data/artifacts
 The next run recreates its worktree. Seeded repositories under `data/repos` are real Git
 repositories and are recreated from `fixtures/repos` when missing.
 
-## Phase 4: Intake
+## Docs map
 
-Phase 4 lets work arrive on its own. An automation declares a provider event and a filter tree;
-a matching event becomes a work item without a person typing anything.
+| Document | Role |
+|---|---|
+| [`docs/agents/status.md`](docs/agents/status.md) | Current status: what is built, phase history, live mode, known limits |
+| [`docs/FEATURE_MATRIX.md`](docs/FEATURE_MATRIX.md) | Feature-by-feature status and limitations, mapped to real paths |
+| [`docs/agents/commands.md`](docs/agents/commands.md) | Setup, scripts, ports, env vars, SQLite reset, production smoke |
+| [`docs/agents/typescript-and-conventions.md`](docs/agents/typescript-and-conventions.md) | Strict-mode flags, `uid` rules, timestamps, money, error shape, test DB |
+| [`docs/agents/domain-invariants.md`](docs/agents/domain-invariants.md) | Stage writer, RBAC precedence, audit rule, definition read-only, webhook auth |
+| [`docs/agents/git-and-ci.md`](docs/agents/git-and-ci.md) | Branch policy, CI jobs, reading a red check, merge rules |
+| [`HANDOFF.md`](HANDOFF.md) | Historical cloud handoff and per-phase verification record; not maintained |
+| [`docs/PHASE_7_ACCEPTANCE.md`](docs/PHASE_7_ACCEPTANCE.md) and the other `docs/PHASE_*_ACCEPTANCE.md` records | Per-phase acceptance records; historical |
+| [`docs/ACCESSIBILITY_AUDIT.md`](docs/ACCESSIBILITY_AUDIT.md) | Axe gate and route-wide audit |
+| [`docs/RESPONSIVE_AUDIT.md`](docs/RESPONSIVE_AUDIT.md) | Responsive measurements and fixes |
+| [`docs/REA_ANALYSIS.md`](docs/REA_ANALYSIS.md) | Bounded re-capture of public documentation |
+| [`docs/evidence/screenshots/`](docs/evidence/screenshots/) | Committed delivery screenshots |
+| [`docs/superpowers/specs/`](docs/superpowers/specs/) | Design specs, including the live-mode design |
 
-### Automations and the matcher
+## Testing and CI
 
-An automation is a provider, an event, a filter tree, a prompt, and an agent. The matcher is a
-pure function — no database, clock, network, or randomness — so a filter tree can be evaluated
-against a captured payload and reasoned about in isolation.
+```bash
+npm run typecheck && npm run lint && npm test && npm run build
+```
 
-Four operators — `in`, `not_in`, `exists`, and `contains` — combine with AND, and a plain array is
-shorthand for `in`. Nested objects and arrays of objects are supported, with arrays matching if
-any element matches. The operator set is defined by
-`schemas/warp/v1alpha1/automation.schema.json`, which is generated from the Factory file parser
-and is authoritative; the design spec's §11.3 prose omits `contains`. Three behaviours surprise
-people:
+Run the browser suites after `npm run setup:browsers` once: `npm run test:e2e`,
+`npm run test:a11y`, `npm run test:responsive`.
 
-- A missing key **fails** `in` but **passes** `not_in`.
-- A value listed in both `in` and `not_in` is rejected at validation time, as is `exists: false`
-  combined with a non-empty `in`.
-- Patterns are capped at 10 levels, 64 leaf fields, and 32 values per set.
-
-### Schedules
-
-A `schedule` automation carries a cron expression parsed by `cron-parser`, with `@daily`,
-`@weekly`, and `@every`-style aliases accepted. A 15-second ticker claims due schedules
-atomically: two ticks at the same instant produce one work item, not two. The UI previews the
-next run before you save.
-
-### Webhooks
-
-An endpoint is reachable at `POST /webhooks/w/:uid`, and at `/webhooks/w/:uid/:token` when the
-credential travels in the path. It authenticates by bearer token, URL token, or a provider
-signature (GitHub, Slack, Stripe, Vercel, Sentry, PagerDuty, standard-webhooks). Credentials are
-verified over the **raw bytes before the body is parsed**, so a bad signature returns `401` and is
-logged as a delivery outcome instead of surfacing a parser error to an unauthenticated caller.
-
-Deliveries are rate-limited by an in-memory token bucket that refills continuously, deduplicated
-on `(endpoint, delivery)`, and retained to the most recent 100 per endpoint. An accepted delivery
-keeps its payload; a rejected one keeps metadata only. The delivery log links each accepted
-delivery to the work item it started.
-
-### Follow-ups and the outbox
-
-A comment on an item that already came from the same provider event attaches to the existing work
-item instead of opening a second one. Replies go through an outbox row that records the attempt,
-so a provider failure is visible rather than swallowed.
-
-### Definitions
-
-In WARP mode the definition tree owns automations and webhooks. A `DEFINITION`-sourced automation
-or webhook is read-only through the API — update, delete, and any schedule mutation return `409`
-— because a UI edit would be silently reverted by the next apply.
-
-Live harnesses still report unavailable, so intake starts runs that only the demo harness can
-execute. Live harnesses, live judges, and real outbound provider calls are live mode, which is
-post-spec.
-
-## Phase 7: Proof
-
-Phase 7 adds no features. It makes the earlier phases checkable.
-
-- **[Feature matrix](docs/FEATURE_MATRIX.md)** — every feature group of the design's §25 mapped to a
-  real path in this repository, with a status and a stated limitation. 13 groups, 76 rows:
-  48 Implemented, 13 Partial, 7 Simulated, 8 Out of scope.
-- **[Screenshots](docs/evidence/screenshots/)** — eight full-page captures at a 1440×900 viewport
-  (login, home, dashboard, agents, work item, runs, automations, benchmarks), regenerated with
-  `npm run screenshots`.
-- **[Accessibility audit](docs/ACCESSIBILITY_AUDIT.md)** — an axe gate over five core pages
-  (`npm run test:a11y`) plus a 33-URL route audit that lists the remaining gaps.
-- **[Responsive audit](docs/RESPONSIVE_AUDIT.md)** — measurements at 390, 834 and 1440 px taken
-  before the fix, and the overflow they identified.
-- **[REA analysis](docs/REA_ANALYSIS.md)** — a bounded re-capture of public documentation, with its
-  evidence under `docs/evidence/rea/`.
-- **[Phase 7 acceptance](docs/PHASE_7_ACCEPTANCE.md)** — every line of the master checklist answered
-  with the command that proves it.
-
-CI runs typecheck, lint, unit/API tests, build, end-to-end, the Python SDK, and the accessibility
-and responsive suites, so a regression in any of them turns the pull request red.
-
-## Phase Status
-
-Phase 1 provides the foundation: auth, RBAC, persistence, demo data, health, app shell, and
-factory list. Phase 2 adds the domain, definition pipeline, internal app API, and UI. Phase 3
-adds the orchestrator: runs, the run queue, the demo harness, local Git worktrees, human gates,
-and the run and attention surface. Phase 4 adds intake: automations and the matcher, the cron
-scheduler, webhook ingress with a delivery log, follow-up continuation, the outbox, and the
-automation and webhook admin UI. Phase 5 adds measurement: headline metrics and cost attribution,
-scorers, benchmarks, self-improvement proposals, and the measurement dashboard. Phase 6 adds the
-developer surface: the documented v1 API, OpenAPI and Scalar docs, the MCP server, the `factory`
-CLI, and the TypeScript and Python SDKs. Phase 7 adds proof: the feature matrix, committed screenshots, the
-accessibility and responsive audits, the REA analysis, and the acceptance records for every phase.
+CI runs typecheck, lint, unit/API tests, and build, plus end-to-end, accessibility, and responsive
+jobs and the Python SDK and fleet-skill suites. A regression in any of them turns the pull request
+red. `.github/workflows/opencode-review.yaml` posts advisory AI findings on pull requests; CI is
+the gate.
 
 ## License
 

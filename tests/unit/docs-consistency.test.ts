@@ -1,0 +1,42 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+function read(path: string): string {
+  return existsSync(path) ? readFileSync(path, 'utf8') : '';
+}
+
+const readme = read('README.md');
+const handoff = read('HANDOFF.md');
+
+/** Totals the README used to duplicate from docs/FEATURE_MATRIX.md. */
+const MATRIX_TOTALS = ['48 Implemented', '13 Partial', '7 Simulated', '49/14/5/8'];
+
+describe('README', () => {
+  it('links current status and the feature matrix', () => {
+    expect(readme).toContain('docs/agents/status.md');
+    expect(readme).toContain('docs/FEATURE_MATRIX.md');
+  });
+
+  it('does not duplicate the feature matrix totals', () => {
+    for (const total of MATRIX_TOTALS) {
+      expect(readme).not.toContain(total);
+    }
+  });
+
+  it('has no Phase Status section', () => {
+    expect(readme).not.toMatch(/^#{1,6}\s+Phase Status\s*$/im);
+  });
+
+  it('has no phase-by-phase status headings', () => {
+    expect(readme).not.toMatch(/^#{1,6}\s+Phase\s+\d+/im);
+  });
+});
+
+describe('HANDOFF', () => {
+  it('opens with a historical banner that points at current status', () => {
+    const opening = handoff.split('\n').slice(0, 12).join('\n');
+    expect(opening).toMatch(/historical/i);
+    expect(opening).toContain('docs/agents/status.md');
+    expect(opening).toContain('9ad43f0');
+  });
+});
