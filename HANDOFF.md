@@ -1,8 +1,12 @@
 # Cloud Development Handoff — Factory Floor
 
+> **Historical record.** This is a historical cloud handoff captured at HEAD `9ad43f0` (Phases 1–6).
+> It is kept for its per-phase verification history and is not maintained. For current status, see
+> [`docs/agents/status.md`](docs/agents/status.md).
+
 > Auto-generated handoff for cloud agents continuing work on this repository.
 > Repository: https://github.com/tcyber925-del/factory-floor (public, MIT)
-> Default branch: `main` · HEAD: `9ad43f0` (handoff HEAD reference)
+> Default branch: `main` · HEAD: `9ad43f0` (historical handoff reference, not current)
 
 ## 1. Project summary
 - **Name:** `factory-floor` v0.1.0. The GitHub repository is **public** under MIT.
@@ -10,8 +14,9 @@
   `npm publish` and is unrelated to GitHub visibility. Do not "fix" it when going public.
 - **Purpose:** Local-first reconstruction of "Warp Factories" (not affiliated with Warp; no copied assets). Fastify 5 + SQLite + React 19/Vite SPA.
 - **Runtime:** Node.js ≥ 24 (declared in `package.json` `engines`).
-- **Status:** Phases 1–6 are merged to `main` and CI-green. See §12b and §12c. Branch all new work
-  from `main`.
+- **Status (at this handoff):** Phases 1–6 were merged to `main` and CI-green. See §12b and §12c.
+  Later phases and live mode are recorded in `docs/agents/status.md`; branch all new work from
+  `main`.
 
 ## 2. Repository layout
 ```

@@ -41,5 +41,9 @@ Read the file that matches your task. Do not guess at an invariant from a neighb
   — live mode: one `LIVE_MODE` switch gates the real harnesses, the model-backed judge, forge pull
   requests, and outbound sends. Off by default, with no fallback to demo; the provider variables it
   reads are in `docs/agents/commands.md`.
-
-Long-form history: `README.md` (setup) and `HANDOFF.md` (verification record per phase).
+- **[README.md](README.md)** — the front door: quickstart, commands, architecture at a glance, and
+  the docs map.
+- **[docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md)** — feature-by-feature status and limitations,
+  with every row mapped to a real path in this repository.
+- **[HANDOFF.md](HANDOFF.md)** — historical cloud handoff and per-phase verification record. It is
+  not maintained; current status lives in `docs/agents/status.md`.
