@@ -107,10 +107,39 @@ generated links and cookies will point at the wrong host.
 
 ## Environment variables
 
-`.env.example` lists the full set: `APP_URL`, `PORT`, `HOST`, `DATABASE_URL`, `NODE_ENV`,
-`SESSION_SECRET`, `FACTORY_SECRET_KEY`, `DEMO_MODE`, `TRUST_PROXY`, `ALLOW_AGENT_COMMANDS`,
-`HARNESS_DEMO_SPEED`, `KEEP_WORKSPACES`, `OPENAI_*`, `ANTHROPIC_*`, `GITHUB_*`, `SLACK_*`,
-`LINEAR_*`, `JIRA_*`, `GITLAB_*`, `AZURE_DEVOPS_*`, `TEAMS_*`.
+`.env.example` lists the full set. `src/shared/config.ts` parses them into `RuntimeConfig`; the
+table names the code that reads each one.
+
+| Variable | Default | Read by |
+|---|---|---|
+| `APP_URL` | `http://localhost:5173` dev, `http://localhost:3000` prod | Generated links and cookies |
+| `PORT` | `3001` dev, `3000` prod | API listener |
+| `HOST` | `127.0.0.1` | API listener |
+| `DATABASE_URL` | `file:./data/factory.db` | SQLite connection |
+| `NODE_ENV` | `development` | Config mode (production changes the port and URL defaults) |
+| `SESSION_SECRET` | demo-generated | Session cookies; required outside demo mode (>= 16 chars) |
+| `FACTORY_SECRET_KEY` | demo-generated | Secret encryption; required outside demo mode |
+| `DEMO_MODE` | `true` | Seeds the demo data and generates the two local secrets |
+| `TRUST_PROXY` | `false` | Whether `X-Forwarded-For` is trusted when resolving the client address |
+| `ALLOW_AGENT_COMMANDS` | `true` | `run_command` in the HTTP tool loop and the `claude-code`/`codex` harnesses; `false` makes `run_command` refuse and stops the CLI harnesses from running |
+| `HARNESS_DEMO_SPEED` | `1` | Demo harness step-delay multiplier |
+| `KEEP_WORKSPACES` | `false` | Keeps a run workspace after the run |
+| `LIVE_MODE` | `false` | Gates live harnesses, the live judge, forge pull requests, and outbound sends. Off: every live id is unavailable, the judge is deterministic, and outbound rows stay `SIMULATED` |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | `openai` harness and the live judge |
+| `OPENAI_API_KEY` | unset | `openai` harness, live judge, credential probe, and the redaction set; the `codex` CLI receives the agent's attached secret under this name |
+| `OPENAI_MODEL` | unset | `openai` harness; the harness reports unavailable without it |
+| `ANTHROPIC_API_KEY` | unset | `anthropic` harness, credential probe, and the redaction set; the `claude-code` CLI receives the agent's attached secret under this name |
+| `ANTHROPIC_MODEL` | unset | `anthropic` harness; the harness reports unavailable without it |
+| `GITHUB_TOKEN` | unset | Live forge push and pull request, and the GitHub comment sender |
+| `SLACK_BOT_TOKEN` | unset | Slack outbound sender |
+| `GITHUB_WEBHOOK_SECRET`, `SLACK_SIGNING_SECRET`, `LINEAR_API_KEY`, `LINEAR_WEBHOOK_SECRET`, `JIRA_API_TOKEN`, `JIRA_BASE_URL`, `JIRA_WEBHOOK_SECRET`, `GITLAB_TOKEN`, `GITLAB_WEBHOOK_SECRET`, `AZURE_DEVOPS_TOKEN`, `AZURE_DEVOPS_WEBHOOK_SECRET`, `TEAMS_WEBHOOK_URL` | unset | Parsed into `RuntimeConfig`; the token and webhook-secret entries are also in the live redaction set. No live path uses them as a provider credential |
+
+Live mode is off unless `LIVE_MODE=true`. With it on, a missing key, CLI, or sender is reported
+rather than papered over: a harness reports `unavailable` with a reason, the judge fails with
+`integration_not_configured`, and an outbound row is `FAILED`. The forge is the exception: unless
+`LIVE_MODE`, `GITHUB_TOKEN`, a `codeForge` of `GITHUB`, and an https GitHub clone URL are all
+present, it keeps the local Git path, which is why the feature matrix marks the GitHub row
+Partial.
 
 - Demo mode (`DEMO_MODE=true`, the default) generates `data/demo-session-secret` and
   `data/demo-factory-secret` on first boot, mode `0600`. Never commit them; let them regenerate.

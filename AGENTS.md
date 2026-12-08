@@ -35,6 +35,11 @@ Read the file that matches your task. Do not guess at an invariant from a neighb
   untracked paths.
 - **[docs/agents/status.md](docs/agents/status.md)** — phase history through Phase 7, what Phases 5,
   6 and 7 have and have not built (including Phase 7's proof artifacts and known limits), and the
-  resolved audit decision that had blocked Phase 5 Tasks 4–5.
+  resolved audit decision that had blocked Phase 5 Tasks 4–5. Also records live mode, the post-spec
+  work, wave by wave.
+- **[docs/superpowers/specs/2026-12-05-live-mode-design.md](docs/superpowers/specs/2026-12-05-live-mode-design.md)**
+  — live mode: one `LIVE_MODE` switch gates the real harnesses, the model-backed judge, forge pull
+  requests, and outbound sends. Off by default, with no fallback to demo; the provider variables it
+  reads are in `docs/agents/commands.md`.
 
 Long-form history: `README.md` (setup) and `HANDOFF.md` (verification record per phase).
