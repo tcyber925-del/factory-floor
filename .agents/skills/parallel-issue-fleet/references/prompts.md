@@ -113,8 +113,8 @@ Check:
    and note that none were independently established.
 2. Does it touch only the files the issue scoped?
 3. Do the tests actually exercise the change, and do the reported results match the diff?
-4. Run the repository's full gate (typecheck, lint, test, build) and compare with the worker's
-   report.
+4. Run the repository's full gate against the worker's head (typecheck, lint, test, build) and
+   compare with the worker's report.
 5. Are there secrets, credentials, or debug artifacts in the diff?
 6. Does it conflict with any other in-flight worker's files?
 

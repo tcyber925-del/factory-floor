@@ -245,10 +245,10 @@ python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --sandb
 ```
 
 Automatic fallback picks the first RUNNING sandbox, which may be an own-sandbox worker's. A new
-sandbox cannot be reserved while quota is exhausted, so pin `--sandbox-id <id>` to a PAUSED or
-leftover sandbox from `fleet.py sandboxes --status PAUSED` (resume is quota-free), or wait for
-the daily reset; otherwise the dispatch can collide with a running worker and the step 3 check
-refuses the fleet.
+sandbox cannot be reserved while quota is exhausted, so pin `--sandbox-id <id>` to a PAUSED
+sandbox that `fleet.py status` shows is not referenced by any live worker (resume is quota-free),
+and reuse that one sandbox for the whole fallback group; or wait for the daily reset. Otherwise
+the dispatch can collide with a running worker and the step 3 check refuses the fleet.
 
 `--sandbox-id` resumes the sandbox if it is paused. Resume does **not** consume quota, so this is
 the escape hatch when the cap is hit. Find candidates with:
@@ -332,9 +332,10 @@ Review against the issue's `### Acceptance Criteria` list from its triage block 
 [Readiness](#1a-readiness--run-triage-first)). Those criteria are independent of the worker's
 reading, which is what lets review catch a misread issue rather than confirm it. When there is no
 triage block, say so in the report: the review then rests on your own reading, and that limitation
-belongs in the record. Run the repository's full gate yourself against the worker's head (check
-out the PR in a separate worktree), not your base checkout (typecheck, lint, test, build), and
-compare it with the worker's report; do not rely on the report alone.
+belongs in the record. Run the repository's full gate yourself against the worker's head
+(`git worktree add /tmp/fleet-review-<n>`, `gh pr checkout <n>` there, `npm ci`, then typecheck,
+lint, test, build), not your base checkout, and compare it with the worker's report; do not rely
+on the report alone.
 
 `diff` reads `git/changes`, which needs no parameters and returns `[{status, path}, ...]`.
 `git/diff` requires a `path`; the script only calls it when one is given. A `404`

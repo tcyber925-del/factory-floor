@@ -14,8 +14,8 @@ form.
 
   ```bash
   mkdir -p .fleet
-  gh api "repos/<owner>/<repo>/issues/<n>" -q .body > .fleet/issue-<n>.md
-  python3 scripts/fleet.py readiness --body .fleet/issue-<n>.md
+  gh api "repos/<owner>/<repo>/issues/<n>" -q .body > ".fleet/issue-<n>.md"
+  python3 scripts/fleet.py readiness --body ".fleet/issue-<n>.md"
   ```
 
   Exit 0 is dispatchable. `source: "triage"` is an independent check; `source: "written"` is
@@ -31,11 +31,12 @@ form.
   every other live worker.
 - When quota is exhausted, `dispatch` switches to `--fallback` automatically: it picks the first
   RUNNING sandbox, which may be an own-sandbox worker's. A new sandbox cannot be reserved while
-  quota is exhausted, so pin `--sandbox-id <id>` to a PAUSED or leftover sandbox from
-  `fleet.py sandboxes --status PAUSED` (resume is quota-free), or wait for the daily reset.
-  Otherwise the dispatch can collide with a running worker and the step 2 check refuses the
-  fleet. Fallback creates one worktree per worker. Pass `--fallback` to force it. The brief
-  requires `cd <worktree>` first, but `cd` is an instruction, not enforcement.
+  quota is exhausted, so pin `--sandbox-id <id>` to a PAUSED sandbox that `fleet.py status` shows
+  is not referenced by any live worker (resume is quota-free), and reuse that one sandbox for
+  the whole fallback group; or wait for the daily reset. Otherwise the dispatch can collide with
+  a running worker and the step 2 check refuses the fleet. Fallback creates one worktree per
+  worker. Pass `--fallback` to force it. The brief requires `cd <worktree>` first, but `cd` is
+  an instruction, not enforcement.
 - Keep the fleet at four provisioned workers unless `--max-workers` says otherwise.
 - The worker brief carries the issue number, the branch, the base, the repository rules
   (`AGENTS.md`), the verification instructions, the non-draft PR requirement, and the
@@ -62,9 +63,9 @@ form.
 - Review against the issue's acceptance criteria. If `readiness.source == "written"`, say in
   the report that the criteria were not independently established.
 - Run the repository's full gate yourself against the worker's head, not your base checkout:
-  `gh pr checkout <n>` in a separate worktree (or `git fetch` the branch), then typecheck, lint,
-  test, build. Do not rely on the worker's report alone. For UI or browser work, run the repo's
-  one-time `npm run setup:browsers` first, then its E2E target.
+  `git worktree add /tmp/fleet-review-<n>`, `gh pr checkout <n>` there, `npm ci`, then typecheck,
+  lint, test, build. Do not rely on the worker's report alone. For UI or browser work, run the
+  repo's one-time `npm run setup:browsers` first, then its E2E target.
 - Check CI and the advisory `review` check. A green `opencode-review` run does not by itself
   prove a review was posted; look for a bot comment newer than the head, or the `review`
   check result.
