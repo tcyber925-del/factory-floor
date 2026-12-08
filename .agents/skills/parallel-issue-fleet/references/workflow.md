@@ -21,6 +21,8 @@ form.
   Exit 0 is dispatchable. `source: "triage"` is an independent check; `source: "written"` is
   not, because the worker read the same text. A `ready: false` result is the only hard stop.
 - Build the dependency graph and waves. Parallelise only file-disjoint, dependency-free issues.
+- **The human approves the plan and waves before any dispatch.** Readiness is not approval;
+  present the graph, waves, and issue list and wait for explicit sign-off.
 - `dispatch` records each worker in `.fleet/ledger.json`; keep the dependency graph and waves in
   your plan.
 
@@ -31,17 +33,19 @@ form.
   every other live worker.
 - When quota is exhausted, `dispatch` switches to `--fallback` automatically: it picks the first
   RUNNING sandbox, which may be an own-sandbox worker's. A new sandbox cannot be reserved while
-  quota is exhausted, so pin `--sandbox-id <id>` to a PAUSED sandbox that `fleet.py status` shows
-  is not referenced by any live worker (resume is quota-free), and reuse that one sandbox for
-  the whole fallback group; or wait for the daily reset. Otherwise the dispatch can collide with
-  a running worker and the step 2 check refuses the fleet. Fallback creates one worktree per
-  worker. Pass `--fallback` to force it. The brief requires `cd <worktree>` first, but `cd` is
-  an instruction, not enforcement.
+  quota is exhausted, so list candidates with `fleet.py sandboxes --status PAUSED`, pick one that
+  `fleet.py status` shows is not referenced by any live worker, and pin it with
+  `--sandbox-id <id>` (resume is quota-free); reuse that one sandbox for the whole fallback
+  group, or wait for the daily reset. If an automatic fallback collides with a running
+  own-sandbox worker, delete that fallback conversation (`delete --conv <id>`), remove its
+  worktree, and re-dispatch pinned to the reserved sandbox. Otherwise the step 2 check refuses
+  the fleet. Fallback creates one worktree per worker. Pass `--fallback` to force it. The brief
+  requires `cd <worktree>` first, but `cd` is an instruction, not enforcement.
 - Keep the fleet at four provisioned workers unless `--max-workers` says otherwise.
 - The worker brief carries the issue number, the branch, the base, the repository rules
-  (`AGENTS.md`), the verification instructions, the non-draft PR requirement, and the
-  no-merge/no-force-push constraints. The acceptance criteria live in the issue body the worker
-  is told to read; `dispatch` has no separate criteria argument.
+  (`AGENTS.md`), a generic verification instruction (run the relevant commands), the non-draft
+  PR requirement, and the no-merge/no-force-push constraints. The acceptance criteria live in
+  the issue body the worker is told to read; `dispatch` has no separate criteria argument.
 
 ## 2. Verify isolation
 
@@ -62,10 +66,13 @@ form.
   `degraded: true` result means file contents are unavailable; read the patch from the PR.
 - Review against the issue's acceptance criteria. If `readiness.source == "written"`, say in
   the report that the criteria were not independently established.
-- Run the repository's full gate yourself against the worker's head, not your base checkout:
-  `git worktree add /tmp/fleet-review-<n>`, `gh pr checkout <n>` there, `npm ci`, then typecheck,
-  lint, test, build. Do not rely on the worker's report alone. For UI or browser work, run the
-  repo's one-time `npm run setup:browsers` first, then its E2E target.
+- Run the repository's full gate yourself against the worker's head, not your base checkout.
+  Create (or reuse) a review worktree at `/workspace/fleet-review-<n>` (not `/tmp`, which
+  resets): `git worktree add /workspace/fleet-review-<n>`, run `gh pr checkout <n>` from inside
+  it, `npm ci`, then typecheck, lint, test, build. On a re-review, fetch in the worktree
+  (`git -C /workspace/fleet-review-<n> fetch`) and `gh pr checkout <n>` again; `git worktree
+  remove` it when done. Do not rely on the worker's report alone. For UI or browser work, run
+  the repo's one-time `npm run setup:browsers` first, then its E2E target.
 - Check CI and the advisory `review` check. A green `opencode-review` run does not by itself
   prove a review was posted; look for a bot comment newer than the head, or the `review`
   check result.

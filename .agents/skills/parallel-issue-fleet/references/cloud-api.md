@@ -132,8 +132,10 @@ POST   /api/v1/app-conversations/{id}/switch_acp_model
 ```
 
 `DELETE` returned 200 and removed the sandbox for an own-sandbox conversation. Cloud has no
-per-conversation worktree; for a shared-sandbox worker it removes only the conversation — remove
-the fallback worktree yourself. **Branches are not deleted.**
+per-conversation worktree. For a shared-sandbox worker it was observed to remove only the
+conversation, but that behavior is unverified for the fallback era; if the endpoint tears down
+the sandbox, it would destroy the other workers' worktrees, so verify before relying on it.
+Remove the fallback worktree yourself. **Branches are not deleted.**
 
 ## Failures worth recognising
 
@@ -152,8 +154,10 @@ running.
 
 ## Sandbox lookup
 
-`GET /api/v1/sandboxes?id=<sandbox_id>` returns the sandbox row. Read `exposed_urls` for the entry
-named `AGENT_SERVER` (its `url`) and `session_api_key`; the agent-server endpoints below need both.
+`GET /api/v1/sandboxes?id=<sandbox_id>` returns an `items`-wrapped list (or a bare row); the script
+reads it through `items_of`. This lookup uses the account key, while the agent-server bash call
+below uses the sandbox's `session_api_key`, though both send the same `X-Session-API-Key` header.
+Read `exposed_urls` for the entry named `AGENT_SERVER` (its `url`) and `session_api_key`.
 
 ## Agent-server endpoints (different host, different key)
 
