@@ -147,15 +147,14 @@ failure fails the run (harness), writes no result row (judge), or writes a `FAIL
 | 3 Outbound | Slack and GitHub comment senders; real forge pull requests | #128, #136 |
 | 4 OpenAI harness | Bounded tool loop (fourteen spec tools, 40 steps, 15 minutes, 10 minutes per command) and the `openai` harness | #137 |
 | 5 Remaining harnesses | `anthropic` Messages harness; `claude-code` and `codex` CLI harnesses; registry wiring | #139, #138, #140 |
-| 6 Claims | Redaction audit | #141 |
+| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 pending |
 
-This matrix and status record are wave 6's claims work, and the wave's acceptance record (#135) is
-still pending. `getHarness` returns the real implementation for a live id only when live mode is on
-and the stub otherwise, so a run with the switch off fails with a 501; `isHarnessAvailable`
-delegates to the credential/CLI probe. The redaction audit keeps `ctx.secrets` and the
-config-resident keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, …)
-out of `run_events`, artifacts, audit rows, and thrown messages, and fails closed when an agent
-secret cannot be decrypted for redaction.
+The acceptance record (#135) is the wave's remaining task. `getHarness` returns the real
+implementation for a live id only when live mode is on and the stub otherwise, so a run with the
+switch off fails with a 501; `isHarnessAvailable` delegates to the credential/CLI probe. The
+redaction audit keeps `ctx.secrets` and the config-resident keys (`OPENAI_API_KEY`,
+`ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, …) out of `run_events`, artifacts, audit
+rows, and thrown messages, and fails closed when an agent secret cannot be decrypted for redaction.
 
 Known limits:
 
