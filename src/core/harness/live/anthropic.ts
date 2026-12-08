@@ -10,6 +10,7 @@ import type {
   HarnessEvent,
   HarnessResult,
 } from '../types';
+import { failureLog } from './failure';
 import {
   createLiveToolSession,
   MAX_TOOL_DURATION_MS,
@@ -305,9 +306,8 @@ export class AnthropicHarness implements Harness {
 
         if (response.status < 200 || response.status >= 300) {
           const detail = redact(response.body, secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
-          return failed(
-            `Anthropic provider returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
-          );
+          const message = `Anthropic provider returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`;
+          return { ...failed(message), artifacts: [failureLog(transcript, message, secrets)] };
         }
         if (signal.aborted) return abortFailure();
 

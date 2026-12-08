@@ -457,7 +457,7 @@ describe('anthropic harness', () => {
     expect(result.error).toContain('15-minute');
   });
 
-  it('fails a provider error with a redacted reason and no artifact', async () => {
+  it('fails a provider error with a redacted reason and a redacted LOG artifact', async () => {
     stubFetch([
       {
         status: 500,
@@ -472,7 +472,9 @@ describe('anthropic harness', () => {
     expect(result.status).toBe('FAILED');
     expect(result.error).toContain('500');
     expect(result.error).not.toContain(API_KEY);
-    expect(result.artifacts).toHaveLength(0);
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('***');
+    expect(log?.content).not.toContain(API_KEY);
   });
 
   it('stops before executing tools when the run is aborted during the provider call', async () => {

@@ -6,9 +6,11 @@ import {
   agents,
   benchmarkRuns,
   benchmarkTrials,
+  factories,
   runs as runsTable,
   scorerResults,
   scorers,
+  secrets as secretsTable,
 } from '../db/schema';
 import type {
   ArtifactDto,
@@ -21,6 +23,7 @@ import type {
 import { AppError } from '../shared/errors';
 import { listArtifactsForRun } from './artifacts';
 import { writeAudit } from './audit';
+import { decryptSecret, deriveKey } from './crypto';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { judgeLive, type LiveJudgeConfig } from './live/judge';
@@ -46,11 +49,74 @@ function scorerUsesLiveJudge(scorer: ScorerDto, config: ScorerJudgeConfig): bool
 }
 
 /**
- * Every credential the process holds, not just the ones the judge itself uses:
- * a provider can echo any of them, and the verdict is persisted.
+ * Every credential the process holds plus the run agent's own secret: a
+ * provider can echo any of them, and the verdict is persisted.
  */
-function judgeSecrets(config: ScorerJudgeConfig): string[] {
-  return secretValues(config);
+function judgeSecrets(db: Db, run: RunDto, config: ScorerJudgeConfig): string[] {
+  return [...secretValues(config), ...agentSecretValues(db, run, config)];
+}
+
+/**
+ * The decrypted `agents.auth_secret_id` value — the same secret `loadSecrets`
+ * hands a harness as `ctx.secrets`. It is read without an audit row because it
+ * is only used to scrub a value, not revealed to a caller; `resolveSecret` in
+ * the intake webhook path decrypts directly for the same reason.
+ *
+ * A secret that cannot be read is not silently dropped: the redaction set would
+ * be incomplete, so the live judge fails closed instead of risking a leak.
+ * `loadSecrets` may skip an unreadable secret and hand the harness `{}`, but
+ * the judge also reads artifacts, so it cannot assume the value was never
+ * visible and is deliberately stricter.
+ */
+function agentSecretValues(db: Db, run: RunDto, config: ScorerJudgeConfig): string[] {
+  const agent = db.select().from(agents).where(eq(agents.id, run.agentId)).get();
+  if (!agent?.authSecretId) return [];
+  if (!config.secretKey) {
+    throw new AppError(
+      'resource_unavailable',
+      'The run agent secret cannot be decrypted for redaction because FACTORY_SECRET_KEY is not configured',
+      503,
+    );
+  }
+  const row = db
+    .select()
+    .from(secretsTable)
+    .where(eq(secretsTable.id, agent.authSecretId))
+    .get();
+  // A dangling id has no row, so there is no plaintext to redact.
+  if (!row) return [];
+  const factory = db.select().from(factories).where(eq(factories.id, run.factoryId)).get();
+  if (!factory) {
+    throw new AppError(
+      'resource_unavailable',
+      'The run factory is missing and the agent secret cannot be added to the redaction set',
+      503,
+    );
+  }
+  if (
+    row.teamId !== factory.teamId ||
+    (row.factoryId !== null && row.factoryId !== run.factoryId)
+  ) {
+    throw new AppError(
+      'resource_unavailable',
+      'The run agent secret is not scoped to this factory and cannot be added to the redaction set',
+      503,
+    );
+  }
+  try {
+    return [
+      decryptSecret(
+        { ciphertext: row.ciphertext, iv: row.iv, tag: row.tag },
+        deriveKey(config.secretKey),
+      ),
+    ];
+  } catch {
+    throw new AppError(
+      'resource_unavailable',
+      'The run agent secret could not be decrypted for redaction',
+      503,
+    );
+  }
 }
 
 /** A provider error body may echo a key, so every logged reason is redacted. */
@@ -452,6 +518,10 @@ export async function maybeSample(
 
   const agentName = agentNameForRun(db, run);
   const artifacts = listArtifactsForRun(db, run.id);
+  // The deterministic path never needs the redaction set, so the agent secret
+  // is only read and decrypted when a live judge is actually called.
+  let secrets: string[] | undefined;
+  const liveSecrets = (): string[] => (secrets ??= judgeSecrets(db, run, config));
   const createdAt = new Date().toISOString();
   // First transaction: decide what to score and collect everything the judge
   // needs. No provider call may happen while this is open (design D7).
@@ -500,7 +570,7 @@ export async function maybeSample(
             scorer: item.scorer,
             run,
             artifacts,
-            secrets: judgeSecrets(config),
+            secrets: liveSecrets(),
             config,
           })
         : judge(item.scorer, run, artifacts);
@@ -509,10 +579,12 @@ export async function maybeSample(
     } catch (error) {
       // A bad judge must not destroy a completed run: no result row, and the
       // redacted reason goes to the same log the deterministic failure uses.
+      // If liveSecrets() itself threw, `error` is that safe AppError and the
+      // cache is empty; re-reading it would only throw again.
       console.error(
         `[scorers] automatic sampling failed for ${item.scorer.uid}:`,
         scorerUsesLiveJudge(item.scorer, config)
-          ? scoringFailure(error, judgeSecrets(config))
+          ? scoringFailure(error, secrets ?? [])
           : error,
       );
     }
@@ -693,7 +765,7 @@ export async function dispatchScorer(
     scorer: prepared.scorer,
     run: prepared.run,
     artifacts: prepared.artifacts,
-    secrets: judgeSecrets(config),
+    secrets: judgeSecrets(db, prepared.run, config),
     config,
   });
   assertScorerVerdict(prepared.scorer, verdict);
