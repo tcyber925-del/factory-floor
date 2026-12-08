@@ -104,7 +104,7 @@ function workerFixture(): WorkerFixture {
     insert into users (id,name,email,password_hash,avatar_color,created_at)
       values ('usr_1','Ada','ada@acme.dev','x','#000','${START}');
     insert into factories (id,uid,team_id,name,alias,created_at,updated_at)
-      values ('fac_1','factory-1','team_demo','Payments','payments','${START}','${START}');
+      values ('fac_1','${randomUUID()}','team_demo','Payments','payments','${START}','${START}');
     insert into agents (id,uid,factory_id,name,display_name,agent_type,harness,created_at,updated_at)
       values ('agt_impl','${randomUUID()}','fac_1','implementer','Implementer','IMPLEMENT','openai','${START}','${START}');
   `);
@@ -130,7 +130,7 @@ function judgeFixture(): JudgeFixture {
     insert into users (id,name,email,password_hash,avatar_color,created_at)
       values ('usr_1','Ada','ada@acme.dev','x','#000','${START}');
     insert into factories (id,uid,team_id,name,alias,created_at,updated_at)
-      values ('fac_1','factory-1','team_demo','Payments','payments','${START}','${START}');
+      values ('fac_1','${randomUUID()}','team_demo','Payments','payments','${START}','${START}');
     insert into agents (id,uid,factory_id,name,display_name,agent_type,created_at,updated_at)
       values ('agt_impl','${randomUUID()}','fac_1','implementer','Implementer','IMPLEMENT','${START}','${START}');
     insert into work_items (id,uid,factory_id,title,prompt,created_at,updated_at)
@@ -321,6 +321,29 @@ describe('live redaction audit', () => {
     expect(caught).toBeInstanceOf(AppError);
     const message = caught instanceof Error ? caught.message : String(caught);
     expect(message).toContain('***');
+    expect(message).not.toContain(AGENT_SECRET);
+    expect(
+      f.db.select().from(scorerResults).where(eq(scorerResults.runId, runId)).all(),
+    ).toHaveLength(0);
+  });
+
+  it('fails closed when the run agent secret cannot be decrypted for redaction', async () => {
+    const f = judgeFixture();
+    const scorer = makeScorer(f.db);
+    const runId = f.addRun('run_1');
+    stubFetch(() => completion(JSON.stringify({ classification: 'good', reasoning: 'ok' })));
+
+    const caught: unknown = await dispatchScorer(
+      f.db,
+      scorer.id,
+      runId,
+      null,
+      judgeConfig('ab'.repeat(32)),
+    ).catch((error: unknown) => error);
+
+    expect(caught).toBeInstanceOf(AppError);
+    const message = caught instanceof Error ? caught.message : String(caught);
+    expect(message).toContain('could not be decrypted');
     expect(message).not.toContain(AGENT_SECRET);
     expect(
       f.db.select().from(scorerResults).where(eq(scorerResults.runId, runId)).all(),

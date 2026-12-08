@@ -10,6 +10,7 @@ import type {
   HarnessEvent,
   HarnessResult,
 } from '../types';
+import { failureLog } from './failure';
 import {
   createLiveToolSession,
   MAX_TOOL_DURATION_MS,
@@ -68,24 +69,6 @@ function errorMessage(error: unknown): string {
 
 function failed(summary: string, artifacts: ArtifactInput[] = []): HarnessResult {
   return { summary, artifacts, status: 'FAILED', error: summary };
-}
-
-/**
- * A provider error body is evidence of why a run failed, so it is persisted in
- * the LOG artifact — redacted, because the provider is the likeliest place for
- * a key to be echoed back.
- */
-function failureLog(
-  transcript: readonly string[],
-  message: string,
-  secrets: Array<string | undefined>,
-): ArtifactInput {
-  return {
-    kind: 'LOG',
-    name: 'agent.log',
-    content: redact([...transcript, `error: ${message}`].join('\n'), secrets),
-    mime: 'text/plain',
-  };
 }
 
 function numberOrZero(value: unknown): number {

@@ -58,18 +58,35 @@ function judgeSecrets(db: Db, run: RunDto, config: ScorerJudgeConfig): string[] 
 /**
  * The decrypted `agents.auth_secret_id` value — the same secret `loadSecrets`
  * hands a harness as `ctx.secrets`. It is read without an audit row because it
- * is only used to scrub a value, not revealed to a caller.
+ * is only used to scrub a value, not revealed to a caller; `resolveSecret` in
+ * the intake webhook path decrypts directly for the same reason.
+ *
+ * A secret that cannot be read is not silently dropped: the redaction set would
+ * be incomplete, so the live judge fails closed instead of risking a leak.
  */
 function agentSecretValues(db: Db, run: RunDto, config: ScorerJudgeConfig): string[] {
-  if (!config.secretKey) return [];
   const agent = db.select().from(agents).where(eq(agents.id, run.agentId)).get();
   if (!agent?.authSecretId) return [];
+  if (!config.secretKey) {
+    throw new AppError(
+      'resource_unavailable',
+      'The run agent secret cannot be decrypted for redaction because FACTORY_SECRET_KEY is not configured',
+      503,
+    );
+  }
   const row = db
     .select()
     .from(secretsTable)
     .where(eq(secretsTable.id, agent.authSecretId))
     .get();
   if (!row) return [];
+  if (row.factoryId !== null && row.factoryId !== run.factoryId) {
+    throw new AppError(
+      'resource_unavailable',
+      'The run agent secret is not scoped to this factory and cannot be added to the redaction set',
+      503,
+    );
+  }
   try {
     return [
       decryptSecret(
@@ -78,8 +95,11 @@ function agentSecretValues(db: Db, run: RunDto, config: ScorerJudgeConfig): stri
       ),
     ];
   } catch {
-    // A rotated or undecryptable secret must not stop scoring.
-    return [];
+    throw new AppError(
+      'resource_unavailable',
+      'The run agent secret could not be decrypted for redaction',
+      503,
+    );
   }
 }
 
@@ -543,10 +563,12 @@ export async function maybeSample(
     } catch (error) {
       // A bad judge must not destroy a completed run: no result row, and the
       // redacted reason goes to the same log the deterministic failure uses.
+      // If liveSecrets() itself threw, `error` is that safe AppError and the
+      // cache is empty; re-reading it would only throw again.
       console.error(
         `[scorers] automatic sampling failed for ${item.scorer.uid}:`,
         scorerUsesLiveJudge(item.scorer, config)
-          ? scoringFailure(error, liveSecrets())
+          ? scoringFailure(error, secrets ?? [])
           : error,
       );
     }
