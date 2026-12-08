@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import { agents, factories, repositories, runs, skills, workItems } from '../../db/schema';
-import type { RuntimeConfig } from '../../shared/config';
+import type { Config, RuntimeConfig } from '../../shared/config';
 import type {
   AgentDto,
   FactorySummary,
@@ -42,6 +42,8 @@ export interface WorkerDeps {
   liveMode?: boolean;
   /** GitHub credential for the live forge. */
   githubToken?: string;
+  /** Resolved app config, so a live harness reads the same settings as the worker. */
+  config?: Config;
 }
 
 /** One construction of `WorkerDeps` for every caller that starts runs. */
@@ -61,6 +63,7 @@ export function buildWorkerDeps(input: {
     runTimeoutMs: input.config.runTimeoutMs,
     liveMode: input.config.liveMode,
     githubToken: input.config.githubToken,
+    config: input.config,
   };
 }
 
@@ -294,6 +297,9 @@ interface ExecuteRunInput {
 }
 
 async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<RunDto> {
+  // One source of truth when the resolved config is present; the legacy field
+  // remains for callers that build deps by hand.
+  const liveMode = deps.config?.liveMode ?? deps.liveMode === true;
   const {
     run,
     runId,
@@ -313,7 +319,10 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     emit,
   } = input;
 
-  const harness = getHarness(run.harness ?? agent.harness);
+  const harness = getHarness(run.harness ?? agent.harness, {
+    liveMode,
+    config: deps.config,
+  });
   const availability = await harness.isAvailable();
   if (!availability.available) {
     await emit({ type: 'error', title: 'Harness unavailable', detail: availability.reason ?? '' });
@@ -579,7 +588,7 @@ async function finalizeSuccessfulRun(
         authorType: 'AGENT',
       },
       {
-        liveMode: deps.liveMode === true,
+        liveMode: deps.config?.liveMode ?? deps.liveMode === true,
         githubToken: deps.githubToken,
         repoDir: input.repoDir,
       },

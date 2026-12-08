@@ -130,7 +130,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(createRunRoutes({ db: deps.db, events }));
   await app.register(createMetricsRoutes({ db: deps.db }));
   await app.register(createScorerRoutes({ db: deps.db, config: deps.config }));
-  await app.register(createBenchmarkRoutes({ db: deps.db, events }));
+  await app.register(createBenchmarkRoutes({ db: deps.db, events, config: deps.config }));
   await app.register(
     createSelfImprovementRoutes({
       db: deps.db,
@@ -197,7 +197,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // and starts the next trial. Like the other listeners it is post-commit, so a
   // benchmark problem can never fail a completed run.
   const detachBenchmarkTrials = onRunFinished((run) => {
-    void handleTrialRunFinished(deps.db, events, run, deps.config).catch((error: unknown) => {
+    void handleTrialRunFinished(deps.db, events, run, deps.config, deps.config).catch((error: unknown) => {
       console.error('[benchmarks] trial scoring failed:', error);
     });
   });

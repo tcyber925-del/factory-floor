@@ -80,7 +80,7 @@ export interface HarnessResult {
 }
 
 export interface Harness {
-  id: 'demo' | 'openai' | 'anthropic' | 'claude-code' | 'codex';
+  id: 'demo' | 'openai' | 'anthropic' | 'claude-code' | 'codex' | 'unknown';
   label: string;
   isAvailable(): Promise<{ available: boolean; reason?: string }>;
   run(ctx: HarnessContext): Promise<HarnessResult>;

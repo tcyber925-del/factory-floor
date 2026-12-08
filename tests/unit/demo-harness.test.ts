@@ -3,14 +3,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DemoHarness } from '../../src/core/harness/demo';
 import { decideForeman } from '../../src/core/harness/demo/foreman';
 import { implement } from '../../src/core/harness/demo/implement';
 import { review } from '../../src/core/harness/demo/review';
 import { triage } from '../../src/core/harness/demo/triage';
 import { chromiumAvailable, verify } from '../../src/core/harness/demo/verify';
-import { getHarness } from '../../src/core/harness/registry';
+import { getHarness, isHarnessAvailable } from '../../src/core/harness/registry';
+import * as probe from '../../src/core/live/probe';
+import { loadConfig } from '../../src/shared/config';
 import type { Finding, HarnessContext, HarnessEvent } from '../../src/core/harness/types';
 import type { RunStage } from '../../src/shared/types';
 import { createWorktree } from '../../src/core/git';
@@ -180,10 +182,97 @@ describe('demo harness', () => {
   it('registry returns the demo harness and reports live harnesses unavailable', async () => {
     const demo = getHarness('demo');
     expect(await demo.isAvailable()).toEqual({ available: true });
-    const openai = getHarness('openai');
+    const openai = getHarness('openai', { liveMode: false });
     const availability = await openai.isAvailable();
     expect(availability.available).toBe(false);
     expect(availability.reason).toBeTruthy();
+  });
+
+  it('returns the real live harnesses when live mode is on', () => {
+    expect(getHarness('openai', { liveMode: true })).toMatchObject({
+      id: 'openai',
+      label: 'OpenAI-compatible',
+    });
+    expect(getHarness('anthropic', { liveMode: true })).toMatchObject({
+      id: 'anthropic',
+      label: 'Anthropic',
+    });
+    expect(getHarness('claude-code', { liveMode: true })).toMatchObject({
+      id: 'claude-code',
+      label: 'Claude Code',
+    });
+    expect(getHarness('codex', { liveMode: true })).toMatchObject({
+      id: 'codex',
+      label: 'Codex',
+    });
+  });
+
+  it('normalizes the definition aliases before resolving', () => {
+    expect(getHarness('claude', { liveMode: true })).toMatchObject({ id: 'claude-code' });
+    expect(getHarness('oz', { liveMode: true })).toBeInstanceOf(DemoHarness);
+    expect(getHarness('oz', { liveMode: false })).toBeInstanceOf(DemoHarness);
+  });
+
+  it('does not treat inherited object names as live harness ids', async () => {
+    for (const id of ['constructor', 'toString', '__proto__']) {
+      const harness = getHarness(id, { liveMode: true });
+      expect(harness).toBeDefined();
+      await expect(harness.isAvailable()).resolves.toMatchObject({ available: false });
+      expect(isHarnessAvailable(id, { config: { liveMode: true } })).toBe(false);
+    }
+  });
+
+  it('reaches the real harness the probe reports available', async () => {
+    const config = loadConfig({
+      LIVE_MODE: 'true',
+      OPENAI_API_KEY: 'sk-test',
+      OPENAI_MODEL: 'gpt-test',
+      DATABASE_URL: `file:${join(root, 'config.db')}`,
+    });
+    const harness = getHarness('openai', { config });
+    expect(harness.id).toBe('openai');
+    await expect(harness.isAvailable()).resolves.toEqual({ available: true });
+    expect(isHarnessAvailable('openai', { config, isOnPath: () => false })).toBe(true);
+  });
+
+  it('keeps the stub, the 501, and the probe off when live mode is off', async () => {
+    const probeSpy = vi.spyOn(probe, 'probeHarnessSync');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    for (const id of ['openai', 'anthropic', 'claude-code', 'codex'] as const) {
+      const harness = getHarness(id, { liveMode: false });
+      await expect(harness.isAvailable()).resolves.toMatchObject({ available: false });
+      await expect(harness.run({} as HarnessContext)).rejects.toMatchObject({
+        code: 'operation_not_supported',
+        statusCode: 501,
+      });
+    }
+    expect(probeSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('delegates availability to the credential probe', () => {
+    const config = { liveMode: true, openaiApiKey: 'sk-test', anthropicApiKey: undefined };
+    expect(isHarnessAvailable('demo', { config, isOnPath: () => false })).toBe(true);
+    expect(isHarnessAvailable('oz', { config, isOnPath: () => false })).toBe(true);
+    expect(isHarnessAvailable('openai', { config, isOnPath: () => false })).toBe(true);
+    expect(isHarnessAvailable('anthropic', { config, isOnPath: () => false })).toBe(false);
+    expect(
+      isHarnessAvailable('claude-code', { config, isOnPath: (binary) => binary === 'claude' }),
+    ).toBe(true);
+    expect(
+      isHarnessAvailable('claude', { config, isOnPath: (binary) => binary === 'claude' }),
+    ).toBe(true);
+    expect(isHarnessAvailable('codex', { config, isOnPath: () => false })).toBe(false);
+    expect(isHarnessAvailable('unknown', { config, isOnPath: () => false })).toBe(false);
+  });
+
+  it('reports every live id unavailable while live mode is off, without probing', () => {
+    const probeSpy = vi.spyOn(probe, 'probeHarnessSync');
+    const config = { liveMode: false, openaiApiKey: 'sk-test', anthropicApiKey: 'sk-ant-test' };
+    for (const id of ['openai', 'anthropic', 'claude-code', 'codex'] as const) {
+      expect(isHarnessAvailable(id, { config, isOnPath: () => true })).toBe(false);
+    }
+    expect(probeSpy).not.toHaveBeenCalled();
   });
 
   it('foreman classifies prompts deterministically', () => {

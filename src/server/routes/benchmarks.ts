@@ -19,6 +19,7 @@ import {
   type BenchmarkConfiguration,
 } from '../../core/benchmarks';
 import { assertHumanActor, type Actor } from '../../core/rbac';
+import type { ProbeConfig } from '../../core/live/probe';
 import type { EventPublisher } from '../../core/work-items';
 import type { Db } from '../../db/client';
 import { AppError } from '../../shared/errors';
@@ -75,8 +76,8 @@ function toConfigurations(
   }));
 }
 
-export function createBenchmarkRoutes(deps: { db: Db; events: EventPublisher }) {
-  const { db, events } = deps;
+export function createBenchmarkRoutes(deps: { db: Db; events: EventPublisher; config: ProbeConfig }) {
+  const { db, events, config } = deps;
 
   return async function benchmarkRoutes(app: FastifyInstance): Promise<void> {
     const suiteOr404 = (factoryId: string, uid: string) => {
@@ -218,7 +219,7 @@ export function createBenchmarkRoutes(deps: { db: Db; events: EventPublisher }) 
           repetitions: body.repetitions,
           concurrency: body.concurrency,
           actorUserId: request.auth?.id ?? null,
-        });
+        }, config);
         reply.code(201);
         return { run, trials: listTrials(db, run.id) };
       },

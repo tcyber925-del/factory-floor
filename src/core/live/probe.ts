@@ -53,8 +53,11 @@ export function binaryOnPath(binary: string, pathValue: string | undefined): boo
  * Probes one harness without touching the network. `demo` is always available;
  * every live id is unavailable while `LIVE_MODE` is off, regardless of whether
  * its credentials happen to be configured.
+ *
+ * Synchronous because the probe only reads config and the filesystem; callers
+ * that must decide before enqueuing (the harness registry) cannot await.
  */
-export async function probeHarness(id: string, deps: ProbeDeps): Promise<ProbeResult> {
+export function probeHarnessSync(id: string, deps: ProbeDeps): ProbeResult {
   const { config, isOnPath } = deps;
 
   if (id === 'demo') return available();
@@ -86,6 +89,11 @@ export async function probeHarness(id: string, deps: ProbeDeps): Promise<ProbeRe
   }
 
   return unavailable(`Unknown harness "${id}".`);
+}
+
+/** Async view of {@link probeHarnessSync}, for callers that can await. */
+export async function probeHarness(id: string, deps: ProbeDeps): Promise<ProbeResult> {
+  return probeHarnessSync(id, deps);
 }
 
 /**
