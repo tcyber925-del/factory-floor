@@ -27,10 +27,14 @@ form.
 ## 1. Dispatch one worker per issue
 
 - `python3 scripts/fleet.py dispatch --repo <owner/name> --issue <n> --slug <slug> --base <base>`.
-- Own sandbox is the default. Confirm every own-sandbox worker has a different `sandbox_id`.
-- When quota is exhausted, `dispatch` switches to `--fallback` automatically: one shared sandbox
-  and one worktree per worker. Pass `--fallback` to force it. The brief requires `cd <worktree>`
-  first, but `cd` is an instruction, not enforcement.
+- Own sandbox is the default. Confirm every own-sandbox worker's `sandbox_id` is distinct from
+  every other live worker.
+- When quota is exhausted, `dispatch` switches to `--fallback` automatically: it picks the first
+  RUNNING sandbox, which may be an own-sandbox worker's. Before falling back with own-sandbox
+  workers running, reserve an unused sandbox and pass `--sandbox-id <id>`, or the collision check
+  in step 2 refuses the fleet. Fallback creates one worktree per worker. Pass `--fallback` to
+  force it. The brief requires `cd <worktree>` first, but `cd` is an instruction, not
+  enforcement.
 - Keep the fleet at four provisioned workers unless `--max-workers` says otherwise.
 - The worker brief carries the issue number, the branch, the base, the repository rules
   (`AGENTS.md`), the verification instructions, the non-draft PR requirement, and the

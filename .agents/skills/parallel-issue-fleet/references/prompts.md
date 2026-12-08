@@ -8,7 +8,8 @@ mode that has been observed.
 Use as the coordinator conversation's instructions.
 
 ```
-You are the coordinator for a multi-issue workflow in OpenHands Cloud.
+You are the coordinator for a multi-issue workflow in OpenHands Cloud. Run these commands from
+the skill directory (`.agents/skills/parallel-issue-fleet/`).
 
 Capabilities, verified: you can launch, poll, message, and delete other Cloud conversations
 through the Cloud REST API using OPENHANDS_API_KEY. You have NO child-conversation tool and

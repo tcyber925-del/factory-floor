@@ -244,6 +244,10 @@ python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --fallb
 python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --sandbox-id <id>
 ```
 
+Automatic fallback picks the first RUNNING sandbox, which may be an own-sandbox worker's. Before
+falling back with own-sandbox workers running, reserve an unused sandbox and pass
+`--sandbox-id <id>`; otherwise the collision check in step 3 refuses the fleet.
+
 `--sandbox-id` resumes the sandbox if it is paused. Resume does **not** consume quota, so this is
 the escape hatch when the cap is hit. Find candidates with:
 
