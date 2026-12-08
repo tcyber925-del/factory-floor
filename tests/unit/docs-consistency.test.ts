@@ -9,14 +9,27 @@ const readme = read('README.md');
 const handoff = read('HANDOFF.md');
 
 /** Totals the README used to duplicate from docs/FEATURE_MATRIX.md. */
-const MATRIX_TOTALS = ['48 Implemented', '13 Partial', '7 Simulated', '49/14/5/8'];
+const MATRIX_TOTALS = ['48 Implemented', '13 Partial', '7 Simulated', '49/14/5/8', '8 Out of scope'];
+
+/** Relative link targets in markdown, excluding external URLs and anchors. */
+function relativeLinks(markdown: string): string[] {
+  return [...markdown.matchAll(/\]\(([^)]+)\)/g)]
+    .map((match) => match[1] ?? '')
+    .filter((target) => target !== '' && !/^(https?:|mailto:|#)/.test(target))
+    .map((target) => target.split('#')[0] ?? '')
+    .filter((target) => target !== '');
+}
 
 describe('README', () => {
   it('links current status and the feature matrix', () => {
     expect(readme).toContain('docs/agents/status.md');
     expect(readme).toContain('docs/FEATURE_MATRIX.md');
-    expect(existsSync('docs/agents/status.md')).toBe(true);
-    expect(existsSync('docs/FEATURE_MATRIX.md')).toBe(true);
+  });
+
+  it('links only to local paths that exist', () => {
+    for (const target of relativeLinks(readme)) {
+      expect(existsSync(target), target).toBe(true);
+    }
   });
 
   it('does not duplicate the feature matrix totals', () => {

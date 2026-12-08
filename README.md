@@ -82,20 +82,24 @@ TRIAGE → SPEC → [spec approval] → IMPLEMENT → REVIEW → [PR review] →
 `TRIAGE` and `SPEC` run unattended. `SPEC_APPROVAL`, `PR_REVIEW`, and `MERGE` are human gates:
 the item waits at `WAITING_ON_HUMAN` until a person acts. Every stage transition goes through one
 writer, and every mutation writes an audit row in the same transaction. The queue runs at most
-three runs globally and two per factory, with at most one stage-advancing run per work item.
+three runs globally and two per factory, with at most one stage-advancing run per work item. Stale
+`INPROGRESS` runs are recovered on startup with a run event and an attention item.
 
 `demo` is the default harness. It is deterministic, needs no credentials, and produces a real
-commit, a real diff, and real test output in the run's worktree. Live harnesses (`openai`,
+commit, a real diff, and real test output in the run's worktree. Every event it emits is labelled
+`harness: "demo"` so simulated work is never presented as a live model. `verify` drives a real
+browser or reports `BLOCKED`; it never reports a pass it did not observe. Live harnesses (`openai`,
 `anthropic`, `claude-code`, `codex`), the model-backed judge, forge pull requests, and outbound
 sends are gated by `LIVE_MODE`, which is off by default; see
 [`docs/agents/status.md`](docs/agents/status.md) and the
 [live-mode design](docs/superpowers/specs/2026-12-05-live-mode-design.md).
 
 Runs execute in worktrees under `data/workspaces/<run-id>` checked out from repositories under
-`data/repos`. Branches are named `factory/<work-item-uid>-<slug>`. Git operations never touch the
-application repository, never force-push, and never resolve a merge conflict automatically: a
+`data/repos`. Branches are named `factory/<8-char-work-item-id>-<slug>`. Git operations never touch
+the application repository, never force-push, and never resolve a merge conflict automatically: a
 conflict aborts the merge, keeps the pull request open, and surfaces it to a human. Merging is
-always a human action.
+always a human action. Only Linux executes locally; macOS and Windows runners are visible but not
+executable on this machine.
 
 Intake lets work arrive on its own: automations declare a provider event and a filter tree, a cron
 scheduler claims due schedules atomically, and webhooks authenticate over the raw bytes before the
@@ -211,8 +215,9 @@ returns every response body unchanged, so lists keep the `{ "data", "next_cursor
 
 ### App API
 
-The internal `/api/app` routes drive the UI. They are session-authenticated and are not part of
-the OpenAPI document.
+The internal `/api/app` routes drive the UI. They accept the same API key or session cookie as
+`/api/v1` and are not part of the OpenAPI document. The table lists the main work-item, run, and
+attention routes.
 
 | Route | Purpose |
 |---|---|
