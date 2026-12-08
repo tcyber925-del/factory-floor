@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 function read(path: string): string {
-  return existsSync(path) ? readFileSync(path, 'utf8') : '';
+  return readFileSync(path, 'utf8');
 }
 
 const readme = read('README.md');
@@ -14,6 +14,9 @@ const MATRIX_TOTALS = [
   '13 Partial',
   '7 Simulated',
   '8 Out of scope',
+  '49 Implemented',
+  '14 Partial',
+  '5 Simulated',
   '49/14/5/8',
   '13 groups',
   '76 rows',

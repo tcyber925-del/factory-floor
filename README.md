@@ -101,11 +101,30 @@ conflict aborts the merge, keeps the pull request open, and surfaces it to a hum
 always a human action. Only Linux executes locally; macOS and Windows runners are visible but not
 executable on this machine.
 
-Intake lets work arrive on its own: automations declare a provider event and a filter tree, a cron
-scheduler claims due schedules atomically, and webhooks authenticate over the raw bytes before the
-body is parsed. Measurement adds headline metrics, scorers, benchmarks, and self-improvement
-proposals. Definition trees own automations and webhooks; a `DEFINITION`-sourced automation or
-webhook is read-only through the API.
+Intake lets work arrive on its own; measurement adds headline metrics, scorers, benchmarks, and
+self-improvement proposals. Definition trees own automations and webhooks; a `DEFINITION`-sourced
+automation or webhook is read-only through the API.
+
+### Intake
+
+An automation is a provider, an event, a filter tree, a prompt, and an agent. The matcher is pure:
+no database, clock, network, or randomness.
+
+Four operators — `in`, `not_in`, `exists`, and `contains` — combine with AND, and a plain array is
+shorthand for `in`. Nested objects and arrays of objects are supported, with arrays matching if any
+element matches. A missing key fails `in` but passes `not_in`; a value listed in both `in` and
+`not_in` is rejected at validation time, as is `exists: false` with a non-empty `in`. Patterns are
+capped at 10 levels, 64 leaf fields, and 32 values per set.
+
+A `schedule` automation carries a cron expression parsed by `cron-parser`, with `@daily`,
+`@weekly`, and `@every`-style aliases accepted. A 15-second ticker claims due schedules atomically.
+
+A webhook endpoint is reachable at `POST /webhooks/w/:uid`, and at `/webhooks/w/:uid/:token` when
+the credential travels in the path. It authenticates by bearer token, URL token, or a provider
+signature (GitHub, Slack, Stripe, Vercel, Sentry, PagerDuty, standard-webhooks), verified over the
+raw bytes before the body is parsed. Deliveries are rate-limited by an in-memory token bucket,
+deduplicated on `(endpoint, delivery)`, and retained to the most recent 100 per endpoint. An
+accepted delivery keeps its payload; a rejected one keeps metadata only.
 
 ### UI routes
 
@@ -143,7 +162,7 @@ it, both without network access:
 Every `/api/v1/*` route accepts an API key (`Authorization: Bearer wf_...`) or a browser session
 cookie (`wf_session`); without either it answers `401 authentication_required`. The demo UI has no
 API-key screen, so create a key with `POST /api/app/api-keys` (body `{ "name": "..." }`,
-session-authenticated), which returns the key once, and revoke it with
+authenticated by session or API key), which returns the key once, and revoke it with
 `DELETE /api/app/api-keys/:id`.
 
 These two calls work against `npm run dev` as-is: the first logs in as the seeded demo user and
