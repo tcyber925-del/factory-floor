@@ -8,8 +8,16 @@ function read(path: string): string {
 const readme = read('README.md');
 const handoff = read('HANDOFF.md');
 
-/** Totals the README used to duplicate from docs/FEATURE_MATRIX.md. */
-const MATRIX_TOTALS = ['48 Implemented', '13 Partial', '7 Simulated', '49/14/5/8', '8 Out of scope'];
+/** Totals the README must not duplicate from docs/FEATURE_MATRIX.md or status.md. */
+const MATRIX_TOTALS = [
+  '48 Implemented',
+  '13 Partial',
+  '7 Simulated',
+  '8 Out of scope',
+  '49/14/5/8',
+  '13 groups',
+  '76 rows',
+];
 
 /** Relative link targets in markdown, excluding external URLs and anchors. */
 function relativeLinks(markdown: string): string[] {
@@ -22,12 +30,12 @@ function relativeLinks(markdown: string): string[] {
 
 describe('README', () => {
   it('links current status and the feature matrix', () => {
-    expect(readme).toContain('docs/agents/status.md');
-    expect(readme).toContain('docs/FEATURE_MATRIX.md');
+    expect(readme).toContain('](docs/agents/status.md)');
+    expect(readme).toContain('](docs/FEATURE_MATRIX.md)');
   });
 
   it('links only to local paths that exist', () => {
-    for (const target of relativeLinks(readme)) {
+    for (const target of [...relativeLinks(readme), ...relativeLinks(handoff)]) {
       expect(existsSync(target), target).toBe(true);
     }
   });
