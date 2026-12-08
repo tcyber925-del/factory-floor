@@ -170,7 +170,7 @@ describe('docs/FEATURE_MATRIX.md', () => {
     for (const [title, rows] of groups) {
       for (const { feature, status, where } of rows) {
         if (status !== 'Implemented') continue;
-        const path = (where ?? '').replace(/`/g, '');
+        const path = (where ?? '').replace(/`/g, '').replace(/^\.\//, '');
         expect(
           STUB_PATHS.has(path),
           `${title} / ${feature} cites the stub ${path} as implemented`,
