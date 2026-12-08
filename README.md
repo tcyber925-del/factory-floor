@@ -118,13 +118,19 @@ capped at 10 levels, 64 leaf fields, and 32 values per set.
 
 A `schedule` automation carries a cron expression parsed by `cron-parser`, with `@daily`,
 `@weekly`, and `@every`-style aliases accepted. A 15-second ticker claims due schedules atomically.
+The UI previews the next run before you save.
 
 A webhook endpoint is reachable at `POST /webhooks/w/:uid`, and at `/webhooks/w/:uid/:token` when
 the credential travels in the path. It authenticates by bearer token, URL token, or a provider
 signature (GitHub, Slack, Stripe, Vercel, Sentry, PagerDuty, standard-webhooks), verified over the
 raw bytes before the body is parsed. Deliveries are rate-limited by an in-memory token bucket,
 deduplicated on `(endpoint, delivery)`, and retained to the most recent 100 per endpoint. An
-accepted delivery keeps its payload; a rejected one keeps metadata only.
+accepted delivery keeps its payload; a rejected one keeps metadata only. The delivery log links
+each accepted delivery to the work item it started.
+
+A comment on an item that already came from the same provider event attaches to the existing work
+item instead of opening a second one. Replies go through an outbox row that records the attempt, so
+a provider failure is visible rather than swallowed.
 
 ### UI routes
 

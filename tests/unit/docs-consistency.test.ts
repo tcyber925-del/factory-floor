@@ -8,7 +8,10 @@ function read(path: string): string {
 const readme = read('README.md');
 const handoff = read('HANDOFF.md');
 
-/** Totals the README must not duplicate from docs/FEATURE_MATRIX.md or status.md. */
+/**
+ * Totals the README must not duplicate from docs/FEATURE_MATRIX.md or status.md.
+ * `49/14/5/8` is the issue's shorthand for the current per-status counts.
+ */
 const MATRIX_TOTALS = [
   '48 Implemented',
   '13 Partial',
