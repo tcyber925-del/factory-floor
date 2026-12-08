@@ -140,7 +140,7 @@ outbound rows stay `SIMULATED`; no test touches the network. There is no fallbac
 failure fails the run (harness), writes no result row (judge), or writes a `FAILED` outbox row
 (outbound).
 
-| Wave | Delivered | Issues |
+| Wave | Work | Issues |
 |---|---|---|
 | 1 Foundation | `src/core/live/http.ts` (timeout, JSON, redactor); credential probe and an honest `/api/health` | #121, #123 |
 | 2 Judge | Model-backed judge outside the write transaction | #127 |

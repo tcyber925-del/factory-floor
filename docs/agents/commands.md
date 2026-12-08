@@ -137,8 +137,9 @@ table names the code that reads each one.
 Live mode is off unless `LIVE_MODE=true`. With it on, a missing key, CLI, or sender is reported
 rather than papered over: a harness reports `unavailable` with a reason, the judge fails with
 `integration_not_configured`, and an outbound row is `FAILED`. The forge is the exception: unless
-`LIVE_MODE`, `GITHUB_TOKEN`, and an https GitHub clone URL are all present, it keeps the local Git
-path, which is why the feature matrix marks the GitHub row Partial.
+`LIVE_MODE`, `GITHUB_TOKEN`, a `codeForge` of `GITHUB`, and an https GitHub clone URL are all
+present, it keeps the local Git path, which is why the feature matrix marks the GitHub row
+Partial.
 
 - Demo mode (`DEMO_MODE=true`, the default) generates `data/demo-session-secret` and
   `data/demo-factory-secret` on first boot, mode `0600`. Never commit them; let them regenerate.
