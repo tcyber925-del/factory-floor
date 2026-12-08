@@ -85,8 +85,9 @@ form.
   conversation. Remove the worktree in the shared sandbox explicitly (`git worktree remove
   <path>`), then `git worktree prune`. Do not delete a sandbox another worker still uses.
 - Delete the remote `issue/<n>-*` branch once the PR is merged or abandoned.
-- `python3 scripts/fleet.py delete --all` clears every provisioned worker (entries with a
-  `conversation_id`); failed or unprovisioned entries survive. It does not delete remote branches.
+- `python3 scripts/fleet.py delete --all` removes every entry with a `conversation_id` from the
+  ledger, even if its `DELETE` call failed; entries without a `conversation_id` survive. It does
+  not delete remote branches.
 - Free slots only after the diff has been reviewed and the worker is no longer needed.
 
 ## Rules

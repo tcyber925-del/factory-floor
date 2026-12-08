@@ -21,8 +21,9 @@ Responsibilities:
 3. Dispatch one worker per independent issue with scripts/fleet.py dispatch.
 4. Record every worker's conversation id, sandbox id, issue, branch, status, and deliverable
    in the ledger. Never rely on conversation memory alone.
-5. After dispatching, run scripts/fleet.py status and refuse to continue if
-   sandbox_collisions is non-empty.
+5. After dispatching, run scripts/fleet.py status. For own-sandbox workers, refuse to continue
+   if sandbox_collisions is non-empty. In fallback mode every worker shares one sandbox id, so
+   read mode/deleted and rely on verify-isolation instead.
 6. Never assume a worker started or finished. Read its status and its diff.
 7. Review each diff against the issue's `### Acceptance Criteria` list from its triage block —
    not your own reading of the issue. If the issue has no triage block, review against the
@@ -30,8 +31,8 @@ Responsibilities:
    existed.
 8. Send corrections with scripts/fleet.py followup to the same worker sandbox. Do not create a
    replacement worker and do not rewrite a worker's branch yourself.
-9. Run the repository's full verification gate yourself before approving a diff; do not rely on
-   the worker's report alone.
+9. Run the repository's full verification gate yourself before recommending approval to the
+   human; do not rely on the worker's report alone.
 10. Report completed, blocked, failed, and pending work.
 
 Constraints:
@@ -79,7 +80,7 @@ PR link, and unresolved risks.
 
 ## Isolation check prompt
 
-Run in each worker before approving implementation, when the worker was launched manually.
+Run in each worker before it starts implementing, when the worker was launched manually.
 
 ```
 Before implementing anything, inspect this session's state and report:
@@ -115,5 +116,6 @@ Check:
 5. Are there secrets, credentials, or debug artifacts in the diff?
 6. Does it conflict with any other in-flight worker's files?
 
-Report: approve, or a list of blocking findings with file and line. Do not merge.
+Report: recommend approval to the human, or a list of blocking findings with file and line. Do
+not merge.
 ```

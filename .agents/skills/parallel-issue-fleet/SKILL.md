@@ -119,7 +119,8 @@ requires `questions` and no criteria. So the *presence of the block* is binary, 
 signal triage gives you — but it is not the only way to specify an issue.
 
 Check for it before dispatch. Do not hand-roll the parse — `fleet.py readiness` does it, handling
-both output formats and both specification sources:
+both output formats and both specification sources. Run this from the skill directory
+(`.agents/skills/parallel-issue-fleet/`):
 
 ```bash
 # save the body the API returned, then gate on the exit status
@@ -434,13 +435,15 @@ For an own-sandbox worker, deletion removes the conversation and the sandbox. Cl
 per-conversation worktree; in fallback mode the worktree lives in the shared sandbox. For a
 shared-sandbox worker (`--fallback`), deletion removes only the conversation: the shared sandbox
 and its worktree remain, so remove the worktree explicitly (`git worktree remove <path>` then
-`git worktree prune`). `delete --all` only targets entries with a `conversation_id`; failed or
-unprovisioned entries survive. Both modes **leave remote branches** behind. Delete `issue/<n>-*`
-branches yourself once a PR is merged or abandoned.
+`git worktree prune`). `delete --all` removes every entry with a `conversation_id` from the
+ledger, even if its `DELETE` call failed; entries without a `conversation_id` survive. Both
+modes **leave remote branches** behind. Delete `issue/<n>-*` branches yourself once a PR is
+merged or abandoned.
 
 ## Rules that prevent real damage
 
-- **Assert `sandbox_id` differs** between every pair of workers before handing out issues.
+- **Assert `sandbox_id` differs** between every pair of own-sandbox workers before handing out
+  issues. In fallback mode every worker shares one sandbox id; use `verify-isolation` instead.
 - **Keep the fleet at 4 or fewer** unless there is a reason to raise it. The cap exists because
   review, not provisioning, is the bottleneck.
 - **Never give two workers the same branch.** Branch collisions produce force-push races.
