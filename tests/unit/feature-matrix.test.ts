@@ -36,6 +36,12 @@ const STATUSES = ['Implemented', 'Partial', 'Simulated', 'Out of scope'];
 /** Values that look like a limitation but say nothing. */
 const PLACEHOLDER_LIMITATIONS = new Set(['', '-', '—', 'n/a']);
 
+/**
+ * Stubs report a capability as unavailable. Citing one as the implementation of
+ * an Implemented row would claim a feature the tree does not have.
+ */
+const STUB_PATHS = new Set(['src/core/harness/live-stub.ts']);
+
 interface MatrixRow {
   feature: string;
   status: string;
@@ -143,6 +149,32 @@ describe('docs/FEATURE_MATRIX.md', () => {
             `${title} / ${feature} has a placeholder limitation: "${limitation}"`,
           ).toBe(false);
         }
+      }
+    }
+  });
+
+  it('leaves every Implemented row without a limitation', () => {
+    for (const [title, rows] of groups) {
+      for (const { feature, status, limitation } of rows) {
+        if (status === 'Implemented') {
+          expect(
+            limitation,
+            `${title} / ${feature}: a row with a limitation is Partial, not Implemented`,
+          ).toBe('');
+        }
+      }
+    }
+  });
+
+  it('never cites a stub as an Implemented implementation', () => {
+    for (const [title, rows] of groups) {
+      for (const { feature, status, where } of rows) {
+        if (status !== 'Implemented') continue;
+        const path = (where ?? '').replace(/`/g, '');
+        expect(
+          STUB_PATHS.has(path),
+          `${title} / ${feature} cites the stub ${path} as implemented`,
+        ).toBe(false);
       }
     }
   });

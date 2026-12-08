@@ -126,6 +126,53 @@ Known limits, as the record states them:
 - The REA capture is bounded to public documentation pages: evidence of documented behaviour, not
   of Warp's implementation.
 
+## Live mode is built
+
+Live mode is the post-spec work that spec §10.3 and §11.6 describe: real model harnesses, a
+model-backed judge, and real outbound calls. It has no phase number. The design is
+`docs/superpowers/specs/2026-12-05-live-mode-design.md`, the plan is
+`docs/superpowers/plans/2026-12-05-live-mode.md`, and the tracking issue is #117.
+
+One switch, `LIVE_MODE`, defaults to false and gates all three capabilities. With it false every
+live id reports unavailable and refuses to run, the deterministic judge scores every scorer, and
+outbound rows stay `SIMULATED`; no test touches the network. There is no fallback to demo: a live
+failure fails the run (harness), writes no result row (judge), or writes a `FAILED` outbox row
+(outbound).
+
+| Wave | Delivered | Merged |
+|---|---|---|
+| 1 | `src/core/live/http.ts` (timeout, JSON, redactor); credential probe and an honest `/api/health` | #121, #123 |
+| 2 | Model-backed judge outside the write transaction; Slack and GitHub comment senders; real forge pull requests | #127, #128, #136 |
+| 3 | Bounded tool loop (fourteen spec tools, 40 steps, 15 minutes, 10 minutes per command) and the `openai` harness | #137 |
+| 4 | `anthropic` Messages harness; `claude-code` and `codex` CLI harnesses | #139, #138 |
+| 5 | Registry wiring behind `LIVE_MODE`; redaction audit over provider errors and agent secrets | #140, #141 |
+| 6 | This status record and the feature matrix; the acceptance record is #135 | (this change) |
+
+Wave 5 is the last code wave. `getHarness` returns the real implementation for a live id only when
+live mode is on; `isHarnessAvailable` delegates to the credential/CLI probe, so `LIVE_MODE=false`
+still yields the stub and a 501. The redaction audit keeps `ctx.secrets` and the config-resident
+keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, …) out of
+`run_events`, artifacts, audit rows, and thrown messages, and fails closed when an agent secret
+cannot be decrypted for redaction.
+
+Known limits:
+
+- No live provider call is recorded in this repository yet. The harness, judge, sender, and forge
+  paths are covered by unit tests against stubbed transports; #135 adds one recorded run per
+  harness, one model-produced judge result, and one `SENT` and one `FAILED` outbox row.
+- The live judge speaks the OpenAI-compatible chat completions API and runs only for a scorer with
+  `model` set.
+- Outbound senders exist for Slack and GitHub comments only; Teams, Linear, and Jira remain
+  inbound-only.
+- Forge pull requests need an https GitHub clone URL; PR checks are still not polled.
+- Harnesses do not load user-configured MCP servers, and no token-level output is streamed to the
+  UI.
+- Self-improvement analysis is still the deterministic `demo-analyzer`.
+
+Gates measured on `issue/134-matrix-status`: typecheck exit 0, lint exit 0, **1248 tests in 93
+files**, build exit 0. This change is documentation plus the matrix test, so the E2E, accessibility,
+and responsive suites were not rerun.
+
 ## RESOLVED — what "Phase 6" means
 
 Spec §22 numbers the remaining phases **6 Developer surface** (REST API, OpenAPI, API keys, MCP
@@ -150,7 +197,7 @@ the frontier; that phrasing is historical. Phase 7 is the last numbered phase.
 Live harnesses, outbound provider calls, and live judges are **live mode**, which is post-spec
 work with no phase number — the same conclusion the Phase 6 subsection reaches, extended one
 phase. §24's acceptance checklist requires all 20 MCP tools and mentions no live run, which is why
-Phase 7 is proof rather than live mode.
+Phase 7 is proof rather than live mode. Live mode is now built; see "Live mode is built".
 
 ## RESOLVED — audit rule vs. derived writes
 
@@ -164,12 +211,17 @@ audited rows *and* the rebuild itself is recorded once. User-initiated mutations
 
 ## Phase 4 known limits
 
-- Intake starts runs only the **demo harness** can execute; live harnesses stay unavailable until
-  live mode (post-spec).
-- Real outbound provider calls (a real Slack reply, a real GitHub PR) are also live mode
-  (post-spec) — Phase 4 writes the outbox row and records the attempt.
-- `openai` and `anthropic` report `unavailable` without credentials; `claude-code` and `codex`
-  report `unknown` until their CLIs are probed.
+These were the limits when Phase 4 merged. Live mode has since lifted the first two; the section
+stays as the Phase 4 record.
+
+- Intake starts runs only the **demo harness** can execute; live harnesses were unavailable until
+  live mode (now built — see "Live mode is built").
+- Real outbound provider calls (a real Slack reply, a real GitHub PR) were also live mode
+  (post-spec) — Phase 4 writes the outbox row and records the attempt. Live mode now sends Slack
+  messages and GitHub comments behind `LIVE_MODE`.
+- `openai` and `anthropic` reported `unavailable` without credentials, and `claude-code` and
+  `codex` reported `unknown` until their CLIs were probed. `/api/health` now probes all four and
+  reports a reason.
 
 ## Doc layout decision — `docs/PHASE_*_ACCEPTANCE.md` stays put
 

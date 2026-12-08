@@ -7,6 +7,10 @@ Line numbers are deliberately omitted so the matrix does not rot when code moves
 `tests/unit/feature-matrix.test.ts` parses this file and fails if a group, status, limitation, or
 cited path drifts out of shape.
 
+Live mode is opt-in: `LIVE_MODE=false` is the default and keeps every live path unavailable, so
+the demo harness, the deterministic judge, and the simulated outbox behave as they did before live
+mode landed. Rows that need the switch say so in their limitation.
+
 Status definitions, from §25:
 
 - **Implemented** — working in the app, with tests.
@@ -35,7 +39,7 @@ Status definitions, from §25:
 | Model catalog | Implemented | `src/core/defaults.ts` | |
 | Model routers (complexity and prompt) | Partial | `src/server/routes/factory-config.ts` | Routers are configurable and selectable, but a selection is never resolved to a concrete model at run time. |
 | Demo harness | Implemented | `src/core/harness/demo/index.ts` | |
-| Live harnesses (OpenAI, Anthropic, Claude Code, Codex) | Partial | `src/core/harness/live-stub.ts` | Selectable in configuration, but every live harness reports unavailable and refuses to run; no live run has been executed. |
+| Live harnesses (OpenAI, Anthropic, Claude Code, Codex) | Implemented | `src/core/harness/registry.ts` | |
 | Agent authentication via attached secret | Implemented | `src/core/orchestrator/worker.ts` | |
 
 ## Factory skills
@@ -90,14 +94,14 @@ Status definitions, from §25:
 
 | Feature | Status | Where | Limitation |
 |---|---|---|---|
-| GitHub | Simulated | `src/core/git.ts` | Repository materialization, branches, commits, and pull-request records are local Git operations; no real GitHub push or API call is made. |
+| GitHub | Partial | `src/core/live/forge.ts` | A real push and pull request run only when `LIVE_MODE=true`, `GITHUB_TOKEN` is set, and the repository has an https GitHub clone URL; otherwise repository materialization, branches, commits, and pull-request records stay local. |
 | GitLab, Azure DevOps, and other code forges | Out of scope | `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md` | Only GitHub is wired as a code forge; GitLab and Azure DevOps appear only as intake event sources, not repository hosts. |
 
 ## Integrations
 
 | Feature | Status | Where | Limitation |
 |---|---|---|---|
-| Slack | Simulated | `src/core/normalizers/slack.ts` | Inbound Slack events are normalized locally; live Slack credentials and outbound calls are optional. |
+| Slack | Partial | `src/core/live/senders.ts` | Outbound replies post to Slack only when `LIVE_MODE=true` and `SLACK_BOT_TOKEN` is set; inbound events are still normalized over local HTTP. |
 | Microsoft Teams | Simulated | `src/core/normalizers/teams.ts` | Inbound Teams events are normalized locally; live Teams credentials and outbound calls are optional. |
 | Linear | Simulated | `src/core/normalizers/linear.ts` | Inbound Linear events are normalized locally; live Linear credentials and outbound calls are optional. |
 | Jira | Simulated | `src/core/normalizers/jira.ts` | Inbound Jira events are normalized locally; live Jira credentials and outbound calls are optional. |
