@@ -122,7 +122,7 @@ Known limits:
   automatically.
 - Screenshots are desktop-only full-page captures at a 1440 px viewport; the responsive suite
   covers the other widths numerically, without images.
-- The matrix keeps 14 Partial and 5 Simulated rows deliberately. Those limitations are the honest
+- The matrix keeps its Partial and Simulated rows deliberately. Those limitations are the honest
   shape of the clone, not a defect list to be emptied.
 - The REA capture is bounded to public documentation pages: evidence of documented behaviour, not
   of Warp's implementation.
@@ -140,7 +140,7 @@ outbound rows stay `SIMULATED`; no test touches the network. There is no fallbac
 failure fails the run (harness), writes no result row (judge), or writes a `FAILED` outbox row
 (outbound).
 
-| Wave | Delivered | Merged |
+| Wave | Delivered | Issues |
 |---|---|---|
 | 1 Foundation | `src/core/live/http.ts` (timeout, JSON, redactor); credential probe and an honest `/api/health` | #121, #123 |
 | 2 Judge | Model-backed judge outside the write transaction | #127 |
@@ -150,11 +150,12 @@ failure fails the run (harness), writes no result row (judge), or writes a `FAIL
 | 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 pending |
 
 The acceptance record (#135) is the wave's remaining task. `getHarness` returns the real
-implementation for a live id only when live mode is on and the stub otherwise, so a run with the
-switch off fails with a 501; `isHarnessAvailable` delegates to the credential/CLI probe. The
-redaction audit keeps `ctx.secrets` and the config-resident keys (`OPENAI_API_KEY`,
-`ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, …) out of `run_events`, artifacts, audit
-rows, and thrown messages, and fails closed when an agent secret cannot be decrypted for redaction.
+implementation for a live id only when live mode is on and the stub otherwise; the worker checks
+the stub's availability first and fails the run as "Harness unavailable" (the stub's `run` also
+throws a 501). `isHarnessAvailable` delegates to the credential/CLI probe. The redaction audit
+keeps `ctx.secrets` and the config-resident keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, …) out of `run_events`, artifacts, audit rows, and thrown
+messages, and fails closed when an agent secret cannot be decrypted for redaction.
 
 Known limits:
 

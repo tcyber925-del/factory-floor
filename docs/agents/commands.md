@@ -135,10 +135,10 @@ table names the code that reads each one.
 | `GITHUB_WEBHOOK_SECRET`, `SLACK_SIGNING_SECRET`, `LINEAR_API_KEY`, `LINEAR_WEBHOOK_SECRET`, `JIRA_API_TOKEN`, `JIRA_BASE_URL`, `JIRA_WEBHOOK_SECRET`, `GITLAB_TOKEN`, `GITLAB_WEBHOOK_SECRET`, `AZURE_DEVOPS_TOKEN`, `AZURE_DEVOPS_WEBHOOK_SECRET`, `TEAMS_WEBHOOK_URL` | unset | Parsed into `RuntimeConfig`; the token and webhook-secret entries are also in the live redaction set. No live path uses them as a provider credential |
 
 Live mode is off unless `LIVE_MODE=true`. With it on, a missing key, CLI, or sender is reported
-rather than papered over: a harness or the judge reports `unavailable` with a reason, and an
-outbound row is `FAILED`. The forge is the exception: unless `LIVE_MODE`, `GITHUB_TOKEN`, and an
-https GitHub clone URL are all present, it keeps the local Git path, which is why the feature
-matrix marks the GitHub row Partial.
+rather than papered over: a harness reports `unavailable` with a reason, the judge fails with
+`integration_not_configured`, and an outbound row is `FAILED`. The forge is the exception: unless
+`LIVE_MODE`, `GITHUB_TOKEN`, and an https GitHub clone URL are all present, it keeps the local Git
+path, which is why the feature matrix marks the GitHub row Partial.
 
 - Demo mode (`DEMO_MODE=true`, the default) generates `data/demo-session-secret` and
   `data/demo-factory-secret` on first boot, mode `0600`. Never commit them; let them regenerate.
