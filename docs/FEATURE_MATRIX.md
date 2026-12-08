@@ -9,7 +9,9 @@ cited path drifts out of shape.
 
 Live mode is opt-in: `LIVE_MODE=false` is the default and keeps every live path unavailable, so
 the demo harness, the deterministic judge, and the simulated outbox behave as they did before live
-mode landed. Rows that need the switch say so in their limitation.
+mode landed. A row is Implemented once the code and its tests have landed; the GitHub and Slack
+rows stay Partial because their default transport is still local and only the live path reaches
+the provider.
 
 Status definitions, from §25:
 
@@ -94,7 +96,7 @@ Status definitions, from §25:
 
 | Feature | Status | Where | Limitation |
 |---|---|---|---|
-| GitHub | Partial | `src/core/live/forge.ts` | A real push and pull request run only when `LIVE_MODE=true`, `GITHUB_TOKEN` is set, and the repository has an https GitHub clone URL; otherwise repository materialization, branches, commits, and pull-request records stay local. |
+| GitHub | Partial | `src/core/pull-requests.ts` | A real push and pull request run only when `LIVE_MODE=true`, `GITHUB_TOKEN` is set, and the repository has an https GitHub clone URL; otherwise repository materialization, branches, commits, and pull-request records stay local. |
 | GitLab, Azure DevOps, and other code forges | Out of scope | `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md` | Only GitHub is wired as a code forge; GitLab and Azure DevOps appear only as intake event sources, not repository hosts. |
 
 ## Integrations

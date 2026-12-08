@@ -121,7 +121,7 @@ table names the code that reads each one.
 | `FACTORY_SECRET_KEY` | demo-generated | Secret encryption; required outside demo mode |
 | `DEMO_MODE` | `true` | Seeds the demo data and generates the two local secrets |
 | `TRUST_PROXY` | `false` | Whether `X-Forwarded-For` is trusted when resolving the client address |
-| `ALLOW_AGENT_COMMANDS` | `true` | `run_command` in the live tool loop and the `claude-code`/`codex` harnesses; `false` makes a run read-only |
+| `ALLOW_AGENT_COMMANDS` | `true` | `run_command` in the HTTP tool loop and the `claude-code`/`codex` harnesses; `false` makes `run_command` refuse and stops the CLI harnesses from running |
 | `HARNESS_DEMO_SPEED` | `1` | Demo harness step-delay multiplier |
 | `KEEP_WORKSPACES` | `false` | Keeps a run workspace after the run |
 | `LIVE_MODE` | `false` | Gates live harnesses, the live judge, forge pull requests, and outbound sends. Off: every live id is unavailable, the judge is deterministic, and outbound rows stay `SIMULATED` |
@@ -132,7 +132,7 @@ table names the code that reads each one.
 | `ANTHROPIC_MODEL` | unset | `anthropic` harness; the harness reports unavailable without it |
 | `GITHUB_TOKEN` | unset | Live forge push and pull request, and the GitHub comment sender |
 | `SLACK_BOT_TOKEN` | unset | Slack outbound sender |
-| `GITHUB_WEBHOOK_SECRET`, `SLACK_SIGNING_SECRET`, `LINEAR_API_KEY`, `LINEAR_WEBHOOK_SECRET`, `JIRA_API_TOKEN`, `JIRA_BASE_URL`, `JIRA_WEBHOOK_SECRET`, `GITLAB_TOKEN`, `GITLAB_WEBHOOK_SECRET`, `AZURE_DEVOPS_TOKEN`, `AZURE_DEVOPS_WEBHOOK_SECRET`, `TEAMS_WEBHOOK_URL` | unset | Parsed into `RuntimeConfig`; no live path reads them |
+| `GITHUB_WEBHOOK_SECRET`, `SLACK_SIGNING_SECRET`, `LINEAR_API_KEY`, `LINEAR_WEBHOOK_SECRET`, `JIRA_API_TOKEN`, `JIRA_BASE_URL`, `JIRA_WEBHOOK_SECRET`, `GITLAB_TOKEN`, `GITLAB_WEBHOOK_SECRET`, `AZURE_DEVOPS_TOKEN`, `AZURE_DEVOPS_WEBHOOK_SECRET`, `TEAMS_WEBHOOK_URL` | unset | Parsed into `RuntimeConfig`; the token and webhook-secret entries are also in the live redaction set. No live path uses them as a provider credential |
 
 Live mode is off unless `LIVE_MODE=true`. With it on, a missing key or CLI is a configuration error
 that surfaces as `unavailable` with a reason — never a silent fallback to the demo harness, the

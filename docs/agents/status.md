@@ -141,14 +141,14 @@ failure fails the run (harness), writes no result row (judge), or writes a `FAIL
 
 | Wave | Delivered | Merged |
 |---|---|---|
-| 1 | `src/core/live/http.ts` (timeout, JSON, redactor); credential probe and an honest `/api/health` | #121, #123 |
-| 2 | Model-backed judge outside the write transaction; Slack and GitHub comment senders; real forge pull requests | #127, #128, #136 |
-| 3 | Bounded tool loop (fourteen spec tools, 40 steps, 15 minutes, 10 minutes per command) and the `openai` harness | #137 |
-| 4 | `anthropic` Messages harness; `claude-code` and `codex` CLI harnesses | #139, #138 |
-| 5 | Registry wiring behind `LIVE_MODE`; redaction audit over provider errors and agent secrets | #140, #141 |
-| 6 | This status record and the feature matrix; the acceptance record is #135 | (this change) |
+| 1 Foundation | `src/core/live/http.ts` (timeout, JSON, redactor); credential probe and an honest `/api/health` | #121, #123 |
+| 2 Judge | Model-backed judge outside the write transaction | #127 |
+| 3 Outbound | Slack and GitHub comment senders; real forge pull requests | #128, #136 |
+| 4 OpenAI harness | Bounded tool loop (fourteen spec tools, 40 steps, 15 minutes, 10 minutes per command) and the `openai` harness | #137 |
+| 5 Remaining harnesses | `anthropic` Messages harness; `claude-code` and `codex` CLI harnesses | #139, #138 |
+| 6 Claims | Registry wiring; redaction audit; this matrix and status record; acceptance record #135 | #140, #141 |
 
-Wave 5 is the last code wave. `getHarness` returns the real implementation for a live id only when
+Wave 6 is the claims wave. `getHarness` returns the real implementation for a live id only when
 live mode is on; `isHarnessAvailable` delegates to the credential/CLI probe, so `LIVE_MODE=false`
 still yields the stub and a 501. The redaction audit keeps `ctx.secrets` and the config-resident
 keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, …) out of
