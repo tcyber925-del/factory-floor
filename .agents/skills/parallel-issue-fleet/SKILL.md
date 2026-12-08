@@ -138,18 +138,20 @@ python3 scripts/fleet.py readiness --body .fleet/issue-$N.md
 - `triage` — an independent block. Use its criteria as the review's source of truth.
 - `written` — the issue's own criteria. Dispatchable, but the worker read the same text, so the
   review report must state that its criteria were not independently established.
-- `null` — neither is present. This is the only hard stop: run triage, or write the criteria in.
+- `null` — neither is present. This is the only readiness hard stop: run triage, or write the
+  criteria in.
 
-Pipe the `criteria` array into the worker brief and the review prompt. `ready-for-dev` is only
-applied when the deployment configures an `authorized-writers` triage policy, so the label is not
-a reliable signal on a default deployment; the `source` field is.
+Record the `criteria` array: the worker reads them from the issue body, and review checks them
+against it; `dispatch` has no criteria argument. `ready-for-dev` is only applied when the
+deployment configures an `authorized-writers` triage policy, so the label is not a reliable
+signal on a default deployment; the `source` field is.
 
 - **Dispatch an issue when it is *specified*, not when it merely has a block.** Two things
   specify an issue: an independent triage block, or acceptance criteria already written into the
   issue body that are complete and testable. Either is enough; triage is not a prerequisite.
 - **When neither is present, do not dispatch.** The worker would guess. Run triage, answer its
   questions, and dispatch once it produces a block — or write the criteria into the issue
-  yourself. An untriaged issue with no written criteria is the only hard stop.
+  yourself. An untriaged issue with no written criteria is the only readiness hard stop.
 - **Say which source the review used.** A triage block is an independent check; criteria you or
   the issue author wrote are not, because the worker read the same text. When review rests on
   written criteria, the report must say so, so a misread issue is not mistaken for a verified one.
@@ -248,8 +250,9 @@ Automatic fallback picks the first RUNNING sandbox, which may be an own-sandbox 
 sandbox cannot be reserved while quota is exhausted: list candidates with `fleet.py sandboxes
 --status PAUSED`, pick one that `fleet.py status` shows is not referenced by any live worker,
 and pin it with `--sandbox-id <id>` (resume is quota-free); reuse it for the whole fallback
-group, or wait for the daily reset. If an automatic fallback collides, delete that conversation,
-remove its worktree, and re-dispatch pinned. Otherwise the step 3 check refuses the fleet.
+group, or wait for the daily reset. If an automatic fallback collides, remove its worktree via
+agent bash first, then delete that conversation only after verifying it does not tear down the
+sandbox, and re-dispatch pinned. Otherwise the step 3 check refuses the fleet.
 
 `--sandbox-id` resumes the sandbox if it is paused. Resume does **not** consume quota, so this is
 the escape hatch when the cap is hit. Find candidates with:
@@ -306,9 +309,10 @@ python3 scripts/fleet.py status
 
 `status` reports `sandbox_collisions`. The field groups every worker with a `sandbox_id`,
 including shared-sandbox and deleted rows, so read the `workers` list: refuse if a live
-own-sandbox worker shares its id with any other live worker. A group made only of shared-sandbox
-workers is expected; rely on `verify-isolation` instead. Deleted rows can keep a `sandbox_id`, so
-ignore them when reading the collision list. This is not hypothetical. One conversation was
+own-sandbox worker shares its id with any other live worker ("live" means the ledger entry is
+not `deleted`). A group made only of shared-sandbox workers is expected; rely on
+`verify-isolation` instead. Deleted rows can keep a `sandbox_id`, so ignore them when reading
+the collision list. This is not hypothetical. One conversation was
 observed sharing a sandbox created eight days earlier while `sandbox_grouping_strategy` read
 `NO_GROUPING`. The setting expresses intent, not enforcement.
 
@@ -447,10 +451,13 @@ python3 scripts/fleet.py delete --all         # every provisioned worker; failed
 ```
 
 For an own-sandbox worker, deletion removes the conversation and the sandbox; Cloud has no
-per-conversation worktree. For a shared-sandbox worker (`--fallback`), deletion removes only the
-conversation, and the worktree lives in the shared sandbox: the shared sandbox and its worktree
-remain. If the sandbox is `PAUSED`, resume it first (`POST /api/v1/sandboxes/{id}/resume`), then
-re-read it with `GET /api/v1/sandboxes?id=<sandbox_id>` for its current `AGENT_SERVER` URL and
+per-conversation worktree. For a shared-sandbox worker (`--fallback`), the worktree lives in the
+shared sandbox, and deletion was observed to remove only the conversation (unverified for the
+fallback era; if it tears down the sandbox, it destroys the other workers' worktrees). Remove
+the worktree first via agent bash while the sandbox is alive, then delete the conversation
+only after verifying, or leave it until the sandbox is otherwise unused. If the sandbox is
+`PAUSED`, resume it first (`POST /api/v1/sandboxes/{id}/resume`), then re-read it with
+`GET /api/v1/sandboxes?id=<sandbox_id>` for its current `AGENT_SERVER` URL and
 `session_api_key`. Then remove the worktree through the agent-server bash endpoint
 (`POST /api/bash/execute_bash_command`; `git -C <base_repo> worktree remove <path>` then
 `git -C <base_repo> worktree prune`; `--force` is usually required after build/tests leave
@@ -469,7 +476,8 @@ PR is merged or abandoned.
 - **Keep the fleet at 4 or fewer** unless there is a reason to raise it. The cap exists because
   review, not provisioning, is the bottleneck.
 - **Never give two workers the same branch.** Branch collisions produce force-push races.
-- **Never merge automatically.** Require passing verification and explicit approval.
+- **Never merge; merging is a human action.** Require passing verification and explicit
+  approval.
 - **Scope the coordinator's key.** The coordinator holds `OPENHANDS_API_KEY`, which can delete
   and patch any conversation in the account. Treat a prompt-injected issue body as able to
   reach that key.

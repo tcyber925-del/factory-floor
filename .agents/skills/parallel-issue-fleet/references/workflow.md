@@ -19,7 +19,8 @@ form.
   ```
 
   Exit 0 is dispatchable. `source: "triage"` is an independent check; `source: "written"` is
-  not, because the worker read the same text. A `ready: false` result is the only hard stop.
+  not, because the worker read the same text. A `ready: false` result is the only readiness hard
+  stop.
 - Build the dependency graph and waves. Parallelise only file-disjoint, dependency-free issues.
 - **The human approves the plan and waves before any dispatch.** Readiness is not approval;
   present the graph, waves, and issue list and wait for explicit sign-off.
@@ -37,10 +38,11 @@ form.
   `fleet.py status` shows is not referenced by any live worker, and pin it with
   `--sandbox-id <id>` (resume is quota-free); reuse that one sandbox for the whole fallback
   group, or wait for the daily reset. If an automatic fallback collides with a running
-  own-sandbox worker, delete that fallback conversation (`delete --conv <id>`), remove its
-  worktree, and re-dispatch pinned to the reserved sandbox. Otherwise the step 2 check refuses
-  the fleet. Fallback creates one worktree per worker. Pass `--fallback` to force it. The brief
-  requires `cd <worktree>` first, but `cd` is an instruction, not enforcement.
+  own-sandbox worker, remove its worktree via agent bash while the sandbox is alive, then delete
+  that fallback conversation (`delete --conv <id>`) only after verifying it does not tear down
+  the sandbox, and re-dispatch pinned to the reserved sandbox. Otherwise the step 2 check
+  refuses the fleet. Fallback creates one worktree per worker. Pass `--fallback` to force it.
+  The brief requires `cd <worktree>` first, but `cd` is an instruction, not enforcement.
 - Keep the fleet at four provisioned workers unless `--max-workers` says otherwise.
 - The worker brief carries the issue number, the branch, the base, the repository rules
   (`AGENTS.md`), a generic verification instruction (run the relevant commands), the non-draft
@@ -51,8 +53,9 @@ form.
 
 - `python3 scripts/fleet.py status`; the raw `sandbox_collisions` field also reports the expected
   shared-sandbox groups and deleted rows. Read the `workers` list and refuse if a live own-sandbox
-  worker shares its `sandbox_id` with any other live worker. A group made only of shared-sandbox
-  workers is expected; rely on `verify-isolation` below.
+  worker shares its `sandbox_id` with any other live worker, where "live" means the ledger entry
+  is not `deleted`; a completed but undeleted worker still holds its sandbox id. A group made
+  only of shared-sandbox workers is expected; rely on `verify-isolation` below.
 - For shared-sandbox workers, `python3 scripts/fleet.py verify-isolation` is only trustworthy
   with a single shared sandbox (exit 11 means a base repo was modified). With more than one
   shared sandbox (for example, workers pinned to different `--sandbox-id` values), the no-arg
@@ -100,9 +103,12 @@ form.
 
 - Own-sandbox worker: `python3 scripts/fleet.py delete --conv <id>` removes the conversation and
   its sandbox. Cloud has no per-conversation worktree.
-- Shared-sandbox worker: `python3 scripts/fleet.py delete --conv <id>` removes only the
-  conversation; the worktree lives in the shared sandbox. If the sandbox is `PAUSED`, resume it
-  first (`POST /api/v1/sandboxes/{id}/resume`), then re-read it with
+- Shared-sandbox worker: the worktree lives in the shared sandbox, and `delete --conv <id>` was
+  observed to remove only the conversation (unverified for the fallback era; if it tears down
+  the sandbox, it destroys the other workers' worktrees). Remove the worktree first via agent
+  bash while the sandbox is alive, then delete the conversation only after verifying, or leave
+  it until the sandbox is otherwise unused. If the sandbox is `PAUSED`, resume it first
+  (`POST /api/v1/sandboxes/{id}/resume`), then re-read it with
   `GET /api/v1/sandboxes?id=<sandbox_id>` for its current `AGENT_SERVER` URL and
   `session_api_key`. Then remove the worktree with
   `POST {agent_server_url}/api/bash/execute_bash_command` (header `X-Session-API-Key`, body
