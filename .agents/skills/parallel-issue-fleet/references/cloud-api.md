@@ -157,6 +157,7 @@ These exist inside a sandbox and require that sandbox's `session_api_key`:
 ```
 POST /api/conversations/{id}/children     # isolation: "worktree" | "shared"
 POST /api/conversations/{id}/fork
+POST /api/bash/execute_bash_command       # {"command": "...", "timeout": 120}; X-Session-API-Key
 ```
 
 Worktree children were verified working from a repo-backed parent: the child received

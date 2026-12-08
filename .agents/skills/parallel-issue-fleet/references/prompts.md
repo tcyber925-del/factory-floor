@@ -21,9 +21,10 @@ Responsibilities:
 3. Dispatch one worker per independent issue with scripts/fleet.py dispatch.
 4. Record every worker's conversation id, sandbox id, issue, branch, status, and deliverable
    in the ledger. Never rely on conversation memory alone.
-5. After dispatching, run scripts/fleet.py status. For own-sandbox workers, refuse to continue
-   if sandbox_collisions is non-empty. In fallback mode every worker shares one sandbox id, so
-   read mode/deleted and rely on verify-isolation instead.
+5. After dispatching, run scripts/fleet.py status. The raw sandbox_collisions field groups every
+   worker with a sandbox id, including shared-sandbox and deleted rows. Read the workers list and
+   refuse only if two live own-sandbox workers share an id; for shared-sandbox workers, rely on
+   verify-isolation instead.
 6. Never assume a worker started or finished. Read its status and its diff.
 7. Review each diff against the issue's `### Acceptance Criteria` list from its triage block —
    not your own reading of the issue. If the issue has no triage block, review against the
