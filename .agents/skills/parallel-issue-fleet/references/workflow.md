@@ -21,7 +21,8 @@ form.
   Exit 0 is dispatchable. `source: "triage"` is an independent check; `source: "written"` is
   not, because the worker read the same text. A `ready: false` result is the only hard stop.
 - Build the dependency graph and waves. Parallelise only file-disjoint, dependency-free issues.
-- Record the plan in `.fleet/ledger.json` through `dispatch`.
+- `dispatch` records each worker in `.fleet/ledger.json`; keep the dependency graph and waves in
+  your plan.
 
 ## 1. Dispatch one worker per issue
 
@@ -42,10 +43,11 @@ form.
   shared-sandbox groups and deleted rows. Read the `workers` list and refuse if a live own-sandbox
   worker shares its `sandbox_id` with any other live worker. A group made only of shared-sandbox
   workers is expected; rely on `verify-isolation` below.
-- For shared-sandbox workers, `python3 scripts/fleet.py verify-isolation` checks the first shared
-  sandbox in the ledger (exit 11 means a base repo was modified). With more than one shared
-  sandbox, or with `--sandbox-id`, run it once per worker with `--conv <id>`; the base-repo check
-  is shared, but each worker's worktree is checked only in its own run.
+- For shared-sandbox workers, `python3 scripts/fleet.py verify-isolation` is only trustworthy
+  with a single shared sandbox (exit 11 means a base repo was modified). With more than one
+  shared sandbox (for example, workers pinned to different `--sandbox-id` values), the no-arg
+  form checks other sandboxes' worktrees inside the first one and can report spurious rows; run
+  it once per worker with `--conv <id>` instead.
 - Never enter a worker's sandbox to review it.
 
 ## 3. Review
@@ -89,14 +91,16 @@ form.
   conversation. Look up the sandbox with `GET /api/v1/sandboxes?id=<sandbox_id>` for its
   `AGENT_SERVER` URL and `session_api_key`, then remove the worktree with
   `POST {agent_server_url}/api/bash/execute_bash_command` (header `X-Session-API-Key`, body
-  `{"command": "git worktree remove <path> && git worktree prune"}`); `fleet.py` has no cleanup
+  `{"command": "git -C <base_repo> worktree remove <path> && git -C <base_repo> worktree prune"}`).
+  `agent_bash` sets no working directory, so `git -C <base_repo>` is required; add `--force` only
+  when the worktree is dirty, which discards unmerged local edits. `fleet.py` has no cleanup
   subcommand. Do not delete a sandbox another worker still uses.
 - Delete the remote `issue/<n>-*` branch once the PR is merged or abandoned.
 - `python3 scripts/fleet.py delete --all` removes every entry with a `conversation_id` from the
   ledger, even if its `DELETE` call failed (a failed delete can orphan an untracked sandbox);
   entries without a `conversation_id` survive. Remove shared worktrees before `delete --all`: it
-  drops the `sandbox_id` and `worktree_path` those cleanups need. It does not delete remote
-  branches.
+  drops the `sandbox_id`, `worktree_path`, and `base_repo` those cleanups need. It does not
+  delete remote branches.
 - Free slots only after the diff has been reviewed and the worker is no longer needed.
 
 ## Rules

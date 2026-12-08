@@ -265,13 +265,14 @@ Override the worktree location with `FLEET_WORKTREE_ROOT` (default `/workspace/f
 checkout and can corrupt another worker's work. Always verify after a run:
 
 ```bash
-python3 scripts/fleet.py verify-isolation            # every shared-sandbox worker
+python3 scripts/fleet.py verify-isolation            # single shared sandbox only
 python3 scripts/fleet.py verify-isolation --conv <id>
 ```
 
-`verify-isolation` checks the first shared sandbox in the ledger. With more than one shared
-sandbox (or `--sandbox-id`), run it once per worker with `--conv <id>`; the base-repo check is
-shared, but each worker's worktree is checked only in its own run.
+The no-arg `verify-isolation` is only trustworthy with a single shared sandbox. With more than
+one (for example, workers pinned to different `--sandbox-id` values), it checks other sandboxes'
+worktrees inside the first one and can report spurious rows; run it once per worker with
+`--conv <id>` instead.
 
 `verify-isolation` checks both directions and exits **11** when the shared checkout was modified:
 
@@ -433,7 +434,7 @@ is a human action. The script deliberately has no merge command.
 
 ```bash
 python3 scripts/fleet.py delete --conv <id>   # one worker
-python3 scripts/fleet.py delete --all         # every provisioned worker; a failed DELETE can orphan the sandbox
+python3 scripts/fleet.py delete --all         # every provisioned worker; shared worktrees remain
 ```
 
 For an own-sandbox worker, deletion removes the conversation and the sandbox. Cloud has no
@@ -441,12 +442,13 @@ per-conversation worktree; in fallback mode the worktree lives in the shared san
 shared-sandbox worker (`--fallback`), deletion removes only the conversation: the shared sandbox
 and its worktree remain, so look up the sandbox with `GET /api/v1/sandboxes?id=<sandbox_id>` for
 its `AGENT_SERVER` URL and `session_api_key`, then remove the worktree through the agent-server
-bash endpoint (`POST /api/bash/execute_bash_command`; `git worktree remove <path>` then `git
-worktree prune`); `fleet.py` has no cleanup subcommand. `delete --all` removes every entry with a
-`conversation_id` from the ledger, even if its `DELETE` call failed; entries without a
-`conversation_id` survive. Remove shared worktrees before `delete --all`: it drops the
-`sandbox_id`/`worktree_path` those cleanups need. Both modes **leave remote branches** behind.
-Delete `issue/<n>-*` branches yourself once a PR is merged or abandoned.
+bash endpoint (`POST /api/bash/execute_bash_command`; `git -C <base_repo> worktree remove
+<path>` then `git -C <base_repo> worktree prune`; add `--force` only for a dirty worktree, which
+discards unmerged local edits); `fleet.py` has no cleanup subcommand. `delete --all` removes
+every entry with a `conversation_id` from the ledger, even if its `DELETE` call failed; entries
+without a `conversation_id` survive. Remove shared worktrees before `delete --all`: it drops the
+`sandbox_id`/`worktree_path`/`base_repo` those cleanups need. Both modes **leave remote
+branches** behind. Delete `issue/<n>-*` branches yourself once a PR is merged or abandoned.
 
 ## Rules that prevent real damage
 
