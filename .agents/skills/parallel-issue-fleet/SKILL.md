@@ -326,8 +326,9 @@ Review against the issue's `### Acceptance Criteria` list from its triage block 
 [Readiness](#1a-readiness--run-triage-first)). Those criteria are independent of the worker's
 reading, which is what lets review catch a misread issue rather than confirm it. When there is no
 triage block, say so in the report: the review then rests on your own reading, and that limitation
-belongs in the record. Run the repository's full gate yourself in a clean checkout (typecheck,
-lint, test, build) and compare it with the worker's report; do not rely on the report alone.
+belongs in the record. Run the repository's full gate yourself against the worker's head (check
+out the PR in a separate worktree), not your base checkout (typecheck, lint, test, build), and
+compare it with the worker's report; do not rely on the report alone.
 
 `diff` reads `git/changes`, which needs no parameters and returns `[{status, path}, ...]`.
 `git/diff` requires a `path`; the script only calls it when one is given. A `404`
@@ -434,17 +435,18 @@ is a human action. The script deliberately has no merge command.
 
 ```bash
 python3 scripts/fleet.py delete --conv <id>   # one worker
-python3 scripts/fleet.py delete --all         # every provisioned worker; shared worktrees remain
+python3 scripts/fleet.py delete --all         # every provisioned worker; failed deletes still drop the entry
 ```
 
 For an own-sandbox worker, deletion removes the conversation and the sandbox. Cloud has no
 per-conversation worktree; in fallback mode the worktree lives in the shared sandbox. For a
 shared-sandbox worker (`--fallback`), deletion removes only the conversation: the shared sandbox
 and its worktree remain, so look up the sandbox with `GET /api/v1/sandboxes?id=<sandbox_id>` for
-its `AGENT_SERVER` URL and `session_api_key`, then remove the worktree through the agent-server
-bash endpoint (`POST /api/bash/execute_bash_command`; `git -C <base_repo> worktree remove
-<path>` then `git -C <base_repo> worktree prune`; add `--force` only for a dirty worktree, which
-discards unmerged local edits); `fleet.py` has no cleanup subcommand. `delete --all` removes
+its `AGENT_SERVER` URL and `session_api_key` (resume it first with
+`POST /api/v1/sandboxes/{id}/resume` if it is `PAUSED`), then remove the worktree through the
+agent-server bash endpoint (`POST /api/bash/execute_bash_command`; `git -C <base_repo> worktree
+remove <path>` then `git -C <base_repo> worktree prune`; add `--force` only for a dirty worktree,
+which discards unmerged local edits); `fleet.py` has no cleanup subcommand. `delete --all` removes
 every entry with a `conversation_id` from the ledger, even if its `DELETE` call failed; entries
 without a `conversation_id` survive. Remove shared worktrees before `delete --all`: it drops the
 `sandbox_id`/`worktree_path`/`base_repo` those cleanups need. Both modes **leave remote
@@ -452,8 +454,9 @@ branches** behind. Delete `issue/<n>-*` branches yourself once a PR is merged or
 
 ## Rules that prevent real damage
 
-- **Assert `sandbox_id` differs** between every pair of own-sandbox workers before handing out
-  issues. In fallback mode every worker shares one sandbox id; use `verify-isolation` instead.
+- **Keep every own-sandbox worker's `sandbox_id` distinct from every other live worker.** A group
+  made only of shared-sandbox workers is the only expected collision; use `verify-isolation` for
+  it.
 - **Keep the fleet at 4 or fewer** unless there is a reason to raise it. The cap exists because
   review, not provisioning, is the bottleneck.
 - **Never give two workers the same branch.** Branch collisions produce force-push races.

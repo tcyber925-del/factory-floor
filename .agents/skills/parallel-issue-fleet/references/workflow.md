@@ -56,9 +56,10 @@ form.
   `degraded: true` result means file contents are unavailable; read the patch from the PR.
 - Review against the issue's acceptance criteria. If `readiness.source == "written"`, say in
   the report that the criteria were not independently established.
-- Run the repository's full gate yourself in a clean checkout: typecheck, lint, test, build.
-  Do not rely on the worker's report alone. For UI or browser work, run the repo's one-time
-  `npm run setup:browsers` first, then its E2E target.
+- Run the repository's full gate yourself against the worker's head, not your base checkout:
+  `gh pr checkout <n>` in a separate worktree (or `git fetch` the branch), then typecheck, lint,
+  test, build. Do not rely on the worker's report alone. For UI or browser work, run the repo's
+  one-time `npm run setup:browsers` first, then its E2E target.
 - Check CI and the advisory `review` check. A green `opencode-review` run does not by itself
   prove a review was posted; look for a bot comment newer than the head, or the `review`
   check result.
@@ -89,7 +90,8 @@ form.
   shared sandbox.
 - Shared-sandbox worker: `python3 scripts/fleet.py delete --conv <id>` removes only the
   conversation. Look up the sandbox with `GET /api/v1/sandboxes?id=<sandbox_id>` for its
-  `AGENT_SERVER` URL and `session_api_key`, then remove the worktree with
+  `AGENT_SERVER` URL and `session_api_key`; resume it first if it is `PAUSED`
+  (`POST /api/v1/sandboxes/{id}/resume`). Then remove the worktree with
   `POST {agent_server_url}/api/bash/execute_bash_command` (header `X-Session-API-Key`, body
   `{"command": "git -C <base_repo> worktree remove <path> && git -C <base_repo> worktree prune"}`).
   `agent_bash` sets no working directory, so `git -C <base_repo>` is required; add `--force` only
