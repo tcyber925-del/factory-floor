@@ -9,9 +9,10 @@ cited path drifts out of shape.
 
 Live mode is opt-in: `LIVE_MODE=false` is the default and keeps every live path unavailable, so
 the demo harness, the deterministic judge, and the simulated outbox behave as they did before live
-mode landed. A row is Implemented once the code and its tests have landed; the GitHub and Slack
-rows stay Partial because their default transport is still local and only the live path reaches
-the provider.
+mode landed. A row is Implemented once the code and its tests have landed. The live-harness row is
+Implemented because the harness is the feature: with the switch on it does the real work, and the
+demo harness is a separate row. The GitHub and Slack rows stay Partial because their default
+transport is still local — the live path is an addition to the simulated one, not a replacement.
 
 Status definitions, from §25:
 
