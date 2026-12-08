@@ -147,9 +147,9 @@ failure fails the run (harness), writes no result row (judge), or writes a `FAIL
 | 3 Outbound | Slack and GitHub comment senders; real forge pull requests | #128, #136 |
 | 4 OpenAI harness | Bounded tool loop (fourteen spec tools, 40 steps, 15 minutes, 10 minutes per command) and the `openai` harness | #137 |
 | 5 Remaining harnesses | `anthropic` Messages harness; `claude-code` and `codex` CLI harnesses; registry wiring | #139, #138, #140 |
-| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 pending |
+| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 (`docs/LIVE_MODE_ACCEPTANCE.md`) |
 
-The acceptance record (#135) is the wave's remaining task. `getHarness` returns the real
+The acceptance record is `docs/LIVE_MODE_ACCEPTANCE.md` (#135). `getHarness` returns the real
 implementation for a live id only when live mode is on and the stub otherwise; the worker checks
 the stub's availability first and fails the run as "Harness unavailable" (the stub's `run` also
 throws a 501). `isHarnessAvailable` delegates to the credential/CLI probe. The redaction audit
@@ -159,9 +159,12 @@ messages, and fails closed when an agent secret cannot be decrypted for redactio
 
 Known limits:
 
-- No live provider call is recorded in this repository yet. The harness, judge, sender, and forge
-  paths are covered by unit tests against stubbed transports; #135 adds one recorded run per
-  harness, one model-produced judge result, and one `SENT` and one `FAILED` outbox row.
+- No live harness run or model-produced judge result is recorded in this repository yet. The
+  harness, judge, sender, and forge paths are covered by unit tests against stubbed transports;
+  #135 attempted the live paths and recorded them as **not exercised** because no
+  `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `claude`, or `codex` was present. It did record one real
+  `SENT` and one real `FAILED` outbox row through the GitHub comment sender; see
+  `docs/LIVE_MODE_ACCEPTANCE.md`.
 - The live judge speaks the OpenAI-compatible chat completions API and runs only for a scorer with
   `model` set.
 - Outbound senders exist for Slack and GitHub comments only; Teams, Linear, and Jira remain
