@@ -114,7 +114,9 @@ Four operators — `in`, `not_in`, `exists`, and `contains` — combine with AND
 shorthand for `in`. Nested objects and arrays of objects are supported, with arrays matching if any
 element matches. A missing key fails `in` but passes `not_in`; a value listed in both `in` and
 `not_in` is rejected at validation time, as is `exists: false` with a non-empty `in`. Patterns are
-capped at 10 levels, 64 leaf fields, and 32 values per set.
+capped at 10 levels, 64 leaf fields, and 32 values per set. The operator set is defined by
+[`schemas/warp/v1alpha1/automation.schema.json`](schemas/warp/v1alpha1/automation.schema.json),
+generated from the parser and authoritative; the design spec's §11.3 prose omits `contains`.
 
 A `schedule` automation carries a cron expression parsed by `cron-parser`, with `@daily`,
 `@weekly`, and `@every`-style aliases accepted. A 15-second ticker claims due schedules atomically.
