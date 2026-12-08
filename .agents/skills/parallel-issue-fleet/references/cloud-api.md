@@ -150,6 +150,11 @@ A launch returning `status: "WORKING"` is **not** success. Quota failures appear
 first and become `ERROR` seconds later. Always poll the start task before reporting a worker as
 running.
 
+## Sandbox lookup
+
+`GET /api/v1/sandboxes?id=<sandbox_id>` returns the sandbox row. Read `exposed_urls` for the entry
+named `AGENT_SERVER` (its `url`) and `session_api_key`; the agent-server endpoints below need both.
+
 ## Agent-server endpoints (different host, different key)
 
 These exist inside a sandbox and require that sandbox's `session_api_key`:

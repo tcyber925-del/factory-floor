@@ -55,7 +55,8 @@ Check these before dispatching anything. Each one has silently broken a run.
 ## The workflow
 
 The end-to-end checklist is `references/workflow.md`; the sections below explain why each step
-exists.
+exists. Run the `python3 scripts/fleet.py` commands from the skill directory
+(`.agents/skills/parallel-issue-fleet/`).
 
 ### 1. Plan
 
@@ -269,7 +270,8 @@ python3 scripts/fleet.py verify-isolation --conv <id>
 ```
 
 `verify-isolation` checks the first shared sandbox in the ledger. With more than one shared
-sandbox (or `--sandbox-id`), run it once per sandbox with `--conv <id>`.
+sandbox (or `--sandbox-id`), run it once per worker with `--conv <id>`; the base-repo check is
+shared, but each worker's worktree is checked only in its own run.
 
 `verify-isolation` checks both directions and exits **11** when the shared checkout was modified:
 
@@ -295,12 +297,12 @@ python3 scripts/fleet.py status
 ```
 
 `status` reports `sandbox_collisions`. The field groups every worker with a `sandbox_id`,
-including shared-sandbox and deleted rows, so read the `workers` list: refuse only if two live
-own-sandbox workers share an id. In `--fallback` mode every worker shares one sandbox id, so
-those collisions are expected; rely on `verify-isolation` instead. Deleted rows can keep a
-`sandbox_id`, so ignore them when reading the collision list. This is not hypothetical. One
-conversation was observed sharing a sandbox created eight days earlier while
-`sandbox_grouping_strategy` read `NO_GROUPING`. The setting expresses intent, not enforcement.
+including shared-sandbox and deleted rows, so read the `workers` list: refuse if a live
+own-sandbox worker shares its id with any other live worker. A group made only of shared-sandbox
+workers is expected; rely on `verify-isolation` instead. Deleted rows can keep a `sandbox_id`, so
+ignore them when reading the collision list. This is not hypothetical. One conversation was
+observed sharing a sandbox created eight days earlier while `sandbox_grouping_strategy` read
+`NO_GROUPING`. The setting expresses intent, not enforcement.
 
 Poll until workers reach a terminal state:
 
@@ -437,12 +439,14 @@ python3 scripts/fleet.py delete --all         # every provisioned worker; a fail
 For an own-sandbox worker, deletion removes the conversation and the sandbox. Cloud has no
 per-conversation worktree; in fallback mode the worktree lives in the shared sandbox. For a
 shared-sandbox worker (`--fallback`), deletion removes only the conversation: the shared sandbox
-and its worktree remain, so remove the worktree explicitly through the agent-server bash endpoint
-(`POST /api/bash/execute_bash_command` with the sandbox `session_api_key`; `git worktree remove
-<path>` then `git worktree prune`); `fleet.py` has no cleanup subcommand. `delete --all` removes
-every entry with a `conversation_id` from the ledger, even if its `DELETE` call failed; entries
-without a `conversation_id` survive. Both modes **leave remote branches** behind. Delete
-`issue/<n>-*` branches yourself once a PR is merged or abandoned.
+and its worktree remain, so look up the sandbox with `GET /api/v1/sandboxes?id=<sandbox_id>` for
+its `AGENT_SERVER` URL and `session_api_key`, then remove the worktree through the agent-server
+bash endpoint (`POST /api/bash/execute_bash_command`; `git worktree remove <path>` then `git
+worktree prune`); `fleet.py` has no cleanup subcommand. `delete --all` removes every entry with a
+`conversation_id` from the ledger, even if its `DELETE` call failed; entries without a
+`conversation_id` survive. Remove shared worktrees before `delete --all`: it drops the
+`sandbox_id`/`worktree_path` those cleanups need. Both modes **leave remote branches** behind.
+Delete `issue/<n>-*` branches yourself once a PR is merged or abandoned.
 
 ## Rules that prevent real damage
 
