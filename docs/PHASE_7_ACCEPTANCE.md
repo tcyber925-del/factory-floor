@@ -1,5 +1,9 @@
 # Phase 7 Acceptance — Polish and Proof
 
+> Historical note: this record describes the state when Phase 7 shipped. The README section it
+> cites as "Phase 7: Proof" was later replaced by the README's Docs map; the links themselves
+> remain in `README.md`.
+
 Phase 7 adds no features. It makes the claims checkable: eight committed screenshots, a feature
 matrix with a code location on every row, a bounded REA re-capture, an axe gate over five core
 pages, a responsive pass driven by a written audit, and a seed whose history answers the window the

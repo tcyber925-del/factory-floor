@@ -15,6 +15,8 @@ describe('README', () => {
   it('links current status and the feature matrix', () => {
     expect(readme).toContain('docs/agents/status.md');
     expect(readme).toContain('docs/FEATURE_MATRIX.md');
+    expect(existsSync('docs/agents/status.md')).toBe(true);
+    expect(existsSync('docs/FEATURE_MATRIX.md')).toBe(true);
   });
 
   it('does not duplicate the feature matrix totals', () => {

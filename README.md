@@ -209,6 +209,41 @@ returns every response body unchanged, so lists keep the `{ "data", "next_cursor
 | `metrics.get(factory_uid, from_=None, to=None)` | `GET /api/v1/factory/{uid}/metrics` |
 | `schemas.catalog()` | `GET /api/v1/factory-files/schemas` |
 
+### App API
+
+The internal `/api/app` routes drive the UI. They are session-authenticated and are not part of
+the OpenAPI document.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/app/factories/:uid/work-items` | Create an item and dispatch its triage run |
+| `GET /api/app/work-items/:uid` | Work item with runs, pull requests, and the pending question |
+| `POST /api/app/work-items/:uid/approve-spec` | Approve the pending spec |
+| `POST /api/app/work-items/:uid/request-spec-changes` | Send the spec back for revision |
+| `POST /api/app/work-items/:uid/answer` | Answer a pending question |
+| `POST /api/app/work-items/:uid/merge` | Merge the pull request |
+| `POST /api/app/work-items/:uid/cancel` | Cancel the item and its active runs |
+| `GET /api/app/runs/:uid` | Run detail with events and artifacts |
+| `GET /api/app/runs/:uid/events` | Run event replay |
+| `POST /api/app/runs/:uid/cancel` | Request cancellation of one run |
+| `POST /api/app/runs/:uid/interrupt` | Interrupt one run |
+| `POST /api/app/runs/:uid/followups` | Queue a follow-up run at the same stage |
+| `GET /api/app/attention` | Attention items awaiting a human |
+| `POST /api/app/attention/:id/resolve` | Resolve an attention item |
+| `POST /api/app/attention/:id/undo` | Reopen an attention item |
+| `GET /api/app/events` | Server-sent events, including `run.event` |
+
+A blocking review sends the item back to `IMPLEMENT` and increments its revision count, up to
+three revisions. Cancelling a work item cancels its queued runs immediately and asks the worker to
+stop any run that is already executing. Cancelling a run sets a flag the worker checks, so a run
+that is already executing stops at the next check rather than instantly. Cancelling a *run* does
+not cancel the *work item*: the item is handed back as `WAITING_ON_HUMAN` with a `QUESTION`
+attention so a human can steer or retry it, and only `POST /api/app/work-items/:uid/cancel` moves
+an item to `CANCELLED`. Interrupting a run does the same and finishes the run `INTERRUPTED`.
+
+An agent identity gets `403` from approving a spec, requesting spec changes, merging, answering a
+question, and cancelling a work item.
+
 The Factory MCP server (HTTP and stdio) and the `factory` CLI round out the v1 surface, which
 these two SDKs mirror.
 
