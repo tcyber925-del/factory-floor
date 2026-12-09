@@ -38,7 +38,7 @@ const AGENT_TYPE_LABELS: Record<AgentType, string> = {
 };
 
 const MODEL_OPTIONS = ['auto', 'gpt-5', 'gpt-5-mini', 'o3', 'claude-4.5-sonnet', 'demo'];
-const HARNESS_OPTIONS = ['demo', 'openai', 'anthropic', 'claude-code', 'codex'];
+const HARNESS_OPTIONS = ['demo', 'openai', 'anthropic', 'openhands', 'claude-code', 'codex'];
 
 interface AgentDraft {
   displayName: string;

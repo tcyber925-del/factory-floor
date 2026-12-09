@@ -80,6 +80,19 @@ Each conversation exposes `id`, `title`, `sandbox_id`, `status`, `created_at`, `
 
 `sandbox_id` is the isolation check. Compare it across workers.
 
+## Read conversation events
+
+```
+GET /api/v1/conversation/{id}/events/search
+```
+
+Documented V1 shape (not re-verified live here): the body is `{"events": [...]}`, and a bare
+array or an `items` envelope is also accepted. `ActionEvent` rows carry `id`, `tool_call_id`, and
+`action.command`; `ObservationEvent` rows carry `action_id`, `tool_call_id`, and
+`observation.stdout`/`stderr`/`exit_code`. The Factory Floor harness pairs them by id to recover
+the test command output. A non-2xx response only degrades `TEST_OUTPUT`; the run still returns its
+other evidence.
+
 ## Inspect work
 
 ```

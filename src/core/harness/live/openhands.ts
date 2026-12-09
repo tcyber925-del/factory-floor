@@ -4,7 +4,9 @@ import {
   currentSha,
   fetchRemoteBranch,
   remoteBranchState,
+  syncBaseBranch,
   type RemoteBranchState,
+  type RemoteGitOptions,
 } from '../../git';
 import { liveRequest, readJson, redact } from '../../live/http';
 import { probeHarness } from '../../live/probe';
@@ -54,14 +56,22 @@ export interface OpenHandsHarnessOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Test seam for the sandbox bash timeout. */
   bashTimeoutMs?: number;
+  /** Test seam; production uses `https://github.com/<owner>/<name>.git`. */
+  repositoryUrl?: string;
   /** Test seam for moving the local worktree to a remote branch; returns its tip. */
-  adoptRemoteBranch?: (workspace: string, branch: string, token?: string) => string | null;
+  adoptRemoteBranch?: (
+    workspace: string,
+    branch: string,
+    options: RemoteGitOptions,
+  ) => string | null;
   /** Test seam for the worker branch tip before the conversation starts. */
   resolveStartSha?: (
     workspace: string,
     branch: string,
-    token?: string,
+    options: RemoteGitOptions,
   ) => RemoteBranchState;
+  /** Test seam for fast-forwarding the local base to the remote tip. */
+  syncBase?: (workspace: string, base: string, options: RemoteGitOptions) => boolean;
 }
 
 interface BashOutcome {
@@ -181,6 +191,12 @@ function eventCommand(event: JsonRecord): string | null {
  * `ObservationEvent` rows carrying `observation.stdout`/`stderr`. Older shapes
  * flatten the command and output onto one row; accept both.
  */
+function isTestCommand(command: string): boolean {
+  return /(^|[\s;&|])(npm (run )?test|npx vitest|pnpm test|yarn test|python -m pytest|pytest|go test|jest|npx playwright|playwright)\b/i.test(
+    command,
+  );
+}
+
 function lastCommandOutput(events: JsonRecord[]): string | null {
   const actionsById = new Map<string, JsonRecord>();
   const actionsByToolCall = new Map<string, JsonRecord>();
@@ -192,6 +208,7 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
     if (toolCallId) actionsByToolCall.set(toolCallId, event);
   }
 
+  let fallback: string | null = null;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (!event) continue;
@@ -208,9 +225,11 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
     const command = eventCommand(action) ?? eventCommand(event) ?? '(command)';
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
-    return `$ ${command}\n${stdout}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
+    const rendered = `$ ${command}\n${stdout}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
+    if (isTestCommand(command)) return rendered;
+    fallback ??= rendered;
   }
-  return null;
+  return fallback;
 }
 
 function startTaskStep(row: JsonRecord): PollStep {
@@ -302,6 +321,7 @@ function exposedAgentServerUrl(sandbox: JsonRecord): string | undefined {
 function conversationPrompt(
   ctx: HarnessContext,
   repository: string,
+  repositoryUrl: string,
   branch: string,
   baseBranch: string,
   requireCommit: boolean,
@@ -309,21 +329,29 @@ function conversationPrompt(
   const guidance = requireCommit
     ? 'Make the change, run the relevant tests, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.'
     : 'Inspect the repository on the worker branch and produce the stage output. Do not commit or open a pull request.';
-  const branchSetup = [
-    'Set up the worker branch before doing anything else:',
-    '  git fetch origin',
-    `  if git rev-parse --verify --quiet ${shellQuote(`origin/${branch}`)} >/dev/null; then`,
-    `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
-    '  else',
-    `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${baseBranch}`)}`,
-    '  fi',
-    `  test "$(git rev-parse --abbrev-ref HEAD)" = ${shellQuote(branch)}`,
-  ].join('\n');
+  const fetchWorker = `  git fetch ${shellQuote(repositoryUrl)} ${shellQuote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)}`;
+  const branchSetup = requireCommit
+    ? [
+        'Set up the worker branch before doing anything else:',
+        fetchWorker,
+        `  if git rev-parse --verify --quiet ${shellQuote(`origin/${branch}`)} >/dev/null; then`,
+        `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
+        '  else',
+        `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${baseBranch}`)}`,
+        '  fi',
+        `  test "$(git rev-parse --abbrev-ref HEAD)" = ${shellQuote(branch)}`,
+      ].join('\n')
+    : [
+        'Set up the worker branch before doing anything else:',
+        fetchWorker,
+        `  git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
+        `  test "$(git rev-parse --abbrev-ref HEAD)" = ${shellQuote(branch)}`,
+      ].join('\n');
   return [
     `Work item: ${ctx.workItem.title}`,
     ctx.workItem.prompt,
     ctx.instructions,
-    `Repository: ${repository}. Branch: ${branch}. Base branch: ${baseBranch}.`,
+    `Repository: ${repository} (${repositoryUrl}). Branch: ${branch}. Base branch: ${baseBranch}.`,
     branchSetup,
     guidance,
     `Do not merge or approve the pull request. Do not push to ${baseBranch}. Do not force-push.`,
@@ -415,33 +443,17 @@ export class OpenHandsHarness implements Harness {
       this.options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const startedAt = now();
     const repository = `${primary.owner}/${primary.name}`;
+    const remoteUrl =
+      this.options.repositoryUrl ?? `https://github.com/${repository}.git`;
     const baseBranch = ctx.run.baseBranch || primary.defaultBranch || 'main';
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
     const requireCommit = ctx.run.stage === 'IMPLEMENT';
+    const requireWorkerBranch = ctx.run.stage === 'REVIEW' || ctx.run.stage === 'VERIFY';
     let startSha: string | null = null;
 
     const emit = async (event: HarnessEvent) => {
       await ctx.emit({ ...event, payload: { ...event.payload, harness: 'openhands' } });
     };
-
-    if (requireCommit) {
-      const resolveStartSha =
-        this.options.resolveStartSha ??
-        ((workspace: string, worker: string, token?: string) =>
-          remoteBranchState(workspace, worker, token));
-      try {
-        const start = resolveStartSha(ctx.workspace, branch, config.githubToken);
-        if (start.state === 'error') {
-          const message =
-            'The remote worker branch could not be read before the run; refusing to trust a reused branch.';
-          await emit({ type: 'error', title: 'OpenHands failed', detail: message });
-          return failed(message);
-        }
-        startSha = start.state === 'present' ? start.sha : currentSha(ctx.workspace);
-      } catch {
-        // A missing local worktree still gets the sandbox base check.
-      }
-    }
 
     const deadline = startedAt + maxDurationMs;
     const ensureBudget = (): number => {
@@ -454,6 +466,39 @@ export class OpenHandsHarness implements Harness {
       }
       return remaining;
     };
+    const remoteOptions = (): RemoteGitOptions => ({
+      url: remoteUrl,
+      token: config.githubToken,
+      timeoutMs: Math.min(ensureBudget(), 120_000),
+    });
+
+    if (requireCommit || requireWorkerBranch) {
+      const resolveStartSha =
+        this.options.resolveStartSha ??
+        ((workspace: string, worker: string, options: RemoteGitOptions) =>
+          remoteBranchState(workspace, worker, options));
+      try {
+        const start = resolveStartSha(ctx.workspace, branch, remoteOptions());
+        ensureBudget();
+        if (start.state === 'error') {
+          const message =
+            'The remote worker branch could not be read before the run; refusing to trust a reused branch.';
+          await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+          return failed(message);
+        }
+        if (requireWorkerBranch && start.state === 'absent') {
+          const message = `The worker branch ${branch} is not on the remote; REVIEW/VERIFY needs the pushed branch.`;
+          await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+          return failed(message);
+        }
+        startSha = start.state === 'present' ? start.sha : currentSha(ctx.workspace);
+      } catch (error) {
+        if (ctx.signal.aborted || !(error instanceof Error) || error.message.includes('time limit')) {
+          throw error;
+        }
+        // A missing local worktree still gets the sandbox base check.
+      }
+    }
 
     await emit({ type: 'message', title: 'OpenHands conversation requested' });
 
@@ -468,7 +513,14 @@ export class OpenHandsHarness implements Harness {
           content: [
             {
               type: 'text',
-              text: conversationPrompt(ctx, repository, branch, baseBranch, requireCommit),
+              text: conversationPrompt(
+                ctx,
+                repository,
+                remoteUrl,
+                branch,
+                baseBranch,
+                requireCommit,
+              ),
             },
           ],
           run: true,
@@ -620,6 +672,7 @@ export class OpenHandsHarness implements Harness {
       `git -C ${repo} rev-list --count ${shellQuote(diffBase)}..HEAD 2>/dev/null || true`,
     );
     const commitsAhead = Number.parseInt(ahead.stdout.trim(), 10);
+    const baseRefError = !Number.isFinite(commitsAhead);
     const head = await bash(`git -C ${repo} rev-parse HEAD 2>/dev/null || true`);
     const headSha = head.stdout.trim().split('\n')[0] ?? '';
     const hasNewCommit =
@@ -656,17 +709,46 @@ export class OpenHandsHarness implements Harness {
     }
 
     const commitFailure =
-      requireCommit && (!hasNewCommit || commitSha === '' || !changedSinceStart);
+      requireCommit && (baseRefError || !hasNewCommit || commitSha === '' || !changedSinceStart);
     const diffFailure = requireCommit && !commitFailure && diffText.trim() === '';
 
     let adoptedRemote = false;
+    let adoptionFailure: 'unreadable' | 'absent' | 'stale' | null = null;
     if (requireCommit && !commitFailure && !diffFailure) {
-      const adopt =
-        this.options.adoptRemoteBranch ??
-        ((workspace: string, worker: string, token?: string) =>
-          fetchRemoteBranch(workspace, worker, token) ? currentSha(workspace) : null);
-      const adoptedSha = adopt(ctx.workspace, branch, config.githubToken);
-      adoptedRemote = adoptedSha !== null && adoptedSha === commitSha;
+      if (this.options.adoptRemoteBranch) {
+        const adoptedSha = this.options.adoptRemoteBranch(
+          ctx.workspace,
+          branch,
+          remoteOptions(),
+        );
+        adoptedRemote = adoptedSha !== null && adoptedSha === commitSha;
+        if (!adoptedRemote) adoptionFailure = 'stale';
+      } else {
+        const state = remoteBranchState(ctx.workspace, branch, remoteOptions());
+        if (state.state === 'error') {
+          adoptionFailure = 'unreadable';
+        } else if (state.state === 'absent') {
+          adoptionFailure = 'absent';
+        } else if (state.sha !== commitSha) {
+          adoptionFailure = 'stale';
+        } else {
+          adoptedRemote =
+            fetchRemoteBranch(ctx.workspace, branch, remoteOptions()) &&
+            currentSha(ctx.workspace) === commitSha;
+          if (!adoptedRemote) adoptionFailure = 'unreadable';
+        }
+      }
+      ensureBudget();
+      if (adoptedRemote) {
+        const sync = this.options.syncBase ?? syncBaseBranch;
+        if (!sync(ctx.workspace, baseBranch, remoteOptions())) {
+          const message =
+            'The remote base branch could not be read, so the run diff cannot be trusted.';
+          await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+          return failed(message);
+        }
+        ensureBudget();
+      }
     }
 
     const events: JsonRecord[] = [];
@@ -716,9 +798,11 @@ export class OpenHandsHarness implements Harness {
     };
 
     if (commitFailure) {
-      const message = changedSinceStart
-        ? 'The OpenHands IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.'
-        : 'The OpenHands IMPLEMENT run left HEAD at its starting commit; a new commit is required.';
+      const message = baseRefError
+        ? `The sandbox could not read the base ref ${diffBase}; the run cannot be evaluated.`
+        : changedSinceStart
+          ? 'The OpenHands IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.'
+          : 'The OpenHands IMPLEMENT run left HEAD at its starting commit; a new commit is required.';
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };
     }
@@ -731,7 +815,11 @@ export class OpenHandsHarness implements Harness {
 
     if (requireCommit && !adoptedRemote) {
       const message =
-        'The OpenHands IMPLEMENT run did not push its commit to the remote worker branch, so it cannot be published.';
+        adoptionFailure === 'unreadable'
+          ? 'The remote worker branch could not be read, so the run cannot be published.'
+          : adoptionFailure === 'absent'
+            ? `The worker branch ${branch} is not on the remote; the run did not push it.`
+            : 'The remote worker branch tip does not match the sandbox commit; the run did not push its commit.';
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };
     }

@@ -43,6 +43,7 @@ Status definitions, from §25:
 | Model routers (complexity and prompt) | Partial | `src/server/routes/factory-config.ts` | Routers are configurable and selectable, but a selection is never resolved to a concrete model at run time. |
 | Demo harness | Implemented | `src/core/harness/demo/index.ts` | |
 | Live harnesses (OpenAI, Anthropic, OpenHands, Claude Code, Codex) | Implemented | `src/core/harness/registry.ts` | |
+| OpenHands definition round-trip | Partial | `src/core/definitions/build.ts` | `openhands` exports as `oz` and re-imports as `demo`, like `openai`; the vendored schema has no `openhands` value. |
 | Agent authentication via attached secret | Implemented | `src/core/orchestrator/worker.ts` | |
 
 ## Factory skills

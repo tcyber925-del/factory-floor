@@ -209,8 +209,10 @@ function harness(options: OpenHandsHarnessOptions = {}) {
     config: config(),
     pollIntervalMs: 1,
     sleep: async () => {},
+    repositoryUrl: 'https://github.com/acme/payments.git',
     adoptRemoteBranch: () => COMMIT,
     resolveStartSha: (): RemoteBranchState => ({ state: 'present', sha: 'e'.repeat(40) }),
+    syncBase: () => true,
     ...options,
   });
 }
@@ -372,6 +374,8 @@ describe('openhands harness', () => {
     expect(prompt).toContain('Add src/added.ts');
     expect(prompt).toContain('commit');
     expect(prompt).toContain('not as a draft');
+    expect(prompt).toContain(`git fetch 'https://github.com/acme/payments.git'`);
+    expect(prompt).toContain(`+refs/heads/${WORKER_BRANCH}:refs/remotes/origin/${WORKER_BRANCH}`);
     expect(prompt).toContain(`git checkout -B '${WORKER_BRANCH}' 'origin/main'`);
     expect(prompt).toContain('git rev-parse --abbrev-ref HEAD');
     expect(prompt).toContain('Do not merge or approve the pull request');
@@ -591,7 +595,7 @@ describe('openhands harness', () => {
     const result = await harness({ adoptRemoteBranch: () => null }).run(baseContext());
 
     expect(result.status).toBe('FAILED');
-    expect(result.error).toContain('did not push its commit');
+    expect(result.error).toContain('tip does not match');
   });
 
   it('fails an IMPLEMENT run when the remote tip is not the sandbox commit', async () => {
@@ -612,7 +616,48 @@ describe('openhands harness', () => {
     );
 
     expect(result.status).toBe('FAILED');
-    expect(result.error).toContain('did not push its commit');
+    expect(result.error).toContain('tip does not match');
+  });
+
+  it('reports an unreadable remote when adoption cannot read the branch', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ events: [] }),
+    ]);
+
+    const result = await harness({
+      adoptRemoteBranch: undefined,
+      repositoryUrl: '/nonexistent/openhands-remote.git',
+    }).run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('could not be read');
+  });
+
+  it('fails when the base branch cannot be synced', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ events: [] }),
+    ]);
+
+    const result = await harness({ syncBase: () => false }).run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('base branch could not be read');
   });
 
   it('fails an IMPLEMENT run when the remote branch cannot be read', async () => {
@@ -624,6 +669,141 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('FAILED');
     expect(result.error).toContain('could not be read');
+  });
+
+  it('fails REVIEW when the worker branch is not on the remote', async () => {
+    stubFetch([]);
+
+    const result = await harness({
+      resolveStartSha: (): RemoteBranchState => ({ state: 'absent' }),
+    }).run(stageContext('REVIEW'));
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('needs the pushed branch');
+  });
+
+  it('fails before the git call when the run budget is exhausted', async () => {
+    const requests = stubFetch([]);
+
+    const result = await harness({ maxDurationMs: 0 }).run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('time limit');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('prefers the last test command over later sandbox commands', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({
+        events: [
+          {
+            id: 'act_1',
+            kind: 'ActionEvent',
+            tool_call_id: 'tc_1',
+            action: { command: 'npm test' },
+          },
+          {
+            id: 'obs_1',
+            kind: 'ObservationEvent',
+            tool_call_id: 'tc_1',
+            action_id: 'act_1',
+            observation: { exit_code: 0, stdout: 'tests-ok' },
+          },
+          {
+            id: 'act_2',
+            kind: 'ActionEvent',
+            tool_call_id: 'tc_2',
+            action: { command: 'gh pr create --title x' },
+          },
+          {
+            id: 'obs_2',
+            kind: 'ObservationEvent',
+            tool_call_id: 'tc_2',
+            action_id: 'act_2',
+            observation: { exit_code: 0, stdout: 'pr-created' },
+          },
+        ],
+      }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('pr-created');
+  });
+
+  it('degrades TEST_OUTPUT when the events endpoint fails', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({}, 500),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('No test command output was found');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('events: The conversation events endpoint returned HTTP 500');
+  });
+
+  it('reports a base-ref read failure instead of a missing commit', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply(''),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ events: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('could not read the base ref');
+  });
+
+  it('checks out the pushed worker branch for REVIEW without a base fallback', async () => {
+    const requests = stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ events: [] }),
+    ]);
+
+    const result = await harness().run(stageContext('REVIEW'));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const payload = requests[0]?.body as {
+      initial_message?: { content?: Array<{ text?: string }> };
+    };
+    const prompt = payload.initial_message?.content?.[0]?.text ?? '';
+    expect(prompt).toContain(`git checkout -B '${WORKER_BRANCH}' 'origin/${WORKER_BRANCH}'`);
+    expect(prompt).not.toContain("'origin/main'");
   });
 
   it('fails an IMPLEMENT run that leaves HEAD at the starting commit', async () => {
@@ -692,7 +872,7 @@ describe('openhands harness', () => {
       json([{ id: 'task_1', status: 'WORKING' }]),
     ]);
 
-    const result = await harness({ now: () => (clock += 1000), maxDurationMs: 2000 }).run(
+    const result = await harness({ now: () => (clock += 1000), maxDurationMs: 6000 }).run(
       baseContext(),
     );
 

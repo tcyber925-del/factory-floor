@@ -134,6 +134,13 @@ export function removeWorktree(repoDir: string, workspacePath: string): void {
   run(repoDir, ['worktree', 'remove', '--force', workspacePath]);
 }
 
+export interface RemoteGitOptions {
+  /** Remote name or URL; defaults to `origin`. */
+  url?: string;
+  token?: string;
+  timeoutMs?: number;
+}
+
 function gitAuthEnv(token?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   if (token) {
@@ -149,15 +156,21 @@ function gitAuthEnv(token?: string): NodeJS.ProcessEnv {
  * Fetches one remote branch into its `origin/` ref without touching the
  * worktree. Returns false when the branch is absent or the fetch fails.
  */
-function fetchRemoteRef(workspace: string, branch: string, token?: string): boolean {
+function fetchRemoteRef(
+  workspace: string,
+  branch: string,
+  options: RemoteGitOptions = {},
+): boolean {
   if (branch === '' || branch.startsWith('-')) return false;
-  const env = gitAuthEnv(token);
+  const url = options.url ?? 'origin';
+  const env = gitAuthEnv(options.token);
+  const timeoutMs = options.timeoutMs ?? 120_000;
   try {
     run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
     execFileSync(
       'git',
-      ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
-      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 120_000 },
+      ['fetch', '--quiet', url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
     );
     return true;
   } catch {
@@ -178,24 +191,26 @@ export type RemoteBranchState =
 export function remoteBranchState(
   workspace: string,
   branch: string,
-  token?: string,
+  options: RemoteGitOptions = {},
 ): RemoteBranchState {
   if (branch === '' || branch.startsWith('-')) return { state: 'error' };
-  const env = gitAuthEnv(token);
+  const url = options.url ?? 'origin';
+  const env = gitAuthEnv(options.token);
+  const timeoutMs = options.timeoutMs ?? 120_000;
   try {
     run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
     const listed = execFileSync(
       'git',
-      ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`],
-      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 120_000 },
+      ['ls-remote', '--heads', url, `refs/heads/${branch}`],
+      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
     ).trim();
     if (listed === '') return { state: 'absent' };
     const sha = listed.split(/\s+/)[0] ?? '';
     if (!/^[0-9a-f]{40}$/.test(sha)) return { state: 'error' };
     execFileSync(
       'git',
-      ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
-      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 120_000 },
+      ['fetch', '--quiet', url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
     );
     return { state: 'present', sha };
   } catch {
@@ -208,10 +223,58 @@ export function remoteBranchState(
  * The later forge push is then a no-op or fast-forward, so an existing pull
  * request can be adopted instead of failing on a non-fast-forward push.
  */
-export function fetchRemoteBranch(workspace: string, branch: string, token?: string): boolean {
-  if (!fetchRemoteRef(workspace, branch, token)) return false;
+export function fetchRemoteBranch(
+  workspace: string,
+  branch: string,
+  options: RemoteGitOptions = {},
+): boolean {
+  if (!fetchRemoteRef(workspace, branch, options)) return false;
   try {
     run(workspace, ['checkout', '-B', branch, `origin/${branch}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fast-forwards the local base branch to the remote's tip. The orchestrator
+ * later diffs the adopted worker branch against this local base, so a stale
+ * base would include unrelated base-side commits in the recorded PR diff.
+ */
+export function syncBaseBranch(
+  workspace: string,
+  baseBranch: string,
+  options: RemoteGitOptions = {},
+): boolean {
+  if (baseBranch === '' || baseBranch.startsWith('-')) return false;
+  const url = options.url ?? 'origin';
+  const env = gitAuthEnv(options.token);
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  try {
+    run(workspace, ['check-ref-format', `refs/heads/${baseBranch}`]);
+    execFileSync(
+      'git',
+      ['fetch', '--quiet', url, `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
+      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
+    );
+    const remoteSha = run(workspace, ['rev-parse', `refs/remotes/origin/${baseBranch}`]).trim();
+    let localSha: string | null = null;
+    try {
+      localSha = run(workspace, ['rev-parse', `refs/heads/${baseBranch}`]).trim();
+    } catch {
+      localSha = null;
+    }
+    if (localSha === null) {
+      run(workspace, ['update-ref', `refs/heads/${baseBranch}`, remoteSha]);
+    } else if (localSha !== remoteSha) {
+      try {
+        run(workspace, ['merge-base', '--is-ancestor', localSha, remoteSha]);
+        run(workspace, ['update-ref', `refs/heads/${baseBranch}`, remoteSha, localSha]);
+      } catch {
+        // A diverged local base still leaves the remote ref updated.
+      }
+    }
     return true;
   } catch {
     return false;
