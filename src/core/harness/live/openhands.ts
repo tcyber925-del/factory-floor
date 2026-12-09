@@ -35,8 +35,8 @@ const MAX_EVENT_CHARS = 20_000;
 
 const START_FAILURE_STATES = new Set(['ERROR', 'FAILED', 'CANCELLED']);
 const START_READY_STATES = new Set(['READY', 'COMPLETED', 'FINISHED']);
-const CONVERSATION_FAILURE_STATES = new Set(['error', 'failed', 'cancelled', 'stopped']);
-const CONVERSATION_TERMINAL_STATES = new Set(['finished', 'completed']);
+const CONVERSATION_FAILURE_STATES = new Set(['error', 'failed', 'cancelled']);
+const CONVERSATION_TERMINAL_STATES = new Set(['finished', 'completed', 'stopped']);
 
 type JsonRecord = Record<string, unknown>;
 
@@ -282,13 +282,10 @@ function conversationStep(row: JsonRecord, seen: Set<string>): PollStep {
   if (status === 'stopped' || states.some((state) => CONVERSATION_TERMINAL_STATES.has(state))) {
     return { kind: 'ready', row };
   }
-  // Cloud reports `idle` for a finished app conversation. Accept it after a
-  // poll observed `running` or after a second idle poll, so an idle
-  // conversation that never ran is not mistaken for success.
-  if (states.includes('idle')) {
-    if (seen.has('running') || seen.has('idle')) return { kind: 'ready', row };
-    seen.add('idle');
-  }
+  // Cloud reports `idle` for a finished app conversation. Only accept it after
+  // a poll observed `running`, so a queued/idle conversation that never ran is
+  // not harvested with no work done.
+  if (states.includes('idle') && seen.has('running')) return { kind: 'ready', row };
   if (states.includes('running')) seen.add('running');
   return { kind: 'pending' };
 }
@@ -657,8 +654,7 @@ export class OpenHandsHarness implements Harness {
     let sandboxId = textField(conversation, 'sandbox_id') ?? textField(startPoll.row, 'sandbox_id');
     let agentUrl =
       textField(conversation, 'agent_server_url') ??
-      textField(startPoll.row, 'agent_server_url') ??
-      textField(conversation, 'conversation_url');
+      textField(startPoll.row, 'agent_server_url');
     let sessionKey = textField(conversation, 'session_api_key');
 
     if (!agentUrl || !sessionKey) {
