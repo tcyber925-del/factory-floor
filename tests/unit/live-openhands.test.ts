@@ -244,7 +244,7 @@ describe('openhands harness', () => {
     expect(noKey.available).toBe(false);
     expect(noKey.reason).toContain('OPENHANDS_API_KEY');
 
-    await expect(new OpenHandsHarness({ config: config() }).isAvailable()).resolves.toEqual({
+    await expect(new OpenHandsHarness({ config: config() }).isAvailable()).resolves.toMatchObject({
       available: true,
     });
   });
@@ -376,6 +376,7 @@ describe('openhands harness', () => {
     expect(prompt).toContain('not as a draft');
     expect(prompt).toContain(`git fetch 'https://github.com/acme/payments.git'`);
     expect(prompt).toContain(`+refs/heads/${WORKER_BRANCH}:refs/remotes/origin/${WORKER_BRANCH}`);
+    expect(prompt).toContain('|| true');
     expect(prompt).toContain(`git checkout -B '${WORKER_BRANCH}' 'origin/main'`);
     expect(prompt).toContain('git rev-parse --abbrev-ref HEAD');
     expect(prompt).toContain('Do not merge or approve the pull request');
@@ -763,6 +764,80 @@ describe('openhands harness', () => {
     expect(log?.content).toContain('events: The conversation events endpoint returned HTTP 500');
   });
 
+  it('falls back to the base branch for SPEC instead of requiring the worker branch', async () => {
+    const requests = stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ events: [] }),
+    ]);
+
+    const result = await harness().run(stageContext('SPEC'));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const payload = requests[0]?.body as {
+      initial_message?: { content?: Array<{ text?: string }> };
+    };
+    const prompt = payload.initial_message?.content?.[0]?.text ?? '';
+    expect(prompt).toContain('|| true');
+    expect(prompt).toContain(`git checkout -B '${WORKER_BRANCH}' 'origin/main'`);
+    expect(prompt).toContain(`if git rev-parse --verify --quiet 'origin/${WORKER_BRANCH}'`);
+  });
+
+  it('treats a running to idle conversation as finished', async () => {
+    stubFetch([
+      json({ id: 'task_1', status: 'WORKING' }),
+      json([
+        {
+          id: 'task_1',
+          status: 'READY',
+          app_conversation_id: 'conv_1',
+          sandbox_id: 'sbx_1',
+        },
+      ]),
+      json({
+        items: [
+          {
+            id: 'conv_1',
+            execution_status: 'running',
+            sandbox_id: 'sbx_1',
+            agent_server_url: 'https://agent.test',
+            session_api_key: SESSION_KEY,
+          },
+        ],
+      }),
+      json({
+        items: [
+          {
+            id: 'conv_1',
+            execution_status: 'idle',
+            sandbox_id: 'sbx_1',
+            agent_server_url: 'https://agent.test',
+            session_api_key: SESSION_KEY,
+          },
+        ],
+      }),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ events: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.commitSha).toBe(COMMIT);
+  });
+
   it('reports a base-ref read failure instead of a missing commit', async () => {
     stubFetch([
       ...conversationReplies(),
@@ -804,6 +879,7 @@ describe('openhands harness', () => {
     const prompt = payload.initial_message?.content?.[0]?.text ?? '';
     expect(prompt).toContain(`git checkout -B '${WORKER_BRANCH}' 'origin/${WORKER_BRANCH}'`);
     expect(prompt).not.toContain("'origin/main'");
+    expect(prompt).not.toContain('|| true');
   });
 
   it('fails an IMPLEMENT run that leaves HEAD at the starting commit', async () => {

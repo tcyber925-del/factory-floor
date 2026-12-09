@@ -14,7 +14,7 @@ export interface ProbeResult {
  */
 export type ProbeConfig = Pick<
   Config,
-  'liveMode' | 'openaiApiKey' | 'anthropicApiKey' | 'openhandsApiKey'
+  'liveMode' | 'openaiApiKey' | 'anthropicApiKey' | 'openhandsApiKey' | 'githubToken'
 >;
 
 export interface ProbeDeps {
@@ -77,9 +77,16 @@ export function probeHarnessSync(id: string, deps: ProbeDeps): ProbeResult {
       : unavailable('ANTHROPIC_API_KEY is not set; configure it to run the Anthropic harness.');
   }
   if (id === 'openhands') {
-    return config.openhandsApiKey
+    if (!config.openhandsApiKey) {
+      return unavailable('OPENHANDS_API_KEY is not set; configure it to run the OpenHands harness.');
+    }
+    return config.githubToken
       ? available()
-      : unavailable('OPENHANDS_API_KEY is not set; configure it to run the OpenHands harness.');
+      : {
+          available: true,
+          reason:
+            'OPENHANDS_API_KEY is set; GITHUB_TOKEN is not, so the harness can only fetch public repositories.',
+        };
   }
   if (id === 'claude-code') {
     return isOnPath('claude')

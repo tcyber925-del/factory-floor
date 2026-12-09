@@ -98,7 +98,7 @@ interface PollInput {
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   secrets: Array<string | undefined>;
-  step: (row: JsonRecord) => PollStep;
+  step: (row: JsonRecord, seen: Set<string>) => PollStep;
 }
 
 function errorMessage(error: unknown): string {
@@ -251,7 +251,7 @@ function startTaskStep(row: JsonRecord): PollStep {
   return { kind: 'pending' };
 }
 
-function conversationStep(row: JsonRecord): PollStep {
+function conversationStep(row: JsonRecord, seen: Set<string>): PollStep {
   const execution = (textField(row, 'execution_status') ?? '').toLowerCase();
   const status = (textField(row, 'status') ?? '').toLowerCase();
   const states = [execution, status].filter((state) => state !== '');
@@ -269,10 +269,16 @@ function conversationStep(row: JsonRecord): PollStep {
   if (states.some((state) => CONVERSATION_TERMINAL_STATES.has(state))) {
     return { kind: 'ready', row };
   }
+  // Cloud reports `idle` for a finished app conversation. Only accept it after
+  // a poll observed `running`, so an idle conversation that never ran is not
+  // mistaken for success.
+  if (states.includes('idle') && seen.has('running')) return { kind: 'ready', row };
+  if (states.includes('running')) seen.add('running');
   return { kind: 'pending' };
 }
 
 async function pollForRow(input: PollInput): Promise<PollOutcome> {
+  const seen = new Set<string>();
   for (;;) {
     if (input.signal.aborted) return { error: 'The run was aborted.' };
     if (input.now() - input.startedAt >= input.maxDurationMs) {
@@ -298,7 +304,7 @@ async function pollForRow(input: PollInput): Promise<PollOutcome> {
     }
     const row = rowsOf(readJson<unknown>(response.body))[0];
     if (row) {
-      const step = input.step(row);
+      const step = input.step(row, seen);
       if (step.kind === 'ready') return { row: step.row };
       if (step.kind === 'error') return { error: redact(step.message, input.secrets) };
     }
@@ -325,27 +331,32 @@ function conversationPrompt(
   branch: string,
   baseBranch: string,
   requireCommit: boolean,
+  requireWorkerBranch: boolean,
 ): string {
   const guidance = requireCommit
     ? 'Make the change, run the relevant tests, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.'
     : 'Inspect the repository on the worker branch and produce the stage output. Do not commit or open a pull request.';
   const fetchWorker = `  git fetch ${shellQuote(repositoryUrl)} ${shellQuote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)}`;
-  const branchSetup = requireCommit
+  const optionalFetch = `${fetchWorker} || true`;
+  const checkoutWorkerOrBase = [
+    `  if git rev-parse --verify --quiet ${shellQuote(`origin/${branch}`)} >/dev/null; then`,
+    `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
+    '  else',
+    `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${baseBranch}`)}`,
+    '  fi',
+    `  test "$(git rev-parse --abbrev-ref HEAD)" = ${shellQuote(branch)}`,
+  ];
+  const branchSetup = requireWorkerBranch
     ? [
-        'Set up the worker branch before doing anything else:',
-        fetchWorker,
-        `  if git rev-parse --verify --quiet ${shellQuote(`origin/${branch}`)} >/dev/null; then`,
-        `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
-        '  else',
-        `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${baseBranch}`)}`,
-        '  fi',
-        `  test "$(git rev-parse --abbrev-ref HEAD)" = ${shellQuote(branch)}`,
-      ].join('\n')
-    : [
         'Set up the worker branch before doing anything else:',
         fetchWorker,
         `  git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
         `  test "$(git rev-parse --abbrev-ref HEAD)" = ${shellQuote(branch)}`,
+      ].join('\n')
+    : [
+        'Set up the worker branch before doing anything else:',
+        optionalFetch,
+        ...checkoutWorkerOrBase,
       ].join('\n');
   return [
     `Work item: ${ctx.workItem.title}`,
@@ -520,6 +531,7 @@ export class OpenHandsHarness implements Harness {
                 branch,
                 baseBranch,
                 requireCommit,
+                requireWorkerBranch,
               ),
             },
           ],
@@ -753,12 +765,13 @@ export class OpenHandsHarness implements Harness {
 
     const events: JsonRecord[] = [];
     let eventsError: string | null = null;
+    const eventsTimeoutMs = ensureBudget();
     try {
       const eventsResponse = await liveRequest({
         url: `${baseUrl}/api/v1/conversation/${encodeURIComponent(conversationId)}/events/search`,
         method: 'GET',
         headers: auth,
-        timeoutMs: ensureBudget(),
+        timeoutMs: eventsTimeoutMs,
         signal: ctx.signal,
       });
       if (eventsResponse.status < 200 || eventsResponse.status >= 300) {

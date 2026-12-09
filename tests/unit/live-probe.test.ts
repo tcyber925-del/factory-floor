@@ -25,6 +25,7 @@ const baseConfig: ProbeConfig = {
   openaiApiKey: undefined,
   anthropicApiKey: undefined,
   openhandsApiKey: undefined,
+  githubToken: undefined,
 };
 
 function deps(
@@ -72,9 +73,12 @@ describe('probeHarness', () => {
   });
 
   it('reports the OpenHands harness available when its key is configured', async () => {
-    await expect(probeHarness('openhands', deps({ openhandsApiKey: 'oh-test' }))).resolves.toEqual({
-      available: true,
-    });
+    await expect(
+      probeHarness('openhands', deps({ openhandsApiKey: 'oh-test' })),
+    ).resolves.toMatchObject({ available: true });
+    await expect(
+      probeHarness('openhands', deps({ openhandsApiKey: 'oh-test', githubToken: 'gh-test' })),
+    ).resolves.toEqual({ available: true });
   });
 
   it('names OPENHANDS_API_KEY when the OpenHands key is absent', async () => {

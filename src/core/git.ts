@@ -241,6 +241,10 @@ export function fetchRemoteBranch(
  * Fast-forwards the local base branch to the remote's tip. The orchestrator
  * later diffs the adopted worker branch against this local base, so a stale
  * base would include unrelated base-side commits in the recorded PR diff.
+ *
+ * This updates `refs/heads/<base>` directly. If another worktree has that base
+ * checked out, its index and working tree stay at the old commit; Factory Floor
+ * runs in its own worktree and never uses that checkout for the run.
  */
 export function syncBaseBranch(
   workspace: string,
