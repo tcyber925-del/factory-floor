@@ -473,6 +473,40 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('adopts a PR the live harness already opened without pushing or creating another', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      {
+        ...prInput(source.branch),
+        workItemId: item.id,
+        url: 'https://github.com/acme/payments/pull/16',
+        number: 16,
+      },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('OPEN');
+    expect(pr.url).toBe('https://github.com/acme/payments/pull/16');
+    expect(pr.number).toBe(16);
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(() => git(remote, ['rev-parse', '--verify', 'refs/heads/feature'])).toThrow();
+    sqlite.close();
+  });
+
   it('records a forge failure and keeps the row DRAFT when the branch is missing', async () => {
     const source = sourceRepo();
     const remote = bareRemote();

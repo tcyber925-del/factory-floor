@@ -36,6 +36,9 @@ export interface PullRequestInput {
   body: string;
   branch: string;
   baseBranch: string;
+  /** Set when the harness already opened the forge PR, so the local row can adopt it. */
+  url?: string | null;
+  number?: number | null;
 }
 
 export interface HarnessContext {

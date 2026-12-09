@@ -349,7 +349,7 @@ describe('openhands harness', () => {
   it('creates one conversation on the worker branch and returns DIFF, TEST_OUTPUT, LOG, commit, and PR', async () => {
     const requests = stubFetch([
       ...conversationReplies(),
-      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
       bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       bashReply('1\n'),
@@ -359,19 +359,15 @@ describe('openhands harness', () => {
       json({
         items: [
           {
-            id: 'act_1',
-            kind: 'ActionEvent',
-            tool_name: 'terminal',
-            tool_call_id: 'tc_1',
-            action: { command: 'npm test' },
-          },
-          {
             id: 'obs_1',
             kind: 'ObservationEvent',
             tool_name: 'terminal',
             tool_call_id: 'tc_1',
-            action_id: 'act_1',
-            observation: { exit_code: 0, stdout: 'tests-ok' },
+            observation: {
+              command: 'npm test',
+              exit_code: 0,
+              content: [{ type: 'text', text: 'tests-ok' }],
+            },
           },
         ],
       }),
@@ -422,6 +418,15 @@ describe('openhands harness', () => {
     expect(payload.selected_branch).toBe('main');
     expect(payload.title).toBe('Add a file');
     expect(payload.trigger).toBe('openhands_api');
+    const baseCommand = requests.find((request) => {
+      const body = request.body as { command?: unknown } | null;
+      return (
+        typeof body?.command === 'string' && body.command.includes('rev-parse --verify --quiet')
+      );
+    });
+    expect((baseCommand?.body as { command: string } | undefined)?.command).toContain(
+      '/workspace/project/payments',
+    );
     const prompt = payload.initial_message?.content?.[0]?.text ?? '';
     expect(prompt).toContain('Add src/added.ts');
     expect(prompt).toContain('commit');
@@ -449,12 +454,12 @@ describe('openhands harness', () => {
 
     const status = requests[5];
     expect((status?.body as { command?: string }).command).toContain(
-      "git -C '/workspace/payments' status --porcelain",
+      "git -C '/workspace/project/payments' status --porcelain",
     );
 
     const ahead = requests[6];
     expect((ahead?.body as { command?: string }).command).toContain(
-      "git -C '/workspace/payments' rev-list --count 'origin/main'..HEAD",
+      "git -C '/workspace/project/payments' rev-list --count 'origin/main'..HEAD",
     );
 
     const prList = requests[9];

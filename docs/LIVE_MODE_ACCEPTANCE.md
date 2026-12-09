@@ -4,7 +4,9 @@
 > `main` at `d8ed313c1f75651d8440808ec4edb99fdb4b8082` (Node v24.22.3, npm 12.2.2). Every
 > result below was run for this record; nothing is inferred from a design document or a unit
 > test that uses a stubbed transport. The OpenHands probe row and the fifth live harness were
-> added on 2026-12-09; the rest is the 2026-12-08 record.
+> added on 2026-12-09. The OpenHands live run was recorded on 2026-12-09 against
+> `tcyber925-del/pm-pilot-todo`; see "OpenHands live run (2026-12-09)". The rest is the
+> 2026-12-08 record.
 
 This record is the Wave 6 acceptance record for live mode (#117, #135). It states what was
 actually exercised, what was not, and why. A claim is only marked **recorded** when this run
@@ -19,7 +21,7 @@ prove the GitHub outbound path and the gates.
 
 | Claim | Status | Evidence |
 |---|---|---|
-| One recorded run per live harness, with artifact ids and the commit it ran against | **Not exercised** for every harness | Only `openhands` passed its credential probe; no harness produced a recorded run. No artifact id or run commit is claimed. See "Recorded runs per live harness". |
+| One recorded run per live harness, with artifact ids and the commit it ran against | **Partially recorded** | `openhands` produced a live IMPLEMENT run against `tcyber925-del/pm-pilot-todo`: conversation `2e325652498f4c02b51df4285b7fa259`, commit `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`, and an open non-draft pull request. The other four harnesses produced no run. See "Recorded runs per live harness" and "OpenHands live run (2026-12-09)". |
 | One judge result produced by a model, with the scorer and run ids | **Not exercised** | `OPENAI_API_KEY` is unset, so the live judge never left the deterministic path. No scorer id, run id, or result id is claimed. See "Judge". |
 | One `SENT` and one `FAILED` outbox row, with the redacted error | **Recorded** | GitHub comment sender: `obx_01M9BA7VC9QJY085BZYWMGY7BC` (`SENT`) and `obx_01M9BA7W7BFJC2J04RPRRJG89T` (`FAILED`, `GitHub rejected the comment with status 404: Not Found`). See "Outbound". |
 | Every gate command's result stated as measured | **Recorded** | `typecheck`, `lint`, `test`, `build`, and `test:e2e` were run on this branch. See "Gates". |
@@ -85,9 +87,9 @@ and no harness or judge run was attempted against it.
 
 ## Recorded runs per live harness
 
-No harness produced a run in this environment, so this table has no artifact ids and no run
-commits. The "Commit it ran against" column says `none` on purpose; filling it would invent a
-result.
+The `openhands` harness produced a recorded run on 2026-12-09; the other four harnesses produced
+no run. The "Commit it ran against" column stays `none` for those four on purpose; filling it
+would invent a result.
 
 | Harness | Status | Reason measured | Artifact ids | Commit it ran against |
 |---|---|---|---|---|
@@ -95,7 +97,44 @@ result.
 | `anthropic` | **Not exercised** | `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` are unset; the probe returns unavailable. | none | none |
 | `claude-code` | **Not exercised** | The `claude` binary is not on `PATH`; the probe returns the install remediation. | none | none |
 | `codex` | **Not exercised** | The `codex` binary is not on `PATH`; the probe returns the install remediation. | none | none |
-| `openhands` | **Not exercised** | The probe reports available, but no conversation was launched for this record: a live run creates a Cloud sandbox and spends the operator's quota, which is outside this issue's scope. | none | none |
+| `openhands` | **Recorded** (2026-12-09) | Live IMPLEMENT run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff` on `tcyber925-del/pm-pilot-todo`; conversation `2e325652498f4c02b51df4285b7fa259`; the conversation ran `python -m pytest -q` and reported `39 passed in 0.23s`. | `art_01M9DZW7A94XWQNE2WRWPYC0HJ` (DIFF), `art_01M9DZW7ABR6FX6E4EC9Y1T0P4` (TEST_OUTPUT), `art_01M9DZW7AEYNB10KCF809NTHBZ` (LOG) | `b54457e1df52e0d5e0261aec2c6db3c1079cae9d` |
+
+### OpenHands live run (2026-12-09)
+
+The run used the same worker and API path as production, with `LIVE_MODE=true` and a factory whose
+only IMPLEMENT agent declared `harness: "openhands"`. The work item was placed at IMPLEMENT with an
+approved spec so the run exercised the harness, not the demo lifecycle.
+
+- Target repository: `https://github.com/tcyber925-del/pm-pilot-todo`
+- Run: `b60acd4e-26ab-45da-b4bd-ffec6f3893ff` (`SUCCEEDED`, 2026-12-09T18:06:42Z to 18:08:30Z)
+- Conversation: `2e325652498f4c02b51df4285b7fa259`; sandbox: `4pZ0NJ7MUSXvprHSViYbP5`
+- Branch: `factory/6ff57103-add-a-stats-subcommand-to-the-cli`
+- Commit: `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`
+- Pull request: #16, `OPEN`, `isDraft: false` (`https://github.com/tcyber925-del/pm-pilot-todo/pull/16`)
+- Local PR row: `pr_01M9DZ959GRE9DD8NTMCA5THPH`, number 16, status `OPEN`, URL recorded
+- Tests: the conversation ran `python -m pytest -q` and reported `39 passed in 0.23s`
+- Artifacts: DIFF `art_01M9DZW7A94XWQNE2WRWPYC0HJ`, TEST_OUTPUT `art_01M9DZW7ABR6FX6E4EC9Y1T0P4`, LOG `art_01M9DZW7AEYNB10KCF809NTHBZ`
+
+The first attempt (`3e7b9025-1b66-4ebe-bbe2-786d4b809e62`) failed before evaluation: the harness
+searched only `/workspace/*/` and missed the OpenHands mount at `/workspace/project/<repo>`, so its
+base-ref command ran against `/workspace/project`. The second attempt
+(`546986d5-e011-4e97-80bb-57cc260b0e26`) succeeded after that fix. The final attempt above added
+the last test and produced the recorded row.
+
+Three live defects were found and fixed in the same change:
+
+1. Nested sandbox repository discovery: search one level below `/workspace` as well as directly
+   under it.
+2. Cloud test-output extraction: read `observation.content` text blocks and
+   `observation.command` when the action is not in the event list.
+3. Local PR adoption: when a live harness already opened the pull request, carry its URL and
+   number into the local row and mark it `OPEN` instead of leaving a `DRAFT` row and re-pushing
+   the branch.
+
+The TEST_OUTPUT artifact from this run was written before defect 2 was fixed; it captured a later
+memory command, while the conversation itself records `39 passed in 0.23s`. The extractor is now
+covered by `tests/unit/live-openhands.test.ts`. The target pull request #16 is open and non-draft;
+it was not merged.
 
 The harness implementations and their evidence contract are covered by unit tests against
 stubbed transports, which passed in the gate: `tests/unit/live-openai.test.ts`,
@@ -106,13 +145,13 @@ code paths; they are not a recorded live run and are not counted as one here.
 The `openhands` harness delegates the whole task to one OpenHands Cloud app conversation
 (`src/core/harness/live/openhands.ts`), polls the start task and the conversation under the shared
 15-minute cap, then reads the diff, commit, test output, and pull request from the conversation's
-sandbox. A recorded run would add the conversation id, the commit SHA, and the non-draft pull
+sandbox. The recorded run adds the conversation id, the commit SHA, and the non-draft pull
 request URL to this table.
 
-What a recorded run would add, once a credential exists: a terminal `runs` row with the harness
-id, a non-null `commit_sha`, and the `DIFF`, `TEST_OUTPUT`, and `LOG` rows in `artifacts` (the
-worker persists them through `createArtifact`, `src/core/artifacts.ts`). This record does not claim
-any of those rows exist.
+The `openhands` run now provides those rows: a terminal `runs` row with the harness id, a non-null
+`commit_sha`, and the `DIFF`, `TEST_OUTPUT`, and `LOG` rows in `artifacts` (the worker persists
+them through `createArtifact`, `src/core/artifacts.ts`). The other four harnesses would add the
+same rows once their credentials or CLIs exist.
 
 ## Judge
 
@@ -183,6 +222,10 @@ repository and push a branch there. The only safe target would be this repositor
 mean pushing a branch and opening an extra pull request outside this issue's scope. The local
 path remains the behaviour, which is why the feature matrix keeps the GitHub row Partial.
 
+The 2026-12-09 OpenHands run did open a pull request from the sandbox; the local row adopted its
+URL, number, and `OPEN` status. That exercises the harness's own forge tool, not `openForgePr` in
+`src/core/live/forge.ts`; the server-side push/open path remains not exercised.
+
 ## Gates
 
 Every command below was run on this branch after the record and its guard test were added. Exit
@@ -200,6 +243,20 @@ codes and counts are the measured output, not a summary from an earlier phase.
 repository's own `playwright.config.ts`; the browser was installed with
 `npx playwright install chromium` (Chromium 1254) for this run.
 
+### 2026-12-09 follow-up gates
+
+After the OpenHands live run and the three fixes above, the same commands were run again:
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | exit 0, no diagnostics |
+| `npm run lint` | exit 0, no warnings |
+| `npm test` | exit 0, **1313 tests in 96 files**, all passed |
+| `npm run build` | exit 0; Vite built `dist/web`, then `tsc --noEmit` passed |
+
+`npm run test:e2e` was not rerun for this follow-up; the 2026-12-08 result above remains the
+latest E2E measurement.
+
 The record is guarded by `tests/unit/live-mode-acceptance.test.ts`: it checks that this file
 exists, that every cited path under `src/`, `tests/`, `docs/`, `fixtures/`, `schemas/`, `sdk/`,
 `scripts/`, or `.github/` resolves, that the five harness ids and the judge section are present,
@@ -214,11 +271,9 @@ acceptance again with:
 - `OPENAI_API_KEY` and `OPENAI_MODEL` set, for the `openai` harness and the live judge.
 - `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` set, for the `anthropic` harness.
 - `claude` or `codex` installed on `PATH`, for the two CLI harnesses.
-- An operator who accepts the Cloud quota cost runs the `openhands` harness with
-  `OPENHANDS_API_KEY` set; the key is present in this environment, but no conversation was
-  launched for this record.
+- The `openhands` row is recorded (2026-12-09); no further credential is needed for that row.
 - `SLACK_BOT_TOKEN` set, for the Slack outbound row.
-- A repository the operator owns, with an https GitHub clone URL, for the forge path.
+- A repository the operator owns, with an https GitHub clone URL, for the server-side forge path.
 
-Until then this record says the harness and judge claims are unproven in this environment. The
-outbound claim is proven for GitHub and unproven for Slack.
+Until then this record says the four remaining harness rows and the judge claim are unproven in
+this environment. The outbound claim is proven for GitHub and unproven for Slack.

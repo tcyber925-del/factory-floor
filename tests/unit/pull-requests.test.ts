@@ -87,6 +87,25 @@ describe('pull requests', () => {
     sqlite.close();
   });
 
+  it('adopts a forge PR URL and number as an OPEN row', () => {
+    const { sqlite, db, events, item } = fixture();
+    const pr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+    });
+    expect(pr.status).toBe('OPEN');
+    expect(pr.url).toBe('https://github.com/acme/payments/pull/16');
+    expect(pr.number).toBe(16);
+    sqlite.close();
+  });
+
   it('publishes pr.updated on create', () => {
     const { sqlite, db, events, item } = fixture();
     const seen: DomainEvent[] = [];

@@ -140,6 +140,9 @@ export interface OpenLocalPrInput {
   deletions?: number;
   filesChanged?: number;
   authorType?: PullRequestAuthor;
+  /** Existing forge PR opened by a live harness; the local row adopts it. */
+  url?: string | null;
+  number?: number | null;
 }
 
 export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrInput): PullRequestDto {
@@ -168,7 +171,8 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         .set({
           title: input.title,
           body: input.body ?? existing.body,
-          status: existing.status === 'DRAFT' ? 'OPEN' : existing.status,
+          status: input.url ? 'OPEN' : existing.status === 'DRAFT' ? 'OPEN' : existing.status,
+          url: input.url ?? existing.url,
           runId: input.runId ?? existing.runId,
           diff: input.diff ?? existing.diff,
           additions: input.additions ?? existing.additions,
@@ -203,12 +207,15 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
   }
 
   db.transaction((tx) => {
-    const maxNumber = tx
-      .select()
+    const siblings = tx
+      .select({ number: pullRequests.number })
       .from(pullRequests)
       .where(eq(pullRequests.repositoryId, input.repositoryId))
-      .all()
-      .reduce((max, row) => Math.max(max, row.number), 0);
+      .all();
+    const maxNumber = siblings.reduce((max, row) => Math.max(max, row.number), 0);
+    const taken = new Set(siblings.map((row) => row.number));
+    let number = input.number ?? maxNumber + 1;
+    while (taken.has(number)) number += 1;
     tx.insert(pullRequests)
       .values({
         id,
@@ -217,12 +224,13 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         workItemId: input.workItemId,
         runId: input.runId,
         repositoryId: input.repositoryId,
-        number: maxNumber + 1,
+        number,
         title: input.title,
         body: input.body ?? '',
         branch: input.branch,
         baseBranch: input.baseBranch,
-        status: 'DRAFT',
+        status: input.url ? 'OPEN' : 'DRAFT',
+        url: input.url ?? null,
         authorType: input.authorType ?? 'AGENT',
         diff: input.diff ?? '',
         additions: input.additions ?? 0,
@@ -236,7 +244,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
       action: 'pull_request.opened',
       subjectType: 'pull_request',
       subjectId: id,
-      detail: { uid, number: maxNumber + 1, branch: input.branch },
+      detail: { uid, number, branch: input.branch },
     });
   });
   const pr = getPr(db, id)!;
