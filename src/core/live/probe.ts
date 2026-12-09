@@ -80,13 +80,12 @@ export function probeHarnessSync(id: string, deps: ProbeDeps): ProbeResult {
     if (!config.openhandsApiKey) {
       return unavailable('OPENHANDS_API_KEY is not set; configure it to run the OpenHands harness.');
     }
-    return config.githubToken
-      ? available()
-      : {
-          available: true,
-          reason:
-            'OPENHANDS_API_KEY is set; GITHUB_TOKEN is not, so the harness can only fetch public repositories.',
-        };
+    if (!config.githubToken) {
+      return unavailable(
+        'GITHUB_TOKEN is not set; OpenHands IMPLEMENT needs it to adopt the remote worker branch.',
+      );
+    }
+    return available();
   }
   if (id === 'claude-code') {
     return isOnPath('claude')

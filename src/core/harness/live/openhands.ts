@@ -26,6 +26,7 @@ const MAX_DURATION_MS = 15 * 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BASH_TIMEOUT_MS = 120_000;
+const MAX_TRANSIENT_POLL_RETRIES = 3;
 const MAX_ERROR_BODY_CHARS = 500;
 const MAX_LOG_CHARS = 100_000;
 const MAX_EVENT_CHARS = 20_000;
@@ -283,6 +284,7 @@ function conversationStep(row: JsonRecord, seen: Set<string>): PollStep {
 
 async function pollForRow(input: PollInput): Promise<PollOutcome> {
   const seen = new Set<string>();
+  let transientFailures = 0;
   for (;;) {
     if (input.signal.aborted) return { error: 'The run was aborted.' };
     if (input.now() - input.startedAt >= input.maxDurationMs) {
@@ -290,22 +292,44 @@ async function pollForRow(input: PollInput): Promise<PollOutcome> {
         error: `The OpenHands ${input.label} exceeded its ${Math.round(input.maxDurationMs / 60_000)}-minute time limit.`,
       };
     }
-    const response = await liveRequest({
-      url: input.url,
-      method: 'GET',
-      headers: input.headers,
-      timeoutMs: Math.max(
-        1,
-        Math.min(DEFAULT_REQUEST_TIMEOUT_MS, input.maxDurationMs - (input.now() - input.startedAt)),
-      ),
-      signal: input.signal,
-    });
+    let response;
+    try {
+      response = await liveRequest({
+        url: input.url,
+        method: 'GET',
+        headers: input.headers,
+        timeoutMs: Math.max(
+          1,
+          Math.min(DEFAULT_REQUEST_TIMEOUT_MS, input.maxDurationMs - (input.now() - input.startedAt)),
+        ),
+        signal: input.signal,
+      });
+    } catch (error) {
+      if (input.signal.aborted) return { error: 'The run was aborted.' };
+      transientFailures += 1;
+      if (transientFailures > MAX_TRANSIENT_POLL_RETRIES) {
+        return {
+          error: redact(`OpenHands polling failed: ${errorMessage(error)}`, input.secrets),
+        };
+      }
+      await input.sleep(input.intervalMs);
+      continue;
+    }
     if (response.status < 200 || response.status >= 300) {
+      if (
+        (response.status === 429 || response.status >= 500) &&
+        transientFailures < MAX_TRANSIENT_POLL_RETRIES
+      ) {
+        transientFailures += 1;
+        await input.sleep(input.intervalMs);
+        continue;
+      }
       const detail = redact(response.body, input.secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
       return {
         error: `OpenHands returned HTTP ${response.status}${detail === '' ? '' : `: ${detail}`} while polling the ${input.label}.`,
       };
     }
+    transientFailures = 0;
     const row = rowsOf(readJson<unknown>(response.body))[0];
     if (row) {
       const step = input.step(row, seen);

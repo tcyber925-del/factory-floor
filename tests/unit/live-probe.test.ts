@@ -72,13 +72,16 @@ describe('probeHarness', () => {
     expect(result.reason).toContain('ANTHROPIC_API_KEY');
   });
 
-  it('reports the OpenHands harness available when its key is configured', async () => {
-    await expect(
-      probeHarness('openhands', deps({ openhandsApiKey: 'oh-test' })),
-    ).resolves.toMatchObject({ available: true });
+  it('reports the OpenHands harness available when both credentials are configured', async () => {
     await expect(
       probeHarness('openhands', deps({ openhandsApiKey: 'oh-test', githubToken: 'gh-test' })),
     ).resolves.toEqual({ available: true });
+  });
+
+  it('names GITHUB_TOKEN when the OpenHands key is present but the token is absent', async () => {
+    const result = await probeHarness('openhands', deps({ openhandsApiKey: 'oh-test' }));
+    expect(result.available).toBe(false);
+    expect(result.reason).toContain('GITHUB_TOKEN');
   });
 
   it('names OPENHANDS_API_KEY when the OpenHands key is absent', async () => {

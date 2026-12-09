@@ -245,6 +245,7 @@ export async function fetchRemoteBranch(
 ): Promise<boolean> {
   if (!(await fetchRemoteRef(workspace, branch, options))) return false;
   try {
+    if (run(workspace, ['status', '--porcelain']).trim() !== '') return false;
     run(workspace, ['checkout', '-B', branch, `origin/${branch}`]);
     return true;
   } catch {

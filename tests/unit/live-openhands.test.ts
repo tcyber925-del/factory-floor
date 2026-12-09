@@ -21,6 +21,7 @@ function config(overrides: Partial<OpenHandsConfig> = {}): OpenHandsConfig {
     liveMode: true,
     openhandsBaseUrl: BASE,
     openhandsApiKey: API_KEY,
+    githubToken: 'gh-test',
     ...overrides,
   };
 }
@@ -244,6 +245,12 @@ describe('openhands harness', () => {
     expect(noKey.available).toBe(false);
     expect(noKey.reason).toContain('OPENHANDS_API_KEY');
 
+    const noToken = await new OpenHandsHarness({
+      config: config({ githubToken: undefined }),
+    }).isAvailable();
+    expect(noToken.available).toBe(false);
+    expect(noToken.reason).toContain('GITHUB_TOKEN');
+
     await expect(new OpenHandsHarness({ config: config() }).isAvailable()).resolves.toMatchObject({
       available: true,
     });
@@ -253,6 +260,7 @@ describe('openhands harness', () => {
     const ready = loadConfig({
       LIVE_MODE: 'true',
       OPENHANDS_API_KEY: API_KEY,
+      GITHUB_TOKEN: 'gh-test',
       OPENHANDS_BASE_URL: BASE,
     });
     const noKey = loadConfig({ LIVE_MODE: 'true', OPENHANDS_BASE_URL: BASE });
@@ -410,6 +418,27 @@ describe('openhands harness', () => {
     expect((prList?.body as { command?: string }).command).toContain(
       "gh pr list --repo 'acme/payments' --head 'factory/abcdef12-add-a-file'",
     );
+  });
+
+  it('retries a transient 5xx while polling', async () => {
+    const [create, ...rest] = conversationReplies();
+    stubFetch([
+      create!,
+      { status: 502, body: 'bad gateway' },
+      ...rest,
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[{"url":"https://github.com/acme/payments/pull/7","number":7}]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
   });
 
   it('fails an IMPLEMENT run whose committed and working-tree diffs are empty', async () => {

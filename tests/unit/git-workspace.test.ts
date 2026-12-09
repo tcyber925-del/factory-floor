@@ -111,6 +111,31 @@ describe('git workspace layer', () => {
     expect(currentSha(workspace)).toBe(remoteSha);
   });
 
+  it('refuses to adopt a remote branch over uncommitted changes', async () => {
+    const remote = join(root, 'dirty-remote.git');
+    git(root, 'init', '--bare', remote);
+    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'push', '-u', 'origin', 'main');
+    git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+
+    const other = join(root, 'other-dirty');
+    git(root, 'clone', '--branch', 'main', remote, other);
+    git(other, 'config', 'user.email', 'test@example.com');
+    git(other, 'config', 'user.name', 'Test');
+    git(other, 'checkout', '-b', 'factory/dirty');
+    writeFileSync(join(other, 'remote.md'), 'remote\n');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-m', 'remote work');
+    git(other, 'push', 'origin', 'factory/dirty');
+
+    const workspace = join(root, 'workspaces', 'dirty');
+    createWorktree(repo, workspace, 'factory/local', 'main');
+    writeFileSync(join(workspace, 'README.md'), '# dirty\n');
+
+    expect(await fetchRemoteBranch(workspace, 'factory/dirty')).toBe(false);
+    expect(currentSha(workspace)).toBe(git(workspace, 'rev-parse', 'HEAD').trim());
+  });
+
   it('reads and adopts a remote branch without an origin remote', async () => {
     const remote = join(root, 'no-origin.git');
     git(root, 'init', '--bare', remote);
