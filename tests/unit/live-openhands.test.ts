@@ -326,6 +326,26 @@ describe('openhands harness', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('does not echo a credentialed clone URL', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const context = baseContext();
+    context.repositories = [
+      {
+        ...context.repositories[0]!,
+        codeForge: 'GITLAB',
+        cloneUrl: 'https://oauth2:secret-token@gitlab.com/acme/payments.git',
+      },
+    ];
+
+    const result = await harness({ repositoryUrl: undefined }).run(context);
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).not.toContain('secret-token');
+    expect(result.error).not.toContain('oauth2');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('creates one conversation on the worker branch and returns DIFF, TEST_OUTPUT, LOG, commit, and PR', async () => {
     const requests = stubFetch([
       ...conversationReplies(),

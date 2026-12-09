@@ -276,9 +276,8 @@ function conversationStep(row: JsonRecord, seen: Set<string>): PollStep {
       message: `The OpenHands conversation ended with ${label} ${failure}${detail ? `: ${detail}` : ''}.`,
     };
   }
-  // A normal Cloud conversation can settle on `status: STOPPED`; that is a
-  // completion signal, not a failure. `execution_status: stopped` is a failure
-  // and is handled above.
+  // A normal Cloud conversation can settle on `stopped` in either field; that
+  // is a completion signal, not a failure. Only error/failed/cancelled fail.
   if (status === 'stopped' || states.some((state) => CONVERSATION_TERMINAL_STATES.has(state))) {
     return { kind: 'ready', row };
   }
@@ -325,7 +324,7 @@ async function pollForRow(input: PollInput): Promise<PollOutcome> {
     }
     if (response.status < 200 || response.status >= 300) {
       if (
-        (response.status === 429 || response.status >= 500) &&
+        (response.status === 404 || response.status === 429 || response.status >= 500) &&
         transientFailures < MAX_TRANSIENT_POLL_RETRIES
       ) {
         transientFailures += 1;
@@ -508,7 +507,7 @@ export class OpenHandsHarness implements Harness {
     };
 
     if (!remoteUrl) {
-      const message = `The OpenHands harness requires a canonical GitHub remote for ${repository}; the configured clone URL is ${primary.cloneUrl ?? 'missing'} (${primary.codeForge}).`;
+      const message = `The OpenHands harness requires a canonical GitHub remote for ${repository}; the configured ${primary.codeForge} clone URL is not usable.`;
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return failed(message);
     }
