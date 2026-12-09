@@ -208,7 +208,7 @@ function harness(options: OpenHandsHarnessOptions = {}) {
     config: config(),
     pollIntervalMs: 1,
     sleep: async () => {},
-    adoptRemoteBranch: () => true,
+    adoptRemoteBranch: () => COMMIT,
     resolveStartSha: () => null,
     ...options,
   });
@@ -371,7 +371,7 @@ describe('openhands harness', () => {
     expect(prompt).toContain('Add src/added.ts');
     expect(prompt).toContain('commit');
     expect(prompt).toContain('not as a draft');
-    expect(prompt).toContain(`git checkout -B ${WORKER_BRANCH} origin/main`);
+    expect(prompt).toContain(`git checkout -B '${WORKER_BRANCH}' 'origin/main'`);
     expect(prompt).toContain('git rev-parse --abbrev-ref HEAD');
     expect(prompt).toContain('Do not merge or approve the pull request');
     expect(prompt).toContain('Do not push to main');
@@ -564,7 +564,7 @@ describe('openhands harness', () => {
     const result = await harness({
       adoptRemoteBranch: (workspace, branch) => {
         adopted.push({ workspace, branch });
-        return true;
+        return COMMIT;
       },
     }).run(baseContext());
 
@@ -587,10 +587,31 @@ describe('openhands harness', () => {
       json({ items: [] }),
     ]);
 
-    const result = await harness({ adoptRemoteBranch: () => false }).run(baseContext());
+    const result = await harness({ adoptRemoteBranch: () => null }).run(baseContext());
 
     expect(result.status).toBe('FAILED');
-    expect(result.error).toContain('did not leave the worker branch');
+    expect(result.error).toContain('did not push its commit');
+  });
+
+  it('fails an IMPLEMENT run when the remote tip is not the sandbox commit', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[{"url":"https://github.com/acme/payments/pull/7","number":7}]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness({ adoptRemoteBranch: () => 'd'.repeat(40) }).run(
+      baseContext(),
+    );
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('did not push its commit');
   });
 
   it('fails an IMPLEMENT run that leaves HEAD at the starting commit', async () => {

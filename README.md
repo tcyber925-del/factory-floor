@@ -89,7 +89,7 @@ three runs globally and two per factory, with at most one stage-advancing run pe
 commit, a real diff, and real test output in the run's worktree. Every event it emits is labelled
 `harness: "demo"` so simulated work is never presented as a live model. `verify` drives a real
 browser or reports `BLOCKED`; it never reports a pass it did not observe. Live harnesses (`openai`,
-`anthropic`, `claude-code`, `codex`), the model-backed judge, forge pull requests, and outbound
+`anthropic`, `openhands`, `claude-code`, `codex`), the model-backed judge, forge pull requests, and outbound
 sends are gated by `LIVE_MODE`, which is off by default; see
 [`docs/agents/status.md`](docs/agents/status.md) and the
 [live-mode design](docs/superpowers/specs/2026-12-05-live-mode-design.md).

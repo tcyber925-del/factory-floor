@@ -49,8 +49,8 @@ export interface OpenHandsHarnessOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Test seam for the sandbox bash timeout. */
   bashTimeoutMs?: number;
-  /** Test seam for moving the local worktree to a remote branch. */
-  adoptRemoteBranch?: (workspace: string, branch: string, token?: string) => boolean;
+  /** Test seam for moving the local worktree to a remote branch; returns its tip. */
+  adoptRemoteBranch?: (workspace: string, branch: string, token?: string) => string | null;
   /** Test seam for the worker branch tip before the conversation starts. */
   resolveStartSha?: (workspace: string, branch: string, token?: string) => string | null;
 }
@@ -303,12 +303,12 @@ function conversationPrompt(
   const branchSetup = [
     'Set up the worker branch before doing anything else:',
     '  git fetch origin',
-    `  if git rev-parse --verify --quiet origin/${branch} >/dev/null; then`,
-    `    git checkout -B ${branch} origin/${branch}`,
+    `  if git rev-parse --verify --quiet ${shellQuote(`origin/${branch}`)} >/dev/null; then`,
+    `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
     '  else',
-    `    git checkout -B ${branch} origin/${baseBranch}`,
+    `    git checkout -B ${shellQuote(branch)} ${shellQuote(`origin/${baseBranch}`)}`,
     '  fi',
-    `  test "$(git rev-parse --abbrev-ref HEAD)" = "${branch}"`,
+    `  test "$(git rev-parse --abbrev-ref HEAD)" = ${shellQuote(branch)}`,
   ].join('\n');
   return [
     `Work item: ${ctx.workItem.title}`,
@@ -414,10 +414,12 @@ export class OpenHandsHarness implements Harness {
       this.options.resolveStartSha ??
       ((workspace: string, worker: string, token?: string) =>
         remoteBranchSha(workspace, worker, token) ?? currentSha(workspace));
-    try {
-      startSha = resolveStartSha(ctx.workspace, branch, config.githubToken);
-    } catch {
-      // Stages without a local worktree still get the sandbox base check.
+    if (requireCommit) {
+      try {
+        startSha = resolveStartSha(ctx.workspace, branch, config.githubToken);
+      } catch {
+        // Stages without a local worktree still get the sandbox base check.
+      }
     }
 
     const emit = async (event: HarnessEvent) => {
@@ -638,8 +640,12 @@ export class OpenHandsHarness implements Harness {
 
     let adoptedRemote = false;
     if (requireCommit) {
-      const adopt = this.options.adoptRemoteBranch ?? fetchRemoteBranch;
-      adoptedRemote = adopt(ctx.workspace, branch, config.githubToken);
+      const adopt =
+        this.options.adoptRemoteBranch ??
+        ((workspace: string, worker: string, token?: string) =>
+          fetchRemoteBranch(workspace, worker, token) ? currentSha(workspace) : null);
+      const adoptedSha = adopt(ctx.workspace, branch, config.githubToken);
+      adoptedRemote = adoptedSha !== null && adoptedSha === commitSha;
     }
 
     const events: JsonRecord[] = [];
@@ -704,7 +710,7 @@ export class OpenHandsHarness implements Harness {
 
     if (requireCommit && !adoptedRemote) {
       const message =
-        'The OpenHands IMPLEMENT run did not leave the worker branch on the remote, so its commit cannot be published.';
+        'The OpenHands IMPLEMENT run did not push its commit to the remote worker branch, so it cannot be published.';
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };
     }
