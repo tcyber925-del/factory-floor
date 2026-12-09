@@ -131,7 +131,11 @@ POST   /api/v1/app-conversations/{id}/switch_profile
 POST   /api/v1/app-conversations/{id}/switch_acp_model
 ```
 
-`DELETE` returned 200 and removed the sandbox and worktree. **Branches are not deleted.**
+`DELETE` returned 200 and removed the sandbox for an own-sandbox conversation. Cloud has no
+per-conversation worktree. For a shared-sandbox worker it was observed to remove only the
+conversation, but that behavior is unverified for the fallback era; if the endpoint tears down
+the sandbox, it would destroy the other workers' worktrees, so verify before relying on it.
+Remove the fallback worktree yourself. **Branches are not deleted.**
 
 ## Failures worth recognising
 
@@ -148,6 +152,13 @@ A launch returning `status: "WORKING"` is **not** success. Quota failures appear
 first and become `ERROR` seconds later. Always poll the start task before reporting a worker as
 running.
 
+## Sandbox lookup
+
+`GET /api/v1/sandboxes?id=<sandbox_id>` returns an `items`-wrapped list (or a bare row); the script
+reads it through `items_of`. This lookup uses the account key, while the agent-server bash call
+below uses the sandbox's `session_api_key`, though both send the same `X-Session-API-Key` header.
+Read `exposed_urls` for the entry named `AGENT_SERVER` (its `url`) and `session_api_key`.
+
 ## Agent-server endpoints (different host, different key)
 
 These exist inside a sandbox and require that sandbox's `session_api_key`:
@@ -155,6 +166,7 @@ These exist inside a sandbox and require that sandbox's `session_api_key`:
 ```
 POST /api/conversations/{id}/children     # isolation: "worktree" | "shared"
 POST /api/conversations/{id}/fork
+POST /api/bash/execute_bash_command       # {"command": "...", "timeout": 120}; X-Session-API-Key
 ```
 
 Worktree children were verified working from a repo-backed parent: the child received

@@ -54,6 +54,10 @@ Check these before dispatching anything. Each one has silently broken a run.
 
 ## The workflow
 
+The end-to-end checklist is `references/workflow.md`; the sections below explain why each step
+exists. Run the `python3 scripts/fleet.py` commands from the skill directory
+(`.agents/skills/parallel-issue-fleet/`).
+
 ### 1. Plan
 
 Build a dependency graph over the issues. Keep only issues whose file scope does not overlap.
@@ -116,12 +120,14 @@ requires `questions` and no criteria. So the *presence of the block* is binary, 
 signal triage gives you — but it is not the only way to specify an issue.
 
 Check for it before dispatch. Do not hand-roll the parse — `fleet.py readiness` does it, handling
-both output formats and both specification sources:
+both output formats and both specification sources. Run this from the skill directory
+(`.agents/skills/parallel-issue-fleet/`):
 
 ```bash
 # save the body the API returned, then gate on the exit status
-gh api "repos/$REPO/issues/$N" -q .body > /tmp/issue.md
-python3 .agents/skills/parallel-issue-fleet/scripts/fleet.py readiness --body /tmp/issue.md
+mkdir -p .fleet
+gh api "repos/$REPO/issues/$N" -q .body > .fleet/issue-$N.md
+python3 scripts/fleet.py readiness --body .fleet/issue-$N.md
 # -> {"ready": true,  "source": "triage",  "reason": null, "criteria": [...]}   exit 0
 # -> {"ready": true,  "source": "written", "reason": "...", "criteria": [...]}  exit 0
 # -> {"ready": false, "source": null,      "reason": "...", "criteria": []}     exit 1
@@ -132,18 +138,20 @@ python3 .agents/skills/parallel-issue-fleet/scripts/fleet.py readiness --body /t
 - `triage` — an independent block. Use its criteria as the review's source of truth.
 - `written` — the issue's own criteria. Dispatchable, but the worker read the same text, so the
   review report must state that its criteria were not independently established.
-- `null` — neither is present. This is the only hard stop: run triage, or write the criteria in.
+- `null` — neither is present. This is the only readiness hard stop: run triage, or write the
+  criteria in.
 
-Pipe the `criteria` array into the worker brief and the review prompt. `ready-for-dev` is only
-applied when the deployment configures an `authorized-writers` triage policy, so the label is not
-a reliable signal on a default deployment; the `source` field is.
+Record the `criteria` array: the worker reads them from the issue body, and review checks them
+against it; `dispatch` has no criteria argument. `ready-for-dev` is only applied when the
+deployment configures an `authorized-writers` triage policy, so the label is not a reliable
+signal on a default deployment; the `source` field is.
 
 - **Dispatch an issue when it is *specified*, not when it merely has a block.** Two things
   specify an issue: an independent triage block, or acceptance criteria already written into the
   issue body that are complete and testable. Either is enough; triage is not a prerequisite.
 - **When neither is present, do not dispatch.** The worker would guess. Run triage, answer its
   questions, and dispatch once it produces a block — or write the criteria into the issue
-  yourself. An untriaged issue with no written criteria is the only hard stop.
+  yourself. An untriaged issue with no written criteria is the only readiness hard stop.
 - **Say which source the review used.** A triage block is an independent check; criteria you or
   the issue author wrote are not, because the worker read the same text. When review rests on
   written criteria, the report must say so, so a misread issue is not mistaken for a verified one.
@@ -238,6 +246,14 @@ python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --fallb
 python3 scripts/fleet.py dispatch --repo owner/name --issue 101 --slug x --sandbox-id <id>
 ```
 
+Automatic fallback picks the first RUNNING sandbox, which may be an own-sandbox worker's. A new
+sandbox cannot be reserved while quota is exhausted: list candidates with `fleet.py sandboxes
+--status PAUSED`, pick one that `fleet.py status` shows is not referenced by any live worker,
+and pin it with `--sandbox-id <id>` (resume is quota-free); reuse it for the whole fallback
+group, or wait for the daily reset. If an automatic fallback collides, remove its worktree via
+agent bash first, then delete that conversation only after verifying it does not tear down the
+sandbox, and re-dispatch pinned. Otherwise the step 3 check refuses the fleet.
+
 `--sandbox-id` resumes the sandbox if it is paused. Resume does **not** consume quota, so this is
 the escape hatch when the cap is hit. Find candidates with:
 
@@ -259,9 +275,14 @@ Override the worktree location with `FLEET_WORKTREE_ROOT` (default `/workspace/f
 checkout and can corrupt another worker's work. Always verify after a run:
 
 ```bash
-python3 scripts/fleet.py verify-isolation            # every shared-sandbox worker
+python3 scripts/fleet.py verify-isolation            # single shared sandbox only
 python3 scripts/fleet.py verify-isolation --conv <id>
 ```
+
+The no-arg `verify-isolation` is only trustworthy with a single shared sandbox. With more than
+one (for example, workers pinned to different `--sandbox-id` values), it checks other sandboxes'
+worktrees inside the first one and can report spurious rows; run it once per shared-sandbox
+worker with `--conv <id>` instead.
 
 `verify-isolation` checks both directions and exits **11** when the shared checkout was modified:
 
@@ -286,8 +307,12 @@ Never trust that the request produced isolation. Read it back:
 python3 scripts/fleet.py status
 ```
 
-`status` reports `sandbox_collisions`. Any non-empty value means two workers share a filesystem:
-stop and fix the placement before continuing. This is not hypothetical. One conversation was
+`status` reports `sandbox_collisions`. The field groups every worker with a `sandbox_id`,
+including shared-sandbox and deleted rows, so read the `workers` list: refuse if a live
+own-sandbox worker shares its id with any other live worker ("live" means the ledger entry is
+not `deleted`). A group made only of shared-sandbox workers is expected; rely on
+`verify-isolation` instead. Deleted rows can keep a `sandbox_id`, so ignore them when reading
+the collision list. This is not hypothetical. One conversation was
 observed sharing a sandbox created eight days earlier while `sandbox_grouping_strategy` read
 `NO_GROUPING`. The setting expresses intent, not enforcement.
 
@@ -312,7 +337,10 @@ Review against the issue's `### Acceptance Criteria` list from its triage block 
 [Readiness](#1a-readiness--run-triage-first)). Those criteria are independent of the worker's
 reading, which is what lets review catch a misread issue rather than confirm it. When there is no
 triage block, say so in the report: the review then rests on your own reading, and that limitation
-belongs in the record.
+belongs in the record. Run the repository's full gate yourself against the worker's head in a
+review worktree at `/workspace/fleet-review-<n>` (not `/tmp`, which resets; reuse it, run
+`gh pr checkout <n>` from inside, `npm ci`, then typecheck, lint, test, build), not your base
+checkout, and compare it with the worker's report; do not rely on the report alone.
 
 `diff` reads `git/changes`, which needs no parameters and returns `[{status, path}, ...]`.
 `git/diff` requires a `path`; the script only calls it when one is given. A `404`
@@ -338,6 +366,13 @@ needed, reports `run: true` for an idle worker (`run: false` when the worker is 
 message queues), then confirms `execution_status: running` — calling the conversation's own
 `/run` endpoint if the server did not start it. Check that field: anything other than `running`
 means the followup did not take.
+
+**Rerun the fix in the same worker sandbox.** A correction goes to the worker that produced the
+diff; do not create a replacement worker and do not edit its branch yourself. Keep the message
+non-empty: a message read from a file under `/tmp` can be lost across a container reset, and
+`send-message` still returns success. Pass the text inline and assert its length before sending.
+If the worker finishes immediately, check the `followup` response (`execution_status`,
+`response`); an empty message makes the agent repeat its final response.
 
 #### Draft pull requests and the advisory review
 
@@ -412,19 +447,37 @@ is a human action. The script deliberately has no merge command.
 
 ```bash
 python3 scripts/fleet.py delete --conv <id>   # one worker
-python3 scripts/fleet.py delete --all         # every worker in the ledger
+python3 scripts/fleet.py delete --all         # every provisioned worker; failed deletes still drop the entry
 ```
 
-Deletion removes the sandbox and the worktree but **leaves remote branches** behind. Delete
-`issue/<n>-*` branches yourself once a PR is merged or abandoned.
+For an own-sandbox worker, deletion removes the conversation and the sandbox; Cloud has no
+per-conversation worktree. For a shared-sandbox worker (`--fallback`), the worktree lives in the
+shared sandbox, and deletion was observed to remove only the conversation (unverified for the
+fallback era; if it tears down the sandbox, it destroys the other workers' worktrees). Remove
+the worktree first via agent bash while the sandbox is alive, then delete the conversation
+only after verifying, or leave it until the sandbox is otherwise unused. If the sandbox is
+`PAUSED`, resume it first (`POST /api/v1/sandboxes/{id}/resume`), then re-read it with
+`GET /api/v1/sandboxes?id=<sandbox_id>` for its current `AGENT_SERVER` URL and
+`session_api_key`. Then remove the worktree through the agent-server bash endpoint
+(`POST /api/bash/execute_bash_command`; `git -C <base_repo> worktree remove <path>` then
+`git -C <base_repo> worktree prune`; `--force` is usually required after build/tests leave
+untracked artifacts, and it discards unmerged local edits); `fleet.py` has no cleanup
+subcommand. `delete --all` removes every entry with a `conversation_id` from the ledger, even if
+its `DELETE` call failed; entries without a `conversation_id` survive. Remove shared worktrees
+before `delete --all`: it drops the `sandbox_id`/`worktree_path`/`base_repo` those cleanups
+need. Both modes **leave remote branches** behind. Delete `issue/<n>-*` branches yourself once a
+PR is merged or abandoned.
 
 ## Rules that prevent real damage
 
-- **Assert `sandbox_id` differs** between every pair of workers before handing out issues.
+- **Keep every own-sandbox worker's `sandbox_id` distinct from every other live worker.** A group
+  made only of shared-sandbox workers is the only expected collision; use `verify-isolation` for
+  it.
 - **Keep the fleet at 4 or fewer** unless there is a reason to raise it. The cap exists because
   review, not provisioning, is the bottleneck.
 - **Never give two workers the same branch.** Branch collisions produce force-push races.
-- **Never merge automatically.** Require passing verification and explicit approval.
+- **Never merge; merging is a human action.** Require passing verification and explicit
+  approval.
 - **Scope the coordinator's key.** The coordinator holds `OPENHANDS_API_KEY`, which can delete
   and patch any conversation in the account. Treat a prompt-injected issue body as able to
   reach that key.
@@ -435,6 +488,8 @@ Deletion removes the sandbox and the worktree but **leaves remote branches** beh
 
 ### Reference files
 
+- **`references/workflow.md`** — the end-to-end checklist: preflight, dispatch, isolation, review,
+  rerun in the same sandbox, integrate, and post-merge cleanup.
 - **`references/cloud-api.md`** — endpoints, payloads, status codes, and observed quirks.
 - **`references/prompts.md`** — coordinator and worker prompts, ready to adapt.
 
