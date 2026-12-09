@@ -3,7 +3,8 @@
 > Provenance: measured on 2026-12-08 on branch `issue/135-live-mode-acceptance`, based on
 > `main` at `d8ed313c1f75651d8440808ec4edb99fdb4b8082` (Node v24.22.3, npm 12.2.2). Every
 > result below was run for this record; nothing is inferred from a design document or a unit
-> test that uses a stubbed transport.
+> test that uses a stubbed transport. The OpenHands probe row and the fifth live harness were
+> added on 2026-12-09; the rest is the 2026-12-08 record.
 
 This record is the Wave 6 acceptance record for live mode (#117, #135). It states what was
 actually exercised, what was not, and why. A claim is only marked **recorded** when this run
@@ -18,7 +19,7 @@ prove the GitHub outbound path and the gates.
 
 | Claim | Status | Evidence |
 |---|---|---|
-| One recorded run per live harness, with artifact ids and the commit it ran against | **Not exercised** for all four harnesses | No harness passed its credential/CLI probe. No artifact id or run commit is claimed. See "Recorded runs per live harness". |
+| One recorded run per live harness, with artifact ids and the commit it ran against | **Not exercised** for every harness | Only `openhands` passed its credential probe; no harness produced a recorded run. No artifact id or run commit is claimed. See "Recorded runs per live harness". |
 | One judge result produced by a model, with the scorer and run ids | **Not exercised** | `OPENAI_API_KEY` is unset, so the live judge never left the deterministic path. No scorer id, run id, or result id is claimed. See "Judge". |
 | One `SENT` and one `FAILED` outbox row, with the redacted error | **Recorded** | GitHub comment sender: `obx_01M9BA7VC9QJY085BZYWMGY7BC` (`SENT`) and `obx_01M9BA7W7BFJC2J04RPRRJG89T` (`FAILED`, `GitHub rejected the comment with status 404: Not Found`). See "Outbound". |
 | Every gate command's result stated as measured | **Recorded** | `typecheck`, `lint`, `test`, `build`, and `test:e2e` were run on this branch. See "Gates". |

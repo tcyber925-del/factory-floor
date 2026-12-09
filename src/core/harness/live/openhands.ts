@@ -1,10 +1,12 @@
 import type { Config } from '../../../shared/config';
 import { loadConfig, secretValues } from '../../../shared/config';
 import {
+  canonicalGithubRemote,
   currentSha,
   fetchRemoteBranch,
   remoteBranchState,
   syncBaseBranch,
+  worktreeIsDirty,
   type RemoteBranchState,
   type RemoteGitOptions,
 } from '../../git';
@@ -483,7 +485,12 @@ export class OpenHandsHarness implements Harness {
     const startedAt = now();
     const repository = `${primary.owner}/${primary.name}`;
     const remoteUrl =
-      this.options.repositoryUrl ?? `https://github.com/${repository}.git`;
+      this.options.repositoryUrl ??
+      (primary.cloneUrl
+        ? canonicalGithubRemote(primary.cloneUrl, primary.owner, primary.name)
+        : primary.codeForge === 'GITHUB'
+          ? `https://github.com/${repository}.git`
+          : null);
     const baseBranch = ctx.run.baseBranch || primary.defaultBranch || 'main';
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
     const requireCommit = ctx.run.stage === 'IMPLEMENT';
@@ -493,6 +500,12 @@ export class OpenHandsHarness implements Harness {
     const emit = async (event: HarnessEvent) => {
       await ctx.emit({ ...event, payload: { ...event.payload, harness: 'openhands' } });
     };
+
+    if (!remoteUrl) {
+      const message = `The OpenHands harness requires a canonical GitHub remote for ${repository}; the configured clone URL is ${primary.cloneUrl ?? 'missing'} (${primary.codeForge}).`;
+      await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+      return failed(message);
+    }
 
     const deadline = startedAt + maxDurationMs;
     const ensureBudget = (): number => {
@@ -704,6 +717,15 @@ export class OpenHandsHarness implements Harness {
     );
     const repoPath = chooseRepoPath(discovery.stdout, primary.name);
     const repo = shellQuote(repoPath);
+    if (requireWorkerBranch) {
+      const branchCheck = await bash(`git -C ${repo} rev-parse --abbrev-ref HEAD`);
+      const actualBranch = branchCheck.stdout.trim();
+      if (actualBranch !== branch) {
+        const message = `The OpenHands ${ctx.run.stage} sandbox is on ${actualBranch === '' ? 'an unknown branch' : actualBranch}, not ${branch}; refusing to review unchanged code.`;
+        await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+        return failed(message);
+      }
+    }
     const baseInfo = await bash(
       `if git -C ${repo} rev-parse --verify --quiet ${shellQuote(`origin/${baseBranch}`)} >/dev/null; then echo ${shellQuote(`origin/${baseBranch}`)}; git -C ${repo} rev-parse ${shellQuote(`origin/${baseBranch}`)}; else echo ${shellQuote(baseBranch)}; git -C ${repo} rev-parse ${shellQuote(baseBranch)}; fi`,
     );
@@ -754,7 +776,7 @@ export class OpenHandsHarness implements Harness {
     const diffFailure = requireCommit && !commitFailure && diffText.trim() === '';
 
     let adoptedRemote = false;
-    let adoptionFailure: 'unreadable' | 'absent' | 'stale' | null = null;
+    let adoptionFailure: 'unreadable' | 'absent' | 'stale' | 'dirty' | null = null;
     let orchestratorDiffBase: string | undefined;
     if (requireCommit && !commitFailure && !diffFailure) {
       if (this.options.adoptRemoteBranch) {
@@ -777,7 +799,15 @@ export class OpenHandsHarness implements Harness {
           adoptedRemote =
             (await fetchRemoteBranch(ctx.workspace, branch, remoteOptions())) &&
             currentSha(ctx.workspace) === commitSha;
-          if (!adoptedRemote) adoptionFailure = 'unreadable';
+          if (!adoptedRemote) {
+            let dirty = false;
+            try {
+              dirty = worktreeIsDirty(ctx.workspace);
+            } catch {
+              dirty = false;
+            }
+            adoptionFailure = dirty ? 'dirty' : 'unreadable';
+          }
         }
       }
       ensureBudget();
@@ -868,11 +898,13 @@ export class OpenHandsHarness implements Harness {
 
     if (requireCommit && !adoptedRemote) {
       const message =
-        adoptionFailure === 'unreadable'
-          ? 'The remote worker branch could not be read, so the run cannot be published.'
-          : adoptionFailure === 'absent'
-            ? `The worker branch ${branch} is not on the remote; the run did not push it.`
-            : 'The remote worker branch tip does not match the sandbox commit; the run did not push its commit.';
+        adoptionFailure === 'dirty'
+          ? 'The local worktree has uncommitted changes; refusing to adopt the remote worker branch.'
+          : adoptionFailure === 'unreadable'
+            ? 'The remote worker branch could not be read, so the run cannot be published.'
+            : adoptionFailure === 'absent'
+              ? `The worker branch ${branch} is not on the remote; the run did not push it.`
+              : 'The remote worker branch tip does not match the sandbox commit; the run did not push its commit.';
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };
     }

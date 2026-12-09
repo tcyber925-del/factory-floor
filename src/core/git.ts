@@ -181,7 +181,8 @@ async function fetchRemoteRef(
       },
     );
     return true;
-  } catch {
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
     return false;
   }
 }
@@ -228,9 +229,15 @@ export async function remoteBranchState(
       execOptions,
     );
     return { state: 'present', sha };
-  } catch {
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
     return { state: 'error' };
   }
+}
+
+/** True when the workspace has staged, unstaged, or untracked changes. */
+export function worktreeIsDirty(workspace: string): boolean {
+  return run(workspace, ['status', '--porcelain']).trim() !== '';
 }
 
 /**
@@ -245,10 +252,11 @@ export async function fetchRemoteBranch(
 ): Promise<boolean> {
   if (!(await fetchRemoteRef(workspace, branch, options))) return false;
   try {
-    if (run(workspace, ['status', '--porcelain']).trim() !== '') return false;
+    if (worktreeIsDirty(workspace)) return false;
     run(workspace, ['checkout', '-B', branch, `origin/${branch}`]);
     return true;
-  } catch {
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
     return false;
   }
 }
@@ -286,7 +294,8 @@ export async function syncBaseBranch(
     );
     run(workspace, ['rev-parse', `refs/remotes/origin/${baseBranch}`]);
     return true;
-  } catch {
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
     return false;
   }
 }

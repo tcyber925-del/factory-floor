@@ -136,6 +136,20 @@ describe('git workspace layer', () => {
     expect(currentSha(workspace)).toBe(git(workspace, 'rev-parse', 'HEAD').trim());
   });
 
+  it('rethrows an aborted remote read', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const workspace = join(root, 'workspaces', 'abort');
+    createWorktree(repo, workspace, 'factory/abort', 'main');
+
+    await expect(
+      remoteBranchState(workspace, 'factory/remote', {
+        url: join(root, 'missing.git'),
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow();
+  });
+
   it('reads and adopts a remote branch without an origin remote', async () => {
     const remote = join(root, 'no-origin.git');
     git(root, 'init', '--bare', remote);

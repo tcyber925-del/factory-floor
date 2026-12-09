@@ -307,6 +307,25 @@ describe('openhands harness', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('rejects a non-GitHub repository before creating a conversation', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const context = baseContext();
+    context.repositories = [
+      {
+        ...context.repositories[0]!,
+        codeForge: 'GITLAB',
+        cloneUrl: 'https://gitlab.com/acme/payments.git',
+      },
+    ];
+
+    const result = await harness({ repositoryUrl: undefined }).run(context);
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('canonical GitHub remote');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('creates one conversation on the worker branch and returns DIFF, TEST_OUTPUT, LOG, commit, and PR', async () => {
     const requests = stubFetch([
       ...conversationReplies(),
@@ -713,6 +732,19 @@ describe('openhands harness', () => {
     expect(result.error).toContain('needs the pushed branch');
   });
 
+  it('fails REVIEW when the sandbox is not on the worker branch', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('main\n'),
+    ]);
+
+    const result = await harness().run(stageContext('REVIEW'));
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('not');
+  });
+
   it('fails before the git call when the run budget is exhausted', async () => {
     const requests = stubFetch([]);
 
@@ -891,6 +923,7 @@ describe('openhands harness', () => {
     const requests = stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`${WORKER_BRANCH}\n`),
       bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       bashReply('1\n'),
