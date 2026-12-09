@@ -161,8 +161,10 @@ describe('git workspace layer', () => {
     expect(fetchRemoteBranch(workspace, 'factory/worker', { url: remote })).toBe(true);
     expect(diffAgainstBase(workspace, 'main').diff).toContain('base.md');
 
+    const localBaseBefore = git(repo, 'rev-parse', 'main').trim();
     expect(syncBaseBranch(workspace, 'main', { url: remote })).toBe(true);
-    const after = diffAgainstBase(workspace, 'main');
+    expect(git(repo, 'rev-parse', 'main').trim()).toBe(localBaseBefore);
+    const after = diffAgainstBase(workspace, 'origin/main');
     expect(after.diff).not.toContain('base.md');
     expect(after.diff).toContain('feature.md');
   });

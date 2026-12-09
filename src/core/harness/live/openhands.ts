@@ -455,7 +455,9 @@ export class OpenHandsHarness implements Harness {
     const startedAt = now();
     const repository = `${primary.owner}/${primary.name}`;
     const remoteUrl =
-      this.options.repositoryUrl ?? `https://github.com/${repository}.git`;
+      this.options.repositoryUrl ??
+      primary.cloneUrl ??
+      `https://github.com/${repository}.git`;
     const baseBranch = ctx.run.baseBranch || primary.defaultBranch || 'main';
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
     const requireCommit = ctx.run.stage === 'IMPLEMENT';
@@ -726,6 +728,7 @@ export class OpenHandsHarness implements Harness {
 
     let adoptedRemote = false;
     let adoptionFailure: 'unreadable' | 'absent' | 'stale' | null = null;
+    let orchestratorDiffBase: string | undefined;
     if (requireCommit && !commitFailure && !diffFailure) {
       if (this.options.adoptRemoteBranch) {
         const adoptedSha = this.options.adoptRemoteBranch(
@@ -760,6 +763,7 @@ export class OpenHandsHarness implements Harness {
           return failed(message);
         }
         ensureBudget();
+        orchestratorDiffBase = `origin/${baseBranch}`;
       }
     }
 
@@ -885,6 +889,7 @@ export class OpenHandsHarness implements Harness {
       artifacts,
       branch,
       baseBranch,
+      ...(orchestratorDiffBase ? { diffBase: orchestratorDiffBase } : {}),
       ...(commitSha === '' ? {} : { commitSha }),
       ...(pullRequest ? { pullRequest } : {}),
       status: 'SUCCEEDED',

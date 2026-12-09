@@ -238,13 +238,12 @@ export function fetchRemoteBranch(
 }
 
 /**
- * Fast-forwards the local base branch to the remote's tip. The orchestrator
- * later diffs the adopted worker branch against this local base, so a stale
- * base would include unrelated base-side commits in the recorded PR diff.
+ * Fetches the remote base branch into `refs/remotes/origin/<base>`.
  *
- * This updates `refs/heads/<base>` directly. If another worktree has that base
- * checked out, its index and working tree stay at the old commit; Factory Floor
- * runs in its own worktree and never uses that checkout for the run.
+ * Callers that need an up-to-date base diff against `origin/<base>` instead of
+ * rewriting `refs/heads/<base>`: the repository's main checkout may have that
+ * local branch checked out, and moving the ref would leave its index and
+ * working tree at the old commit.
  */
 export function syncBaseBranch(
   workspace: string,
@@ -262,23 +261,7 @@ export function syncBaseBranch(
       ['fetch', '--quiet', url, `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
       { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
     );
-    const remoteSha = run(workspace, ['rev-parse', `refs/remotes/origin/${baseBranch}`]).trim();
-    let localSha: string | null = null;
-    try {
-      localSha = run(workspace, ['rev-parse', `refs/heads/${baseBranch}`]).trim();
-    } catch {
-      localSha = null;
-    }
-    if (localSha === null) {
-      run(workspace, ['update-ref', `refs/heads/${baseBranch}`, remoteSha]);
-    } else if (localSha !== remoteSha) {
-      try {
-        run(workspace, ['merge-base', '--is-ancestor', localSha, remoteSha]);
-        run(workspace, ['update-ref', `refs/heads/${baseBranch}`, remoteSha, localSha]);
-      } catch {
-        // A diverged local base still leaves the remote ref updated.
-      }
-    }
+    run(workspace, ['rev-parse', `refs/remotes/origin/${baseBranch}`]);
     return true;
   } catch {
     return false;

@@ -336,6 +336,7 @@ describe('openhands harness', () => {
     expect(result.commitSha).toBe(COMMIT);
     expect(result.branch).toBe(WORKER_BRANCH);
     expect(result.baseBranch).toBe('main');
+    expect(result.diffBase).toBe('origin/main');
 
     const diff = result.artifacts.find((artifact) => artifact.kind === 'DIFF');
     expect(diff?.content).toContain('+export const added = 1;');

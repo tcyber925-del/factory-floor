@@ -65,6 +65,11 @@ export interface HarnessResult {
   artifacts: ArtifactInput[];
   branch?: string;
   baseBranch?: string;
+  /**
+   * Base ref for the orchestrator's diff when it differs from `baseBranch`,
+   * such as the updated `origin/<base>` after a remote adoption.
+   */
+  diffBase?: string;
   commitSha?: string;
   pullRequest?: PullRequestInput;
   inputTokens?: number;
