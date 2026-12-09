@@ -12,7 +12,10 @@ export interface ProbeResult {
  * callers pass the config they already hold rather than letting the module
  * reach into `process.env`.
  */
-export type ProbeConfig = Pick<Config, 'liveMode' | 'openaiApiKey' | 'anthropicApiKey'>;
+export type ProbeConfig = Pick<
+  Config,
+  'liveMode' | 'openaiApiKey' | 'anthropicApiKey' | 'openhandsApiKey' | 'githubToken'
+>;
 
 export interface ProbeDeps {
   config: ProbeConfig;
@@ -72,6 +75,17 @@ export function probeHarnessSync(id: string, deps: ProbeDeps): ProbeResult {
     return config.anthropicApiKey
       ? available()
       : unavailable('ANTHROPIC_API_KEY is not set; configure it to run the Anthropic harness.');
+  }
+  if (id === 'openhands') {
+    if (!config.openhandsApiKey) {
+      return unavailable('OPENHANDS_API_KEY is not set; configure it to run the OpenHands harness.');
+    }
+    if (!config.githubToken) {
+      return unavailable(
+        'GITHUB_TOKEN is not set; OpenHands IMPLEMENT needs it to adopt the remote worker branch.',
+      );
+    }
+    return available();
   }
   if (id === 'claude-code') {
     return isOnPath('claude')

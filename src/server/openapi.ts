@@ -415,7 +415,7 @@ const paths = {
           name: 'harness',
           in: 'query',
           description:
-            'Only runs recorded with this harness. Internal harnesses are `demo`, `openai`, `anthropic`, `claude-code` and `codex`; official definition names (`claude`, `gemini`, `oz`, `pi`) are accepted and matched through their aliases. An unknown value is a 400.',
+            'Only runs recorded with this harness. Internal harnesses are `demo`, `openai`, `anthropic`, `openhands`, `claude-code` and `codex`; official definition names (`claude`, `gemini`, `oz`, `pi`) are accepted and matched through their aliases. An unknown value is a 400.',
           schema: { type: 'string' },
         },
         {

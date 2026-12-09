@@ -7,7 +7,7 @@ import type { Harness, HarnessContext, HarnessResult } from './types';
  * silently degrading to the demo harness.
  */
 export function createLiveStub(
-  id: 'openai' | 'anthropic' | 'claude-code' | 'codex' | 'unknown',
+  id: 'openai' | 'anthropic' | 'openhands' | 'claude-code' | 'codex' | 'unknown',
   label: string,
   reason = 'Live mode is off; set LIVE_MODE=true to enable this harness.',
 ): Harness {

@@ -130,6 +130,8 @@ table names the code that reads each one.
 | `OPENAI_MODEL` | unset | `openai` harness; the harness reports unavailable without it |
 | `ANTHROPIC_API_KEY` | unset | `anthropic` harness, credential probe, and the redaction set; the `claude-code` CLI receives the agent's attached secret under this name |
 | `ANTHROPIC_MODEL` | unset | `anthropic` harness; the harness reports unavailable without it |
+| `OPENHANDS_BASE_URL` | `https://app.all-hands.dev` | `openhands` harness |
+| `OPENHANDS_API_KEY` | unset | `openhands` harness, credential probe, and the redaction set |
 | `GITHUB_TOKEN` | unset | Live forge push and pull request, and the GitHub comment sender |
 | `SLACK_BOT_TOKEN` | unset | Slack outbound sender |
 | `GITHUB_WEBHOOK_SECRET`, `SLACK_SIGNING_SECRET`, `LINEAR_API_KEY`, `LINEAR_WEBHOOK_SECRET`, `JIRA_API_TOKEN`, `JIRA_BASE_URL`, `JIRA_WEBHOOK_SECRET`, `GITLAB_TOKEN`, `GITLAB_WEBHOOK_SECRET`, `AZURE_DEVOPS_TOKEN`, `AZURE_DEVOPS_WEBHOOK_SECRET`, `TEAMS_WEBHOOK_URL` | unset | Parsed into `RuntimeConfig`; the token and webhook-secret entries are also in the live redaction set. No live path uses them as a provider credential |

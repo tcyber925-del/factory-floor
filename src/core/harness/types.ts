@@ -65,6 +65,11 @@ export interface HarnessResult {
   artifacts: ArtifactInput[];
   branch?: string;
   baseBranch?: string;
+  /**
+   * Base ref for the orchestrator's diff when it differs from `baseBranch`,
+   * such as the updated `origin/<base>` after a remote adoption.
+   */
+  diffBase?: string;
   commitSha?: string;
   pullRequest?: PullRequestInput;
   inputTokens?: number;
@@ -80,7 +85,7 @@ export interface HarnessResult {
 }
 
 export interface Harness {
-  id: 'demo' | 'openai' | 'anthropic' | 'claude-code' | 'codex' | 'unknown';
+  id: 'demo' | 'openai' | 'anthropic' | 'openhands' | 'claude-code' | 'codex' | 'unknown';
   label: string;
   isAvailable(): Promise<{ available: boolean; reason?: string }>;
   run(ctx: HarnessContext): Promise<HarnessResult>;

@@ -9,8 +9,11 @@ import {
   createWorktree,
   currentSha,
   diffAgainstBase,
+  fetchRemoteBranch,
   mergeBranch,
+  remoteBranchState,
   removeWorktree,
+  syncBaseBranch,
   worktreeList,
 } from '../../src/core/git';
 
@@ -75,6 +78,134 @@ describe('git workspace layer', () => {
     createWorktree(repo, workspace, 'factory/ghi-slug', 'main');
     removeWorktree(repo, workspace);
     expect(worktreeList(repo).some((entry) => entry.includes('run_3'))).toBe(false);
+  });
+
+  it('moves a worktree to a branch that a remote conversation pushed', async () => {
+    const remote = join(root, 'remote.git');
+    git(root, 'init', '--bare', remote);
+    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'push', '-u', 'origin', 'main');
+    git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+
+    const other = join(root, 'other');
+    git(root, 'clone', '--branch', 'main', remote, other);
+    git(other, 'config', 'user.email', 'test@example.com');
+    git(other, 'config', 'user.name', 'Test');
+    git(other, 'checkout', '-b', 'factory/remote');
+    writeFileSync(join(other, 'remote.md'), 'remote\n');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-m', 'remote work');
+    git(other, 'push', 'origin', 'factory/remote');
+    const remoteSha = git(other, 'rev-parse', 'HEAD').trim();
+
+    const workspace = join(root, 'workspaces', 'remote');
+    createWorktree(repo, workspace, 'factory/local', 'main');
+    const localSha = currentSha(workspace);
+    expect(await remoteBranchState(workspace, 'factory/remote')).toEqual({
+      state: 'present',
+      sha: remoteSha,
+    });
+    expect(await remoteBranchState(workspace, 'factory/missing')).toEqual({ state: 'absent' });
+    expect(currentSha(workspace)).toBe(localSha);
+    expect(await fetchRemoteBranch(workspace, 'factory/remote')).toBe(true);
+    expect(currentSha(workspace)).toBe(remoteSha);
+  });
+
+  it('refuses to adopt a remote branch over uncommitted changes', async () => {
+    const remote = join(root, 'dirty-remote.git');
+    git(root, 'init', '--bare', remote);
+    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'push', '-u', 'origin', 'main');
+    git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+
+    const other = join(root, 'other-dirty');
+    git(root, 'clone', '--branch', 'main', remote, other);
+    git(other, 'config', 'user.email', 'test@example.com');
+    git(other, 'config', 'user.name', 'Test');
+    git(other, 'checkout', '-b', 'factory/dirty');
+    writeFileSync(join(other, 'remote.md'), 'remote\n');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-m', 'remote work');
+    git(other, 'push', 'origin', 'factory/dirty');
+
+    const workspace = join(root, 'workspaces', 'dirty');
+    createWorktree(repo, workspace, 'factory/local', 'main');
+    writeFileSync(join(workspace, 'README.md'), '# dirty\n');
+
+    expect(await fetchRemoteBranch(workspace, 'factory/dirty')).toBe(false);
+    expect(currentSha(workspace)).toBe(git(workspace, 'rev-parse', 'HEAD').trim());
+  });
+
+  it('rethrows an aborted remote read', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const workspace = join(root, 'workspaces', 'abort');
+    createWorktree(repo, workspace, 'factory/abort', 'main');
+
+    await expect(
+      remoteBranchState(workspace, 'factory/remote', {
+        url: join(root, 'missing.git'),
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('reads and adopts a remote branch without an origin remote', async () => {
+    const remote = join(root, 'no-origin.git');
+    git(root, 'init', '--bare', remote);
+    git(repo, 'push', remote, 'main');
+
+    const other = join(root, 'other-no-origin');
+    git(root, 'clone', '--branch', 'main', remote, other);
+    git(other, 'config', 'user.email', 'test@example.com');
+    git(other, 'config', 'user.name', 'Test');
+    git(other, 'checkout', '-b', 'factory/remote');
+    writeFileSync(join(other, 'remote.md'), 'remote\n');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-m', 'remote work');
+    git(other, 'push', 'origin', 'factory/remote');
+    const remoteSha = git(other, 'rev-parse', 'HEAD').trim();
+
+    const workspace = join(root, 'workspaces', 'no-origin');
+    createWorktree(repo, workspace, 'factory/local', 'main');
+    expect(await remoteBranchState(workspace, 'factory/remote', { url: remote })).toEqual({
+      state: 'present',
+      sha: remoteSha,
+    });
+    expect(await fetchRemoteBranch(workspace, 'factory/remote', { url: remote })).toBe(true);
+    expect(currentSha(workspace)).toBe(remoteSha);
+  });
+
+  it('fast-forwards the local base to the remote tip before diffing', async () => {
+    const remote = join(root, 'base-remote.git');
+    git(root, 'init', '--bare', remote);
+    git(repo, 'push', remote, 'main');
+
+    const other = join(root, 'other-base');
+    git(root, 'clone', '--branch', 'main', remote, other);
+    git(other, 'config', 'user.email', 'test@example.com');
+    git(other, 'config', 'user.name', 'Test');
+    writeFileSync(join(other, 'base.md'), 'base\n');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-m', 'base work');
+    git(other, 'push', 'origin', 'main');
+    git(other, 'checkout', '-b', 'factory/worker');
+    writeFileSync(join(other, 'feature.md'), 'feature\n');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-m', 'feature work');
+    git(other, 'push', 'origin', 'factory/worker');
+
+    const workspace = join(root, 'workspaces', 'base-sync');
+    createWorktree(repo, workspace, 'factory/local', 'main');
+    expect(await fetchRemoteBranch(workspace, 'factory/worker', { url: remote })).toBe(true);
+    expect(diffAgainstBase(workspace, 'main').diff).toContain('base.md');
+
+    const localBaseBefore = git(repo, 'rev-parse', 'main').trim();
+    expect(await syncBaseBranch(workspace, 'main', { url: remote })).toBe(true);
+    expect(git(repo, 'rev-parse', 'main').trim()).toBe(localBaseBefore);
+    const after = diffAgainstBase(workspace, 'origin/main');
+    expect(after.diff).not.toContain('base.md');
+    expect(after.diff).toContain('feature.md');
   });
 
   it('fast-forwards a merge when the base has not moved', () => {

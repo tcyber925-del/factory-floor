@@ -5,14 +5,16 @@ import { DemoHarness } from './demo';
 import { createAnthropicHarness } from './live/anthropic';
 import { createCliHarness, type CliHarnessId } from './live/cli';
 import { createOpenAIHarness } from './live/openai';
+import { createOpenHandsHarness } from './live/openhands';
 import { createLiveStub } from './live-stub';
 import type { Harness } from './types';
 
-type LiveHarnessId = CliHarnessId | 'openai' | 'anthropic';
+type LiveHarnessId = CliHarnessId | 'openai' | 'anthropic' | 'openhands';
 
 const LIVE_LABELS: Record<LiveHarnessId, string> = {
   openai: 'OpenAI-compatible',
   anthropic: 'Anthropic',
+  openhands: 'OpenHands Cloud',
   'claude-code': 'Claude Code',
   codex: 'Codex',
 };
@@ -49,6 +51,7 @@ function createLiveHarness(id: LiveHarnessId, config: Config | undefined): Harne
   const options = config ? { config } : {};
   if (id === 'openai') return createOpenAIHarness(options);
   if (id === 'anthropic') return createAnthropicHarness(options);
+  if (id === 'openhands') return createOpenHandsHarness(options);
   return createCliHarness(id, options);
 }
 

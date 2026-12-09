@@ -4,7 +4,7 @@ import type { LaunchBenchmarkInput, Scorer } from '../lib/api';
 import Button from './ui/Button';
 import { FormField, inputClass } from './ui/Field';
 
-const HARNESSES = ['demo', 'openai', 'anthropic', 'claude-code', 'codex'] as const;
+const HARNESSES = ['demo', 'openai', 'anthropic', 'openhands', 'claude-code', 'codex'] as const;
 
 interface ConfigurationDraft {
   harness: string;

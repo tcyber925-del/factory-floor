@@ -238,7 +238,7 @@ describe('demo harness', () => {
   it('keeps the stub, the 501, and the probe off when live mode is off', async () => {
     const probeSpy = vi.spyOn(probe, 'probeHarnessSync');
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    for (const id of ['openai', 'anthropic', 'claude-code', 'codex'] as const) {
+    for (const id of ['openai', 'anthropic', 'openhands', 'claude-code', 'codex'] as const) {
       const harness = getHarness(id, { liveMode: false });
       await expect(harness.isAvailable()).resolves.toMatchObject({ available: false });
       await expect(harness.run({} as HarnessContext)).rejects.toMatchObject({
@@ -269,7 +269,7 @@ describe('demo harness', () => {
   it('reports every live id unavailable while live mode is off, without probing', () => {
     const probeSpy = vi.spyOn(probe, 'probeHarnessSync');
     const config = { liveMode: false, openaiApiKey: 'sk-test', anthropicApiKey: 'sk-ant-test' };
-    for (const id of ['openai', 'anthropic', 'claude-code', 'codex'] as const) {
+    for (const id of ['openai', 'anthropic', 'openhands', 'claude-code', 'codex'] as const) {
       expect(isHarnessAvailable(id, { config, isOnPath: () => true })).toBe(false);
     }
     expect(probeSpy).not.toHaveBeenCalled();

@@ -549,7 +549,7 @@ async function finalizeSuccessfulRun(
   let diff: { diff: string; additions: number; deletions: number; filesChanged: number } | null = null;
   if (input.repoDir && input.usesWs && input.worktreeCreated) {
     try {
-      diff = diffAgainstBase(workspace, baseBranch);
+      diff = diffAgainstBase(workspace, result.diffBase ?? baseBranch);
     } catch {
       diff = null;
     }

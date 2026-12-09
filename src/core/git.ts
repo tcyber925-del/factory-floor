@@ -134,6 +134,172 @@ export function removeWorktree(repoDir: string, workspacePath: string): void {
   run(repoDir, ['worktree', 'remove', '--force', workspacePath]);
 }
 
+export interface RemoteGitOptions {
+  /** Remote name or URL; defaults to `origin`. */
+  url?: string;
+  token?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+function gitAuthEnv(token?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  if (token) {
+    const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
+    env.GIT_CONFIG_COUNT = '1';
+    env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraHeader';
+    env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${basic}`;
+  }
+  return env;
+}
+
+/**
+ * Fetches one remote branch into its `origin/` ref without touching the
+ * worktree. Returns false when the branch is absent or the fetch fails.
+ */
+async function fetchRemoteRef(
+  workspace: string,
+  branch: string,
+  options: RemoteGitOptions = {},
+): Promise<boolean> {
+  if (branch === '' || branch.startsWith('-')) return false;
+  const url = options.url ?? 'origin';
+  const env = gitAuthEnv(options.token);
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  try {
+    run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
+    await runAsync(
+      'git',
+      ['fetch', '--quiet', url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+      {
+        cwd: workspace,
+        encoding: 'utf8',
+        env,
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        signal: options.signal,
+      },
+    );
+    return true;
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    return false;
+  }
+}
+
+export type RemoteBranchState =
+  | { state: 'present'; sha: string }
+  | { state: 'absent' }
+  | { state: 'error' };
+
+/**
+ * Reads the remote worker branch before a run. `absent` is a first run;
+ * `error` means the remote could not be read and a reused branch cannot be
+ * trusted. Network calls are async and abortable so a slow remote does not
+ * block the Fastify event loop or ignore a run stop.
+ */
+export async function remoteBranchState(
+  workspace: string,
+  branch: string,
+  options: RemoteGitOptions = {},
+): Promise<RemoteBranchState> {
+  if (branch === '' || branch.startsWith('-')) return { state: 'error' };
+  const url = options.url ?? 'origin';
+  const env = gitAuthEnv(options.token);
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const execOptions: ExecFileOptions = {
+    cwd: workspace,
+    encoding: 'utf8',
+    env,
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+    signal: options.signal,
+  };
+  try {
+    run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
+    const listed = (
+      await runAsyncOutput('git', ['ls-remote', '--heads', url, `refs/heads/${branch}`], execOptions)
+    ).trim();
+    if (listed === '') return { state: 'absent' };
+    const sha = listed.split(/\s+/)[0] ?? '';
+    if (!/^[0-9a-f]{40}$/.test(sha)) return { state: 'error' };
+    await runAsync(
+      'git',
+      ['fetch', '--quiet', url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+      execOptions,
+    );
+    return { state: 'present', sha };
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    return { state: 'error' };
+  }
+}
+
+/** True when the workspace has staged, unstaged, or untracked changes. */
+export function worktreeIsDirty(workspace: string): boolean {
+  return run(workspace, ['status', '--porcelain']).trim() !== '';
+}
+
+/**
+ * Moves the local branch to the remote's copy after a conversation pushed it.
+ * The later forge push is then a no-op or fast-forward, so an existing pull
+ * request can be adopted instead of failing on a non-fast-forward push.
+ */
+export async function fetchRemoteBranch(
+  workspace: string,
+  branch: string,
+  options: RemoteGitOptions = {},
+): Promise<boolean> {
+  if (!(await fetchRemoteRef(workspace, branch, options))) return false;
+  try {
+    if (worktreeIsDirty(workspace)) return false;
+    run(workspace, ['checkout', '-B', branch, `origin/${branch}`]);
+    return true;
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    return false;
+  }
+}
+
+/**
+ * Fetches the remote base branch into `refs/remotes/origin/<base>`.
+ *
+ * Callers that need an up-to-date base diff against `origin/<base>` instead of
+ * rewriting `refs/heads/<base>`: the repository's main checkout may have that
+ * local branch checked out, and moving the ref would leave its index and
+ * working tree at the old commit.
+ */
+export async function syncBaseBranch(
+  workspace: string,
+  baseBranch: string,
+  options: RemoteGitOptions = {},
+): Promise<boolean> {
+  if (baseBranch === '' || baseBranch.startsWith('-')) return false;
+  const url = options.url ?? 'origin';
+  const env = gitAuthEnv(options.token);
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  try {
+    run(workspace, ['check-ref-format', `refs/heads/${baseBranch}`]);
+    await runAsync(
+      'git',
+      ['fetch', '--quiet', url, `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
+      {
+        cwd: workspace,
+        encoding: 'utf8',
+        env,
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        signal: options.signal,
+      },
+    );
+    run(workspace, ['rev-parse', `refs/remotes/origin/${baseBranch}`]);
+    return true;
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    return false;
+  }
+}
+
 /**
  * Stages everything and commits with `message`; returns the new HEAD sha.
  *
@@ -262,6 +428,18 @@ export async function pushBranch(
 function runAsync(file: string, args: string[], options: ExecFileOptions): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(file, args, options, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+function runAsyncOutput(
+  file: string,
+  args: string[],
+  options: ExecFileOptions,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, options, (error, stdout) =>
+      error ? reject(error) : resolve(String(stdout)),
+    );
   });
 }
 

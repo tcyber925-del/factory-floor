@@ -42,7 +42,11 @@ function officialHarness(harness: string | null): string | null {
   if (!harness) return null;
   const map: Record<string, string> = {
     demo: 'oz',
+    // The vendored schema has no `openai` or `openhands` value, so both export
+    // as `oz`. On re-import `oz` normalizes to `demo`; this is a known,
+    // documented round-trip limitation, not a runtime mapping.
     openai: 'oz',
+    openhands: 'oz',
     anthropic: 'claude',
     'claude-code': 'claude-code',
     codex: 'codex',
