@@ -9,7 +9,9 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export const BUILTIN_MODELS = [
   'auto', 'gpt-5', 'gpt-5-mini', 'o3', 'claude-4.5-sonnet', 'demo',
 ] as const;
-export const INTERNAL_HARNESSES = ['demo', 'openai', 'anthropic', 'claude-code', 'codex'] as const;
+export const INTERNAL_HARNESSES = [
+  'demo', 'openai', 'anthropic', 'openhands', 'claude-code', 'codex',
+] as const;
 
 /** Names the vendored schema accepts, including ones the runtime cannot execute. */
 export const OFFICIAL_HARNESSES = ['claude', 'claude-code', 'codex', 'gemini', 'oz', 'pi'] as const;

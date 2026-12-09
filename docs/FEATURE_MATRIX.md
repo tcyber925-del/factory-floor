@@ -42,7 +42,7 @@ Status definitions, from §25:
 | Model catalog | Implemented | `src/core/defaults.ts` | |
 | Model routers (complexity and prompt) | Partial | `src/server/routes/factory-config.ts` | Routers are configurable and selectable, but a selection is never resolved to a concrete model at run time. |
 | Demo harness | Implemented | `src/core/harness/demo/index.ts` | |
-| Live harnesses (OpenAI, Anthropic, Claude Code, Codex) | Implemented | `src/core/harness/registry.ts` | |
+| Live harnesses (OpenAI, Anthropic, OpenHands, Claude Code, Codex) | Implemented | `src/core/harness/registry.ts` | |
 | Agent authentication via attached secret | Implemented | `src/core/orchestrator/worker.ts` | |
 
 ## Factory skills

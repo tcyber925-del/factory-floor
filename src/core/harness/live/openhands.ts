@@ -1,0 +1,640 @@
+import type { Config } from '../../../shared/config';
+import { loadConfig, secretValues } from '../../../shared/config';
+import { liveRequest, readJson, redact } from '../../live/http';
+import { probeHarness } from '../../live/probe';
+import { branchNameFor, primaryRepository } from '../../workspaces';
+import type {
+  ArtifactInput,
+  Harness,
+  HarnessContext,
+  HarnessEvent,
+  HarnessResult,
+  PullRequestInput,
+} from '../types';
+
+const DEFAULT_BASE_URL = 'https://app.all-hands.dev';
+/** Shared live-run cap (§10.3); the start task and conversation polls share it. */
+const MAX_DURATION_MS = 15 * 60_000;
+const DEFAULT_POLL_INTERVAL_MS = 5_000;
+const DEFAULT_BASH_TIMEOUT_MS = 120_000;
+const MAX_ERROR_BODY_CHARS = 500;
+const MAX_LOG_CHARS = 100_000;
+const MAX_EVENT_CHARS = 20_000;
+
+const START_FAILURE_STATES = new Set(['ERROR', 'FAILED', 'CANCELLED']);
+const START_READY_STATES = new Set(['READY', 'COMPLETED', 'FINISHED']);
+const CONVERSATION_FAILURE_STATES = new Set(['error', 'failed', 'cancelled', 'stopped']);
+const CONVERSATION_TERMINAL_STATES = new Set(['finished', 'completed', 'idle']);
+
+type JsonRecord = Record<string, unknown>;
+
+export type OpenHandsConfig = Pick<
+  Config,
+  'liveMode' | 'openhandsApiKey' | 'openhandsBaseUrl'
+>;
+
+export interface OpenHandsHarnessOptions {
+  config?: OpenHandsConfig;
+  /** Test seam; production uses `OPENHANDS_BASE_URL` or the Cloud default. */
+  baseUrl?: string;
+  /** Test seam; production uses the shared 15-minute live-run cap. */
+  maxDurationMs?: number;
+  /** Test seam for the poll interval. */
+  pollIntervalMs?: number;
+  /** Test seam for the wall clock. */
+  now?: () => number;
+  /** Test seam so a test does not wait between polls. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Test seam for the sandbox bash timeout. */
+  bashTimeoutMs?: number;
+}
+
+interface BashOutcome {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+type PollStep =
+  | { kind: 'pending' }
+  | { kind: 'ready'; row: JsonRecord }
+  | { kind: 'error'; message: string };
+
+type PollOutcome = { row: JsonRecord } | { error: string };
+
+interface PollInput {
+  url: string;
+  label: string;
+  headers: Record<string, string>;
+  signal: AbortSignal;
+  startedAt: number;
+  maxDurationMs: number;
+  intervalMs: number;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+  secrets: Array<string | undefined>;
+  step: (row: JsonRecord) => PollStep;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function failed(summary: string, artifacts: ArtifactInput[] = []): HarnessResult {
+  return { summary, artifacts, status: 'FAILED', error: summary };
+}
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function textField(record: JsonRecord, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+}
+
+function numberField(record: JsonRecord, key: string): number | null {
+  const value = record[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Cloud endpoints disagree about list envelopes: a start task is a bare array,
+ * a conversation list is `items`, an event search may be `events`. Accept every
+ * observed shape and treat a single row object as a one-row list.
+ */
+function rowsOf(value: unknown): JsonRecord[] {
+  if (Array.isArray(value)) return value.filter(isRecord);
+  if (!isRecord(value)) return [];
+  for (const key of ['items', 'data', 'events']) {
+    const list = value[key];
+    if (Array.isArray(list)) return list.filter(isRecord);
+  }
+  return [value];
+}
+
+function boundLog(content: string): string {
+  return content.length > MAX_LOG_CHARS
+    ? `[earlier log truncated]\n${content.slice(-MAX_LOG_CHARS)}`
+    : content;
+}
+
+function slugFor(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * The repository lives under `/workspace/<repo>` in the Cloud sandbox, but the
+ * brief decides the exact checkout. Prefer a git root whose directory name is
+ * the repository name, then any git root, then the working directory.
+ */
+function chooseRepoPath(stdout: string, repoName: string): string {
+  const lines = stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  const cwd = lines[0] ?? '';
+  const candidates = lines.slice(1).map((line) => line.replace(/\/+$/, ''));
+  const match = candidates.find((candidate) => candidate.split('/').pop() === repoName);
+  return match ?? candidates[0] ?? (cwd !== '' ? cwd : '/workspace');
+}
+
+function eventCommand(event: JsonRecord): string | null {
+  const direct = textField(event, 'command');
+  if (direct) return direct;
+  for (const key of ['args', 'arguments', 'tool_input', 'input']) {
+    const nested = event[key];
+    if (isRecord(nested)) {
+      const command = textField(nested, 'command');
+      if (command) return command;
+    }
+  }
+  return null;
+}
+
+function eventOutput(event: JsonRecord): string | null {
+  const command = eventCommand(event);
+  if (!command) return null;
+  const stdout = textField(event, 'stdout') ?? textField(event, 'output') ?? '';
+  const stderr = textField(event, 'stderr') ?? '';
+  if (stdout === '' && stderr === '') return null;
+  const exitCode = numberField(event, 'exit_code');
+  const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
+  return `$ ${command}\n${stdout}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
+}
+
+function lastCommandOutput(events: JsonRecord[]): string | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (!event) continue;
+    const output = eventOutput(event);
+    if (output) return output;
+  }
+  return null;
+}
+
+function startTaskStep(row: JsonRecord): PollStep {
+  const status = (textField(row, 'status') ?? '').toUpperCase();
+  if (START_FAILURE_STATES.has(status)) {
+    const detail = textField(row, 'detail');
+    return {
+      kind: 'error',
+      message: `The OpenHands start task failed with status ${status}${detail ? `: ${detail}` : ''}.`,
+    };
+  }
+  if (textField(row, 'app_conversation_id')) return { kind: 'ready', row };
+  if (START_READY_STATES.has(status)) {
+    return {
+      kind: 'error',
+      message: `The OpenHands start task reported ${status} without an app conversation id.`,
+    };
+  }
+  return { kind: 'pending' };
+}
+
+function conversationStep(row: JsonRecord): PollStep {
+  const status = (
+    textField(row, 'execution_status') ??
+    textField(row, 'status') ??
+    ''
+  ).toLowerCase();
+  if (CONVERSATION_FAILURE_STATES.has(status)) {
+    const detail = textField(row, 'detail');
+    return {
+      kind: 'error',
+      message: `The OpenHands conversation ended with execution_status ${status}${detail ? `: ${detail}` : ''}.`,
+    };
+  }
+  if (CONVERSATION_TERMINAL_STATES.has(status)) return { kind: 'ready', row };
+  return { kind: 'pending' };
+}
+
+async function pollForRow(input: PollInput): Promise<PollOutcome> {
+  for (;;) {
+    if (input.signal.aborted) return { error: 'The run was aborted.' };
+    if (input.now() - input.startedAt >= input.maxDurationMs) {
+      return {
+        error: `The OpenHands ${input.label} exceeded its ${Math.round(input.maxDurationMs / 60_000)}-minute time limit.`,
+      };
+    }
+    const response = await liveRequest({
+      url: input.url,
+      method: 'GET',
+      headers: input.headers,
+      signal: input.signal,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      const detail = redact(response.body, input.secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
+      return {
+        error: `OpenHands returned HTTP ${response.status}${detail === '' ? '' : `: ${detail}`} while polling the ${input.label}.`,
+      };
+    }
+    const row = rowsOf(readJson<unknown>(response.body))[0];
+    if (row) {
+      const step = input.step(row);
+      if (step.kind === 'ready') return { row: step.row };
+      if (step.kind === 'error') return { error: redact(step.message, input.secrets) };
+    }
+    await input.sleep(input.intervalMs);
+  }
+}
+
+function exposedAgentServerUrl(sandbox: JsonRecord): string | undefined {
+  const urls = sandbox.exposed_urls;
+  if (!Array.isArray(urls)) return undefined;
+  for (const entry of urls) {
+    if (!isRecord(entry)) continue;
+    if (textField(entry, 'name') !== 'AGENT_SERVER') continue;
+    const url = textField(entry, 'url');
+    if (url) return url;
+  }
+  return undefined;
+}
+
+function conversationPrompt(
+  ctx: HarnessContext,
+  repository: string,
+  branch: string,
+  baseBranch: string,
+  requireCommit: boolean,
+): string {
+  const guidance = requireCommit
+    ? 'Make the change, run the relevant tests, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.'
+    : 'Inspect the repository and produce the stage output. Do not commit or open a pull request.';
+  return [
+    `Work item: ${ctx.workItem.title}`,
+    ctx.workItem.prompt,
+    ctx.instructions,
+    `Repository: ${repository}. Branch: ${branch}. Base branch: ${baseBranch}.`,
+    guidance,
+    'Work only in this repository and leave the branch pushed when the pull request is open.',
+  ]
+    .filter((part) => part.trim() !== '')
+    .join('\n\n');
+}
+
+/**
+ * The OpenHands Cloud harness (wave 7): one app conversation does the work in
+ * its own sandbox, and the harness reads the resulting diff, commit, tests, and
+ * pull request back out. It never falls back to demo (design D2).
+ */
+export class OpenHandsHarness implements Harness {
+  readonly id = 'openhands' as const;
+  readonly label = 'OpenHands Cloud';
+
+  constructor(private readonly options: OpenHandsHarnessOptions = {}) {}
+
+  private config(): OpenHandsConfig {
+    return this.options.config ?? loadConfig();
+  }
+
+  async isAvailable(): Promise<{ available: boolean; reason?: string }> {
+    let config: OpenHandsConfig;
+    try {
+      config = this.config();
+    } catch (error) {
+      return { available: false, reason: errorMessage(error) };
+    }
+    return probeHarness('openhands', { config, isOnPath: () => false });
+  }
+
+  async run(ctx: HarnessContext): Promise<HarnessResult> {
+    let config: OpenHandsConfig;
+    try {
+      config = this.config();
+    } catch (error) {
+      return failed(errorMessage(error));
+    }
+    const secrets: Array<string | undefined> = [...Object.values(ctx.secrets), ...secretValues(config)];
+    try {
+      return await this.execute(ctx, config, secrets);
+    } catch (error) {
+      if (ctx.signal.aborted) return failed('The run was aborted.');
+      return failed(redact(errorMessage(error), secrets));
+    }
+  }
+
+  private async execute(
+    ctx: HarnessContext,
+    config: OpenHandsConfig,
+    secrets: Array<string | undefined>,
+  ): Promise<HarnessResult> {
+    if (!config.liveMode) {
+      return failed('Live mode is off; set LIVE_MODE=true to run the OpenHands harness.');
+    }
+    if (!config.openhandsApiKey) {
+      return failed('OPENHANDS_API_KEY is not set; configure it to run the OpenHands harness.');
+    }
+    if (!ctx.allowCommands) {
+      return failed(
+        'The OpenHands harness is not run when ALLOW_AGENT_COMMANDS is false: the delegated conversation cannot be held to a read-only run.',
+      );
+    }
+
+    const primary = primaryRepository(ctx.repositories);
+    if (!primary) {
+      return failed('No primary repository is configured; the OpenHands harness needs one to select the conversation repository.');
+    }
+
+    const baseUrl = (this.options.baseUrl ?? config.openhandsBaseUrl ?? DEFAULT_BASE_URL).replace(
+      /\/+$/,
+      '',
+    );
+    const auth = { authorization: `Bearer ${config.openhandsApiKey}` };
+    const maxDurationMs = this.options.maxDurationMs ?? MAX_DURATION_MS;
+    const pollIntervalMs = this.options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    const bashTimeoutMs = this.options.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS;
+    const now = this.options.now ?? Date.now;
+    const sleep =
+      this.options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const startedAt = now();
+    const repository = `${primary.owner}/${primary.name}`;
+    const baseBranch = ctx.run.baseBranch || primary.defaultBranch || 'main';
+    const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
+    const requireCommit = ctx.run.stage === 'IMPLEMENT';
+
+    const emit = async (event: HarnessEvent) => {
+      await ctx.emit({ ...event, payload: { ...event.payload, harness: 'openhands' } });
+    };
+
+    await emit({ type: 'message', title: 'OpenHands conversation requested' });
+
+    const create = await liveRequest({
+      url: `${baseUrl}/api/v1/app-conversations`,
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        initial_message: {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: conversationPrompt(ctx, repository, branch, baseBranch, requireCommit),
+            },
+          ],
+          run: true,
+        },
+        selected_repository: repository,
+        selected_branch: branch,
+        title: ctx.workItem.title,
+      }),
+      signal: ctx.signal,
+    });
+    if (create.status < 200 || create.status >= 300) {
+      const detail = redact(create.body, secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
+      const message = `OpenHands returned HTTP ${create.status}${detail === '' ? '' : `: ${detail}`} when creating the conversation.`;
+      await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+      return failed(message);
+    }
+    const created = rowsOf(readJson<unknown>(create.body))[0] ?? {};
+    const startTaskId = textField(created, 'id');
+    if (!startTaskId) return failed('OpenHands returned no start task id.');
+
+    const startPoll = await pollForRow({
+      url: `${baseUrl}/api/v1/app-conversations/start-tasks?ids=${encodeURIComponent(startTaskId)}`,
+      label: 'start task',
+      headers: auth,
+      signal: ctx.signal,
+      startedAt,
+      maxDurationMs,
+      intervalMs: pollIntervalMs,
+      now,
+      sleep,
+      secrets,
+      step: startTaskStep,
+    });
+    if ('error' in startPoll) {
+      await emit({ type: 'error', title: 'OpenHands failed', detail: startPoll.error });
+      return failed(startPoll.error);
+    }
+    const conversationId = textField(startPoll.row, 'app_conversation_id');
+    if (!conversationId) return failed('The OpenHands start task produced no app conversation id.');
+
+    const conversationPoll = await pollForRow({
+      url: `${baseUrl}/api/v1/app-conversations?ids=${encodeURIComponent(conversationId)}`,
+      label: 'conversation',
+      headers: auth,
+      signal: ctx.signal,
+      startedAt,
+      maxDurationMs,
+      intervalMs: pollIntervalMs,
+      now,
+      sleep,
+      secrets,
+      step: conversationStep,
+    });
+    if ('error' in conversationPoll) {
+      await emit({ type: 'error', title: 'OpenHands failed', detail: conversationPoll.error });
+      return failed(conversationPoll.error);
+    }
+
+    const conversation = conversationPoll.row;
+    const executionStatus =
+      (textField(conversation, 'execution_status') ?? textField(conversation, 'status') ?? '').toLowerCase();
+    let sandboxId = textField(conversation, 'sandbox_id') ?? textField(startPoll.row, 'sandbox_id');
+    let agentUrl =
+      textField(conversation, 'agent_server_url') ?? textField(conversation, 'conversation_url');
+    let sessionKey = textField(conversation, 'session_api_key');
+
+    if (!agentUrl || !sessionKey) {
+      if (!sandboxId) {
+        return failed('The OpenHands conversation has no sandbox id, so its evidence cannot be read.');
+      }
+      const sandboxResponse = await liveRequest({
+        url: `${baseUrl}/api/v1/sandboxes?id=${encodeURIComponent(sandboxId)}`,
+        method: 'GET',
+        headers: auth,
+        signal: ctx.signal,
+      });
+      if (sandboxResponse.status < 200 || sandboxResponse.status >= 300) {
+        const detail = redact(sandboxResponse.body, secrets)
+          .slice(0, MAX_ERROR_BODY_CHARS)
+          .trim();
+        return failed(
+          `OpenHands returned HTTP ${sandboxResponse.status}${detail === '' ? '' : `: ${detail}`} when reading the sandbox.`,
+        );
+      }
+      const sandbox = rowsOf(readJson<unknown>(sandboxResponse.body))[0] ?? {};
+      sandboxId = textField(sandbox, 'id') ?? sandboxId;
+      agentUrl = agentUrl ?? exposedAgentServerUrl(sandbox);
+      sessionKey = sessionKey ?? textField(sandbox, 'session_api_key');
+    }
+    if (!agentUrl || !sessionKey) {
+      return failed(
+        'The OpenHands sandbox is not reachable: it exposes no agent-server URL or session key.',
+      );
+    }
+    secrets.push(sessionKey);
+    const sessionApiKey = sessionKey;
+    const agentBase = agentUrl.replace(/\/+$/, '');
+
+    const bash = async (command: string): Promise<BashOutcome> => {
+      const response = await liveRequest({
+        url: `${agentBase}/api/bash/execute_bash_command`,
+        method: 'POST',
+        headers: {
+          'X-Session-API-Key': sessionApiKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ command, timeout: Math.ceil(bashTimeoutMs / 1000) }),
+        timeoutMs: bashTimeoutMs + 30_000,
+        signal: ctx.signal,
+      });
+      if (response.status < 200 || response.status >= 300) {
+        const detail = redact(response.body, secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
+        throw new Error(
+          `The OpenHands sandbox bash endpoint returned HTTP ${response.status}${detail === '' ? '' : `: ${detail}`}`,
+        );
+      }
+      const payload = rowsOf(readJson<unknown>(response.body))[0] ?? {};
+      return {
+        exitCode: numberField(payload, 'exit_code') ?? numberField(payload, 'exitCode'),
+        stdout: textField(payload, 'stdout') ?? textField(payload, 'output') ?? '',
+        stderr: textField(payload, 'stderr') ?? '',
+      };
+    };
+
+    const discovery = await bash(
+      'pwd\nfor d in /workspace/*/; do if [ -d "$d/.git" ]; then echo "$d"; fi; done',
+    );
+    const repoPath = chooseRepoPath(discovery.stdout, primary.name);
+    const repo = shellQuote(repoPath);
+    const status = await bash(`git -C ${repo} status --porcelain`);
+    const log = await bash(`git -C ${repo} log -1 --format=%H 2>/dev/null || true`);
+    const commitSha = log.stdout.trim().split('\n')[0] ?? '';
+
+    let diffText = '';
+    const committedDiff = await bash(`git -C ${repo} diff ${shellQuote(baseBranch)}...HEAD`);
+    if (committedDiff.exitCode === 0) {
+      diffText = committedDiff.stdout;
+    }
+    if (diffText.trim() === '' && (committedDiff.exitCode !== 0 || status.stdout.trim() !== '')) {
+      const worktreeDiff = await bash(`git -C ${repo} diff ${shellQuote(baseBranch)}`);
+      if (worktreeDiff.exitCode === 0) diffText = worktreeDiff.stdout;
+    }
+
+    let forgePr: { url: string; number: number | null } | null = null;
+    try {
+      const prList = await bash(
+        `gh pr list --head ${shellQuote(branch)} --json url,number 2>/dev/null || true`,
+      );
+      const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
+      const first = Array.isArray(parsed) ? parsed[0] : undefined;
+      if (isRecord(first)) {
+        const url = textField(first, 'url');
+        if (url) forgePr = { url, number: numberField(first, 'number') };
+      }
+    } catch {
+      forgePr = null;
+    }
+
+    const events: JsonRecord[] = [];
+    let eventsError: string | null = null;
+    try {
+      const eventsResponse = await liveRequest({
+        url: `${baseUrl}/api/v1/conversation/${encodeURIComponent(conversationId)}/events/search`,
+        method: 'GET',
+        headers: auth,
+        signal: ctx.signal,
+      });
+      if (eventsResponse.status < 200 || eventsResponse.status >= 300) {
+        eventsError = `The conversation events endpoint returned HTTP ${eventsResponse.status}.`;
+      } else {
+        events.push(...rowsOf(readJson<unknown>(eventsResponse.body)));
+      }
+    } catch (error) {
+      eventsError = `The conversation events could not be read: ${redact(errorMessage(error), secrets)}`;
+    }
+
+    const testOutput = lastCommandOutput(events);
+    const notes = [
+      `conversation: ${conversationId}`,
+      `sandbox: ${sandboxId ?? 'unknown'}`,
+      `repository: ${repository}`,
+      `branch: ${branch}`,
+      `base: ${baseBranch}`,
+      `execution_status: ${executionStatus === '' ? 'unknown' : executionStatus}`,
+      `commit: ${commitSha === '' ? 'none' : commitSha}`,
+      `pull request: ${forgePr?.url ?? 'none'}`,
+      ...(eventsError ? [`events: ${eventsError}`] : []),
+      ...(testOutput ? [] : ['test output: no command output was found in the conversation events.']),
+    ];
+    const eventsJson =
+      events.length > 0
+        ? JSON.stringify(events).slice(0, MAX_EVENT_CHARS)
+        : '(no conversation events were returned)';
+    const logArtifact: ArtifactInput = {
+      kind: 'LOG',
+      name: 'agent.log',
+      content: boundLog(redact(`${notes.join('\n')}\n---\n${eventsJson}`, secrets)),
+      mime: 'text/plain',
+    };
+
+    if (requireCommit && diffText.trim() === '') {
+      const message = 'The OpenHands IMPLEMENT run produced no diff against the base branch.';
+      await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+      return { ...failed(message), artifacts: [logArtifact] };
+    }
+
+    const artifacts: ArtifactInput[] = [];
+    if (diffText.trim() !== '') {
+      artifacts.push({
+        kind: 'DIFF',
+        name: 'diff.patch',
+        content: redact(diffText, secrets),
+        mime: 'text/x-patch',
+      });
+    }
+    artifacts.push({
+      kind: 'TEST_OUTPUT',
+      name: 'test-output.txt',
+      content: redact(
+        testOutput ?? 'No test command output was found in the OpenHands conversation events.\n',
+        secrets,
+      ),
+      mime: 'text/plain',
+    });
+    artifacts.push(logArtifact);
+
+    const pullRequest: PullRequestInput | undefined = requireCommit
+      ? {
+          title: ctx.workItem.title,
+          body: redact(
+            [
+              `OpenHands conversation: ${conversationId}`,
+              forgePr ? `Pull request opened in the sandbox: ${forgePr.url}` : '',
+            ]
+              .filter((line) => line !== '')
+              .join('\n'),
+            secrets,
+          ),
+          branch,
+          baseBranch,
+        }
+      : undefined;
+
+    const summary = redact(
+      `OpenHands conversation ${conversationId} finished${forgePr ? ` and opened ${forgePr.url}` : ''}.`,
+      secrets,
+    );
+    await emit({ type: 'message', title: 'OpenHands conversation finished' });
+
+    return {
+      summary,
+      artifacts,
+      branch,
+      baseBranch,
+      ...(commitSha === '' ? {} : { commitSha }),
+      ...(pullRequest ? { pullRequest } : {}),
+      status: 'SUCCEEDED',
+    };
+  }
+}
+
+export function createOpenHandsHarness(options: OpenHandsHarnessOptions = {}): OpenHandsHarness {
+  return new OpenHandsHarness(options);
+}

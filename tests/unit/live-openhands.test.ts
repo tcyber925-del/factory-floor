@@ -1,0 +1,500 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  OpenHandsHarness,
+  type OpenHandsConfig,
+  type OpenHandsHarnessOptions,
+} from '../../src/core/harness/live/openhands';
+import { getHarness, isHarnessAvailable } from '../../src/core/harness/registry';
+import type { HarnessContext, HarnessEvent } from '../../src/core/harness/types';
+import { loadConfig } from '../../src/shared/config';
+
+const NOW = '2026-01-01T00:00:00.000Z';
+const API_KEY = 'oh-api-key-1a2b3c4d5e6f';
+const SESSION_KEY = 'oh-sandbox-session-1a2b3c4d5e6f';
+const COMMIT = 'a'.repeat(40);
+const BASE = 'https://cloud.test';
+
+function config(overrides: Partial<OpenHandsConfig> = {}): OpenHandsConfig {
+  return {
+    liveMode: true,
+    openhandsBaseUrl: BASE,
+    openhandsApiKey: API_KEY,
+    ...overrides,
+  };
+}
+
+function baseContext(overrides: Partial<HarnessContext> = {}): HarnessContext {
+  const base: HarnessContext = {
+    run: {
+      id: 'run_1',
+      uid: 'run-1',
+      factoryId: 'fac_1',
+      workItemId: 'wi_1',
+      parentRunId: null,
+      agentId: 'agt_1',
+      title: 'Add a file',
+      prompt: 'Add src/added.ts',
+      stage: 'IMPLEMENT',
+      status: 'INPROGRESS',
+      source: 'MANUAL',
+      createdByUserId: null,
+      harness: 'openhands',
+      model: null,
+      workerHost: null,
+      branch: null,
+      baseBranch: 'main',
+      commitSha: null,
+      pullRequestId: null,
+      inputTokens: null,
+      outputTokens: null,
+      costCents: null,
+      error: null,
+      queuedAt: NOW,
+      cancelRequested: false,
+      timeoutAt: null,
+      startedAt: NOW,
+      finishedAt: null,
+      metadata: {},
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    workItem: {
+      id: 'wi_1',
+      uid: 'abcdef12-0000-4000-8000-000000000000',
+      factoryId: 'fac_1',
+      factoryUid: 'factory-1',
+      factoryName: 'Payments',
+      title: 'Add a file',
+      prompt: 'Add src/added.ts',
+      stage: 'IMPLEMENT',
+      status: 'ACTIVE',
+      checkpoint: 'NONE',
+      priority: 'MEDIUM',
+      requesterUserId: 'usr_1',
+      labels: [],
+      revisionCount: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+      completedAt: null,
+    },
+    factory: { id: 'fac_1', uid: 'factory-1', name: 'Payments', alias: 'payments', settings: {} },
+    agent: {
+      id: 'agt_1',
+      uid: 'agent-1',
+      factoryId: 'fac_1',
+      name: 'implementer',
+      displayName: 'Implementer',
+      agentType: 'IMPLEMENT',
+      description: '',
+      instructions: '',
+      model: null,
+      harness: 'openhands',
+      authSecretId: null,
+      runnerId: null,
+      runnerName: null,
+      environmentId: null,
+      environmentName: null,
+      enabled: true,
+      isDefault: false,
+      settings: {},
+      metadata: {},
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    repositories: [
+      {
+        id: 'repo_1',
+        factoryId: 'fac_1',
+        owner: 'acme',
+        name: 'payments',
+        codeForge: 'GITHUB',
+        defaultBranch: 'main',
+        localPath: null,
+        cloneUrl: null,
+        isPrimary: true,
+        createdAt: NOW,
+      },
+    ],
+    workspace: '/workspace/project',
+    instructions: 'Follow the repository conventions.',
+    skills: [],
+    secrets: {},
+    allowCommands: true,
+    hasVerifyAgent: false,
+    demoSpeed: 0,
+    signal: new AbortController().signal,
+    emit: async () => {},
+  };
+  return { ...base, ...overrides };
+}
+
+interface Reply {
+  status: number;
+  body: string;
+}
+
+interface CapturedRequest {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+function json(value: unknown, status = 200): Reply {
+  return { status, body: JSON.stringify(value) };
+}
+
+function stubFetch(replies: Reply[]): CapturedRequest[] {
+  const requests: CapturedRequest[] = [];
+  let index = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null;
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body,
+      });
+      const reply = replies[index];
+      index += 1;
+      if (!reply) throw new Error('stub fetch exhausted');
+      return new Response(reply.body, {
+        status: reply.status,
+        headers: { 'content-type': 'application/json' },
+      });
+    }),
+  );
+  return requests;
+}
+
+function bashReply(stdout: string, exitCode = 0): Reply {
+  return json({ exit_code: exitCode, stdout, stderr: '' });
+}
+
+/** Create, start task, and conversation replies for a finished conversation. */
+function conversationReplies(
+  options: { executionStatus?: string; detail?: string } = {},
+): Reply[] {
+  return [
+    json({ id: 'task_1', status: 'WORKING' }),
+    json([
+      {
+        id: 'task_1',
+        status: 'READY',
+        app_conversation_id: 'conv_1',
+        sandbox_id: 'sbx_1',
+      },
+    ]),
+    json({
+      items: [
+        {
+          id: 'conv_1',
+          execution_status: options.executionStatus ?? 'finished',
+          detail: options.detail,
+          sandbox_id: 'sbx_1',
+          agent_server_url: 'https://agent.test',
+          session_api_key: SESSION_KEY,
+        },
+      ],
+    }),
+  ];
+}
+
+function harness(options: OpenHandsHarnessOptions = {}) {
+  return new OpenHandsHarness({
+    config: config(),
+    pollIntervalMs: 1,
+    sleep: async () => {},
+    ...options,
+  });
+}
+
+const WORKER_BRANCH = 'factory/abcdef12-add-a-file';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe('openhands harness', () => {
+  it('reports availability from live mode and OPENHANDS_API_KEY', async () => {
+    const off = await new OpenHandsHarness({ config: config({ liveMode: false }) }).isAvailable();
+    expect(off.available).toBe(false);
+    expect(off.reason).toContain('LIVE_MODE');
+
+    const noKey = await new OpenHandsHarness({
+      config: config({ openhandsApiKey: undefined }),
+    }).isAvailable();
+    expect(noKey.available).toBe(false);
+    expect(noKey.reason).toContain('OPENHANDS_API_KEY');
+
+    await expect(new OpenHandsHarness({ config: config() }).isAvailable()).resolves.toEqual({
+      available: true,
+    });
+  });
+
+  it('is registered behind the live-mode and key probe', () => {
+    const ready = loadConfig({
+      LIVE_MODE: 'true',
+      OPENHANDS_API_KEY: API_KEY,
+      OPENHANDS_BASE_URL: BASE,
+    });
+    const noKey = loadConfig({ LIVE_MODE: 'true', OPENHANDS_BASE_URL: BASE });
+    const off = loadConfig({ LIVE_MODE: 'false', OPENHANDS_API_KEY: API_KEY });
+
+    expect(isHarnessAvailable('openhands', { config: ready, isOnPath: () => false })).toBe(true);
+    expect(isHarnessAvailable('openhands', { config: noKey, isOnPath: () => false })).toBe(false);
+    expect(isHarnessAvailable('openhands', { config: off, isOnPath: () => false })).toBe(false);
+
+    expect(getHarness('openhands', { config: ready })).toBeInstanceOf(OpenHandsHarness);
+    expect(getHarness('openhands', { config: off })).toMatchObject({ id: 'openhands' });
+  });
+
+  it('refuses to run without live mode, an API key, or command permission', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const off = await new OpenHandsHarness({ config: config({ liveMode: false }) }).run(
+      baseContext(),
+    );
+    expect(off.status).toBe('FAILED');
+    expect(off.error).toContain('LIVE_MODE');
+
+    const noKey = await new OpenHandsHarness({
+      config: config({ openhandsApiKey: undefined }),
+    }).run(baseContext());
+    expect(noKey.status).toBe('FAILED');
+    expect(noKey.error).toContain('OPENHANDS_API_KEY');
+
+    const readOnly = await harness().run(baseContext({ allowCommands: false }));
+    expect(readOnly.status).toBe('FAILED');
+    expect(readOnly.error).toContain('ALLOW_AGENT_COMMANDS');
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('fails when the factory has no primary repository', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await harness().run(baseContext({ repositories: [] }));
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('primary repository');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('creates one conversation on the worker branch and returns DIFF, TEST_OUTPUT, LOG, commit, and PR', async () => {
+    const requests = stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(' M src/added.ts\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[{"url":"https://github.com/acme/payments/pull/7","number":7}]'),
+      json({ items: [{ command: 'npm test', stdout: 'tests-ok', exit_code: 0 }] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.commitSha).toBe(COMMIT);
+    expect(result.branch).toBe(WORKER_BRANCH);
+    expect(result.baseBranch).toBe('main');
+
+    const diff = result.artifacts.find((artifact) => artifact.kind === 'DIFF');
+    expect(diff?.content).toContain('+export const added = 1;');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('tests-ok');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('conversation: conv_1');
+    expect(log?.content).toContain('execution_status: finished');
+
+    expect(result.pullRequest).toMatchObject({
+      branch: WORKER_BRANCH,
+      baseBranch: 'main',
+      title: 'Add a file',
+    });
+    expect(result.pullRequest?.body).toContain('https://github.com/acme/payments/pull/7');
+
+    const create = requests[0];
+    expect(create?.method).toBe('POST');
+    expect(create?.url).toBe(`${BASE}/api/v1/app-conversations`);
+    expect(create?.headers.authorization).toBe(`Bearer ${API_KEY}`);
+    const payload = create?.body as {
+      selected_repository?: string;
+      selected_branch?: string;
+      title?: string;
+      initial_message?: { content?: Array<{ text?: string }> };
+    };
+    expect(payload.selected_repository).toBe('acme/payments');
+    expect(payload.selected_branch).toBe(WORKER_BRANCH);
+    expect(payload.title).toBe('Add a file');
+    const prompt = payload.initial_message?.content?.[0]?.text ?? '';
+    expect(prompt).toContain('Add src/added.ts');
+    expect(prompt).toContain('commit');
+    expect(prompt).toContain('not as a draft');
+
+    expect(requests[1]?.url).toContain('/api/v1/app-conversations/start-tasks?ids=task_1');
+    expect(requests[2]?.url).toContain('/api/v1/app-conversations?ids=conv_1');
+
+    const bash = requests[3];
+    expect(bash?.url).toBe('https://agent.test/api/bash/execute_bash_command');
+    expect(bash?.headers['X-Session-API-Key']).toBe(SESSION_KEY);
+    expect((bash?.body as { command?: string }).command).toContain('pwd');
+
+    const status = requests[4];
+    expect((status?.body as { command?: string }).command).toContain(
+      "git -C '/workspace/payments' status --porcelain",
+    );
+  });
+
+  it('fails an IMPLEMENT run whose committed and working-tree diffs are empty', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(' M src/added.ts\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply(''),
+      bashReply(''),
+      bashReply('[]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('no diff');
+    expect(result.artifacts.some((artifact) => artifact.kind === 'LOG')).toBe(true);
+  });
+
+  it('falls back to a two-dot diff when the branch has no committed range', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(' M src/added.ts\n'),
+      bashReply(''),
+      json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+uncommitted\n'),
+      bashReply('[]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    const diff = result.artifacts.find((artifact) => artifact.kind === 'DIFF');
+    expect(diff?.content).toContain('+uncommitted');
+    expect(result.commitSha).toBeUndefined();
+  });
+
+  it('fails with the measured reason when the start task reports an error', async () => {
+    stubFetch([
+      json({ id: 'task_1', status: 'WORKING' }),
+      json([{ id: 'task_1', status: 'ERROR', detail: 'Usage limit reached' }]),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('Usage limit reached');
+    expect(result.error).toContain('ERROR');
+  });
+
+  it('fails with the measured reason when the conversation reports an error', async () => {
+    stubFetch([
+      ...conversationReplies({ executionStatus: 'error', detail: 'Agent crashed' }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('execution_status error');
+    expect(result.error).toContain('Agent crashed');
+  });
+
+  it('fails as aborted when the run signal is already aborted', async () => {
+    stubFetch([json({ id: 'task_1', status: 'WORKING' })]);
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await harness().run(baseContext({ signal: controller.signal }));
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('aborted');
+  });
+
+  it('honours the time cap while polling', async () => {
+    let clock = 0;
+    stubFetch([
+      json({ id: 'task_1', status: 'WORKING' }),
+      json([{ id: 'task_1', status: 'WORKING' }]),
+    ]);
+
+    const result = await harness({ now: () => (clock += 1000), maxDurationMs: 2000 }).run(
+      baseContext(),
+    );
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('time limit');
+    expect(result.error).toContain('start task');
+  });
+
+  it('redacts the API key and the sandbox session key from artifacts and emitted events', async () => {
+    const emitted: HarnessEvent[] = [];
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(` M src/added.ts ${API_KEY}\n`),
+      bashReply(`${COMMIT}\n`),
+      bashReply(`diff --git a/src/added.ts b/src/added.ts\n+${API_KEY} ${SESSION_KEY}\n`),
+      bashReply('[]'),
+      json({
+        items: [
+          {
+            command: 'npm test',
+            stdout: `tests-ok ${API_KEY} ${SESSION_KEY}`,
+            exit_code: 0,
+          },
+        ],
+      }),
+    ]);
+
+    const result = await harness().run(
+      baseContext({ emit: async (event) => void emitted.push(event) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const artifactText = result.artifacts.map((artifact) => artifact.content).join('\n');
+    const eventText = JSON.stringify(emitted);
+    for (const text of [artifactText, eventText, result.summary]) {
+      expect(text).not.toContain(API_KEY);
+      expect(text).not.toContain(SESSION_KEY);
+    }
+    expect(artifactText).toContain('***');
+  });
+
+  it('redacts a provider error body echoed in a sandbox failure message', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      { status: 500, body: `sandbox rejected ${SESSION_KEY}` },
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('***');
+    expect(result.error).not.toContain(SESSION_KEY);
+  });
+
+  it('redacts a provider error body on conversation creation', async () => {
+    stubFetch([{ status: 500, body: `provider rejected ${API_KEY}` }]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('***');
+    expect(result.error).not.toContain(API_KEY);
+  });
+});

@@ -47,6 +47,8 @@ const EnvSchema = z.object({
   OPENAI_MODEL: optionalString,
   ANTHROPIC_API_KEY: optionalString,
   ANTHROPIC_MODEL: optionalString,
+  OPENHANDS_BASE_URL: optionalUrl,
+  OPENHANDS_API_KEY: optionalString,
   GITHUB_TOKEN: optionalString,
   GITHUB_WEBHOOK_SECRET: optionalString,
   SLACK_SIGNING_SECRET: optionalString,
@@ -99,6 +101,8 @@ export interface Config {
   openaiModel?: string;
   anthropicApiKey?: string;
   anthropicModel?: string;
+  openhandsBaseUrl?: string;
+  openhandsApiKey?: string;
   githubToken?: string;
   githubWebhookSecret?: string;
   slackSigningSecret?: string;
@@ -125,6 +129,7 @@ export const SECRET_FIELDS = [
   'secretKey',
   'openaiApiKey',
   'anthropicApiKey',
+  'openhandsApiKey',
   'githubToken',
   'githubWebhookSecret',
   'slackSigningSecret',
@@ -197,6 +202,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     openaiModel: parsed.OPENAI_MODEL,
     anthropicApiKey: parsed.ANTHROPIC_API_KEY,
     anthropicModel: parsed.ANTHROPIC_MODEL,
+    openhandsBaseUrl: parsed.OPENHANDS_BASE_URL,
+    openhandsApiKey: parsed.OPENHANDS_API_KEY,
     githubToken: parsed.GITHUB_TOKEN,
     githubWebhookSecret: parsed.GITHUB_WEBHOOK_SECRET,
     slackSigningSecret: parsed.SLACK_SIGNING_SECRET,

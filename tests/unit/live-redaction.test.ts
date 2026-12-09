@@ -39,6 +39,7 @@ const ENV_SECRETS = {
   FACTORY_SECRET_KEY: '9f'.repeat(32),
   OPENAI_API_KEY: 'sk-openai-env-1a2b3c4d5e6f',
   ANTHROPIC_API_KEY: 'sk-ant-env-1a2b3c4d5e6f',
+  OPENHANDS_API_KEY: 'oh-env-1a2b3c4d5e6f',
   GITHUB_TOKEN: 'ghp-env-1a2b3c4d5e6f',
   GITHUB_WEBHOOK_SECRET: 'gh-webhook-env-1a2b3c4d5e6f',
   SLACK_SIGNING_SECRET: 'slack-signing-env-1a2b3c4d5e6f',

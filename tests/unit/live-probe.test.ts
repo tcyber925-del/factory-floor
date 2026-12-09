@@ -24,6 +24,7 @@ const baseConfig: ProbeConfig = {
   liveMode: true,
   openaiApiKey: undefined,
   anthropicApiKey: undefined,
+  openhandsApiKey: undefined,
 };
 
 function deps(
@@ -70,6 +71,18 @@ describe('probeHarness', () => {
     expect(result.reason).toContain('ANTHROPIC_API_KEY');
   });
 
+  it('reports the OpenHands harness available when its key is configured', async () => {
+    await expect(probeHarness('openhands', deps({ openhandsApiKey: 'oh-test' }))).resolves.toEqual({
+      available: true,
+    });
+  });
+
+  it('names OPENHANDS_API_KEY when the OpenHands key is absent', async () => {
+    const result = await probeHarness('openhands', deps());
+    expect(result.available).toBe(false);
+    expect(result.reason).toContain('OPENHANDS_API_KEY');
+  });
+
   it('finds a CLI harness on the injected PATH', async () => {
     const dir = binDir('claude', 'codex');
     const injected = deps({}, (binary) => binaryOnPath(binary, dir));
@@ -101,7 +114,7 @@ describe('probeHarness', () => {
       (binary) => binaryOnPath(binary, dir),
     );
 
-    for (const id of ['openai', 'anthropic', 'claude-code', 'codex']) {
+    for (const id of ['openai', 'anthropic', 'openhands', 'claude-code', 'codex']) {
       const result = await probeHarness(id, off);
       expect(result.available).toBe(false);
       expect(result.reason).toMatch(/live mode is off/i);

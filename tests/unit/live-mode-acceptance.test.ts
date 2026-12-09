@@ -42,7 +42,7 @@ describe('docs/LIVE_MODE_ACCEPTANCE.md', () => {
   });
 
   it('names every live harness and both outbox statuses', () => {
-    for (const harness of ['openai', 'anthropic', 'claude-code', 'codex']) {
+    for (const harness of ['openai', 'anthropic', 'openhands', 'claude-code', 'codex']) {
       expect(record, harness).toContain(`\`${harness}\``);
     }
     expect(record).toContain('`SENT`');

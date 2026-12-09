@@ -40,6 +40,7 @@ shapes; that scan is a heuristic, not a proof that an unrecognized credential sh
 | `OPENAI_MODEL` | unset | `openai` harness |
 | `ANTHROPIC_API_KEY` | unset | `anthropic` harness, credential probe |
 | `ANTHROPIC_MODEL` | unset | `anthropic` harness |
+| `OPENHANDS_API_KEY` | set | `openhands` harness, credential probe |
 | `SLACK_BOT_TOKEN` | unset | Slack outbound sender |
 | `claude` on `PATH` | absent | `claude-code` harness |
 | `codex` on `PATH` | absent | `codex` harness |
@@ -64,6 +65,9 @@ The probe was run through the same functions the worker uses (`getHarness(...).i
   "codex": {
     "available": false,
     "reason": "The `codex` binary is not on PATH; install the Codex CLI and make sure `codex` is executable on PATH."
+  },
+  "openhands": {
+    "available": true
   },
   "judge": {
     "available": false,
@@ -90,12 +94,19 @@ result.
 | `anthropic` | **Not exercised** | `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` are unset; the probe returns unavailable. | none | none |
 | `claude-code` | **Not exercised** | The `claude` binary is not on `PATH`; the probe returns the install remediation. | none | none |
 | `codex` | **Not exercised** | The `codex` binary is not on `PATH`; the probe returns the install remediation. | none | none |
+| `openhands` | **Not exercised** | The probe reports available, but no conversation was launched for this record: a live run creates a Cloud sandbox and spends the operator's quota, which is outside this issue's scope. | none | none |
 
 The harness implementations and their evidence contract are covered by unit tests against
 stubbed transports, which passed in the gate: `tests/unit/live-openai.test.ts`,
-`tests/unit/live-anthropic.test.ts`, `tests/unit/live-cli.test.ts`, and
-`tests/unit/live-tools.test.ts`. Those tests prove the code paths; they are not a recorded live
-run and are not counted as one here.
+`tests/unit/live-anthropic.test.ts`, `tests/unit/live-cli.test.ts`,
+`tests/unit/live-openhands.test.ts`, and `tests/unit/live-tools.test.ts`. Those tests prove the
+code paths; they are not a recorded live run and are not counted as one here.
+
+The `openhands` harness delegates the whole task to one OpenHands Cloud app conversation
+(`src/core/harness/live/openhands.ts`), polls the start task and the conversation under the shared
+15-minute cap, then reads the diff, commit, test output, and pull request from the conversation's
+sandbox. A recorded run would add the conversation id, the commit SHA, and the non-draft pull
+request URL to this table.
 
 What a recorded run would add, once a credential exists: a terminal `runs` row with the harness
 id, a non-null `commit_sha`, and the `DIFF`, `TEST_OUTPUT`, and `LOG` rows in `artifacts` (the
@@ -202,6 +213,9 @@ acceptance again with:
 - `OPENAI_API_KEY` and `OPENAI_MODEL` set, for the `openai` harness and the live judge.
 - `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` set, for the `anthropic` harness.
 - `claude` or `codex` installed on `PATH`, for the two CLI harnesses.
+- An operator who accepts the Cloud quota cost runs the `openhands` harness with
+  `OPENHANDS_API_KEY` set; the key is present in this environment, but no conversation was
+  launched for this record.
 - `SLACK_BOT_TOKEN` set, for the Slack outbound row.
 - A repository the operator owns, with an https GitHub clone URL, for the forge path.
 
