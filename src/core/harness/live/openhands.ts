@@ -63,15 +63,19 @@ export interface OpenHandsHarnessOptions {
     workspace: string,
     branch: string,
     options: RemoteGitOptions,
-  ) => string | null;
+  ) => Promise<string | null> | string | null;
   /** Test seam for the worker branch tip before the conversation starts. */
   resolveStartSha?: (
     workspace: string,
     branch: string,
     options: RemoteGitOptions,
-  ) => RemoteBranchState;
-  /** Test seam for fast-forwarding the local base to the remote tip. */
-  syncBase?: (workspace: string, base: string, options: RemoteGitOptions) => boolean;
+  ) => Promise<RemoteBranchState> | RemoteBranchState;
+  /** Test seam for fetching the remote base before the orchestrator diffs. */
+  syncBase?: (
+    workspace: string,
+    base: string,
+    options: RemoteGitOptions,
+  ) => Promise<boolean> | boolean;
 }
 
 interface BashOutcome {
@@ -481,6 +485,7 @@ export class OpenHandsHarness implements Harness {
       url: remoteUrl,
       token: config.githubToken,
       timeoutMs: Math.min(ensureBudget(), 120_000),
+      signal: ctx.signal,
     });
 
     if (requireCommit || requireWorkerBranch) {
@@ -489,7 +494,7 @@ export class OpenHandsHarness implements Harness {
         ((workspace: string, worker: string, options: RemoteGitOptions) =>
           remoteBranchState(workspace, worker, options));
       try {
-        const start = resolveStartSha(ctx.workspace, branch, remoteOptions());
+        const start = await resolveStartSha(ctx.workspace, branch, remoteOptions());
         ensureBudget();
         if (start.state === 'error') {
           const message =
@@ -729,7 +734,7 @@ export class OpenHandsHarness implements Harness {
     let orchestratorDiffBase: string | undefined;
     if (requireCommit && !commitFailure && !diffFailure) {
       if (this.options.adoptRemoteBranch) {
-        const adoptedSha = this.options.adoptRemoteBranch(
+        const adoptedSha = await this.options.adoptRemoteBranch(
           ctx.workspace,
           branch,
           remoteOptions(),
@@ -737,7 +742,7 @@ export class OpenHandsHarness implements Harness {
         adoptedRemote = adoptedSha !== null && adoptedSha === commitSha;
         if (!adoptedRemote) adoptionFailure = 'stale';
       } else {
-        const state = remoteBranchState(ctx.workspace, branch, remoteOptions());
+        const state = await remoteBranchState(ctx.workspace, branch, remoteOptions());
         if (state.state === 'error') {
           adoptionFailure = 'unreadable';
         } else if (state.state === 'absent') {
@@ -746,7 +751,7 @@ export class OpenHandsHarness implements Harness {
           adoptionFailure = 'stale';
         } else {
           adoptedRemote =
-            fetchRemoteBranch(ctx.workspace, branch, remoteOptions()) &&
+            (await fetchRemoteBranch(ctx.workspace, branch, remoteOptions())) &&
             currentSha(ctx.workspace) === commitSha;
           if (!adoptedRemote) adoptionFailure = 'unreadable';
         }
@@ -754,7 +759,7 @@ export class OpenHandsHarness implements Harness {
       ensureBudget();
       if (adoptedRemote) {
         const sync = this.options.syncBase ?? syncBaseBranch;
-        if (!sync(ctx.workspace, baseBranch, remoteOptions())) {
+        if (!(await sync(ctx.workspace, baseBranch, remoteOptions()))) {
           const message =
             'The remote base branch could not be read, so the run diff cannot be trusted.';
           await emit({ type: 'error', title: 'OpenHands failed', detail: message });
@@ -782,6 +787,15 @@ export class OpenHandsHarness implements Harness {
         events.push(...rowsOf(readJson<unknown>(eventsResponse.body)));
       }
     } catch (error) {
+      if (
+        ctx.signal.aborted ||
+        (typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'infrastructure_timeout')
+      ) {
+        throw error;
+      }
       eventsError = `The conversation events could not be read: ${redact(errorMessage(error), secrets)}`;
     }
 

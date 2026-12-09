@@ -80,7 +80,7 @@ describe('git workspace layer', () => {
     expect(worktreeList(repo).some((entry) => entry.includes('run_3'))).toBe(false);
   });
 
-  it('moves a worktree to a branch that a remote conversation pushed', () => {
+  it('moves a worktree to a branch that a remote conversation pushed', async () => {
     const remote = join(root, 'remote.git');
     git(root, 'init', '--bare', remote);
     git(repo, 'remote', 'add', 'origin', remote);
@@ -101,17 +101,17 @@ describe('git workspace layer', () => {
     const workspace = join(root, 'workspaces', 'remote');
     createWorktree(repo, workspace, 'factory/local', 'main');
     const localSha = currentSha(workspace);
-    expect(remoteBranchState(workspace, 'factory/remote')).toEqual({
+    expect(await remoteBranchState(workspace, 'factory/remote')).toEqual({
       state: 'present',
       sha: remoteSha,
     });
-    expect(remoteBranchState(workspace, 'factory/missing')).toEqual({ state: 'absent' });
+    expect(await remoteBranchState(workspace, 'factory/missing')).toEqual({ state: 'absent' });
     expect(currentSha(workspace)).toBe(localSha);
-    expect(fetchRemoteBranch(workspace, 'factory/remote')).toBe(true);
+    expect(await fetchRemoteBranch(workspace, 'factory/remote')).toBe(true);
     expect(currentSha(workspace)).toBe(remoteSha);
   });
 
-  it('reads and adopts a remote branch without an origin remote', () => {
+  it('reads and adopts a remote branch without an origin remote', async () => {
     const remote = join(root, 'no-origin.git');
     git(root, 'init', '--bare', remote);
     git(repo, 'push', remote, 'main');
@@ -129,15 +129,15 @@ describe('git workspace layer', () => {
 
     const workspace = join(root, 'workspaces', 'no-origin');
     createWorktree(repo, workspace, 'factory/local', 'main');
-    expect(remoteBranchState(workspace, 'factory/remote', { url: remote })).toEqual({
+    expect(await remoteBranchState(workspace, 'factory/remote', { url: remote })).toEqual({
       state: 'present',
       sha: remoteSha,
     });
-    expect(fetchRemoteBranch(workspace, 'factory/remote', { url: remote })).toBe(true);
+    expect(await fetchRemoteBranch(workspace, 'factory/remote', { url: remote })).toBe(true);
     expect(currentSha(workspace)).toBe(remoteSha);
   });
 
-  it('fast-forwards the local base to the remote tip before diffing', () => {
+  it('fast-forwards the local base to the remote tip before diffing', async () => {
     const remote = join(root, 'base-remote.git');
     git(root, 'init', '--bare', remote);
     git(repo, 'push', remote, 'main');
@@ -158,11 +158,11 @@ describe('git workspace layer', () => {
 
     const workspace = join(root, 'workspaces', 'base-sync');
     createWorktree(repo, workspace, 'factory/local', 'main');
-    expect(fetchRemoteBranch(workspace, 'factory/worker', { url: remote })).toBe(true);
+    expect(await fetchRemoteBranch(workspace, 'factory/worker', { url: remote })).toBe(true);
     expect(diffAgainstBase(workspace, 'main').diff).toContain('base.md');
 
     const localBaseBefore = git(repo, 'rev-parse', 'main').trim();
-    expect(syncBaseBranch(workspace, 'main', { url: remote })).toBe(true);
+    expect(await syncBaseBranch(workspace, 'main', { url: remote })).toBe(true);
     expect(git(repo, 'rev-parse', 'main').trim()).toBe(localBaseBefore);
     const after = diffAgainstBase(workspace, 'origin/main');
     expect(after.diff).not.toContain('base.md');

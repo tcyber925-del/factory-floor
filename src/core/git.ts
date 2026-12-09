@@ -139,6 +139,7 @@ export interface RemoteGitOptions {
   url?: string;
   token?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 function gitAuthEnv(token?: string): NodeJS.ProcessEnv {
@@ -156,21 +157,28 @@ function gitAuthEnv(token?: string): NodeJS.ProcessEnv {
  * Fetches one remote branch into its `origin/` ref without touching the
  * worktree. Returns false when the branch is absent or the fetch fails.
  */
-function fetchRemoteRef(
+async function fetchRemoteRef(
   workspace: string,
   branch: string,
   options: RemoteGitOptions = {},
-): boolean {
+): Promise<boolean> {
   if (branch === '' || branch.startsWith('-')) return false;
   const url = options.url ?? 'origin';
   const env = gitAuthEnv(options.token);
   const timeoutMs = options.timeoutMs ?? 120_000;
   try {
     run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
-    execFileSync(
+    await runAsync(
       'git',
       ['fetch', '--quiet', url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
-      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
+      {
+        cwd: workspace,
+        encoding: 'utf8',
+        env,
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        signal: options.signal,
+      },
     );
     return true;
   } catch {
@@ -186,31 +194,38 @@ export type RemoteBranchState =
 /**
  * Reads the remote worker branch before a run. `absent` is a first run;
  * `error` means the remote could not be read and a reused branch cannot be
- * trusted.
+ * trusted. Network calls are async and abortable so a slow remote does not
+ * block the Fastify event loop or ignore a run stop.
  */
-export function remoteBranchState(
+export async function remoteBranchState(
   workspace: string,
   branch: string,
   options: RemoteGitOptions = {},
-): RemoteBranchState {
+): Promise<RemoteBranchState> {
   if (branch === '' || branch.startsWith('-')) return { state: 'error' };
   const url = options.url ?? 'origin';
   const env = gitAuthEnv(options.token);
   const timeoutMs = options.timeoutMs ?? 120_000;
+  const execOptions: ExecFileOptions = {
+    cwd: workspace,
+    encoding: 'utf8',
+    env,
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+    signal: options.signal,
+  };
   try {
     run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
-    const listed = execFileSync(
-      'git',
-      ['ls-remote', '--heads', url, `refs/heads/${branch}`],
-      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
+    const listed = (
+      await runAsyncOutput('git', ['ls-remote', '--heads', url, `refs/heads/${branch}`], execOptions)
     ).trim();
     if (listed === '') return { state: 'absent' };
     const sha = listed.split(/\s+/)[0] ?? '';
     if (!/^[0-9a-f]{40}$/.test(sha)) return { state: 'error' };
-    execFileSync(
+    await runAsync(
       'git',
       ['fetch', '--quiet', url, `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
-      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
+      execOptions,
     );
     return { state: 'present', sha };
   } catch {
@@ -223,12 +238,12 @@ export function remoteBranchState(
  * The later forge push is then a no-op or fast-forward, so an existing pull
  * request can be adopted instead of failing on a non-fast-forward push.
  */
-export function fetchRemoteBranch(
+export async function fetchRemoteBranch(
   workspace: string,
   branch: string,
   options: RemoteGitOptions = {},
-): boolean {
-  if (!fetchRemoteRef(workspace, branch, options)) return false;
+): Promise<boolean> {
+  if (!(await fetchRemoteRef(workspace, branch, options))) return false;
   try {
     run(workspace, ['checkout', '-B', branch, `origin/${branch}`]);
     return true;
@@ -245,21 +260,28 @@ export function fetchRemoteBranch(
  * local branch checked out, and moving the ref would leave its index and
  * working tree at the old commit.
  */
-export function syncBaseBranch(
+export async function syncBaseBranch(
   workspace: string,
   baseBranch: string,
   options: RemoteGitOptions = {},
-): boolean {
+): Promise<boolean> {
   if (baseBranch === '' || baseBranch.startsWith('-')) return false;
   const url = options.url ?? 'origin';
   const env = gitAuthEnv(options.token);
   const timeoutMs = options.timeoutMs ?? 120_000;
   try {
     run(workspace, ['check-ref-format', `refs/heads/${baseBranch}`]);
-    execFileSync(
+    await runAsync(
       'git',
       ['fetch', '--quiet', url, `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
-      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: timeoutMs },
+      {
+        cwd: workspace,
+        encoding: 'utf8',
+        env,
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        signal: options.signal,
+      },
     );
     run(workspace, ['rev-parse', `refs/remotes/origin/${baseBranch}`]);
     return true;
@@ -396,6 +418,18 @@ export async function pushBranch(
 function runAsync(file: string, args: string[], options: ExecFileOptions): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(file, args, options, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+function runAsyncOutput(
+  file: string,
+  args: string[],
+  options: ExecFileOptions,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, options, (error, stdout) =>
+      error ? reject(error) : resolve(String(stdout)),
+    );
   });
 }
 
