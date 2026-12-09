@@ -135,11 +135,10 @@ export function removeWorktree(repoDir: string, workspacePath: string): void {
 }
 
 /**
- * Moves the local branch to the remote's copy after a conversation pushed it.
- * The later forge push is then a no-op or fast-forward, so an existing pull
- * request can be adopted instead of failing on a non-fast-forward push.
+ * Fetches one remote branch into its `origin/` ref without touching the
+ * worktree. Returns false when the branch is absent or the fetch fails.
  */
-export function fetchRemoteBranch(workspace: string, branch: string, token?: string): boolean {
+function fetchRemoteRef(workspace: string, branch: string, token?: string): boolean {
   if (branch === '' || branch.startsWith('-')) return false;
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   if (token) {
@@ -155,12 +154,35 @@ export function fetchRemoteBranch(workspace: string, branch: string, token?: str
       ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
       { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 120_000 },
     );
-    execFileSync('git', ['checkout', '-B', branch, `origin/${branch}`], {
-      cwd: workspace,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env,
-    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The remote tip of `branch`, or null when it does not exist. */
+export function remoteBranchSha(
+  workspace: string,
+  branch: string,
+  token?: string,
+): string | null {
+  if (!fetchRemoteRef(workspace, branch, token)) return null;
+  try {
+    return run(workspace, ['rev-parse', `origin/${branch}`]).trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Moves the local branch to the remote's copy after a conversation pushed it.
+ * The later forge push is then a no-op or fast-forward, so an existing pull
+ * request can be adopted instead of failing on a non-fast-forward push.
+ */
+export function fetchRemoteBranch(workspace: string, branch: string, token?: string): boolean {
+  if (!fetchRemoteRef(workspace, branch, token)) return false;
+  try {
+    run(workspace, ['checkout', '-B', branch, `origin/${branch}`]);
     return true;
   } catch {
     return false;

@@ -1,6 +1,6 @@
 import type { Config } from '../../../shared/config';
 import { loadConfig, secretValues } from '../../../shared/config';
-import { currentSha, fetchRemoteBranch } from '../../git';
+import { currentSha, fetchRemoteBranch, remoteBranchSha } from '../../git';
 import { liveRequest, readJson, redact } from '../../live/http';
 import { probeHarness } from '../../live/probe';
 import { branchNameFor, primaryRepository } from '../../workspaces';
@@ -51,6 +51,8 @@ export interface OpenHandsHarnessOptions {
   bashTimeoutMs?: number;
   /** Test seam for moving the local worktree to a remote branch. */
   adoptRemoteBranch?: (workspace: string, branch: string, token?: string) => boolean;
+  /** Test seam for the worker branch tip before the conversation starts. */
+  resolveStartSha?: (workspace: string, branch: string, token?: string) => string | null;
 }
 
 interface BashOutcome {
@@ -99,7 +101,12 @@ function textField(record: JsonRecord, key: string): string | undefined {
 
 function numberField(record: JsonRecord, key: string): number | null {
   const value = record[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
 }
 
 /**
@@ -310,6 +317,7 @@ function conversationPrompt(
     `Repository: ${repository}. Branch: ${branch}. Base branch: ${baseBranch}.`,
     branchSetup,
     guidance,
+    `Do not merge or approve the pull request. Do not push to ${baseBranch}. Do not force-push.`,
     'Work only in this repository and leave the branch pushed when the pull request is open.',
   ]
     .filter((part) => part.trim() !== '')
@@ -402,8 +410,12 @@ export class OpenHandsHarness implements Harness {
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
     const requireCommit = ctx.run.stage === 'IMPLEMENT';
     let startSha: string | null = null;
+    const resolveStartSha =
+      this.options.resolveStartSha ??
+      ((workspace: string, worker: string, token?: string) =>
+        remoteBranchSha(workspace, worker, token) ?? currentSha(workspace));
     try {
-      startSha = currentSha(ctx.workspace);
+      startSha = resolveStartSha(ctx.workspace, branch, config.githubToken);
     } catch {
       // Stages without a local worktree still get the sandbox base check.
     }
@@ -510,7 +522,9 @@ export class OpenHandsHarness implements Harness {
       '';
     let sandboxId = textField(conversation, 'sandbox_id') ?? textField(startPoll.row, 'sandbox_id');
     let agentUrl =
-      textField(conversation, 'agent_server_url') ?? textField(conversation, 'conversation_url');
+      textField(conversation, 'agent_server_url') ??
+      textField(startPoll.row, 'agent_server_url') ??
+      textField(conversation, 'conversation_url');
     let sessionKey = textField(conversation, 'session_api_key');
 
     if (!agentUrl || !sessionKey) {
@@ -684,6 +698,13 @@ export class OpenHandsHarness implements Harness {
 
     if (requireCommit && diffText.trim() === '') {
       const message = 'The OpenHands IMPLEMENT run produced no diff against the base branch.';
+      await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+      return { ...failed(message), artifacts: [logArtifact] };
+    }
+
+    if (requireCommit && !adoptedRemote) {
+      const message =
+        'The OpenHands IMPLEMENT run did not leave the worker branch on the remote, so its commit cannot be published.';
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };
     }

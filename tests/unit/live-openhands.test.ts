@@ -1,7 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   OpenHandsHarness,
@@ -212,7 +208,8 @@ function harness(options: OpenHandsHarnessOptions = {}) {
     config: config(),
     pollIntervalMs: 1,
     sleep: async () => {},
-    adoptRemoteBranch: () => false,
+    adoptRemoteBranch: () => true,
+    resolveStartSha: () => null,
     ...options,
   });
 }
@@ -345,7 +342,7 @@ describe('openhands harness', () => {
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('conversation: conv_1');
     expect(log?.content).toContain('execution_status: finished');
-    expect(log?.content).toContain('remote branch: not adopted');
+    expect(log?.content).toContain('remote branch: adopted');
 
     expect(result.pullRequest).toMatchObject({
       branch: WORKER_BRANCH,
@@ -376,6 +373,9 @@ describe('openhands harness', () => {
     expect(prompt).toContain('not as a draft');
     expect(prompt).toContain(`git checkout -B ${WORKER_BRANCH} origin/main`);
     expect(prompt).toContain('git rev-parse --abbrev-ref HEAD');
+    expect(prompt).toContain('Do not merge or approve the pull request');
+    expect(prompt).toContain('Do not push to main');
+    expect(prompt).toContain('Do not force-push');
 
     expect(requests[1]?.url).toContain('/api/v1/app-conversations/start-tasks?ids=task_1');
     expect(requests[2]?.url).toContain('/api/v1/app-conversations?ids=conv_1');
@@ -574,39 +574,44 @@ describe('openhands harness', () => {
     expect(log?.content).toContain('remote branch: adopted');
   });
 
+  it('fails an IMPLEMENT run when the remote branch cannot be adopted', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[{"url":"https://github.com/acme/payments/pull/7","number":7}]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness({ adoptRemoteBranch: () => false }).run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('did not leave the worker branch');
+  });
+
   it('fails an IMPLEMENT run that leaves HEAD at the starting commit', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'oh-start-'));
-    try {
-      const git = (...args: string[]) =>
-        execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
-      git('init', '-b', 'main');
-      git('config', 'user.email', 'test@example.com');
-      git('config', 'user.name', 'Test');
-      writeFileSync(join(dir, 'README.md'), '# Demo\n');
-      git('add', '-A');
-      git('commit', '-m', 'init');
-      const startSha = git('rev-parse', 'HEAD');
+    const startSha = 'c'.repeat(40);
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(''),
+      bashReply('1\n'),
+      bashReply(`${startSha}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ items: [] }),
+    ]);
 
-      stubFetch([
-        ...conversationReplies(),
-        bashReply('/workspace/project\n/workspace/payments/\n'),
-        bashReply(`origin/main\n${BASE_SHA}\n`),
-        bashReply(''),
-        bashReply('1\n'),
-        bashReply(`${startSha}\n`),
-        bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
-        bashReply('[]'),
-        json({ items: [] }),
-      ]);
+    const result = await harness({ resolveStartSha: () => startSha }).run(baseContext());
 
-      const result = await harness().run(baseContext({ workspace: dir }));
-
-      expect(result.status).toBe('FAILED');
-      expect(result.error).toContain('starting commit');
-      expect(result.commitSha).toBeUndefined();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('starting commit');
+    expect(result.commitSha).toBeUndefined();
   });
 
   it('fails with the measured reason when the start task reports an error', async () => {

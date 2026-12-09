@@ -10,6 +10,10 @@ Every request carries the account API key:
 X-Session-API-Key: $OPENHANDS_API_KEY
 ```
 
+The app server also accepts `Authorization: Bearer $OPENHANDS_API_KEY` (verified 2026-12-09 on
+`GET /api/v1/users/me`). The Factory Floor `openhands` harness sends both headers on every
+app-server call; the fleet scripts send only the session key.
+
 The coordinator's sandbox already holds `OPENHANDS_API_KEY`, `GITHUB_TOKEN`, and
 `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB` as secrets. No extra credential plumbing is needed to
 drive the fleet from inside a conversation.

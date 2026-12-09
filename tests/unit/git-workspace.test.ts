@@ -11,6 +11,7 @@ import {
   diffAgainstBase,
   fetchRemoteBranch,
   mergeBranch,
+  remoteBranchSha,
   removeWorktree,
   worktreeList,
 } from '../../src/core/git';
@@ -98,6 +99,9 @@ describe('git workspace layer', () => {
 
     const workspace = join(root, 'workspaces', 'remote');
     createWorktree(repo, workspace, 'factory/local', 'main');
+    const localSha = currentSha(workspace);
+    expect(remoteBranchSha(workspace, 'factory/remote')).toBe(remoteSha);
+    expect(currentSha(workspace)).toBe(localSha);
     expect(fetchRemoteBranch(workspace, 'factory/remote')).toBe(true);
     expect(currentSha(workspace)).toBe(remoteSha);
   });
