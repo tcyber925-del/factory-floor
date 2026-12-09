@@ -16,6 +16,7 @@ const DEFAULT_BASE_URL = 'https://app.all-hands.dev';
 /** Shared live-run cap (§10.3); the start task and conversation polls share it. */
 const MAX_DURATION_MS = 15 * 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BASH_TIMEOUT_MS = 120_000;
 const MAX_ERROR_BODY_CHARS = 500;
 const MAX_LOG_CHARS = 100_000;
@@ -213,19 +214,23 @@ function startTaskStep(row: JsonRecord): PollStep {
 }
 
 function conversationStep(row: JsonRecord): PollStep {
-  const status = (
-    textField(row, 'execution_status') ??
-    textField(row, 'status') ??
-    ''
-  ).toLowerCase();
-  if (CONVERSATION_FAILURE_STATES.has(status)) {
+  const execution = (textField(row, 'execution_status') ?? '').toLowerCase();
+  const status = (textField(row, 'status') ?? '').toLowerCase();
+  const states = [execution, status].filter((state) => state !== '');
+  if (states.length === 0) return { kind: 'pending' };
+
+  const failure = states.find((state) => CONVERSATION_FAILURE_STATES.has(state));
+  if (failure) {
     const detail = textField(row, 'detail');
+    const label = CONVERSATION_FAILURE_STATES.has(execution) ? 'execution_status' : 'status';
     return {
       kind: 'error',
-      message: `The OpenHands conversation ended with execution_status ${status}${detail ? `: ${detail}` : ''}.`,
+      message: `The OpenHands conversation ended with ${label} ${failure}${detail ? `: ${detail}` : ''}.`,
     };
   }
-  if (CONVERSATION_TERMINAL_STATES.has(status)) return { kind: 'ready', row };
+  if (states.some((state) => CONVERSATION_TERMINAL_STATES.has(state))) {
+    return { kind: 'ready', row };
+  }
   return { kind: 'pending' };
 }
 
@@ -241,6 +246,10 @@ async function pollForRow(input: PollInput): Promise<PollOutcome> {
       url: input.url,
       method: 'GET',
       headers: input.headers,
+      timeoutMs: Math.max(
+        1,
+        Math.min(DEFAULT_REQUEST_TIMEOUT_MS, input.maxDurationMs - (input.now() - input.startedAt)),
+      ),
       signal: input.signal,
     });
     if (response.status < 200 || response.status >= 300) {
@@ -380,22 +389,24 @@ export class OpenHandsHarness implements Harness {
     };
 
     const deadline = startedAt + maxDurationMs;
-    const ensureBudget = () => {
+    const ensureBudget = (): number => {
       if (ctx.signal.aborted) throw new Error('The run was aborted.');
-      if (now() >= deadline) {
+      const remaining = deadline - now();
+      if (remaining <= 0) {
         throw new Error(
           `The OpenHands run exceeded its ${Math.round(maxDurationMs / 60_000)}-minute time limit.`,
         );
       }
+      return remaining;
     };
 
     await emit({ type: 'message', title: 'OpenHands conversation requested' });
 
-    ensureBudget();
     const create = await liveRequest({
       url: `${baseUrl}/api/v1/app-conversations`,
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
+      timeoutMs: ensureBudget(),
       body: JSON.stringify({
         initial_message: {
           role: 'user',
@@ -462,8 +473,16 @@ export class OpenHandsHarness implements Harness {
     }
 
     const conversation = conversationPoll.row;
+    const reportedStatuses = [
+      textField(conversation, 'execution_status'),
+      textField(conversation, 'status'),
+    ]
+      .filter((state): state is string => state !== undefined)
+      .map((state) => state.toLowerCase());
     const executionStatus =
-      (textField(conversation, 'execution_status') ?? textField(conversation, 'status') ?? '').toLowerCase();
+      reportedStatuses.find((state) => CONVERSATION_TERMINAL_STATES.has(state)) ??
+      reportedStatuses[0] ??
+      '';
     let sandboxId = textField(conversation, 'sandbox_id') ?? textField(startPoll.row, 'sandbox_id');
     let agentUrl =
       textField(conversation, 'agent_server_url') ?? textField(conversation, 'conversation_url');
@@ -473,11 +492,11 @@ export class OpenHandsHarness implements Harness {
       if (!sandboxId) {
         return failed('The OpenHands conversation has no sandbox id, so its evidence cannot be read.');
       }
-      ensureBudget();
       const sandboxResponse = await liveRequest({
         url: `${baseUrl}/api/v1/sandboxes?id=${encodeURIComponent(sandboxId)}`,
         method: 'GET',
         headers: auth,
+        timeoutMs: ensureBudget(),
         signal: ctx.signal,
       });
       if (sandboxResponse.status < 200 || sandboxResponse.status >= 300) {
@@ -503,7 +522,7 @@ export class OpenHandsHarness implements Harness {
     const agentBase = agentUrl.replace(/\/+$/, '');
 
     const bash = async (command: string): Promise<BashOutcome> => {
-      ensureBudget();
+      const remaining = ensureBudget();
       const response = await liveRequest({
         url: `${agentBase}/api/bash/execute_bash_command`,
         method: 'POST',
@@ -512,7 +531,7 @@ export class OpenHandsHarness implements Harness {
           'content-type': 'application/json',
         },
         body: JSON.stringify({ command, timeout: Math.ceil(bashTimeoutMs / 1000) }),
-        timeoutMs: bashTimeoutMs + 30_000,
+        timeoutMs: Math.min(bashTimeoutMs + 30_000, remaining),
         signal: ctx.signal,
       });
       if (response.status < 200 || response.status >= 300) {
@@ -534,9 +553,13 @@ export class OpenHandsHarness implements Harness {
     );
     const repoPath = chooseRepoPath(discovery.stdout, primary.name);
     const repo = shellQuote(repoPath);
+    const baseRef = await bash(
+      `git -C ${repo} rev-parse --verify --quiet ${shellQuote(`origin/${baseBranch}`)} >/dev/null && echo ${shellQuote(`origin/${baseBranch}`)} || echo ${shellQuote(baseBranch)}`,
+    );
+    const diffBase = baseRef.stdout.trim().split('\n')[0] || baseBranch;
     const status = await bash(`git -C ${repo} status --porcelain`);
     const ahead = await bash(
-      `git -C ${repo} rev-list --count ${shellQuote(baseBranch)}..HEAD 2>/dev/null || true`,
+      `git -C ${repo} rev-list --count ${shellQuote(diffBase)}..HEAD 2>/dev/null || true`,
     );
     const commitsAhead = Number.parseInt(ahead.stdout.trim(), 10);
     const hasNewCommit = Number.isFinite(commitsAhead) && commitsAhead > 0;
@@ -547,12 +570,12 @@ export class OpenHandsHarness implements Harness {
     }
 
     let diffText = '';
-    const committedDiff = await bash(`git -C ${repo} diff ${shellQuote(baseBranch)}...HEAD`);
+    const committedDiff = await bash(`git -C ${repo} diff ${shellQuote(diffBase)}...HEAD`);
     if (committedDiff.exitCode === 0) {
       diffText = committedDiff.stdout;
     }
     if (diffText.trim() === '' && (committedDiff.exitCode !== 0 || status.stdout.trim() !== '')) {
-      const worktreeDiff = await bash(`git -C ${repo} diff ${shellQuote(baseBranch)}`);
+      const worktreeDiff = await bash(`git -C ${repo} diff ${shellQuote(diffBase)}`);
       if (worktreeDiff.exitCode === 0) diffText = worktreeDiff.stdout;
     }
 
@@ -574,11 +597,11 @@ export class OpenHandsHarness implements Harness {
     const events: JsonRecord[] = [];
     let eventsError: string | null = null;
     try {
-      ensureBudget();
       const eventsResponse = await liveRequest({
         url: `${baseUrl}/api/v1/conversation/${encodeURIComponent(conversationId)}/events/search`,
         method: 'GET',
         headers: auth,
+        timeoutMs: ensureBudget(),
         signal: ctx.signal,
       });
       if (eventsResponse.status < 200 || eventsResponse.status >= 300) {

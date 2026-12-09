@@ -297,6 +297,7 @@ describe('openhands harness', () => {
     const requests = stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('origin/main\n'),
       bashReply(' M src/added.ts\n'),
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
@@ -373,17 +374,17 @@ describe('openhands harness', () => {
     expect(bash?.headers['X-Session-API-Key']).toBe(SESSION_KEY);
     expect((bash?.body as { command?: string }).command).toContain('pwd');
 
-    const status = requests[4];
+    const status = requests[5];
     expect((status?.body as { command?: string }).command).toContain(
       "git -C '/workspace/payments' status --porcelain",
     );
 
-    const ahead = requests[5];
+    const ahead = requests[6];
     expect((ahead?.body as { command?: string }).command).toContain(
-      "git -C '/workspace/payments' rev-list --count 'main'..HEAD",
+      "git -C '/workspace/payments' rev-list --count 'origin/main'..HEAD",
     );
 
-    const prList = requests[8];
+    const prList = requests[9];
     expect((prList?.body as { command?: string }).command).toContain(
       "gh pr list --repo 'acme/payments' --head 'factory/abcdef12-add-a-file'",
     );
@@ -393,6 +394,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('origin/main\n'),
       bashReply(' M src/added.ts\n'),
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
@@ -413,6 +415,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('origin/main\n'),
       bashReply(' M src/added.ts\n'),
       bashReply('0\n'),
       bashReply(''),
@@ -432,6 +435,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('origin/main\n'),
       bashReply(' M src/added.ts\n'),
       json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
       json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
@@ -446,6 +450,86 @@ describe('openhands harness', () => {
     const diff = result.artifacts.find((artifact) => artifact.kind === 'DIFF');
     expect(diff?.content).toContain('+uncommitted');
     expect(result.commitSha).toBeUndefined();
+  });
+
+  it('treats a finished status as terminal even when execution_status is idle', async () => {
+    stubFetch([
+      json({ id: 'task_1', status: 'WORKING' }),
+      json([
+        {
+          id: 'task_1',
+          status: 'READY',
+          app_conversation_id: 'conv_1',
+          sandbox_id: 'sbx_1',
+        },
+      ]),
+      json({
+        items: [
+          {
+            id: 'conv_1',
+            execution_status: 'idle',
+            status: 'finished',
+            sandbox_id: 'sbx_1',
+            agent_server_url: 'https://agent.test',
+            session_api_key: SESSION_KEY,
+          },
+        ],
+      }),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('origin/main\n'),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('execution_status: finished');
+  });
+
+  it('reads the agent URL and session key from the sandbox when the conversation omits them', async () => {
+    const requests = stubFetch([
+      json({ id: 'task_1', status: 'WORKING' }),
+      json([
+        {
+          id: 'task_1',
+          status: 'READY',
+          app_conversation_id: 'conv_1',
+          sandbox_id: 'sbx_1',
+        },
+      ]),
+      json({ items: [{ id: 'conv_1', execution_status: 'finished', sandbox_id: 'sbx_1' }] }),
+      json({
+        items: [
+          {
+            id: 'sbx_1',
+            exposed_urls: [{ name: 'AGENT_SERVER', url: 'https://agent.test' }],
+            session_api_key: SESSION_KEY,
+          },
+        ],
+      }),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('origin/main\n'),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(requests[3]?.url).toBe(`${BASE}/api/v1/sandboxes?id=sbx_1`);
+    const bash = requests[4];
+    expect(bash?.url).toBe('https://agent.test/api/bash/execute_bash_command');
+    expect(bash?.headers['X-Session-API-Key']).toBe(SESSION_KEY);
   });
 
   it('fails with the measured reason when the start task reports an error', async () => {
@@ -505,6 +589,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply('origin/main\n'),
       bashReply(` M src/added.ts ${API_KEY}\n`),
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),

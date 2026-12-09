@@ -19,7 +19,7 @@ export function createHealthRoutes(deps: { sqlite: Sqlite; config: RuntimeConfig
       }
       if (dbStatus === 'error') reply.status(503);
 
-      const liveIds = ['openai', 'anthropic', 'claude-code', 'codex'] as const;
+      const liveIds = ['openai', 'anthropic', 'openhands', 'claude-code', 'codex'] as const;
       const probes = await Promise.all(liveIds.map((id) => probeHarness(id, probeDeps)));
 
       const harnesses: Record<string, string> = { demo: 'available' };
