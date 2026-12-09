@@ -43,6 +43,7 @@ function officialHarness(harness: string | null): string | null {
   const map: Record<string, string> = {
     demo: 'oz',
     openai: 'oz',
+    openhands: 'oz',
     anthropic: 'claude',
     'claude-code': 'claude-code',
     codex: 'codex',

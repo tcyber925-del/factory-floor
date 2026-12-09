@@ -24,7 +24,7 @@ const MAX_EVENT_CHARS = 20_000;
 const START_FAILURE_STATES = new Set(['ERROR', 'FAILED', 'CANCELLED']);
 const START_READY_STATES = new Set(['READY', 'COMPLETED', 'FINISHED']);
 const CONVERSATION_FAILURE_STATES = new Set(['error', 'failed', 'cancelled', 'stopped']);
-const CONVERSATION_TERMINAL_STATES = new Set(['finished', 'completed', 'idle']);
+const CONVERSATION_TERMINAL_STATES = new Set(['finished', 'completed']);
 
 type JsonRecord = Record<string, unknown>;
 
@@ -146,7 +146,7 @@ function chooseRepoPath(stdout: string, repoName: string): string {
 function eventCommand(event: JsonRecord): string | null {
   const direct = textField(event, 'command');
   if (direct) return direct;
-  for (const key of ['args', 'arguments', 'tool_input', 'input']) {
+  for (const key of ['action', 'args', 'arguments', 'tool_input', 'input']) {
     const nested = event[key];
     if (isRecord(nested)) {
       const command = textField(nested, 'command');
@@ -156,23 +156,39 @@ function eventCommand(event: JsonRecord): string | null {
   return null;
 }
 
-function eventOutput(event: JsonRecord): string | null {
-  const command = eventCommand(event);
-  if (!command) return null;
-  const stdout = textField(event, 'stdout') ?? textField(event, 'output') ?? '';
-  const stderr = textField(event, 'stderr') ?? '';
-  if (stdout === '' && stderr === '') return null;
-  const exitCode = numberField(event, 'exit_code');
-  const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
-  return `$ ${command}\n${stdout}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
-}
-
+/**
+ * Cloud event search returns `ActionEvent` rows carrying `action.command` and
+ * `ObservationEvent` rows carrying `observation.stdout`/`stderr`. Older shapes
+ * flatten the command and output onto one row; accept both.
+ */
 function lastCommandOutput(events: JsonRecord[]): string | null {
+  const actionsById = new Map<string, JsonRecord>();
+  const actionsByToolCall = new Map<string, JsonRecord>();
+  for (const event of events) {
+    if (eventCommand(event) === null) continue;
+    const id = textField(event, 'id');
+    const toolCallId = textField(event, 'tool_call_id');
+    if (id) actionsById.set(id, event);
+    if (toolCallId) actionsByToolCall.set(toolCallId, event);
+  }
+
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (!event) continue;
-    const output = eventOutput(event);
-    if (output) return output;
+    const observation = isRecord(event.observation) ? event.observation : event;
+    const stdout = textField(observation, 'stdout') ?? textField(observation, 'output') ?? '';
+    const stderr = textField(observation, 'stderr') ?? '';
+    if (stdout === '' && stderr === '') continue;
+    const actionId = textField(event, 'action_id');
+    const toolCallId = textField(event, 'tool_call_id');
+    const action =
+      (actionId ? actionsById.get(actionId) : undefined) ??
+      (toolCallId ? actionsByToolCall.get(toolCallId) : undefined) ??
+      event;
+    const command = eventCommand(action) ?? eventCommand(event) ?? '(command)';
+    const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
+    const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
+    return `$ ${command}\n${stdout}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
   }
   return null;
 }
@@ -263,7 +279,7 @@ function conversationPrompt(
   requireCommit: boolean,
 ): string {
   const guidance = requireCommit
-    ? 'Make the change, run the relevant tests, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.'
+    ? `Make the change, run the relevant tests, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft. If ${branch} does not exist yet, create it from origin/${baseBranch} and switch to it before making changes.`
     : 'Inspect the repository and produce the stage output. Do not commit or open a pull request.';
   return [
     `Work item: ${ctx.workItem.title}`,
@@ -344,6 +360,8 @@ export class OpenHandsHarness implements Harness {
       /\/+$/,
       '',
     );
+    // The Cloud app server authenticates with Bearer; the sandbox agent server
+    // below uses its own X-Session-API-Key instead.
     const auth = { authorization: `Bearer ${config.openhandsApiKey}` };
     const maxDurationMs = this.options.maxDurationMs ?? MAX_DURATION_MS;
     const pollIntervalMs = this.options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
@@ -361,8 +379,19 @@ export class OpenHandsHarness implements Harness {
       await ctx.emit({ ...event, payload: { ...event.payload, harness: 'openhands' } });
     };
 
+    const deadline = startedAt + maxDurationMs;
+    const ensureBudget = () => {
+      if (ctx.signal.aborted) throw new Error('The run was aborted.');
+      if (now() >= deadline) {
+        throw new Error(
+          `The OpenHands run exceeded its ${Math.round(maxDurationMs / 60_000)}-minute time limit.`,
+        );
+      }
+    };
+
     await emit({ type: 'message', title: 'OpenHands conversation requested' });
 
+    ensureBudget();
     const create = await liveRequest({
       url: `${baseUrl}/api/v1/app-conversations`,
       method: 'POST',
@@ -444,6 +473,7 @@ export class OpenHandsHarness implements Harness {
       if (!sandboxId) {
         return failed('The OpenHands conversation has no sandbox id, so its evidence cannot be read.');
       }
+      ensureBudget();
       const sandboxResponse = await liveRequest({
         url: `${baseUrl}/api/v1/sandboxes?id=${encodeURIComponent(sandboxId)}`,
         method: 'GET',
@@ -473,6 +503,7 @@ export class OpenHandsHarness implements Harness {
     const agentBase = agentUrl.replace(/\/+$/, '');
 
     const bash = async (command: string): Promise<BashOutcome> => {
+      ensureBudget();
       const response = await liveRequest({
         url: `${agentBase}/api/bash/execute_bash_command`,
         method: 'POST',
@@ -504,8 +535,16 @@ export class OpenHandsHarness implements Harness {
     const repoPath = chooseRepoPath(discovery.stdout, primary.name);
     const repo = shellQuote(repoPath);
     const status = await bash(`git -C ${repo} status --porcelain`);
-    const log = await bash(`git -C ${repo} log -1 --format=%H 2>/dev/null || true`);
-    const commitSha = log.stdout.trim().split('\n')[0] ?? '';
+    const ahead = await bash(
+      `git -C ${repo} rev-list --count ${shellQuote(baseBranch)}..HEAD 2>/dev/null || true`,
+    );
+    const commitsAhead = Number.parseInt(ahead.stdout.trim(), 10);
+    const hasNewCommit = Number.isFinite(commitsAhead) && commitsAhead > 0;
+    let commitSha = '';
+    if (hasNewCommit) {
+      const log = await bash(`git -C ${repo} log -1 --format=%H`);
+      commitSha = log.stdout.trim().split('\n')[0] ?? '';
+    }
 
     let diffText = '';
     const committedDiff = await bash(`git -C ${repo} diff ${shellQuote(baseBranch)}...HEAD`);
@@ -520,7 +559,7 @@ export class OpenHandsHarness implements Harness {
     let forgePr: { url: string; number: number | null } | null = null;
     try {
       const prList = await bash(
-        `gh pr list --head ${shellQuote(branch)} --json url,number 2>/dev/null || true`,
+        `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number 2>/dev/null || true`,
       );
       const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
       const first = Array.isArray(parsed) ? parsed[0] : undefined;
@@ -535,6 +574,7 @@ export class OpenHandsHarness implements Harness {
     const events: JsonRecord[] = [];
     let eventsError: string | null = null;
     try {
+      ensureBudget();
       const eventsResponse = await liveRequest({
         url: `${baseUrl}/api/v1/conversation/${encodeURIComponent(conversationId)}/events/search`,
         method: 'GET',
@@ -565,7 +605,7 @@ export class OpenHandsHarness implements Harness {
     ];
     const eventsJson =
       events.length > 0
-        ? JSON.stringify(events).slice(0, MAX_EVENT_CHARS)
+        ? redact(JSON.stringify(events), secrets).slice(0, MAX_EVENT_CHARS)
         : '(no conversation events were returned)';
     const logArtifact: ArtifactInput = {
       kind: 'LOG',
@@ -573,6 +613,13 @@ export class OpenHandsHarness implements Harness {
       content: boundLog(redact(`${notes.join('\n')}\n---\n${eventsJson}`, secrets)),
       mime: 'text/plain',
     };
+
+    if (requireCommit && (!hasNewCommit || commitSha === '')) {
+      const message =
+        'The OpenHands IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.';
+      await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+      return { ...failed(message), artifacts: [logArtifact] };
+    }
 
     if (requireCommit && diffText.trim() === '') {
       const message = 'The OpenHands IMPLEMENT run produced no diff against the base branch.';

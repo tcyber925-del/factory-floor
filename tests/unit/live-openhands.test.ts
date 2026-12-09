@@ -213,6 +213,14 @@ function harness(options: OpenHandsHarnessOptions = {}) {
 
 const WORKER_BRANCH = 'factory/abcdef12-add-a-file';
 
+function stageContext(
+  stage: HarnessContext['run']['stage'],
+  overrides: Partial<HarnessContext> = {},
+): HarnessContext {
+  const base = baseContext(overrides);
+  return { ...base, run: { ...base.run, stage } };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -290,10 +298,29 @@ describe('openhands harness', () => {
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
       bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[{"url":"https://github.com/acme/payments/pull/7","number":7}]'),
-      json({ items: [{ command: 'npm test', stdout: 'tests-ok', exit_code: 0 }] }),
+      json({
+        items: [
+          {
+            id: 'act_1',
+            kind: 'ActionEvent',
+            tool_name: 'terminal',
+            tool_call_id: 'tc_1',
+            action: { command: 'npm test' },
+          },
+          {
+            id: 'obs_1',
+            kind: 'ObservationEvent',
+            tool_name: 'terminal',
+            tool_call_id: 'tc_1',
+            action_id: 'act_1',
+            observation: { exit_code: 0, stdout: 'tests-ok' },
+          },
+        ],
+      }),
     ]);
 
     const result = await harness().run(baseContext());
@@ -307,6 +334,7 @@ describe('openhands harness', () => {
     expect(diff?.content).toContain('+export const added = 1;');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).toContain('$ npm test');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('conversation: conv_1');
     expect(log?.content).toContain('execution_status: finished');
@@ -335,6 +363,7 @@ describe('openhands harness', () => {
     expect(prompt).toContain('Add src/added.ts');
     expect(prompt).toContain('commit');
     expect(prompt).toContain('not as a draft');
+    expect(prompt).toContain(`create it from origin/main`);
 
     expect(requests[1]?.url).toContain('/api/v1/app-conversations/start-tasks?ids=task_1');
     expect(requests[2]?.url).toContain('/api/v1/app-conversations?ids=conv_1');
@@ -348,6 +377,16 @@ describe('openhands harness', () => {
     expect((status?.body as { command?: string }).command).toContain(
       "git -C '/workspace/payments' status --porcelain",
     );
+
+    const ahead = requests[5];
+    expect((ahead?.body as { command?: string }).command).toContain(
+      "git -C '/workspace/payments' rev-list --count 'main'..HEAD",
+    );
+
+    const prList = requests[8];
+    expect((prList?.body as { command?: string }).command).toContain(
+      "gh pr list --repo 'acme/payments' --head 'factory/abcdef12-add-a-file'",
+    );
   });
 
   it('fails an IMPLEMENT run whose committed and working-tree diffs are empty', async () => {
@@ -355,6 +394,7 @@ describe('openhands harness', () => {
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
       bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
       bashReply(''),
       bashReply(''),
@@ -369,19 +409,38 @@ describe('openhands harness', () => {
     expect(result.artifacts.some((artifact) => artifact.kind === 'LOG')).toBe(true);
   });
 
-  it('falls back to a two-dot diff when the branch has no committed range', async () => {
+  it('fails an IMPLEMENT run that leaves the change uncommitted', async () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
       bashReply(' M src/added.ts\n'),
+      bashReply('0\n'),
       bashReply(''),
-      json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+uncommitted\n'),
       bashReply('[]'),
       json({ items: [] }),
     ]);
 
     const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('without committing');
+    expect(result.commitSha).toBeUndefined();
+  });
+
+  it('falls back to a two-dot diff when the branch has no committed range', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(' M src/added.ts\n'),
+      json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
+      json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+uncommitted\n'),
+      bashReply('[]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(stageContext('SPEC'));
 
     expect(result.status).toBe('SUCCEEDED');
     const diff = result.artifacts.find((artifact) => artifact.kind === 'DIFF');
@@ -447,6 +506,7 @@ describe('openhands harness', () => {
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
       bashReply(` M src/added.ts ${API_KEY}\n`),
+      bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
       bashReply(`diff --git a/src/added.ts b/src/added.ts\n+${API_KEY} ${SESSION_KEY}\n`),
       bashReply('[]'),
