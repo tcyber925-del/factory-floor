@@ -282,9 +282,11 @@ function conversationStep(row: JsonRecord, seen: Set<string>): PollStep {
     return { kind: 'ready', row };
   }
   // Cloud reports `idle` for a finished app conversation. Only accept it after
-  // a poll observed `running`, so a queued/idle conversation that never ran is
-  // not harvested with no work done.
-  if (states.includes('idle') && seen.has('running')) return { kind: 'ready', row };
+  // a poll observed `running` and no field still reports `running`, so a queued
+  // conversation or a transient idle between turns is not harvested.
+  if (states.includes('idle') && seen.has('running') && !states.includes('running')) {
+    return { kind: 'ready', row };
+  }
   if (states.includes('running')) seen.add('running');
   return { kind: 'pending' };
 }
@@ -440,6 +442,8 @@ export class OpenHandsHarness implements Harness {
       return failed(errorMessage(error));
     }
     const secrets: Array<string | undefined> = [...Object.values(ctx.secrets), ...secretValues(config)];
+    const sandboxGitCredential = process.env.OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB;
+    if (sandboxGitCredential) secrets.push(sandboxGitCredential);
     try {
       return await this.execute(ctx, config, secrets);
     } catch (error) {

@@ -647,6 +647,100 @@ describe('openhands harness', () => {
     expect(result.status).toBe('SUCCEEDED');
   });
 
+  it('does not complete while status still reports running', async () => {
+    stubFetch([
+      json({ id: 'task_1', status: 'WORKING' }),
+      json([
+        {
+          id: 'task_1',
+          status: 'READY',
+          app_conversation_id: 'conv_1',
+          sandbox_id: 'sbx_1',
+        },
+      ]),
+      json({
+        items: [
+          {
+            id: 'conv_1',
+            execution_status: 'running',
+            status: 'running',
+            sandbox_id: 'sbx_1',
+            agent_server_url: 'https://agent.test',
+            session_api_key: SESSION_KEY,
+          },
+        ],
+      }),
+      json({
+        items: [
+          {
+            id: 'conv_1',
+            execution_status: 'idle',
+            status: 'running',
+            sandbox_id: 'sbx_1',
+            agent_server_url: 'https://agent.test',
+            session_api_key: SESSION_KEY,
+          },
+        ],
+      }),
+      json({
+        items: [
+          {
+            id: 'conv_1',
+            execution_status: 'idle',
+            status: 'stopped',
+            sandbox_id: 'sbx_1',
+            agent_server_url: 'https://agent.test',
+            session_api_key: SESSION_KEY,
+          },
+        ],
+      }),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+  });
+
+  it('redacts the sandbox git credential from the log', async () => {
+    vi.stubEnv('OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB', 'sandbox-git-secret-123');
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({
+        items: [
+          {
+            id: 'obs_1',
+            kind: 'ObservationEvent',
+            tool_name: 'terminal',
+            observation: { exit_code: 0, stdout: 'sandbox-git-secret-123' },
+          },
+        ],
+      }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).not.toContain('sandbox-git-secret-123');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).not.toContain('sandbox-git-secret-123');
+  });
+
   it('reads the agent URL and session key from the sandbox when the conversation omits them', async () => {
     const requests = stubFetch([
       json({ id: 'task_1', status: 'WORKING' }),
