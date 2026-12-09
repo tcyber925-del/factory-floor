@@ -1,5 +1,6 @@
 import type { Config } from '../../../shared/config';
 import { loadConfig, secretValues } from '../../../shared/config';
+import { currentSha, fetchRemoteBranch } from '../../git';
 import { liveRequest, readJson, redact } from '../../live/http';
 import { probeHarness } from '../../live/probe';
 import { branchNameFor, primaryRepository } from '../../workspaces';
@@ -31,7 +32,7 @@ type JsonRecord = Record<string, unknown>;
 
 export type OpenHandsConfig = Pick<
   Config,
-  'liveMode' | 'openhandsApiKey' | 'openhandsBaseUrl'
+  'liveMode' | 'openhandsApiKey' | 'openhandsBaseUrl' | 'githubToken'
 >;
 
 export interface OpenHandsHarnessOptions {
@@ -48,6 +49,8 @@ export interface OpenHandsHarnessOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Test seam for the sandbox bash timeout. */
   bashTimeoutMs?: number;
+  /** Test seam for moving the local worktree to a remote branch. */
+  adoptRemoteBranch?: (workspace: string, branch: string, token?: string) => boolean;
 }
 
 interface BashOutcome {
@@ -288,13 +291,24 @@ function conversationPrompt(
   requireCommit: boolean,
 ): string {
   const guidance = requireCommit
-    ? `Make the change, run the relevant tests, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft. If ${branch} does not exist yet, create it from origin/${baseBranch} and switch to it before making changes.`
-    : 'Inspect the repository and produce the stage output. Do not commit or open a pull request.';
+    ? 'Make the change, run the relevant tests, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.'
+    : 'Inspect the repository on the worker branch and produce the stage output. Do not commit or open a pull request.';
+  const branchSetup = [
+    'Set up the worker branch before doing anything else:',
+    '  git fetch origin',
+    `  if git rev-parse --verify --quiet origin/${branch} >/dev/null; then`,
+    `    git checkout -B ${branch} origin/${branch}`,
+    '  else',
+    `    git checkout -B ${branch} origin/${baseBranch}`,
+    '  fi',
+    `  test "$(git rev-parse --abbrev-ref HEAD)" = "${branch}"`,
+  ].join('\n');
   return [
     `Work item: ${ctx.workItem.title}`,
     ctx.workItem.prompt,
     ctx.instructions,
     `Repository: ${repository}. Branch: ${branch}. Base branch: ${baseBranch}.`,
+    branchSetup,
     guidance,
     'Work only in this repository and leave the branch pushed when the pull request is open.',
   ]
@@ -369,9 +383,13 @@ export class OpenHandsHarness implements Harness {
       /\/+$/,
       '',
     );
-    // The Cloud app server authenticates with Bearer; the sandbox agent server
-    // below uses its own X-Session-API-Key instead.
-    const auth = { authorization: `Bearer ${config.openhandsApiKey}` };
+    // The app server accepts both credentials; send both so the harness works
+    // with the V1 Bearer contract and the fleet's X-Session-API-Key reference.
+    // The sandbox agent server below uses only its per-sandbox session key.
+    const auth = {
+      authorization: `Bearer ${config.openhandsApiKey}`,
+      'X-Session-API-Key': config.openhandsApiKey,
+    };
     const maxDurationMs = this.options.maxDurationMs ?? MAX_DURATION_MS;
     const pollIntervalMs = this.options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     const bashTimeoutMs = this.options.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS;
@@ -383,6 +401,12 @@ export class OpenHandsHarness implements Harness {
     const baseBranch = ctx.run.baseBranch || primary.defaultBranch || 'main';
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
     const requireCommit = ctx.run.stage === 'IMPLEMENT';
+    let startSha: string | null = null;
+    try {
+      startSha = currentSha(ctx.workspace);
+    } catch {
+      // Stages without a local worktree still get the sandbox base check.
+    }
 
     const emit = async (event: HarnessEvent) => {
       await ctx.emit({ ...event, payload: { ...event.payload, harness: 'openhands' } });
@@ -419,8 +443,9 @@ export class OpenHandsHarness implements Harness {
           run: true,
         },
         selected_repository: repository,
-        selected_branch: branch,
+        selected_branch: baseBranch,
         title: ctx.workItem.title,
+        trigger: 'openhands_api',
       }),
       signal: ctx.signal,
     });
@@ -553,21 +578,24 @@ export class OpenHandsHarness implements Harness {
     );
     const repoPath = chooseRepoPath(discovery.stdout, primary.name);
     const repo = shellQuote(repoPath);
-    const baseRef = await bash(
-      `git -C ${repo} rev-parse --verify --quiet ${shellQuote(`origin/${baseBranch}`)} >/dev/null && echo ${shellQuote(`origin/${baseBranch}`)} || echo ${shellQuote(baseBranch)}`,
+    const baseInfo = await bash(
+      `if git -C ${repo} rev-parse --verify --quiet ${shellQuote(`origin/${baseBranch}`)} >/dev/null; then echo ${shellQuote(`origin/${baseBranch}`)}; git -C ${repo} rev-parse ${shellQuote(`origin/${baseBranch}`)}; else echo ${shellQuote(baseBranch)}; git -C ${repo} rev-parse ${shellQuote(baseBranch)}; fi`,
     );
-    const diffBase = baseRef.stdout.trim().split('\n')[0] || baseBranch;
+    const [diffBase = baseBranch, baseSha = ''] = baseInfo.stdout.trim().split('\n');
     const status = await bash(`git -C ${repo} status --porcelain`);
     const ahead = await bash(
       `git -C ${repo} rev-list --count ${shellQuote(diffBase)}..HEAD 2>/dev/null || true`,
     );
     const commitsAhead = Number.parseInt(ahead.stdout.trim(), 10);
-    const hasNewCommit = Number.isFinite(commitsAhead) && commitsAhead > 0;
-    let commitSha = '';
-    if (hasNewCommit) {
-      const log = await bash(`git -C ${repo} log -1 --format=%H`);
-      commitSha = log.stdout.trim().split('\n')[0] ?? '';
-    }
+    const head = await bash(`git -C ${repo} rev-parse HEAD 2>/dev/null || true`);
+    const headSha = head.stdout.trim().split('\n')[0] ?? '';
+    const hasNewCommit =
+      Number.isFinite(commitsAhead) &&
+      commitsAhead > 0 &&
+      headSha !== '' &&
+      headSha !== baseSha;
+    const commitSha = hasNewCommit ? headSha : '';
+    const changedSinceStart = startSha === null || commitSha !== startSha;
 
     let diffText = '';
     const committedDiff = await bash(`git -C ${repo} diff ${shellQuote(diffBase)}...HEAD`);
@@ -592,6 +620,12 @@ export class OpenHandsHarness implements Harness {
       }
     } catch {
       forgePr = null;
+    }
+
+    let adoptedRemote = false;
+    if (requireCommit) {
+      const adopt = this.options.adoptRemoteBranch ?? fetchRemoteBranch;
+      adoptedRemote = adopt(ctx.workspace, branch, config.githubToken);
     }
 
     const events: JsonRecord[] = [];
@@ -623,6 +657,9 @@ export class OpenHandsHarness implements Harness {
       `execution_status: ${executionStatus === '' ? 'unknown' : executionStatus}`,
       `commit: ${commitSha === '' ? 'none' : commitSha}`,
       `pull request: ${forgePr?.url ?? 'none'}`,
+      ...(requireCommit
+        ? [`remote branch: ${adoptedRemote ? 'adopted' : 'not adopted'}`]
+        : []),
       ...(eventsError ? [`events: ${eventsError}`] : []),
       ...(testOutput ? [] : ['test output: no command output was found in the conversation events.']),
     ];
@@ -637,9 +674,10 @@ export class OpenHandsHarness implements Harness {
       mime: 'text/plain',
     };
 
-    if (requireCommit && (!hasNewCommit || commitSha === '')) {
-      const message =
-        'The OpenHands IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.';
+    if (requireCommit && (!hasNewCommit || commitSha === '' || !changedSinceStart)) {
+      const message = changedSinceStart
+        ? 'The OpenHands IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.'
+        : 'The OpenHands IMPLEMENT run left HEAD at its starting commit; a new commit is required.';
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };
     }

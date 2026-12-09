@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   OpenHandsHarness,
@@ -12,6 +16,7 @@ const NOW = '2026-01-01T00:00:00.000Z';
 const API_KEY = 'oh-api-key-1a2b3c4d5e6f';
 const SESSION_KEY = 'oh-sandbox-session-1a2b3c4d5e6f';
 const COMMIT = 'a'.repeat(40);
+const BASE_SHA = 'b'.repeat(40);
 const BASE = 'https://cloud.test';
 
 function config(overrides: Partial<OpenHandsConfig> = {}): OpenHandsConfig {
@@ -207,6 +212,7 @@ function harness(options: OpenHandsHarnessOptions = {}) {
     config: config(),
     pollIntervalMs: 1,
     sleep: async () => {},
+    adoptRemoteBranch: () => false,
     ...options,
   });
 }
@@ -297,7 +303,7 @@ describe('openhands harness', () => {
     const requests = stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
-      bashReply('origin/main\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
@@ -339,6 +345,7 @@ describe('openhands harness', () => {
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('conversation: conv_1');
     expect(log?.content).toContain('execution_status: finished');
+    expect(log?.content).toContain('remote branch: not adopted');
 
     expect(result.pullRequest).toMatchObject({
       branch: WORKER_BRANCH,
@@ -351,23 +358,31 @@ describe('openhands harness', () => {
     expect(create?.method).toBe('POST');
     expect(create?.url).toBe(`${BASE}/api/v1/app-conversations`);
     expect(create?.headers.authorization).toBe(`Bearer ${API_KEY}`);
+    expect(create?.headers['X-Session-API-Key']).toBe(API_KEY);
     const payload = create?.body as {
       selected_repository?: string;
       selected_branch?: string;
       title?: string;
+      trigger?: string;
       initial_message?: { content?: Array<{ text?: string }> };
     };
     expect(payload.selected_repository).toBe('acme/payments');
-    expect(payload.selected_branch).toBe(WORKER_BRANCH);
+    expect(payload.selected_branch).toBe('main');
     expect(payload.title).toBe('Add a file');
+    expect(payload.trigger).toBe('openhands_api');
     const prompt = payload.initial_message?.content?.[0]?.text ?? '';
     expect(prompt).toContain('Add src/added.ts');
     expect(prompt).toContain('commit');
     expect(prompt).toContain('not as a draft');
-    expect(prompt).toContain(`create it from origin/main`);
+    expect(prompt).toContain(`git checkout -B ${WORKER_BRANCH} origin/main`);
+    expect(prompt).toContain('git rev-parse --abbrev-ref HEAD');
 
     expect(requests[1]?.url).toContain('/api/v1/app-conversations/start-tasks?ids=task_1');
     expect(requests[2]?.url).toContain('/api/v1/app-conversations?ids=conv_1');
+    for (const poll of [requests[1], requests[2]]) {
+      expect(poll?.headers.authorization).toBe(`Bearer ${API_KEY}`);
+      expect(poll?.headers['X-Session-API-Key']).toBe(API_KEY);
+    }
 
     const bash = requests[3];
     expect(bash?.url).toBe('https://agent.test/api/bash/execute_bash_command');
@@ -394,7 +409,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
-      bashReply('origin/main\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
@@ -415,7 +430,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
-      bashReply('origin/main\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       bashReply('0\n'),
       bashReply(''),
@@ -435,7 +450,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
-      bashReply('origin/main\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
       json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
@@ -476,7 +491,7 @@ describe('openhands harness', () => {
         ],
       }),
       bashReply('/workspace/project\n/workspace/payments/\n'),
-      bashReply('origin/main\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
@@ -514,7 +529,7 @@ describe('openhands harness', () => {
         ],
       }),
       bashReply('/workspace/project\n/workspace/payments/\n'),
-      bashReply('origin/main\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
@@ -530,6 +545,68 @@ describe('openhands harness', () => {
     const bash = requests[4];
     expect(bash?.url).toBe('https://agent.test/api/bash/execute_bash_command');
     expect(bash?.headers['X-Session-API-Key']).toBe(SESSION_KEY);
+  });
+
+  it('moves the local worktree to the remote branch before returning the PR', async () => {
+    const adopted: Array<{ workspace: string; branch: string }> = [];
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[{"url":"https://github.com/acme/payments/pull/7","number":7}]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness({
+      adoptRemoteBranch: (workspace, branch) => {
+        adopted.push({ workspace, branch });
+        return true;
+      },
+    }).run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(adopted).toEqual([{ workspace: '/workspace/project', branch: WORKER_BRANCH }]);
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('remote branch: adopted');
+  });
+
+  it('fails an IMPLEMENT run that leaves HEAD at the starting commit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'oh-start-'));
+    try {
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+      git('init', '-b', 'main');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test');
+      writeFileSync(join(dir, 'README.md'), '# Demo\n');
+      git('add', '-A');
+      git('commit', '-m', 'init');
+      const startSha = git('rev-parse', 'HEAD');
+
+      stubFetch([
+        ...conversationReplies(),
+        bashReply('/workspace/project\n/workspace/payments/\n'),
+        bashReply(`origin/main\n${BASE_SHA}\n`),
+        bashReply(''),
+        bashReply('1\n'),
+        bashReply(`${startSha}\n`),
+        bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+        bashReply('[]'),
+        json({ items: [] }),
+      ]);
+
+      const result = await harness().run(baseContext({ workspace: dir }));
+
+      expect(result.status).toBe('FAILED');
+      expect(result.error).toContain('starting commit');
+      expect(result.commitSha).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('fails with the measured reason when the start task reports an error', async () => {
@@ -589,7 +666,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
-      bashReply('origin/main\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(` M src/added.ts ${API_KEY}\n`),
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),

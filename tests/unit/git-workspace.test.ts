@@ -9,6 +9,7 @@ import {
   createWorktree,
   currentSha,
   diffAgainstBase,
+  fetchRemoteBranch,
   mergeBranch,
   removeWorktree,
   worktreeList,
@@ -75,6 +76,30 @@ describe('git workspace layer', () => {
     createWorktree(repo, workspace, 'factory/ghi-slug', 'main');
     removeWorktree(repo, workspace);
     expect(worktreeList(repo).some((entry) => entry.includes('run_3'))).toBe(false);
+  });
+
+  it('moves a worktree to a branch that a remote conversation pushed', () => {
+    const remote = join(root, 'remote.git');
+    git(root, 'init', '--bare', remote);
+    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'push', '-u', 'origin', 'main');
+    git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+
+    const other = join(root, 'other');
+    git(root, 'clone', '--branch', 'main', remote, other);
+    git(other, 'config', 'user.email', 'test@example.com');
+    git(other, 'config', 'user.name', 'Test');
+    git(other, 'checkout', '-b', 'factory/remote');
+    writeFileSync(join(other, 'remote.md'), 'remote\n');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-m', 'remote work');
+    git(other, 'push', 'origin', 'factory/remote');
+    const remoteSha = git(other, 'rev-parse', 'HEAD').trim();
+
+    const workspace = join(root, 'workspaces', 'remote');
+    createWorktree(repo, workspace, 'factory/local', 'main');
+    expect(fetchRemoteBranch(workspace, 'factory/remote')).toBe(true);
+    expect(currentSha(workspace)).toBe(remoteSha);
   });
 
   it('fast-forwards a merge when the base has not moved', () => {

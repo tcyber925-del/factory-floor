@@ -135,6 +135,39 @@ export function removeWorktree(repoDir: string, workspacePath: string): void {
 }
 
 /**
+ * Moves the local branch to the remote's copy after a conversation pushed it.
+ * The later forge push is then a no-op or fast-forward, so an existing pull
+ * request can be adopted instead of failing on a non-fast-forward push.
+ */
+export function fetchRemoteBranch(workspace: string, branch: string, token?: string): boolean {
+  if (branch === '' || branch.startsWith('-')) return false;
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  if (token) {
+    const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
+    env.GIT_CONFIG_COUNT = '1';
+    env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraHeader';
+    env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${basic}`;
+  }
+  try {
+    run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
+    execFileSync(
+      'git',
+      ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 120_000 },
+    );
+    execFileSync('git', ['checkout', '-B', branch, `origin/${branch}`], {
+      cwd: workspace,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Stages everything and commits with `message`; returns the new HEAD sha.
  *
  * The workspace must be the root of its own repository. Without this check a
