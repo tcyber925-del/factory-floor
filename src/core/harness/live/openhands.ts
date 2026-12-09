@@ -264,22 +264,31 @@ function conversationStep(row: JsonRecord, seen: Set<string>): PollStep {
   const states = [execution, status].filter((state) => state !== '');
   if (states.length === 0) return { kind: 'pending' };
 
-  const failure = states.find((state) => CONVERSATION_FAILURE_STATES.has(state));
+  const executionFailure = CONVERSATION_FAILURE_STATES.has(execution) ? execution : '';
+  const statusFailure =
+    status === 'error' || status === 'failed' || status === 'cancelled' ? status : '';
+  const failure = executionFailure || statusFailure;
   if (failure) {
     const detail = textField(row, 'detail');
-    const label = CONVERSATION_FAILURE_STATES.has(execution) ? 'execution_status' : 'status';
+    const label = executionFailure ? 'execution_status' : 'status';
     return {
       kind: 'error',
       message: `The OpenHands conversation ended with ${label} ${failure}${detail ? `: ${detail}` : ''}.`,
     };
   }
-  if (states.some((state) => CONVERSATION_TERMINAL_STATES.has(state))) {
+  // A normal Cloud conversation can settle on `status: STOPPED`; that is a
+  // completion signal, not a failure. `execution_status: stopped` is a failure
+  // and is handled above.
+  if (status === 'stopped' || states.some((state) => CONVERSATION_TERMINAL_STATES.has(state))) {
     return { kind: 'ready', row };
   }
-  // Cloud reports `idle` for a finished app conversation. Only accept it after
-  // a poll observed `running`, so an idle conversation that never ran is not
-  // mistaken for success.
-  if (states.includes('idle') && seen.has('running')) return { kind: 'ready', row };
+  // Cloud reports `idle` for a finished app conversation. Accept it after a
+  // poll observed `running` or after a second idle poll, so an idle
+  // conversation that never ran is not mistaken for success.
+  if (states.includes('idle')) {
+    if (seen.has('running') || seen.has('idle')) return { kind: 'ready', row };
+    seen.add('idle');
+  }
   if (states.includes('running')) seen.add('running');
   return { kind: 'pending' };
 }
@@ -486,11 +495,11 @@ export class OpenHandsHarness implements Harness {
     const repository = `${primary.owner}/${primary.name}`;
     const remoteUrl =
       this.options.repositoryUrl ??
-      (primary.cloneUrl
-        ? canonicalGithubRemote(primary.cloneUrl, primary.owner, primary.name)
-        : primary.codeForge === 'GITHUB'
-          ? `https://github.com/${repository}.git`
-          : null);
+      (primary.codeForge === 'GITHUB'
+        ? (primary.cloneUrl
+            ? canonicalGithubRemote(primary.cloneUrl, primary.owner, primary.name)
+            : null) ?? `https://github.com/${repository}.git`
+        : null);
     const baseBranch = ctx.run.baseBranch || primary.defaultBranch || 'main';
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
     const requireCommit = ctx.run.stage === 'IMPLEMENT';
@@ -729,7 +738,8 @@ export class OpenHandsHarness implements Harness {
     const baseInfo = await bash(
       `if git -C ${repo} rev-parse --verify --quiet ${shellQuote(`origin/${baseBranch}`)} >/dev/null; then echo ${shellQuote(`origin/${baseBranch}`)}; git -C ${repo} rev-parse ${shellQuote(`origin/${baseBranch}`)}; else echo ${shellQuote(baseBranch)}; git -C ${repo} rev-parse ${shellQuote(baseBranch)}; fi`,
     );
-    const [diffBase = baseBranch, baseSha = ''] = baseInfo.stdout.trim().split('\n');
+    const [rawDiffBase = baseBranch, baseSha = ''] = baseInfo.stdout.trim().split('\n');
+    const diffBase = rawDiffBase === '' ? baseBranch : rawDiffBase;
     const status = await bash(`git -C ${repo} status --porcelain`);
     const ahead = await bash(
       `git -C ${repo} rev-list --count ${shellQuote(diffBase)}..HEAD 2>/dev/null || true`,

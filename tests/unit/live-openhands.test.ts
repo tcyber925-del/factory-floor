@@ -357,7 +357,11 @@ describe('openhands harness', () => {
       }),
     ]);
 
-    const result = await harness().run(baseContext());
+    const context = baseContext();
+    context.repositories = [
+      { ...context.repositories[0]!, cloneUrl: 'git@github.com:acme/payments.git' },
+    ];
+    const result = await harness({ repositoryUrl: undefined }).run(context);
 
     expect(result.status).toBe('SUCCEEDED');
     expect(result.commitSha).toBe(COMMIT);
@@ -560,6 +564,37 @@ describe('openhands harness', () => {
     expect(result.status).toBe('SUCCEEDED');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('execution_status: finished');
+  });
+
+  it('treats a stopped status as completion when execution is idle', async () => {
+    const replies = conversationReplies();
+    replies[2] = json({
+      items: [
+        {
+          id: 'conv_1',
+          execution_status: 'idle',
+          status: 'STOPPED',
+          sandbox_id: 'sbx_1',
+          agent_server_url: 'https://agent.test',
+          session_api_key: SESSION_KEY,
+        },
+      ],
+    });
+    stubFetch([
+      ...replies,
+      bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
   });
 
   it('reads the agent URL and session key from the sandbox when the conversation omits them', async () => {

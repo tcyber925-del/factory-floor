@@ -202,7 +202,7 @@ repository's own `playwright.config.ts`; the browser was installed with
 
 The record is guarded by `tests/unit/live-mode-acceptance.test.ts`: it checks that this file
 exists, that every cited path under `src/`, `tests/`, `docs/`, `fixtures/`, `schemas/`, `sdk/`,
-`scripts/`, or `.github/` resolves, that the four harness ids and the judge section are present,
+`scripts/`, or `.github/` resolves, that the five harness ids and the judge section are present,
 and that the outbox ids keep their `obx_` shape. It does not assert that the gates passed, so a
 failing gate is still visible in the command output.
 
