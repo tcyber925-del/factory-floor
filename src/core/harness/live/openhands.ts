@@ -1,6 +1,11 @@
 import type { Config } from '../../../shared/config';
 import { loadConfig, secretValues } from '../../../shared/config';
-import { currentSha, fetchRemoteBranch, remoteBranchSha } from '../../git';
+import {
+  currentSha,
+  fetchRemoteBranch,
+  remoteBranchState,
+  type RemoteBranchState,
+} from '../../git';
 import { liveRequest, readJson, redact } from '../../live/http';
 import { probeHarness } from '../../live/probe';
 import { branchNameFor, primaryRepository } from '../../workspaces';
@@ -52,7 +57,11 @@ export interface OpenHandsHarnessOptions {
   /** Test seam for moving the local worktree to a remote branch; returns its tip. */
   adoptRemoteBranch?: (workspace: string, branch: string, token?: string) => string | null;
   /** Test seam for the worker branch tip before the conversation starts. */
-  resolveStartSha?: (workspace: string, branch: string, token?: string) => string | null;
+  resolveStartSha?: (
+    workspace: string,
+    branch: string,
+    token?: string,
+  ) => RemoteBranchState;
 }
 
 interface BashOutcome {
@@ -410,21 +419,29 @@ export class OpenHandsHarness implements Harness {
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
     const requireCommit = ctx.run.stage === 'IMPLEMENT';
     let startSha: string | null = null;
-    const resolveStartSha =
-      this.options.resolveStartSha ??
-      ((workspace: string, worker: string, token?: string) =>
-        remoteBranchSha(workspace, worker, token) ?? currentSha(workspace));
-    if (requireCommit) {
-      try {
-        startSha = resolveStartSha(ctx.workspace, branch, config.githubToken);
-      } catch {
-        // Stages without a local worktree still get the sandbox base check.
-      }
-    }
 
     const emit = async (event: HarnessEvent) => {
       await ctx.emit({ ...event, payload: { ...event.payload, harness: 'openhands' } });
     };
+
+    if (requireCommit) {
+      const resolveStartSha =
+        this.options.resolveStartSha ??
+        ((workspace: string, worker: string, token?: string) =>
+          remoteBranchState(workspace, worker, token));
+      try {
+        const start = resolveStartSha(ctx.workspace, branch, config.githubToken);
+        if (start.state === 'error') {
+          const message =
+            'The remote worker branch could not be read before the run; refusing to trust a reused branch.';
+          await emit({ type: 'error', title: 'OpenHands failed', detail: message });
+          return failed(message);
+        }
+        startSha = start.state === 'present' ? start.sha : currentSha(ctx.workspace);
+      } catch {
+        // A missing local worktree still gets the sandbox base check.
+      }
+    }
 
     const deadline = startedAt + maxDurationMs;
     const ensureBudget = (): number => {
@@ -638,8 +655,12 @@ export class OpenHandsHarness implements Harness {
       forgePr = null;
     }
 
+    const commitFailure =
+      requireCommit && (!hasNewCommit || commitSha === '' || !changedSinceStart);
+    const diffFailure = requireCommit && !commitFailure && diffText.trim() === '';
+
     let adoptedRemote = false;
-    if (requireCommit) {
+    if (requireCommit && !commitFailure && !diffFailure) {
       const adopt =
         this.options.adoptRemoteBranch ??
         ((workspace: string, worker: string, token?: string) =>
@@ -694,7 +715,7 @@ export class OpenHandsHarness implements Harness {
       mime: 'text/plain',
     };
 
-    if (requireCommit && (!hasNewCommit || commitSha === '' || !changedSinceStart)) {
+    if (commitFailure) {
       const message = changedSinceStart
         ? 'The OpenHands IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.'
         : 'The OpenHands IMPLEMENT run left HEAD at its starting commit; a new commit is required.';
@@ -702,7 +723,7 @@ export class OpenHandsHarness implements Harness {
       return { ...failed(message), artifacts: [logArtifact] };
     }
 
-    if (requireCommit && diffText.trim() === '') {
+    if (diffFailure) {
       const message = 'The OpenHands IMPLEMENT run produced no diff against the base branch.';
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };

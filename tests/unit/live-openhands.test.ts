@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { RemoteBranchState } from '../../src/core/git';
 import {
   OpenHandsHarness,
   type OpenHandsConfig,
@@ -209,7 +210,7 @@ function harness(options: OpenHandsHarnessOptions = {}) {
     pollIntervalMs: 1,
     sleep: async () => {},
     adoptRemoteBranch: () => COMMIT,
-    resolveStartSha: () => null,
+    resolveStartSha: (): RemoteBranchState => ({ state: 'present', sha: 'e'.repeat(40) }),
     ...options,
   });
 }
@@ -614,6 +615,17 @@ describe('openhands harness', () => {
     expect(result.error).toContain('did not push its commit');
   });
 
+  it('fails an IMPLEMENT run when the remote branch cannot be read', async () => {
+    stubFetch([]);
+
+    const result = await harness({
+      resolveStartSha: (): RemoteBranchState => ({ state: 'error' }),
+    }).run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('could not be read');
+  });
+
   it('fails an IMPLEMENT run that leaves HEAD at the starting commit', async () => {
     const startSha = 'c'.repeat(40);
     stubFetch([
@@ -628,7 +640,9 @@ describe('openhands harness', () => {
       json({ items: [] }),
     ]);
 
-    const result = await harness({ resolveStartSha: () => startSha }).run(baseContext());
+    const result = await harness({
+      resolveStartSha: (): RemoteBranchState => ({ state: 'present', sha: startSha }),
+    }).run(baseContext());
 
     expect(result.status).toBe('FAILED');
     expect(result.error).toContain('starting commit');

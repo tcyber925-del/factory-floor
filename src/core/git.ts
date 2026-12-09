@@ -134,12 +134,7 @@ export function removeWorktree(repoDir: string, workspacePath: string): void {
   run(repoDir, ['worktree', 'remove', '--force', workspacePath]);
 }
 
-/**
- * Fetches one remote branch into its `origin/` ref without touching the
- * worktree. Returns false when the branch is absent or the fetch fails.
- */
-function fetchRemoteRef(workspace: string, branch: string, token?: string): boolean {
-  if (branch === '' || branch.startsWith('-')) return false;
+function gitAuthEnv(token?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   if (token) {
     const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
@@ -147,6 +142,16 @@ function fetchRemoteRef(workspace: string, branch: string, token?: string): bool
     env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraHeader';
     env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${basic}`;
   }
+  return env;
+}
+
+/**
+ * Fetches one remote branch into its `origin/` ref without touching the
+ * worktree. Returns false when the branch is absent or the fetch fails.
+ */
+function fetchRemoteRef(workspace: string, branch: string, token?: string): boolean {
+  if (branch === '' || branch.startsWith('-')) return false;
+  const env = gitAuthEnv(token);
   try {
     run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
     execFileSync(
@@ -160,17 +165,41 @@ function fetchRemoteRef(workspace: string, branch: string, token?: string): bool
   }
 }
 
-/** The remote tip of `branch`, or null when it does not exist. */
-export function remoteBranchSha(
+export type RemoteBranchState =
+  | { state: 'present'; sha: string }
+  | { state: 'absent' }
+  | { state: 'error' };
+
+/**
+ * Reads the remote worker branch before a run. `absent` is a first run;
+ * `error` means the remote could not be read and a reused branch cannot be
+ * trusted.
+ */
+export function remoteBranchState(
   workspace: string,
   branch: string,
   token?: string,
-): string | null {
-  if (!fetchRemoteRef(workspace, branch, token)) return null;
+): RemoteBranchState {
+  if (branch === '' || branch.startsWith('-')) return { state: 'error' };
+  const env = gitAuthEnv(token);
   try {
-    return run(workspace, ['rev-parse', `origin/${branch}`]).trim();
+    run(workspace, ['check-ref-format', `refs/heads/${branch}`]);
+    const listed = execFileSync(
+      'git',
+      ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`],
+      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 120_000 },
+    ).trim();
+    if (listed === '') return { state: 'absent' };
+    const sha = listed.split(/\s+/)[0] ?? '';
+    if (!/^[0-9a-f]{40}$/.test(sha)) return { state: 'error' };
+    execFileSync(
+      'git',
+      ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+      { cwd: workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 120_000 },
+    );
+    return { state: 'present', sha };
   } catch {
-    return null;
+    return { state: 'error' };
   }
 }
 

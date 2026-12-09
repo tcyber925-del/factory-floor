@@ -11,7 +11,7 @@ import {
   diffAgainstBase,
   fetchRemoteBranch,
   mergeBranch,
-  remoteBranchSha,
+  remoteBranchState,
   removeWorktree,
   worktreeList,
 } from '../../src/core/git';
@@ -100,7 +100,11 @@ describe('git workspace layer', () => {
     const workspace = join(root, 'workspaces', 'remote');
     createWorktree(repo, workspace, 'factory/local', 'main');
     const localSha = currentSha(workspace);
-    expect(remoteBranchSha(workspace, 'factory/remote')).toBe(remoteSha);
+    expect(remoteBranchState(workspace, 'factory/remote')).toEqual({
+      state: 'present',
+      sha: remoteSha,
+    });
+    expect(remoteBranchState(workspace, 'factory/missing')).toEqual({ state: 'absent' });
     expect(currentSha(workspace)).toBe(localSha);
     expect(fetchRemoteBranch(workspace, 'factory/remote')).toBe(true);
     expect(currentSha(workspace)).toBe(remoteSha);
