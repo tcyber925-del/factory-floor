@@ -301,7 +301,7 @@ describe('openForgePr', () => {
     }
   });
 
-  it('falls back to the first match when no open PR is returned', async () => {
+  it('does not adopt a closed PR when no open candidate exists', async () => {
     const server = await stubServer((request, response) => {
       if (request.method === 'POST') {
         response.writeHead(422, { 'content-type': 'application/json' });
@@ -323,7 +323,71 @@ describe('openForgePr', () => {
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
         JSON.stringify([
-          { number: 4, html_url: 'https://github.com/acme/payments/pull/4', state: 'closed' },
+          {
+            number: 4,
+            html_url: 'https://github.com/acme/payments/pull/4',
+            state: 'closed',
+            draft: false,
+          },
+        ]),
+      );
+    });
+    try {
+      await expect(
+        openForgePr({
+          owner: 'acme',
+          repo: 'payments',
+          branch: 'feature',
+          baseBranch: 'main',
+          title: 'Add refunds',
+          body: '',
+          draft: true,
+          token: 'ghp-test',
+          baseUrl: server.baseUrl,
+        }),
+      ).rejects.toThrow(/422.*Validation Failed/);
+      expect(server.requests.map((request) => request.method)).toEqual(['POST', 'GET']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('skips a wrong-base 422 candidate and adopts the matching one', async () => {
+    const server = await stubServer((request, response) => {
+      if (request.method === 'POST') {
+        response.writeHead(422, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                code: 'custom',
+                field: 'head',
+                message: 'A pull request already exists for acme:feature.',
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify([
+          {
+            number: 4,
+            html_url: 'https://github.com/acme/payments/pull/4',
+            state: 'open',
+            base: { ref: 'develop' },
+            draft: true,
+          },
+          {
+            number: 5,
+            html_url: 'https://github.com/acme/payments/pull/5',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: true,
+          },
         ]),
       );
     });
@@ -340,8 +404,69 @@ describe('openForgePr', () => {
         baseUrl: server.baseUrl,
       });
 
-      expect(opened).toEqual({ number: 4, url: 'https://github.com/acme/payments/pull/4' });
+      expect(opened).toEqual({
+        number: 5,
+        url: 'https://github.com/acme/payments/pull/5',
+        draft: true,
+        adopted: true,
+      });
       expect(server.requests.map((request) => request.method)).toEqual(['POST', 'GET']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('adopts a 422 candidate with a different draft state and reports it', async () => {
+    const server = await stubServer((request, response) => {
+      if (request.method === 'POST') {
+        response.writeHead(422, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                code: 'custom',
+                field: 'head',
+                message: 'A pull request already exists for acme:feature.',
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify([
+          {
+            number: 4,
+            html_url: 'https://github.com/acme/payments/pull/4',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: false,
+          },
+        ]),
+      );
+    });
+    try {
+      const opened = await openForgePr({
+        owner: 'acme',
+        repo: 'payments',
+        branch: 'feature',
+        baseBranch: 'main',
+        title: 'Add refunds',
+        body: '',
+        draft: true,
+        token: 'ghp-test',
+        baseUrl: server.baseUrl,
+      });
+
+      expect(opened).toEqual({
+        number: 4,
+        url: 'https://github.com/acme/payments/pull/4',
+        draft: false,
+        adopted: true,
+      });
     } finally {
       await server.close();
     }
@@ -495,6 +620,7 @@ describe('openPr', () => {
         workItemId: item.id,
         url: 'https://github.com/acme/payments/pull/16',
         number: 16,
+        draft: false,
       },
       { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
     );
@@ -985,7 +1111,12 @@ describe('openPr', () => {
         new Response(
           JSON.stringify([
             { number: 8, html_url: 'https://github.com/acme/payments/pull/8', state: 'closed' },
-            { number: 9, html_url: 'https://github.com/acme/payments/pull/9', state: 'open' },
+            {
+              number: 9,
+              html_url: 'https://github.com/acme/payments/pull/9',
+              state: 'open',
+              base: { ref: 'main' },
+            },
           ]),
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),
@@ -1014,13 +1145,102 @@ describe('openPr', () => {
     expect(pr.number).toBe(9);
     expect(pr.url).toBe('https://github.com/acme/payments/pull/9');
     expect(pr.status).toBe('DRAFT');
+    expect(JSON.stringify(pr.checks)).toContain('adopted #9');
     const forgeAudit = db
       .select()
       .from(auditLog)
       .all()
       .filter((row) => row.action === 'pull_request.forge_opened');
     expect(forgeAudit).toHaveLength(1);
-    expect(JSON.parse(forgeAudit[0]!.detail!)).toMatchObject({ number: 9, forgeNumber: 9 });
+    expect(JSON.parse(forgeAudit[0]!.detail!)).toMatchObject({
+      number: 9,
+      forgeNumber: 9,
+      adopted: true,
+    });
+    sqlite.close();
+  });
+
+  it('reconciles a retry that adopts a draft PR back to DRAFT', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const failed = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      {
+        liveMode: true,
+        githubToken: 'ghp-test',
+        repoDir: join(tempDir('wf-forge-missing-'), 'gone'),
+      },
+    );
+    expect(failed.status).toBe('DRAFT');
+    expect(failed.url).toBeNull();
+
+    const fetchStub = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                code: 'custom',
+                field: 'head',
+                message: 'A pull request already exists for acme:feature.',
+              },
+            ],
+          }),
+          { status: 422, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              number: 9,
+              html_url: 'https://github.com/acme/payments/pull/9',
+              state: 'open',
+              base: { ref: 'main' },
+              draft: true,
+            },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchStub);
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    const post = fetchStub.mock.calls[0]![1] as { body?: string };
+    expect(JSON.parse(post.body ?? '{}').draft).toBe(false);
+    expect(pr.number).toBe(9);
+    expect(pr.url).toBe('https://github.com/acme/payments/pull/9');
+    expect(pr.status).toBe('DRAFT');
+    const forgeAudit = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'pull_request.forge_opened');
+    expect(JSON.parse(forgeAudit[0]!.detail!)).toMatchObject({
+      from: 'OPEN',
+      to: 'DRAFT',
+      adopted: true,
+    });
     sqlite.close();
   });
 

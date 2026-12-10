@@ -71,7 +71,7 @@ describe('docs/LIVE_MODE_ACCEPTANCE.md', () => {
   });
 
   it('does not leave a placeholder where a measurement belongs', () => {
-    expect(record).not.toMatch(/\b(?:pending|tbd|(?<!pm-pilot-)todo)\b/i);
+    expect(record.replaceAll('pm-pilot-todo', '')).not.toMatch(/\b(?:pending|tbd|todo)\b/i);
   });
 
   it('cites only repository paths that exist', () => {

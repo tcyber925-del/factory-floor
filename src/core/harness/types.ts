@@ -39,6 +39,8 @@ export interface PullRequestInput {
   /** Set when the harness already opened the forge PR, so the local row can adopt it. */
   url?: string | null;
   number?: number | null;
+  /** Provider draft state; omit it when the provider did not report one. */
+  draft?: boolean;
 }
 
 export interface HarnessContext {

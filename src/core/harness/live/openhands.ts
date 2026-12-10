@@ -207,11 +207,19 @@ function isTestCommand(command: string): boolean {
 
 function textContent(value: unknown): string {
   if (typeof value === 'string') return value;
+  if (isRecord(value)) return textField(value, 'text') ?? '';
   if (!Array.isArray(value)) return '';
   return value
     .map((part) => (isRecord(part) ? textField(part, 'text') : typeof part === 'string' ? part : null))
     .filter((text): text is string => text !== null && text !== '')
     .join('\n');
+}
+
+function pullRequestNumber(url: string): number | null {
+  const match = /\/pull\/(\d+)(?:$|[/?#])/.exec(url);
+  if (!match) return null;
+  const [, digits] = match;
+  return digits ? Number.parseInt(digits, 10) : null;
 }
 
 function lastCommandOutput(events: JsonRecord[]): string | null {
@@ -230,11 +238,13 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
     const event = events[index];
     if (!event) continue;
     const observation = isRecord(event.observation) ? event.observation : event;
-    const stdout = textContent(observation.stdout) || textContent(observation.output);
-    const stderr = textContent(observation.stderr);
     const contentText = textContent(observation.content);
-    const output = stdout.trim() === '' ? contentText : stdout;
-    if (output === '' && stderr === '') continue;
+    const legacyStdout = textContent(observation.stdout);
+    const legacyOutput =
+      legacyStdout.trim() === '' ? textContent(observation.output) : legacyStdout;
+    const stderr = textContent(observation.stderr);
+    const output = contentText.trim() === '' ? legacyOutput : contentText;
+    if (output.trim() === '' && stderr.trim() === '') continue;
     const actionId = textField(event, 'action_id');
     const toolCallId = textField(event, 'tool_call_id');
     const action =
@@ -783,19 +793,62 @@ export class OpenHandsHarness implements Harness {
       if (worktreeDiff.exitCode === 0) diffText = worktreeDiff.stdout;
     }
 
-    let forgePr: { url: string; number: number | null } | null = null;
+    let forgePr: { url: string; number: number; draft?: boolean } | null = null;
+    let forgePrNote = '';
     try {
       const prList = await bash(
-        `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number 2>/dev/null || true`,
+        `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number,isDraft,baseRefName 2>/dev/null || true`,
       );
       const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
-      const first = Array.isArray(parsed) ? parsed[0] : undefined;
-      if (isRecord(first)) {
-        const url = textField(first, 'url');
-        if (url) forgePr = { url, number: numberField(first, 'number') };
+      const candidates = Array.isArray(parsed) ? parsed : [];
+      const ignoredBase: string[] = [];
+      const ignoredNumber: string[] = [];
+      const ignoredRepository: string[] = [];
+      const expectedUrlPrefix = `https://github.com/${repository}/pull/`.toLowerCase();
+      for (const candidate of candidates) {
+        if (!isRecord(candidate)) continue;
+        const url = textField(candidate, 'url');
+        if (!url) continue;
+        if (!url.toLowerCase().startsWith(expectedUrlPrefix)) {
+          ignoredRepository.push(url);
+          continue;
+        }
+        const fieldNumber = numberField(candidate, 'number');
+        const urlNumber = pullRequestNumber(url);
+        const number =
+          fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0
+            ? fieldNumber
+            : urlNumber !== null && Number.isInteger(urlNumber) && urlNumber > 0
+              ? urlNumber
+              : null;
+        const baseRef = textField(candidate, 'baseRefName');
+        if (baseRef !== undefined && baseRef !== baseBranch) {
+          ignoredBase.push(`${url} because its base is ${baseRef}, not ${baseBranch}`);
+          continue;
+        }
+        if (number === null) {
+          ignoredNumber.push(url);
+          continue;
+        }
+        forgePr = {
+          url,
+          number,
+          ...(typeof candidate.isDraft === 'boolean' ? { draft: candidate.isDraft } : {}),
+        };
+        break;
+      }
+      const ignored = [
+        ...ignoredRepository.map(
+          (url) => `ignored ${url} because it is not a ${repository} pull request`,
+        ),
+        ...ignoredBase.map((entry) => `ignored ${entry}`),
+        ...ignoredNumber.map((url) => `ignored ${url} because its number could not be read`),
+      ];
+      if (!forgePr && ignored.length > 0) {
+        forgePrNote = `pull request: ${ignored.join('; ')}`;
       }
     } catch {
-      forgePr = null;
+      forgePrNote = 'pull request: could not be read';
     }
 
     const commitFailure =
@@ -890,6 +943,7 @@ export class OpenHandsHarness implements Harness {
       `execution_status: ${executionStatus === '' ? 'unknown' : executionStatus}`,
       `commit: ${commitSha === '' ? 'none' : commitSha}`,
       `pull request: ${forgePr?.url ?? 'none'}`,
+      ...(forgePrNote ? [forgePrNote] : []),
       ...(requireCommit
         ? [`remote branch: ${adoptedRemote ? 'adopted' : 'not adopted'}`]
         : []),
@@ -962,7 +1016,9 @@ export class OpenHandsHarness implements Harness {
           body: redact(
             [
               `OpenHands conversation: ${conversationId}`,
-              forgePr ? `Pull request opened in the sandbox: ${forgePr.url}` : '',
+              forgePr
+                ? `Pull request opened in the sandbox: ${forgePr.url}${forgePr.draft ? ' (draft)' : ''}`
+                : '',
             ]
               .filter((line) => line !== '')
               .join('\n'),
@@ -972,11 +1028,14 @@ export class OpenHandsHarness implements Harness {
           baseBranch,
           url: forgePr?.url ?? null,
           number: forgePr?.number ?? null,
+          draft: forgePr?.draft,
         }
       : undefined;
 
     const summary = redact(
-      `OpenHands conversation ${conversationId} finished${forgePr ? ` and opened ${forgePr.url}` : ''}.`,
+      `OpenHands conversation ${conversationId} finished${
+        forgePr ? ` and opened ${forgePr.url}${forgePr.draft ? ' (draft)' : ''}` : ''
+      }.`,
       secrets,
     );
     await emit({ type: 'message', title: 'OpenHands conversation finished' });

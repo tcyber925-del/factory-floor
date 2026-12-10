@@ -18,7 +18,7 @@ import { writeAudit } from './audit';
 import { assertPushableBranch, canonicalGithubRemote, pushBranch } from './git';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
-import { forgePrEnabled, openForgePr } from './live/forge';
+import { forgePrEnabled, openForgePr, type ForgePr } from './live/forge';
 import { redact } from './live/http';
 import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
 import type { EventPublisher } from './work-items';
@@ -143,6 +143,8 @@ export interface OpenLocalPrInput {
   /** Existing forge PR opened by a live harness; the local row adopts it. */
   url?: string | null;
   number?: number | null;
+  /** True when the adopted PR is a draft; the local row stays DRAFT. */
+  draft?: boolean;
 }
 
 function nextPrNumber(
@@ -188,8 +190,12 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         .all();
       const number = nextPrNumber(siblings, existing.id, input.number, existing.number);
       const status = input.url
-        ? 'OPEN'
-        : existing.status === 'DRAFT'
+        ? input.draft === true
+          ? 'DRAFT'
+          : input.draft === false
+            ? 'OPEN'
+            : existing.status
+        : existing.status === 'DRAFT' && existing.url === null
           ? 'OPEN'
           : existing.status;
       const checks = input.url
@@ -229,7 +235,9 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           previousNumber: existing.number,
           from: existing.status,
           to: status,
+          draft: input.draft ?? null,
           url: input.url ?? existing.url,
+          forgeNumber: input.number ?? null,
           runId: input.runId ?? existing.runId,
         },
       });
@@ -253,6 +261,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
       .all();
     const maxNumber = siblings.reduce((max, row) => Math.max(max, row.number), 0);
     const number = nextPrNumber(siblings, null, input.number, maxNumber + 1);
+    const status = input.url && input.draft === false ? 'OPEN' : 'DRAFT';
     tx.insert(pullRequests)
       .values({
         id,
@@ -266,8 +275,17 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         body: input.body ?? '',
         branch: input.branch,
         baseBranch: input.baseBranch,
-        status: input.url ? 'OPEN' : 'DRAFT',
+        status,
         url: input.url ?? null,
+        checks: input.url
+          ? JSON.stringify([
+              {
+                name: 'forge',
+                status: 'success',
+                summary: `adopted #${input.number ?? number}`,
+              },
+            ])
+          : '[]',
         authorType: input.authorType ?? 'AGENT',
         diff: input.diff ?? '',
         additions: input.additions ?? 0,
@@ -287,6 +305,8 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         url: input.url ?? null,
         forgeNumber: input.number ?? null,
         branch: input.branch,
+        status,
+        draft: input.url ? (input.draft ?? null) : null,
       },
     });
   });
@@ -426,7 +446,7 @@ async function publishForgePrInner(
     };
   }
 
-  let opened: { number: number; url: string };
+  let opened: ForgePr;
   try {
     opened = await openForgePr({
       owner: repository.owner,
@@ -502,7 +522,7 @@ function recordForgeSuccess(
   db: Db,
   events: EventPublisher,
   pr: PullRequestDto,
-  opened: { number: number; url: string },
+  opened: ForgePr,
 ): PullRequestDto {
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
@@ -518,13 +538,21 @@ function recordForgeSuccess(
     // number rather than thrown; the audit keeps the provider's own number.
     let number = opened.number;
     while (taken.has(number)) number += 1;
+    const from = row?.status ?? null;
+    const status =
+      opened.draft === true ? 'DRAFT' : opened.draft === false ? 'OPEN' : undefined;
     tx.update(pullRequests)
       .set({
         number,
         url: opened.url,
+        ...(status ? { status } : {}),
         checks: JSON.stringify([
           ...checks,
-          { name: 'forge', status: 'success', summary: `opened #${opened.number}` },
+          {
+            name: 'forge',
+            status: 'success',
+            summary: `${opened.adopted ? 'adopted' : 'opened'} #${opened.number}`,
+          },
         ]),
       })
       .where(eq(pullRequests.id, pr.id))
@@ -540,6 +568,10 @@ function recordForgeSuccess(
         number,
         forgeNumber: opened.number,
         url: opened.url,
+        draft: opened.draft ?? null,
+        adopted: opened.adopted === true,
+        from,
+        to: status ?? from,
       },
     });
   });

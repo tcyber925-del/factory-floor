@@ -48,12 +48,18 @@ export interface OpenForgePrInput {
 export interface ForgePr {
   number: number;
   url: string;
+  /** Provider draft state when a 422 lookup supplied it. */
+  draft?: boolean | null;
+  /** True when the 422 fallback adopted an existing PR. */
+  adopted?: boolean;
 }
 
 interface PullRequestResponse {
   number?: unknown;
   html_url?: unknown;
   state?: unknown;
+  base?: { ref?: unknown };
+  draft?: unknown;
 }
 
 interface GithubErrorResponse {
@@ -176,25 +182,41 @@ async function findExistingForgePr(
   if (response.status < 200 || response.status >= 300) return null;
   const payload = readJson<unknown>(response.body);
   if (!Array.isArray(payload)) return null;
-  const candidates = payload
+  // Only an open PR can be the one that caused "already exists"; a closed
+  // same-head PR is not a recovery target, even though the error can mention it.
+  const chosen = payload
     .map(toForgePr)
-    .filter((pr): pr is ForgePrCandidate => pr !== null);
-  // The head filter can return closed PRs from earlier branches. Prefer an
-  // open one, then fall back to any match.
-  const chosen = candidates.find((pr) => pr.state === 'open') ?? candidates[0];
-  return chosen ? { number: chosen.number, url: chosen.url } : null;
+    .filter((pr): pr is ForgePrCandidate => pr !== null)
+    .find(
+      (pr) => pr.state === 'open' && pr.baseRef === input.baseBranch,
+    );
+  if (!chosen) return null;
+  return {
+    number: chosen.number,
+    url: chosen.url,
+    ...(chosen.draft === null ? {} : { draft: chosen.draft }),
+    adopted: true,
+  };
 }
 
 interface ForgePrCandidate extends ForgePr {
   state: string | null;
+  baseRef: string | null;
+  draft: boolean | null;
 }
 
 function toForgePr(value: unknown): ForgePrCandidate | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { number, html_url: url, state } = value as Partial<PullRequestResponse>;
+  const { number, html_url: url, state, base, draft } = value as Partial<PullRequestResponse>;
   if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return null;
   if (typeof url !== 'string' || url === '') return null;
-  return { number, url, state: typeof state === 'string' ? state : null };
+  return {
+    number,
+    url,
+    state: typeof state === 'string' ? state : null,
+    baseRef: typeof base?.ref === 'string' ? base.ref : null,
+    draft: typeof draft === 'boolean' ? draft : null,
+  };
 }
 
 /** The provider's own `message`, when the error body carries one. */
