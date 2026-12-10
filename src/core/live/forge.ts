@@ -67,6 +67,16 @@ interface GithubErrorResponse {
   errors?: unknown;
 }
 
+function githubHeaders(token: string, json = false): Record<string, string> {
+  return {
+    authorization: `Bearer ${token}`,
+    accept: 'application/vnd.github+json',
+    ...(json ? { 'content-type': 'application/json' } : {}),
+    'x-github-api-version': '2022-11-28',
+    'user-agent': 'factory-floor',
+  };
+}
+
 /**
  * Creates a pull request through the GitHub API. The caller pushes the branch
  * first, so a 422 here is a real provider rejection rather than a missing ref.
@@ -78,13 +88,7 @@ export async function openForgePr(input: OpenForgePrInput): Promise<ForgePr> {
     response = await liveRequest({
       url: `${baseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls`,
       method: 'POST',
-      headers: {
-        authorization: `Bearer ${input.token}`,
-        accept: 'application/vnd.github+json',
-        'content-type': 'application/json',
-        'x-github-api-version': '2022-11-28',
-        'user-agent': 'factory-floor',
-      },
+      headers: githubHeaders(input.token, true),
       body: JSON.stringify({
         title: input.title,
         body: input.body,
@@ -172,12 +176,7 @@ async function findExistingForgePr(
   const response = await liveRequest({
     url: `${baseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls?${query.toString()}`,
     method: 'GET',
-    headers: {
-      authorization: `Bearer ${input.token}`,
-      accept: 'application/vnd.github+json',
-      'x-github-api-version': '2022-11-28',
-      'user-agent': 'factory-floor',
-    },
+    headers: githubHeaders(input.token),
   });
   if (response.status < 200 || response.status >= 300) return null;
   const payload = readJson<unknown>(response.body);
@@ -216,6 +215,132 @@ function toForgePr(value: unknown): ForgePrCandidate | null {
     state: typeof state === 'string' ? state : null,
     baseRef: typeof base?.ref === 'string' ? base.ref : null,
     draft: typeof draft === 'boolean' ? draft : null,
+  };
+}
+
+/** A GitHub check run normalized to the stored `checks` entry shape. */
+export interface ForgeCheck {
+  /** Prefixed so a refresh can replace provider entries without touching local ones. */
+  name: string;
+  status: string | null;
+  conclusion: string | null;
+  detailsUrl: string | null;
+}
+
+export interface FetchForgeChecksInput {
+  owner: string;
+  repo: string;
+  number: number;
+  token: string;
+  /** Test seam: override the GitHub API origin. */
+  baseUrl?: string;
+}
+
+/**
+ * Resolves a pull request's head SHA and reads that commit's check runs. A
+ * non-2xx response or a payload without the fields the lookup needs fails with
+ * a redacted 502 rather than returning a partial list.
+ */
+export async function fetchForgeChecks(input: FetchForgeChecksInput): Promise<ForgeCheck[]> {
+  const baseUrl = (input.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const repoPath = `${baseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}`;
+  const headSha = await fetchHeadSha(repoPath, input);
+  return fetchCheckRuns(repoPath, headSha, input);
+}
+
+async function fetchHeadSha(repoPath: string, input: FetchForgeChecksInput): Promise<string> {
+  try {
+    const response = await liveRequest({
+      url: `${repoPath}/pulls/${input.number}`,
+      method: 'GET',
+      headers: githubHeaders(input.token),
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(
+        `GitHub rejected the pull request lookup with status ${response.status}${describeGithubError(response.body)}`,
+      );
+    }
+    const payload = readJson<unknown>(response.body);
+    if (typeof payload !== 'object' || payload === null) {
+      throw new AppError(
+        'resource_unavailable',
+        'GitHub returned an unexpected pull request payload',
+        502,
+      );
+    }
+    const sha = (payload as { head?: { sha?: unknown } }).head?.sha;
+    if (typeof sha !== 'string' || sha === '') {
+      throw new AppError(
+        'resource_unavailable',
+        'GitHub returned no pull request head SHA',
+        502,
+      );
+    }
+    return sha;
+  } catch (error) {
+    throw redactedFailure(error, input.token);
+  }
+}
+
+async function fetchCheckRuns(
+  repoPath: string,
+  headSha: string,
+  input: FetchForgeChecksInput,
+): Promise<ForgeCheck[]> {
+  try {
+    const response = await liveRequest({
+      url: `${repoPath}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100`,
+      method: 'GET',
+      headers: githubHeaders(input.token),
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(
+        `GitHub rejected the check runs lookup with status ${response.status}${describeGithubError(response.body)}`,
+      );
+    }
+    const payload = readJson<unknown>(response.body);
+    if (
+      typeof payload !== 'object' ||
+      payload === null ||
+      !Array.isArray((payload as { check_runs?: unknown }).check_runs)
+    ) {
+      throw new AppError(
+        'resource_unavailable',
+        'GitHub returned an unexpected check runs payload',
+        502,
+      );
+    }
+    return (payload as { check_runs: unknown[] }).check_runs.map(toForgeCheck);
+  } catch (error) {
+    throw redactedFailure(error, input.token);
+  }
+}
+
+function toForgeCheck(value: unknown): ForgeCheck {
+  if (typeof value !== 'object' || value === null) {
+    throw new AppError('resource_unavailable', 'GitHub returned a malformed check run', 502);
+  }
+  const {
+    name,
+    status,
+    conclusion,
+    details_url: detailsUrl,
+  } = value as {
+    name?: unknown;
+    status?: unknown;
+    conclusion?: unknown;
+    details_url?: unknown;
+  };
+  // A check run without a name cannot be stored as a named entry; inventing one
+  // would make a provider defect look like a real check.
+  if (typeof name !== 'string' || name === '') {
+    throw new AppError('resource_unavailable', 'GitHub returned a check run without a name', 502);
+  }
+  return {
+    name: `github:${name}`,
+    status: typeof status === 'string' ? status : null,
+    conclusion: typeof conclusion === 'string' ? conclusion : null,
+    detailsUrl: typeof detailsUrl === 'string' && detailsUrl !== '' ? detailsUrl : null,
   };
 }
 

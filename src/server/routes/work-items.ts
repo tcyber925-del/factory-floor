@@ -15,7 +15,7 @@ import { abortRun, buildWorkerDeps, dispatchNextRun } from '../../core/orchestra
 import { parseJson } from '../../core/json';
 import { selectSender } from '../../core/live/senders';
 import { recordOutbound } from '../../core/outbox';
-import { listPrsForWorkItem, updatePrStatus } from '../../core/pull-requests';
+import { listPrsForWorkItem, refreshForgeChecks, updatePrStatus } from '../../core/pull-requests';
 import {
   activeRunsForWorkItem,
   finishRun,
@@ -423,6 +423,25 @@ export function createWorkItemRoutes(deps: {
           }
         }
         return { workItem: getWorkItem(db, workItem.uid)?.workItem };
+      },
+    );
+
+    app.post<{ Params: { uid: string; prUid: string } }>(
+      '/api/app/work-items/:uid/pull-requests/:prUid/checks',
+      { preHandler: app.authenticate },
+      async (request) => {
+        const { user, workItem, factory } = loadVisible(request, request.params.uid);
+        requireFactoryAccess(resolveFactoryAccess(db, user.id, factory.uid), 'FACTORY_USER');
+        const pr = listPrsForWorkItem(db, workItem.id).find(
+          (row) => row.uid === request.params.prUid,
+        );
+        if (!pr) throw new AppError('resource_not_found', 'Pull request not found', 404);
+        const pullRequest = await refreshForgeChecks(db, events, pr, {
+          liveMode: config.liveMode,
+          githubToken: config.githubToken,
+          actorUserId: user.id,
+        });
+        return { pullRequest };
       },
     );
 

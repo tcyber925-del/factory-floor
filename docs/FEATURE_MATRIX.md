@@ -72,7 +72,7 @@ Status definitions, from §25:
 | Schema validation against v1alpha1 | Implemented | `src/core/definitions/schema.ts` | |
 | Definition modes (Warp-managed, GitHub-backed, live) | Partial | `src/core/definitions/apply.ts` | Only Warp-managed definitions are applied; GitHub-backed and live modes are stored but not executed. |
 | Definition API routes | Partial | `src/server/routes/definitions.ts` | Import, export, and validate live on `/api/app`; `/api/v1` exposes the factory-file schemas but no definition routes. |
-| PR checks | Partial | `src/core/pull-requests.ts` | The `checks` array is stored on the pull request and returned by the API, but no CI check is executed or polled. |
+| PR checks | Implemented | `src/core/live/forge.ts` | |
 
 ## Permissions
 

@@ -168,7 +168,9 @@ Known limits:
   `model` set.
 - Outbound senders exist for Slack and GitHub comments only; Teams, Linear, and Jira remain
   inbound-only.
-- Forge pull requests need an https GitHub clone URL; PR checks are still not polled.
+- Forge pull requests need an https GitHub clone URL. GitHub check runs are refreshed on demand
+  through `POST /api/app/work-items/:uid/pull-requests/:prUid/checks`; there is no background
+  poller.
 - Harnesses do not load user-configured MCP servers, and no token-level output is streamed to the
   UI.
 - Self-improvement analysis is still the deterministic `demo-analyzer`.
