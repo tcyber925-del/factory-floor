@@ -143,6 +143,8 @@ export interface OpenLocalPrInput {
   /** Existing forge PR opened by a live harness; the local row adopts it. */
   url?: string | null;
   number?: number | null;
+  /** True when the adopted PR is a draft; the local row stays DRAFT. */
+  draft?: boolean;
 }
 
 function nextPrNumber(
@@ -188,7 +190,9 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         .all();
       const number = nextPrNumber(siblings, existing.id, input.number, existing.number);
       const status = input.url
-        ? 'OPEN'
+        ? input.draft
+          ? 'DRAFT'
+          : 'OPEN'
         : existing.status === 'DRAFT'
           ? 'OPEN'
           : existing.status;
@@ -230,6 +234,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           from: existing.status,
           to: status,
           url: input.url ?? existing.url,
+          forgeNumber: input.number ?? null,
           runId: input.runId ?? existing.runId,
         },
       });
@@ -266,8 +271,17 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         body: input.body ?? '',
         branch: input.branch,
         baseBranch: input.baseBranch,
-        status: input.url ? 'OPEN' : 'DRAFT',
+        status: input.url ? (input.draft ? 'DRAFT' : 'OPEN') : 'DRAFT',
         url: input.url ?? null,
+        checks: input.url
+          ? JSON.stringify([
+              {
+                name: 'forge',
+                status: 'success',
+                summary: `adopted #${input.number ?? number}`,
+              },
+            ])
+          : '[]',
         authorType: input.authorType ?? 'AGENT',
         diff: input.diff ?? '',
         additions: input.additions ?? 0,

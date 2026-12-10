@@ -220,6 +220,20 @@ function harness(options: OpenHandsHarnessOptions = {}) {
 
 const WORKER_BRANCH = 'factory/abcdef12-add-a-file';
 
+function successfulRunReplies(prJson: string, events: unknown[] = []): Reply[] {
+  return [
+    ...conversationReplies(),
+    bashReply('/workspace/project\n/workspace/project/payments/\n'),
+    bashReply(`origin/main\n${BASE_SHA}\n`),
+    bashReply(' M src/added.ts\n'),
+    bashReply('1\n'),
+    bashReply(`${COMMIT}\n`),
+    bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+    bashReply(prJson),
+    json({ items: events }),
+  ];
+}
+
 function stageContext(
   stage: HarnessContext['run']['stage'],
   overrides: Partial<HarnessContext> = {},
@@ -355,7 +369,9 @@ describe('openhands harness', () => {
       bashReply('1\n'),
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
-      bashReply('[{"url":"https://github.com/acme/payments/pull/7","number":7}]'),
+      bashReply(
+        '[{"url":"https://github.com/acme/payments/pull/7","number":7,"isDraft":false,"baseRefName":"main"}]',
+      ),
       json({
         items: [
           {
@@ -366,8 +382,8 @@ describe('openhands harness', () => {
             observation: {
               command: 'npm test',
               exit_code: 0,
-              stdout: '   ',
-              content: [{ type: 'text', text: 'tests-ok' }],
+              stdout: 'legacy-output',
+              content: { type: 'text', text: 'tests-ok' },
             },
           },
         ],
@@ -390,6 +406,7 @@ describe('openhands harness', () => {
     expect(diff?.content).toContain('+export const added = 1;');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('legacy-output');
     expect(testOutput?.content).toContain('$ npm test');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('conversation: conv_1');
@@ -400,6 +417,9 @@ describe('openhands harness', () => {
       branch: WORKER_BRANCH,
       baseBranch: 'main',
       title: 'Add a file',
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+      draft: false,
     });
     expect(result.pullRequest?.body).toContain('https://github.com/acme/payments/pull/7');
 
@@ -465,8 +485,45 @@ describe('openhands harness', () => {
 
     const prList = requests[9];
     expect((prList?.body as { command?: string }).command).toContain(
-      "gh pr list --repo 'acme/payments' --head 'factory/abcdef12-add-a-file'",
+      "gh pr list --repo 'acme/payments' --head 'factory/abcdef12-add-a-file' --json url,number,isDraft,baseRefName",
     );
+  });
+
+  it('adopts a draft PR and derives a missing number from its URL', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/7","isDraft":true,"baseRefName":"main"}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest).toMatchObject({
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+      draft: true,
+    });
+    expect(result.summary).toContain('(draft)');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: https://github.com/acme/payments/pull/7');
+  });
+
+  it('does not adopt a PR opened against another base', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/7","number":7,"isDraft":false,"baseRefName":"develop"}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    expect(result.pullRequest?.number ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('ignored https://github.com/acme/payments/pull/7');
+    expect(log?.content).toContain('its base is develop, not main');
   });
 
   it('retries a transient 5xx while polling', async () => {

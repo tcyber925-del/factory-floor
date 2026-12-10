@@ -103,6 +103,11 @@ describe('pull requests', () => {
     expect(pr.status).toBe('OPEN');
     expect(pr.url).toBe('https://github.com/acme/payments/pull/16');
     expect(pr.number).toBe(16);
+    expect(pr.checks).toContainEqual({
+      name: 'forge',
+      status: 'success',
+      summary: 'adopted #16',
+    });
     const opened = db
       .select()
       .from(auditLog)
@@ -113,6 +118,31 @@ describe('pull requests', () => {
       number: 16,
       forgeNumber: 16,
       url: 'https://github.com/acme/payments/pull/16',
+    });
+    sqlite.close();
+  });
+
+  it('keeps an adopted draft PR as DRAFT', () => {
+    const { sqlite, db, events, item } = fixture();
+    const pr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: true,
+    });
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.url).toBe('https://github.com/acme/payments/pull/16');
+    expect(pr.number).toBe(16);
+    expect(pr.checks).toContainEqual({
+      name: 'forge',
+      status: 'success',
+      summary: 'adopted #16',
     });
     sqlite.close();
   });
@@ -176,6 +206,57 @@ describe('pull requests', () => {
       number: 16,
       previousNumber: 1,
       to: 'OPEN',
+      url: 'https://github.com/acme/payments/pull/16',
+    });
+    sqlite.close();
+  });
+
+  it('records the forge number when a local collision bumps the adopted number', () => {
+    const { sqlite, db, events, item } = fixture();
+    const draft = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Other PR',
+      branch: 'factory/other',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+    });
+
+    const adopted = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+    });
+
+    expect(adopted.number).toBe(17);
+    const audit = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.updated' && row.subjectId === draft.id);
+    expect(audit).toBeDefined();
+    expect(JSON.parse(audit!.detail)).toMatchObject({
+      number: 17,
+      previousNumber: 1,
+      forgeNumber: 16,
       url: 'https://github.com/acme/payments/pull/16',
     });
     sqlite.close();
