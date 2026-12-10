@@ -366,6 +366,7 @@ describe('openhands harness', () => {
             observation: {
               command: 'npm test',
               exit_code: 0,
+              stdout: '   ',
               content: [{ type: 'text', text: 'tests-ok' }],
             },
           },

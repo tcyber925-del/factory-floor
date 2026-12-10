@@ -281,7 +281,13 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
       action: 'pull_request.opened',
       subjectType: 'pull_request',
       subjectId: id,
-      detail: { uid, number, branch: input.branch },
+      detail: {
+        uid,
+        number,
+        url: input.url ?? null,
+        forgeNumber: input.number ?? null,
+        branch: input.branch,
+      },
     });
   });
   const pr = getPr(db, id)!;

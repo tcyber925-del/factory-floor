@@ -205,6 +205,15 @@ function isTestCommand(command: string): boolean {
   );
 }
 
+function textContent(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((part) => (isRecord(part) ? textField(part, 'text') : typeof part === 'string' ? part : null))
+    .filter((text): text is string => text !== null && text !== '')
+    .join('\n');
+}
+
 function lastCommandOutput(events: JsonRecord[]): string | null {
   const actionsById = new Map<string, JsonRecord>();
   const actionsByToolCall = new Map<string, JsonRecord>();
@@ -221,15 +230,10 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
     const event = events[index];
     if (!event) continue;
     const observation = isRecord(event.observation) ? event.observation : event;
-    const stdout = textField(observation, 'stdout') ?? textField(observation, 'output') ?? '';
-    const stderr = textField(observation, 'stderr') ?? '';
-    const contentText = Array.isArray(observation.content)
-      ? observation.content
-          .map((part) => (isRecord(part) ? textField(part, 'text') : null))
-          .filter((text): text is string => text !== null && text !== '')
-          .join('\n')
-      : '';
-    const output = stdout || contentText;
+    const stdout = textContent(observation.stdout) || textContent(observation.output);
+    const stderr = textContent(observation.stderr);
+    const contentText = textContent(observation.content);
+    const output = stdout.trim() === '' ? contentText : stdout;
     if (output === '' && stderr === '') continue;
     const actionId = textField(event, 'action_id');
     const toolCallId = textField(event, 'tool_call_id');
