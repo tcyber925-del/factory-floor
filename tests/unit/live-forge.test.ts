@@ -347,6 +347,116 @@ describe('openForgePr', () => {
     }
   });
 
+  it('skips a wrong-base 422 candidate and adopts the matching one', async () => {
+    const server = await stubServer((request, response) => {
+      if (request.method === 'POST') {
+        response.writeHead(422, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                code: 'custom',
+                field: 'head',
+                message: 'A pull request already exists for acme:feature.',
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify([
+          {
+            number: 4,
+            html_url: 'https://github.com/acme/payments/pull/4',
+            state: 'open',
+            base: { ref: 'develop' },
+            draft: true,
+          },
+          {
+            number: 5,
+            html_url: 'https://github.com/acme/payments/pull/5',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: true,
+          },
+        ]),
+      );
+    });
+    try {
+      const opened = await openForgePr({
+        owner: 'acme',
+        repo: 'payments',
+        branch: 'feature',
+        baseBranch: 'main',
+        title: 'Add refunds',
+        body: '',
+        draft: true,
+        token: 'ghp-test',
+        baseUrl: server.baseUrl,
+      });
+
+      expect(opened).toEqual({ number: 5, url: 'https://github.com/acme/payments/pull/5' });
+      expect(server.requests.map((request) => request.method)).toEqual(['POST', 'GET']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('does not adopt a 422 candidate with a different draft state', async () => {
+    const server = await stubServer((request, response) => {
+      if (request.method === 'POST') {
+        response.writeHead(422, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                code: 'custom',
+                field: 'head',
+                message: 'A pull request already exists for acme:feature.',
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify([
+          {
+            number: 4,
+            html_url: 'https://github.com/acme/payments/pull/4',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: false,
+          },
+        ]),
+      );
+    });
+    try {
+      await expect(
+        openForgePr({
+          owner: 'acme',
+          repo: 'payments',
+          branch: 'feature',
+          baseBranch: 'main',
+          title: 'Add refunds',
+          body: '',
+          draft: true,
+          token: 'ghp-test',
+          baseUrl: server.baseUrl,
+        }),
+      ).rejects.toThrow(/422/);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('rejects a 2xx body that is not a pull request object', async () => {
     const server = await stubServer((_request, response) => {
       response.writeHead(201, { 'content-type': 'application/json' });

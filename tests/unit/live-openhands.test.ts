@@ -526,6 +526,38 @@ describe('openhands harness', () => {
     expect(log?.content).toContain('its base is develop, not main');
   });
 
+  it('adopts a PR when baseRefName is absent', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/7","number":7}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest).toMatchObject({
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+    });
+  });
+
+  it('skips a wrong-base candidate and adopts the next matching PR', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/6","number":6,"isDraft":false,"baseRefName":"develop"},{"url":"https://github.com/acme/payments/pull/7","number":7,"isDraft":false,"baseRefName":"main"}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest).toMatchObject({
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+    });
+  });
+
   it('retries a transient 5xx while polling', async () => {
     const [create, ...rest] = conversationReplies();
     stubFetch([

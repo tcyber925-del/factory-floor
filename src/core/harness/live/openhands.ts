@@ -217,7 +217,9 @@ function textContent(value: unknown): string {
 
 function pullRequestNumber(url: string): number | null {
   const match = /\/pull\/(\d+)(?:$|[/?#])/.exec(url);
-  return match ? Number.parseInt(match[1]!, 10) : null;
+  if (!match) return null;
+  const [, digits] = match;
+  return digits ? Number.parseInt(digits, 10) : null;
 }
 
 function lastCommandOutput(events: JsonRecord[]): string | null {
@@ -796,21 +798,30 @@ export class OpenHandsHarness implements Harness {
         `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number,isDraft,baseRefName 2>/dev/null || true`,
       );
       const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
-      const first = Array.isArray(parsed) ? parsed[0] : undefined;
-      if (isRecord(first)) {
-        const url = textField(first, 'url');
-        const number = numberField(first, 'number') ?? (url ? pullRequestNumber(url) : null);
-        const baseRef = textField(first, 'baseRefName');
-        const draft = first.isDraft === true;
-        if (!url) {
-          forgePrNote = 'pull request: ignored because gh returned no URL';
-        } else if (baseRef !== null && baseRef !== baseBranch) {
-          forgePrNote = `pull request: ignored ${url} because its base is ${baseRef}, not ${baseBranch}`;
-        } else if (number === null) {
-          forgePrNote = `pull request: ignored ${url} because its number could not be read`;
-        } else {
-          forgePr = { url, number, draft };
+      const candidates = Array.isArray(parsed) ? parsed : [];
+      let ignoredBase: string | null = null;
+      let ignoredNumber: string | null = null;
+      for (const candidate of candidates) {
+        if (!isRecord(candidate)) continue;
+        const url = textField(candidate, 'url');
+        if (!url) continue;
+        const number = numberField(candidate, 'number') ?? pullRequestNumber(url);
+        const baseRef = textField(candidate, 'baseRefName');
+        if (baseRef !== undefined && baseRef !== baseBranch) {
+          ignoredBase ??= `${url} because its base is ${baseRef}, not ${baseBranch}`;
+          continue;
         }
+        if (number === null) {
+          ignoredNumber ??= url;
+          continue;
+        }
+        forgePr = { url, number, draft: candidate.isDraft === true };
+        break;
+      }
+      if (!forgePr && ignoredBase) {
+        forgePrNote = `pull request: ignored ${ignoredBase}`;
+      } else if (!forgePr && ignoredNumber) {
+        forgePrNote = `pull request: ignored ${ignoredNumber} because its number could not be read`;
       }
     } catch {
       forgePr = null;
