@@ -588,7 +588,7 @@ async function finalizeSuccessfulRun(
         authorType: 'AGENT',
         url: result.pullRequest.url ?? null,
         number: result.pullRequest.number ?? null,
-        draft: result.pullRequest.draft ?? false,
+        draft: result.pullRequest.draft,
       },
       {
         liveMode: deps.config?.liveMode ?? deps.liveMode === true,

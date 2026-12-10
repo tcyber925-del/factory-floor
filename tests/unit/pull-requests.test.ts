@@ -99,6 +99,7 @@ describe('pull requests', () => {
       baseBranch: 'main',
       url: 'https://github.com/acme/payments/pull/16',
       number: 16,
+      draft: false,
     });
     expect(pr.status).toBe('OPEN');
     expect(pr.url).toBe('https://github.com/acme/payments/pull/16');
@@ -152,6 +153,30 @@ describe('pull requests', () => {
       .all()
       .find((row) => row.action === 'pull_request.opened' && row.subjectId === pr.id);
     expect(JSON.parse(opened!.detail)).toMatchObject({ status: 'DRAFT', draft: true });
+    sqlite.close();
+  });
+
+  it('keeps an adopted PR with an unknown draft state as DRAFT', () => {
+    const { sqlite, db, events, item } = fixture();
+    const pr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+    });
+
+    expect(pr.status).toBe('DRAFT');
+    const opened = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.opened' && row.subjectId === pr.id);
+    expect(JSON.parse(opened!.detail)).toMatchObject({ status: 'DRAFT', draft: null });
     sqlite.close();
   });
 

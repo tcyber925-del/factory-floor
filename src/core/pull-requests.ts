@@ -18,7 +18,7 @@ import { writeAudit } from './audit';
 import { assertPushableBranch, canonicalGithubRemote, pushBranch } from './git';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
-import { forgePrEnabled, openForgePr } from './live/forge';
+import { forgePrEnabled, openForgePr, type ForgePr } from './live/forge';
 import { redact } from './live/http';
 import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
 import type { EventPublisher } from './work-items';
@@ -233,6 +233,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           previousNumber: existing.number,
           from: existing.status,
           to: status,
+          draft: input.draft ?? null,
           url: input.url ?? existing.url,
           forgeNumber: input.number ?? null,
           runId: input.runId ?? existing.runId,
@@ -258,7 +259,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
       .all();
     const maxNumber = siblings.reduce((max, row) => Math.max(max, row.number), 0);
     const number = nextPrNumber(siblings, null, input.number, maxNumber + 1);
-    const status = input.url ? (input.draft ? 'DRAFT' : 'OPEN') : 'DRAFT';
+    const status = input.url && input.draft === false ? 'OPEN' : 'DRAFT';
     tx.insert(pullRequests)
       .values({
         id,
@@ -303,7 +304,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         forgeNumber: input.number ?? null,
         branch: input.branch,
         status,
-        draft: input.url ? input.draft === true : null,
+        draft: input.url ? (input.draft ?? null) : null,
       },
     });
   });
@@ -443,7 +444,7 @@ async function publishForgePrInner(
     };
   }
 
-  let opened: { number: number; url: string };
+  let opened: ForgePr;
   try {
     opened = await openForgePr({
       owner: repository.owner,

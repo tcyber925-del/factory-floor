@@ -188,9 +188,7 @@ async function findExistingForgePr(
     .map(toForgePr)
     .filter((pr): pr is ForgePrCandidate => pr !== null)
     .find(
-      (pr) =>
-        pr.state === 'open' &&
-        (pr.baseRef === null || pr.baseRef === input.baseBranch),
+      (pr) => pr.state === 'open' && pr.baseRef === input.baseBranch,
     );
   if (!chosen) return null;
   return {

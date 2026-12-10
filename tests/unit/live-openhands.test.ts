@@ -521,6 +521,36 @@ describe('openhands harness', () => {
     expect(log?.content).toContain('test output: no command output was found');
   });
 
+  it('falls back from whitespace stdout to legacy output', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/7","number":7,"isDraft":false,"baseRefName":"main"}]',
+        [
+          {
+            id: 'obs_legacy',
+            kind: 'ObservationEvent',
+            tool_name: 'terminal',
+            tool_call_id: 'tc_legacy',
+            observation: {
+              command: 'npm test',
+              exit_code: 0,
+              stdout: '   ',
+              output: 'real test output',
+              stderr: '',
+              content: '',
+            },
+          },
+        ],
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('real test output');
+  });
+
   it('adopts a draft PR and derives a missing number from its URL', async () => {
     stubFetch(
       successfulRunReplies(
@@ -588,6 +618,20 @@ describe('openhands harness', () => {
       url: 'https://github.com/acme/payments/pull/7',
       number: 7,
     });
+  });
+
+  it('adopts a PR URL whose owner and repository casing differs', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/ACME/Payments/pull/7","number":7,"isDraft":false,"baseRefName":"main"}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest?.number).toBe(7);
+    expect(result.pullRequest?.url).toBe('https://github.com/ACME/Payments/pull/7');
   });
 
   it('does not adopt a PR from another repository', async () => {

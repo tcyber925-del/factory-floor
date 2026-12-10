@@ -620,6 +620,7 @@ describe('openPr', () => {
         workItemId: item.id,
         url: 'https://github.com/acme/payments/pull/16',
         number: 16,
+        draft: false,
       },
       { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
     );
@@ -1110,7 +1111,12 @@ describe('openPr', () => {
         new Response(
           JSON.stringify([
             { number: 8, html_url: 'https://github.com/acme/payments/pull/8', state: 'closed' },
-            { number: 9, html_url: 'https://github.com/acme/payments/pull/9', state: 'open' },
+            {
+              number: 9,
+              html_url: 'https://github.com/acme/payments/pull/9',
+              state: 'open',
+              base: { ref: 'main' },
+            },
           ]),
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),

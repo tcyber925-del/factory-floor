@@ -239,7 +239,9 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
     if (!event) continue;
     const observation = isRecord(event.observation) ? event.observation : event;
     const contentText = textContent(observation.content);
-    const legacyOutput = textContent(observation.stdout) || textContent(observation.output);
+    const legacyStdout = textContent(observation.stdout);
+    const legacyOutput =
+      legacyStdout.trim() === '' ? textContent(observation.output) : legacyStdout;
     const stderr = textContent(observation.stderr);
     const output = contentText.trim() === '' ? legacyOutput : contentText;
     if (output.trim() === '' && stderr.trim() === '') continue;
@@ -802,12 +804,12 @@ export class OpenHandsHarness implements Harness {
       const ignoredBase: string[] = [];
       const ignoredNumber: string[] = [];
       const ignoredRepository: string[] = [];
-      const expectedUrlPrefix = `https://github.com/${repository}/pull/`;
+      const expectedUrlPrefix = `https://github.com/${repository}/pull/`.toLowerCase();
       for (const candidate of candidates) {
         if (!isRecord(candidate)) continue;
         const url = textField(candidate, 'url');
         if (!url) continue;
-        if (!url.startsWith(expectedUrlPrefix)) {
+        if (!url.toLowerCase().startsWith(expectedUrlPrefix)) {
           ignoredRepository.push(url);
           continue;
         }
