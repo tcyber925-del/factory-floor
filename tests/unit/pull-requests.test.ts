@@ -177,6 +177,19 @@ describe('pull requests', () => {
       .all()
       .find((row) => row.action === 'pull_request.opened' && row.subjectId === pr.id);
     expect(JSON.parse(opened!.detail)).toMatchObject({ status: 'DRAFT', draft: null });
+
+    const retried = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+    });
+    expect(retried.status).toBe('DRAFT');
     sqlite.close();
   });
 
@@ -239,6 +252,7 @@ describe('pull requests', () => {
       baseBranch: 'main',
       url: 'https://github.com/acme/payments/pull/16',
       number: 16,
+      draft: false,
     });
 
     expect(adopted.id).toBe(draft.id);

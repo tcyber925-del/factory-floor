@@ -190,9 +190,11 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         .all();
       const number = nextPrNumber(siblings, existing.id, input.number, existing.number);
       const status = input.url
-        ? input.draft
+        ? input.draft === true
           ? 'DRAFT'
-          : 'OPEN'
+          : input.draft === false
+            ? 'OPEN'
+            : existing.status
         : existing.status === 'DRAFT' && existing.url === null
           ? 'OPEN'
           : existing.status;
@@ -520,7 +522,7 @@ function recordForgeSuccess(
   db: Db,
   events: EventPublisher,
   pr: PullRequestDto,
-  opened: { number: number; url: string; draft?: boolean | null; adopted?: boolean },
+  opened: ForgePr,
 ): PullRequestDto {
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();

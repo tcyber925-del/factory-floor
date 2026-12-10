@@ -793,7 +793,7 @@ export class OpenHandsHarness implements Harness {
       if (worktreeDiff.exitCode === 0) diffText = worktreeDiff.stdout;
     }
 
-    let forgePr: { url: string; number: number; draft: boolean } | null = null;
+    let forgePr: { url: string; number: number; draft?: boolean } | null = null;
     let forgePrNote = '';
     try {
       const prList = await bash(
@@ -830,7 +830,11 @@ export class OpenHandsHarness implements Harness {
           ignoredNumber.push(url);
           continue;
         }
-        forgePr = { url, number, draft: candidate.isDraft === true };
+        forgePr = {
+          url,
+          number,
+          ...(typeof candidate.isDraft === 'boolean' ? { draft: candidate.isDraft } : {}),
+        };
         break;
       }
       const ignored = [
@@ -1024,7 +1028,7 @@ export class OpenHandsHarness implements Harness {
           baseBranch,
           url: forgePr?.url ?? null,
           number: forgePr?.number ?? null,
-          draft: forgePr?.draft === true,
+          draft: forgePr?.draft,
         }
       : undefined;
 

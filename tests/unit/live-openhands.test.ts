@@ -602,6 +602,7 @@ describe('openhands harness', () => {
       url: 'https://github.com/acme/payments/pull/7',
       number: 7,
     });
+    expect(result.pullRequest?.draft).toBeUndefined();
   });
 
   it('falls back to the URL when the returned number is invalid', async () => {
