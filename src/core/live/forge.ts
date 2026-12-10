@@ -191,7 +191,7 @@ async function findExistingForgePr(
   return {
     number: chosen.number,
     url: chosen.url,
-    ...(chosen.draft === null ? {} : { draft: chosen.draft }),
+    ...(chosen.state === 'open' && chosen.draft !== null ? { draft: chosen.draft } : {}),
   };
 }
 

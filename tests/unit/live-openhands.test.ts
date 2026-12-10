@@ -489,6 +489,38 @@ describe('openhands harness', () => {
     );
   });
 
+  it('does not emit whitespace-only legacy output as TEST_OUTPUT', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/7","number":7,"isDraft":false,"baseRefName":"main"}]',
+        [
+          {
+            id: 'obs_blank',
+            kind: 'ObservationEvent',
+            tool_name: 'terminal',
+            tool_call_id: 'tc_blank',
+            observation: {
+              command: 'npm test',
+              exit_code: 0,
+              stdout: '   ',
+              stderr: '  ',
+              content: { type: 'text', text: '  ' },
+            },
+          },
+        ],
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('No test command output was found');
+    expect(testOutput?.content).not.toContain('$ npm test');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('test output: no command output was found');
+  });
+
   it('adopts a draft PR and derives a missing number from its URL', async () => {
     stubFetch(
       successfulRunReplies(
@@ -530,6 +562,22 @@ describe('openhands harness', () => {
     stubFetch(
       successfulRunReplies(
         '[{"url":"https://github.com/acme/payments/pull/7","number":7}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest).toMatchObject({
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+    });
+  });
+
+  it('falls back to the URL when the returned number is invalid', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/7","number":7.5,"isDraft":false,"baseRefName":"main"}]',
       ),
     );
 

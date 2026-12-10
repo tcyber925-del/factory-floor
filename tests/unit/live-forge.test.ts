@@ -323,7 +323,12 @@ describe('openForgePr', () => {
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
         JSON.stringify([
-          { number: 4, html_url: 'https://github.com/acme/payments/pull/4', state: 'closed' },
+          {
+            number: 4,
+            html_url: 'https://github.com/acme/payments/pull/4',
+            state: 'closed',
+            draft: false,
+          },
         ]),
       );
     });

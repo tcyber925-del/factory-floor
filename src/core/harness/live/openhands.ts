@@ -242,7 +242,7 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
     const legacyOutput = textContent(observation.stdout) || textContent(observation.output);
     const stderr = textContent(observation.stderr);
     const output = contentText.trim() === '' ? legacyOutput : contentText;
-    if (output === '' && stderr === '') continue;
+    if (output.trim() === '' && stderr.trim() === '') continue;
     const actionId = textField(event, 'action_id');
     const toolCallId = textField(event, 'tool_call_id');
     const action =
@@ -805,11 +805,14 @@ export class OpenHandsHarness implements Harness {
         if (!isRecord(candidate)) continue;
         const url = textField(candidate, 'url');
         if (!url) continue;
-        const candidateNumber = numberField(candidate, 'number') ?? pullRequestNumber(url);
+        const fieldNumber = numberField(candidate, 'number');
+        const urlNumber = pullRequestNumber(url);
         const number =
-          candidateNumber !== null && Number.isInteger(candidateNumber) && candidateNumber > 0
-            ? candidateNumber
-            : null;
+          fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0
+            ? fieldNumber
+            : urlNumber !== null && Number.isInteger(urlNumber) && urlNumber > 0
+              ? urlNumber
+              : null;
         const baseRef = textField(candidate, 'baseRefName');
         if (baseRef !== undefined && baseRef !== baseBranch) {
           ignoredBase ??= `${url} because its base is ${baseRef}, not ${baseBranch}`;
