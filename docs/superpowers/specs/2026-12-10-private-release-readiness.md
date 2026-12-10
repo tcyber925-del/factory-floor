@@ -67,7 +67,7 @@ Use the companion [implementation plan](../plans/2026-12-10-private-release-read
 
 - **Checked against:** Master design spec §§10.3, 11.6, 17, 21, 22, and 24; Live Mode design; Live Mode acceptance record; Feature Matrix; agent status record; existing private-release discussion; GitHub issue #152 and merged PR #153.
 - **Conflicts:** No conflict with the human-gated lifecycle or live-mode opt-in rules found in the inspected material. The live acceptance record is partial, not proof of all live harnesses or model-backed judging. Issue #152 is closed and PR #153 is merged; the on-demand GitHub check-run refresh is implemented. F0 must verify the current endpoint and its evidence integration, but must not duplicate the feature or imply a background poller exists.
-- **Affected:** Companion readiness plan and evidence matrix. Update the README, feature matrix, or existing acceptance records only when evidence reconciliation identifies a concrete discrepancy; do not rewrite them pre-emptively.
+- **Affected:** In `docs/superpowers/plans/2026-12-10-private-release-readiness.md`, F0 steps 3–5 must use this specification's status vocabulary and verify the merged check-run refresh; in `docs/PRIVATE_RELEASE_EVIDENCE.md`, the status definitions and initial inventory must use the same vocabulary and record PR #153 as implemented. Update README, feature matrix, or acceptance records only if F0 evidence identifies a concrete discrepancy.
 - **Not checked:** Latest CI run status, a fresh checkout and full test run, target host/resources, current public exposure, and a restore test on the target host. These are explicit F0/F3 tasks, not assumed passes.
 
 ## Open questions
