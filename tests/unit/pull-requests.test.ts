@@ -147,6 +147,37 @@ describe('pull requests', () => {
     sqlite.close();
   });
 
+  it('keeps an adopted draft PR as DRAFT when a later call omits the URL', () => {
+    const { sqlite, db, events, item } = fixture();
+    openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: true,
+    });
+
+    const retried = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+
+    expect(retried.status).toBe('DRAFT');
+    expect(retried.url).toBe('https://github.com/acme/payments/pull/16');
+    expect(retried.number).toBe(16);
+    sqlite.close();
+  });
+
   it('adopts a forge PR onto an existing DRAFT row and clears the forge failure', () => {
     const { sqlite, db, events, item } = fixture();
     const draft = openLocalPr(db, events, {

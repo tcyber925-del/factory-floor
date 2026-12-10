@@ -542,6 +542,21 @@ describe('openhands harness', () => {
     });
   });
 
+  it('does not adopt a PR with a non-positive number', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/0","number":0,"isDraft":false,"baseRefName":"main"}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('number could not be read');
+  });
+
   it('skips a wrong-base candidate and adopts the next matching PR', async () => {
     stubFetch(
       successfulRunReplies(

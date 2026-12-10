@@ -805,7 +805,11 @@ export class OpenHandsHarness implements Harness {
         if (!isRecord(candidate)) continue;
         const url = textField(candidate, 'url');
         if (!url) continue;
-        const number = numberField(candidate, 'number') ?? pullRequestNumber(url);
+        const candidateNumber = numberField(candidate, 'number') ?? pullRequestNumber(url);
+        const number =
+          candidateNumber !== null && Number.isInteger(candidateNumber) && candidateNumber > 0
+            ? candidateNumber
+            : null;
         const baseRef = textField(candidate, 'baseRefName');
         if (baseRef !== undefined && baseRef !== baseBranch) {
           ignoredBase ??= `${url} because its base is ${baseRef}, not ${baseBranch}`;
@@ -824,7 +828,6 @@ export class OpenHandsHarness implements Harness {
         forgePrNote = `pull request: ignored ${ignoredNumber} because its number could not be read`;
       }
     } catch {
-      forgePr = null;
       forgePrNote = 'pull request: could not be read';
     }
 

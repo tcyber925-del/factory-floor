@@ -193,7 +193,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         ? input.draft
           ? 'DRAFT'
           : 'OPEN'
-        : existing.status === 'DRAFT'
+        : existing.status === 'DRAFT' && existing.url === null
           ? 'OPEN'
           : existing.status;
       const checks = input.url
@@ -516,7 +516,7 @@ function recordForgeSuccess(
   db: Db,
   events: EventPublisher,
   pr: PullRequestDto,
-  opened: { number: number; url: string },
+  opened: { number: number; url: string; draft?: boolean | null },
 ): PullRequestDto {
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
@@ -532,10 +532,13 @@ function recordForgeSuccess(
     // number rather than thrown; the audit keeps the provider's own number.
     let number = opened.number;
     while (taken.has(number)) number += 1;
+    const status =
+      opened.draft === true ? 'DRAFT' : opened.draft === false ? 'OPEN' : undefined;
     tx.update(pullRequests)
       .set({
         number,
         url: opened.url,
+        ...(status ? { status } : {}),
         checks: JSON.stringify([
           ...checks,
           { name: 'forge', status: 'success', summary: `opened #${opened.number}` },
@@ -554,6 +557,7 @@ function recordForgeSuccess(
         number,
         forgeNumber: opened.number,
         url: opened.url,
+        draft: opened.draft ?? null,
       },
     });
   });

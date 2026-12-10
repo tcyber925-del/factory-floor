@@ -48,6 +48,8 @@ export interface OpenForgePrInput {
 export interface ForgePr {
   number: number;
   url: string;
+  /** Provider draft state when a 422 lookup supplied it. */
+  draft?: boolean | null;
 }
 
 interface PullRequestResponse {
@@ -181,15 +183,16 @@ async function findExistingForgePr(
   const candidates = payload
     .map(toForgePr)
     .filter((pr): pr is ForgePrCandidate => pr !== null)
-    .filter(
-      (pr) =>
-        (pr.baseRef === null || pr.baseRef === input.baseBranch) &&
-        (pr.draft === null || pr.draft === input.draft),
-    );
+    .filter((pr) => pr.baseRef === null || pr.baseRef === input.baseBranch);
   // The head filter can return closed PRs from earlier branches. Prefer an
   // open one, then fall back to any match.
   const chosen = candidates.find((pr) => pr.state === 'open') ?? candidates[0];
-  return chosen ? { number: chosen.number, url: chosen.url } : null;
+  if (!chosen) return null;
+  return {
+    number: chosen.number,
+    url: chosen.url,
+    ...(chosen.draft === null ? {} : { draft: chosen.draft }),
+  };
 }
 
 interface ForgePrCandidate extends ForgePr {
