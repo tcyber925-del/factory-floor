@@ -5,9 +5,12 @@ import {
   auditLog,
   conversations,
   outboxMessages,
+  pullRequests,
+  repositories,
   runs,
   workItems,
 } from '../../src/db/schema';
+import { openLocalPr } from '../../src/core/pull-requests';
 import { closeApp, loginAs, makeApp } from './helpers';
 
 async function seedSlackItem(
@@ -420,6 +423,198 @@ describe('work item API', () => {
       method: 'GET', url: `/api/app/work-items/${created.json().workItem.uid}`, headers: { cookie: sam },
     });
     expect(response.statusCode).toBe(404);
+    await closeApp(ctx);
+  });
+});
+
+describe('pull request check refresh API', () => {
+  function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  async function seedPullRequest(
+    ctx: Awaited<ReturnType<typeof makeApp>>,
+    cookie: string,
+  ): Promise<{
+    item: { uid: string; id: string };
+    pr: { id: string; uid: string };
+    checks: unknown[];
+  }> {
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie },
+      payload: { title: 'Refresh checks', prompt: 'Ship it.' },
+    });
+    const item = created.json().workItem as { uid: string; id: string };
+    const workItem = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    const repository = ctx.db
+      .select()
+      .from(repositories)
+      .where(eq(repositories.factoryId, workItem.factoryId))
+      .all()[0]!;
+    const pr = openLocalPr(ctx.db, ctx.events, {
+      factoryId: workItem.factoryId,
+      workItemId: workItem.id,
+      runId: null,
+      repositoryId: repository.id,
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: `https://github.com/${repository.owner}/${repository.name}/pull/42`,
+      number: 42,
+      draft: false,
+    });
+    const checks = [
+      { name: 'forge', status: 'success', summary: 'opened #42' },
+      { name: 'github:stale', status: 'completed', conclusion: 'failure' },
+      { name: 'local-lint', status: 'success' },
+    ];
+    ctx.db
+      .update(pullRequests)
+      .set({ checks: JSON.stringify(checks) })
+      .where(eq(pullRequests.id, pr.id))
+      .run();
+    return { item, pr, checks };
+  }
+
+  it('requires an authenticated session', async () => {
+    const ctx = await makeApp();
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/work-items/any/pull-requests/any/checks',
+    });
+    expect(response.statusCode).toBe(401);
+    await closeApp(ctx);
+  });
+
+  it('requires FACTORY_USER access', async () => {
+    const ctx = await makeApp();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const vic = await loginAs(ctx.app, 'vic@acme.dev');
+    const { item, pr } = await seedPullRequest(ctx, sam);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/pull-requests/${pr.uid}/checks`,
+      headers: { cookie: vic },
+    });
+    expect(response.statusCode).toBe(403);
+    await closeApp(ctx);
+  });
+
+  it('returns 404 when the pull request belongs to another work item', async () => {
+    const ctx = await makeApp();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const { pr } = await seedPullRequest(ctx, sam);
+    const other = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/work-items',
+      headers: { cookie: sam },
+      payload: { title: 'Other item', prompt: 'Ship it.' },
+    });
+    const otherUid = other.json().workItem.uid as string;
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${otherUid}/pull-requests/${pr.uid}/checks`,
+      headers: { cookie: sam },
+    });
+    expect(response.statusCode).toBe(404);
+    await closeApp(ctx);
+  });
+
+  it('returns 409 without a network call when forge is disabled', async () => {
+    const fetchStub = vi.fn();
+    vi.stubGlobal('fetch', fetchStub);
+    const ctx = await makeApp();
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const { item, pr, checks } = await seedPullRequest(ctx, sam);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/pull-requests/${pr.uid}/checks`,
+      headers: { cookie: sam },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(fetchStub).not.toHaveBeenCalled();
+    const row = ctx.db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()!;
+    expect(JSON.parse(row.checks)).toEqual(checks);
+    await closeApp(ctx);
+  });
+
+  it('returns 409 in live mode without a GitHub token', async () => {
+    const fetchStub = vi.fn();
+    vi.stubGlobal('fetch', fetchStub);
+    const ctx = await makeApp({ liveMode: true });
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const { item, pr } = await seedPullRequest(ctx, sam);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/pull-requests/${pr.uid}/checks`,
+      headers: { cookie: sam },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(fetchStub).not.toHaveBeenCalled();
+    await closeApp(ctx);
+  });
+
+  it('refreshes GitHub checks and writes an audit row', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.endsWith('/pulls/42')) {
+          return jsonResponse({ head: { sha: 'abc123' } });
+        }
+        return jsonResponse({
+          check_runs: [
+            {
+              name: 'build',
+              status: 'completed',
+              conclusion: 'success',
+              details_url: 'https://ci.example/build',
+            },
+          ],
+        });
+      }),
+    );
+    const ctx = await makeApp({ liveMode: true, env: { GITHUB_TOKEN: 'ghp-test' } });
+    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const { item, pr } = await seedPullRequest(ctx, sam);
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/pull-requests/${pr.uid}/checks`,
+      headers: { cookie: sam },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const updated = response.json().pullRequest as { checks: unknown[] };
+    expect(updated.checks).toEqual([
+      { name: 'forge', status: 'success', summary: 'opened #42' },
+      { name: 'local-lint', status: 'success' },
+      {
+        name: 'github:build',
+        status: 'completed',
+        conclusion: 'success',
+        detailsUrl: 'https://ci.example/build',
+      },
+    ]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain('/pulls/42');
+    expect(calls[1]).toContain('/commits/abc123/check-runs?per_page=100');
+
+    const audit = ctx.db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'pull_request.checks_refreshed');
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.subjectId).toBe(pr.id);
+    expect(JSON.parse(audit[0]!.detail!)).toMatchObject({ number: 42, checks: 1 });
     await closeApp(ctx);
   });
 });

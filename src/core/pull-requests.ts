@@ -18,7 +18,7 @@ import { writeAudit } from './audit';
 import { assertPushableBranch, canonicalGithubRemote, pushBranch } from './git';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
-import { forgePrEnabled, openForgePr, type ForgePr } from './live/forge';
+import { fetchForgeChecks, forgePrEnabled, openForgePr, type ForgePr } from './live/forge';
 import { redact } from './live/http';
 import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
 import type { EventPublisher } from './work-items';
@@ -592,6 +592,98 @@ function publishRefreshed(db: Db, events: EventPublisher, pr: PullRequestDto): P
     });
   }
   return updated;
+}
+
+export interface RefreshForgeChecksSettings {
+  liveMode: boolean;
+  githubToken?: string;
+  /** Test seam: override the GitHub API origin. */
+  baseUrl?: string;
+  actorUserId?: string | null;
+}
+
+/**
+ * Replaces this pull request's prior `github:` check entries with the current
+ * GitHub check runs. Local entries such as `forge` stay put. The provider read
+ * runs before the transaction, so a failed lookup leaves the row untouched.
+ */
+export async function refreshForgeChecks(
+  db: Db,
+  events: EventPublisher,
+  pr: PullRequestDto,
+  forge: RefreshForgeChecksSettings,
+): Promise<PullRequestDto> {
+  const repository = db
+    .select()
+    .from(repositories)
+    .where(eq(repositories.id, pr.repositoryId))
+    .get();
+  if (
+    !repository ||
+    !forgePrEnabled({
+      liveMode: forge.liveMode,
+      token: forge.githubToken,
+      cloneUrl: repository.cloneUrl,
+      codeForge: repository.codeForge,
+    })
+  ) {
+    throw new AppError(
+      'integration_disabled',
+      'Live GitHub checks are disabled for this repository',
+      409,
+    );
+  }
+  const number = forgePrNumber(pr.url);
+  if (number === null) {
+    throw new AppError('conflict', 'This pull request has no forge URL', 409);
+  }
+  const token = forge.githubToken!;
+  const fetched = await fetchForgeChecks({
+    owner: repository.owner,
+    repo: repository.name,
+    number,
+    token,
+    baseUrl: forge.baseUrl,
+  });
+
+  db.transaction((tx) => {
+    const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
+    if (!row) throw new AppError('resource_not_found', 'Pull request not found', 404);
+    const checks = withoutGithubChecks(parseJson<unknown[]>(row.checks, []));
+    tx.update(pullRequests)
+      .set({ checks: JSON.stringify([...checks, ...fetched]) })
+      .where(eq(pullRequests.id, pr.id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: forge.actorUserId ?? null,
+      action: 'pull_request.checks_refreshed',
+      subjectType: 'pull_request',
+      subjectId: pr.id,
+      detail: { uid: pr.uid, number, checks: fetched.length },
+    });
+  });
+  return publishRefreshed(db, events, pr);
+}
+
+function forgePrNumber(url: string | null): number | null {
+  if (typeof url !== 'string' || url === '') return null;
+  try {
+    const match = /\/pull\/(\d+)\/?$/.exec(new URL(url).pathname);
+    const number = match ? Number(match[1]) : NaN;
+    return Number.isInteger(number) && number > 0 ? number : null;
+  } catch {
+    return null;
+  }
+}
+
+function withoutGithubChecks(checks: unknown[]): unknown[] {
+  return checks.filter(
+    (entry) =>
+      typeof entry !== 'object' ||
+      entry === null ||
+      typeof (entry as { name?: unknown }).name !== 'string' ||
+      !(entry as { name: string }).name.startsWith('github:'),
+  );
 }
 
 export function updatePrStatus(

@@ -10,8 +10,14 @@ import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { createWorkItem } from '../../src/core/work-items';
 import { newId, uuid } from '../../src/core/ids';
-import { openLocalPr, openPr, publishForgePr } from '../../src/core/pull-requests';
-import { forgePrEnabled, openForgePr } from '../../src/core/live/forge';
+import {
+  getPr,
+  openLocalPr,
+  openPr,
+  publishForgePr,
+  refreshForgeChecks,
+} from '../../src/core/pull-requests';
+import { fetchForgeChecks, forgePrEnabled, openForgePr } from '../../src/core/live/forge';
 import { pushBranch } from '../../src/core/git';
 import { auditLog, pullRequests } from '../../src/db/schema';
 import { EventBus } from '../../src/server/events';
@@ -493,6 +499,275 @@ describe('openForgePr', () => {
       ).rejects.toThrow(/unexpected pull request payload/);
     } finally {
       await server.close();
+    }
+  });
+});
+
+describe('fetchForgeChecks', () => {
+  it('resolves the head SHA and normalizes each check run', async () => {
+    const server = await stubServer((request, response) => {
+      if (request.url === '/repos/acme/payments/pulls/7') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ number: 7, head: { sha: 'abc123' } }));
+        return;
+      }
+      if (request.url === '/repos/acme/payments/commits/abc123/check-runs?per_page=100') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            check_runs: [
+              {
+                name: 'build',
+                status: 'completed',
+                conclusion: 'success',
+                details_url: 'https://ci.example/build',
+              },
+              { name: 'lint', status: 'in_progress', conclusion: null, details_url: null },
+              { name: 'unit', status: 'completed', conclusion: 'failure' },
+            ],
+          }),
+        );
+        return;
+      }
+      response.writeHead(404, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ message: 'Not Found' }));
+    });
+    try {
+      const checks = await fetchForgeChecks({
+        owner: 'acme',
+        repo: 'payments',
+        number: 7,
+        token: 'ghp-test',
+        baseUrl: server.baseUrl,
+      });
+
+      expect(checks).toEqual([
+        {
+          name: 'github:build',
+          status: 'completed',
+          conclusion: 'success',
+          detailsUrl: 'https://ci.example/build',
+        },
+        { name: 'github:lint', status: 'in_progress', conclusion: null, detailsUrl: null },
+        { name: 'github:unit', status: 'completed', conclusion: 'failure', detailsUrl: null },
+      ]);
+      expect(server.requests.map((request) => request.url)).toEqual([
+        '/repos/acme/payments/pulls/7',
+        '/repos/acme/payments/commits/abc123/check-runs?per_page=100',
+      ]);
+      for (const request of server.requests) {
+        expect(request.method).toBe('GET');
+        expect(request.headers.authorization).toBe('Bearer ghp-test');
+        expect(request.headers.accept).toBe('application/vnd.github+json');
+        expect(request.headers['x-github-api-version']).toBe('2022-11-28');
+        expect(request.headers['user-agent']).toBe('factory-floor');
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('fails a non-2xx check runs response with a redacted 502', async () => {
+    const server = await stubServer((request, response) => {
+      if (request.url === '/repos/acme/payments/pulls/7') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ head: { sha: 'abc123' } }));
+        return;
+      }
+      response.writeHead(500, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ message: 'token ghp-secret failed' }));
+    });
+    try {
+      await expect(
+        fetchForgeChecks({
+          owner: 'acme',
+          repo: 'payments',
+          number: 7,
+          token: 'ghp-secret',
+          baseUrl: server.baseUrl,
+        }),
+      ).rejects.toMatchObject({ statusCode: 502 });
+      await expect(
+        fetchForgeChecks({
+          owner: 'acme',
+          repo: 'payments',
+          number: 7,
+          token: 'ghp-secret',
+          baseUrl: server.baseUrl,
+        }),
+      ).rejects.not.toThrow(/ghp-secret/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('rejects a payload without a check_runs array', async () => {
+    const server = await stubServer((request, response) => {
+      if (request.url === '/repos/acme/payments/pulls/7') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ head: { sha: 'abc123' } }));
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ total_count: 0 }));
+    });
+    try {
+      await expect(
+        fetchForgeChecks({
+          owner: 'acme',
+          repo: 'payments',
+          number: 7,
+          token: 'ghp-test',
+          baseUrl: server.baseUrl,
+        }),
+      ).rejects.toMatchObject({ statusCode: 502 });
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('refreshForgeChecks', () => {
+  function localPr(db: ReturnType<typeof fixture>['db'], events: EventBus, itemId: string) {
+    const pr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: itemId,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/42',
+      number: 42,
+      draft: false,
+    });
+    db.update(pullRequests)
+      .set({
+        checks: JSON.stringify([
+          { name: 'forge', status: 'success', summary: 'opened #42' },
+          { name: 'github:stale', status: 'completed', conclusion: 'failure' },
+          { name: 'local-lint', status: 'success' },
+        ]),
+      })
+      .where(eq(pullRequests.id, pr.id))
+      .run();
+    return getPr(db, pr.id)!;
+  }
+
+  async function checkServer(): Promise<StubServer> {
+    return stubServer((request, response) => {
+      if (request.url === '/repos/acme/payments/pulls/42') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ head: { sha: 'abc123' } }));
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          check_runs: [
+            { name: 'build', status: 'completed', conclusion: 'success', details_url: 'u' },
+          ],
+        }),
+      );
+    });
+  }
+
+  it('replaces github entries and preserves local ones', async () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const pr = localPr(db, events, item.id);
+    const server = await checkServer();
+    try {
+      const updated = await refreshForgeChecks(db, events, pr, {
+        liveMode: true,
+        githubToken: 'ghp-test',
+        baseUrl: server.baseUrl,
+      });
+
+      expect(updated.checks).toEqual([
+        { name: 'forge', status: 'success', summary: 'opened #42' },
+        { name: 'local-lint', status: 'success' },
+        {
+          name: 'github:build',
+          status: 'completed',
+          conclusion: 'success',
+          detailsUrl: 'u',
+        },
+      ]);
+      const audit = db
+        .select()
+        .from(auditLog)
+        .all()
+        .filter((row) => row.action === 'pull_request.checks_refreshed');
+      expect(audit).toHaveLength(1);
+      expect(JSON.parse(audit[0]!.detail!)).toMatchObject({ number: 42, checks: 1 });
+      expect(audit[0]!.subjectId).toBe(pr.id);
+    } finally {
+      await server.close();
+      sqlite.close();
+    }
+  });
+
+  it('does not make a request when forge is disabled', async () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const pr = localPr(db, events, item.id);
+    const fetchStub = vi.fn();
+    vi.stubGlobal('fetch', fetchStub);
+    try {
+      await expect(
+        refreshForgeChecks(db, events, pr, { liveMode: false }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(fetchStub).not.toHaveBeenCalled();
+      const row = db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()!;
+      expect(JSON.parse(row.checks)).toEqual(JSON.parse(JSON.stringify(pr.checks)));
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('leaves the row unchanged when the provider fails', async () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const pr = localPr(db, events, item.id);
+    const server = await stubServer((_request, response) => {
+      response.writeHead(502, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ message: 'Bad Gateway' }));
+    });
+    try {
+      await expect(
+        refreshForgeChecks(db, events, pr, {
+          liveMode: true,
+          githubToken: 'ghp-test',
+          baseUrl: server.baseUrl,
+        }),
+      ).rejects.toMatchObject({ statusCode: 502 });
+      const row = db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()!;
+      expect(JSON.parse(row.checks)).toEqual(JSON.parse(JSON.stringify(pr.checks)));
+      const audit = db
+        .select()
+        .from(auditLog)
+        .all()
+        .filter((row) => row.action === 'pull_request.checks_refreshed');
+      expect(audit).toHaveLength(0);
+    } finally {
+      await server.close();
+      sqlite.close();
     }
   });
 });
