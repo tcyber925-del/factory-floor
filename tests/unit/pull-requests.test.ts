@@ -87,6 +87,100 @@ describe('pull requests', () => {
     sqlite.close();
   });
 
+  it('adopts a forge PR URL and number as an OPEN row', () => {
+    const { sqlite, db, events, item } = fixture();
+    const pr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+    });
+    expect(pr.status).toBe('OPEN');
+    expect(pr.url).toBe('https://github.com/acme/payments/pull/16');
+    expect(pr.number).toBe(16);
+    const opened = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.opened' && row.subjectId === pr.id);
+    expect(opened).toBeDefined();
+    expect(JSON.parse(opened!.detail)).toMatchObject({
+      number: 16,
+      forgeNumber: 16,
+      url: 'https://github.com/acme/payments/pull/16',
+    });
+    sqlite.close();
+  });
+
+  it('adopts a forge PR onto an existing DRAFT row and clears the forge failure', () => {
+    const { sqlite, db, events, item } = fixture();
+    const draft = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    sqlite
+      .prepare('update pull_requests set checks = ? where id = ?')
+      .run(
+        JSON.stringify([{ name: 'forge', status: 'failure', summary: 'stale failure' }]),
+        draft.id,
+      );
+
+    const adopted = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+    });
+
+    expect(adopted.id).toBe(draft.id);
+    expect(adopted.status).toBe('OPEN');
+    expect(adopted.url).toBe('https://github.com/acme/payments/pull/16');
+    expect(adopted.number).toBe(16);
+    expect(adopted.checks).toContainEqual({
+      name: 'forge',
+      status: 'success',
+      summary: 'adopted #16',
+    });
+    expect(
+      adopted.checks.some(
+        (entry) =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          (entry as { name?: unknown }).name === 'forge' &&
+          (entry as { status?: unknown }).status === 'failure',
+      ),
+    ).toBe(false);
+
+    const audit = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.updated' && row.subjectId === draft.id);
+    expect(audit).toBeDefined();
+    expect(JSON.parse(audit!.detail)).toMatchObject({
+      number: 16,
+      previousNumber: 1,
+      to: 'OPEN',
+      url: 'https://github.com/acme/payments/pull/16',
+    });
+    sqlite.close();
+  });
+
   it('publishes pr.updated on create', () => {
     const { sqlite, db, events, item } = fixture();
     const seen: DomainEvent[] = [];

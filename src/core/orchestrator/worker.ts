@@ -586,6 +586,8 @@ async function finalizeSuccessfulRun(
         deletions: diff?.deletions ?? 0,
         filesChanged: diff?.filesChanged ?? 0,
         authorType: 'AGENT',
+        url: result.pullRequest.url ?? null,
+        number: result.pullRequest.number ?? null,
       },
       {
         liveMode: deps.config?.liveMode ?? deps.liveMode === true,

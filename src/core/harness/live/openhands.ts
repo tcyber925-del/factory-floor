@@ -195,13 +195,23 @@ function eventCommand(event: JsonRecord): string | null {
 
 /**
  * Cloud event search returns `ActionEvent` rows carrying `action.command` and
- * `ObservationEvent` rows carrying `observation.stdout`/`stderr`. Older shapes
- * flatten the command and output onto one row; accept both.
+ * `ObservationEvent` rows carrying `observation.content` text blocks (or
+ * `stdout`/`stderr` in older shapes). Older shapes flatten the command and
+ * output onto one row; accept both.
  */
 function isTestCommand(command: string): boolean {
   return /(^|[\s;&|])(npm (run )?test|npx vitest|pnpm test|yarn test|python -m pytest|pytest|go test|jest|npx playwright|playwright)\b/i.test(
     command,
   );
+}
+
+function textContent(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((part) => (isRecord(part) ? textField(part, 'text') : typeof part === 'string' ? part : null))
+    .filter((text): text is string => text !== null && text !== '')
+    .join('\n');
 }
 
 function lastCommandOutput(events: JsonRecord[]): string | null {
@@ -220,19 +230,25 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
     const event = events[index];
     if (!event) continue;
     const observation = isRecord(event.observation) ? event.observation : event;
-    const stdout = textField(observation, 'stdout') ?? textField(observation, 'output') ?? '';
-    const stderr = textField(observation, 'stderr') ?? '';
-    if (stdout === '' && stderr === '') continue;
+    const stdout = textContent(observation.stdout) || textContent(observation.output);
+    const stderr = textContent(observation.stderr);
+    const contentText = textContent(observation.content);
+    const output = stdout.trim() === '' ? contentText : stdout;
+    if (output === '' && stderr === '') continue;
     const actionId = textField(event, 'action_id');
     const toolCallId = textField(event, 'tool_call_id');
     const action =
       (actionId ? actionsById.get(actionId) : undefined) ??
       (toolCallId ? actionsByToolCall.get(toolCallId) : undefined) ??
       event;
-    const command = eventCommand(action) ?? eventCommand(event) ?? '(command)';
+    const command =
+      eventCommand(action) ??
+      eventCommand(event) ??
+      textField(observation, 'command') ??
+      '(command)';
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
-    const rendered = `$ ${command}\n${stdout}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
+    const rendered = `$ ${command}\n${output}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
     if (isTestCommand(command)) return rendered;
     fallback ??= rendered;
   }
@@ -720,8 +736,10 @@ export class OpenHandsHarness implements Harness {
       };
     };
 
+    // OpenHands mounts repositories under /workspace/project/<repo>, so search
+    // one level below the workspace as well as directly under /workspace.
     const discovery = await bash(
-      'pwd\nfor d in /workspace/*/; do if [ -d "$d/.git" ]; then echo "$d"; fi; done',
+      'pwd\nfor d in /workspace/*/ /workspace/*/*/; do if [ -d "$d/.git" ]; then echo "$d"; fi; done',
     );
     const repoPath = chooseRepoPath(discovery.stdout, primary.name);
     const repo = shellQuote(repoPath);
@@ -952,6 +970,8 @@ export class OpenHandsHarness implements Harness {
           ),
           branch,
           baseBranch,
+          url: forgePr?.url ?? null,
+          number: forgePr?.number ?? null,
         }
       : undefined;
 
