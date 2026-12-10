@@ -65,6 +65,12 @@ host, recovery, and live-verification evidence, not false code claims.
 
 F0 step 3: one canonical status per criterion. Paths are repository-relative unless linked.
 
+F0 is status-only. The table records a status, the inspectable evidence, and the unproven part for
+each criterion; it does not carry the full per-criterion record (tested commit, command or procedure,
+observed result, evidence link, independent reviewer). No criterion is Verified. F1–F4 must fill
+those fields for a criterion before its status moves to Verified; the PR-04 record below shows the
+required shape.
+
 | Criterion | Status | Inspectable evidence | What remains unproven |
 |---|---|---|---|
 | PR-01 Capability truth | **Partial** | `README.md`; `docs/FEATURE_MATRIX.md`; `docs/agents/status.md`; `docs/LIVE_MODE_ACCEPTANCE.md`; `docs/superpowers/specs/2026-12-05-live-mode-design.md`; `tests/unit/feature-matrix.test.ts`; `tests/unit/docs-consistency.test.ts`; `tests/unit/live-mode-acceptance.test.ts` | Two imprecise or historical statements: the README audit sentence omits the derived-projection carve-out, and the 2026-12-09 live acceptance observation said PR #16 was open; that observation is now annotated with the 2026-12-10 merge. The live acceptance record also omits the producing Factory Floor SHA. |
@@ -88,7 +94,7 @@ are filled in here so the reviewer can check them.
 | Field | Value |
 |---|---|
 | Criterion | PR-04 — Human authority |
-| Tested commit SHA | `eae553568673c202fe71f60b49b8892a905dc3a6` |
+| Tested commit SHA | `3c68c041cd5dbf7397b579c7a4eb7c1b330178fe` (full test run); the source code is unchanged from `eae5535` |
 | Environment / host | F0 checkout, Node v24.22.3, npm 12.2.2; in-process Fastify injection and Vitest; no host deployment |
 | Command or procedure | `npm test` (includes `tests/unit/rbac.test.ts` and `tests/api/gates.test.ts`); inspection of `src/core/rbac.ts` and every gate route in `src/server/routes/work-items.ts` |
 | Expected result | An agent identity is rejected with `403` for spec approval and PR merge even when its API key inherits an Admin or Factory-user role; no state mutates |
@@ -133,7 +139,7 @@ Issue [#152](https://github.com/tcyber925-del/factory-floor/issues/152) is close
 | Orchestration | `refreshForgeChecks` in `src/core/pull-requests.ts` |
 | Provider read | `fetchForgeChecks` in `src/core/live/forge.ts`; reads the PR head SHA and then the check runs for that commit |
 | Gate | Requires live mode, a GitHub token, a `GITHUB` code forge, and an https GitHub clone URL; otherwise `409 integration_disabled` with no network call |
-| Persistence | Replaces prior `github:` entries in `pull_requests.checks` and preserves local entries such as `forge` and `local-lint`; the provider read happens before the write transaction, so a provider failure leaves the row unchanged |
+| Persistence | Replaces prior `github:` entries in `pull_requests.checks` and preserves local entries such as `forge`; the provider read happens before the write transaction, so a provider failure leaves the row unchanged |
 | Audit | Writes one `pull_request.checks_refreshed` row with the PR id, number, and check count |
 | Tests | `tests/unit/live-forge.test.ts` `describe('refreshForgeChecks')`; `tests/api/work-items.test.ts` checks endpoint tests for `401`, `403`, `404`, `409` (forge disabled / missing token), and the successful refresh plus audit row |
 | Evidence integration | The refreshed checks are stored in the pull-request row and returned by the endpoint. They are not a background poller: no scheduler, timer, or worker path calls `refreshForgeChecks`. |
