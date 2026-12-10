@@ -171,7 +171,7 @@ Do not create a broad “finish release readiness” coding issue. After F0, cre
 
 - **Checked against:** Master design spec §§10.3, 11.6, 17, 21, 22, and 24; Live Mode design and plan; Live Mode acceptance; Feature Matrix; agent status record; issue #152 and merged PR #153.
 - **Conflicts:** None found in what was read. The plan preserves live-mode opt-in, no silent demo fallback, human-only approval/merge, and truthful capability reporting.
-- **Affected:** Companion spec and evidence matrix. Issue #152 is closed and PR #153 implements on-demand check-run refresh; verify its current behavior and evidence integration, without duplicating it or assuming an automatic poller.
+- **Affected:** In `docs/superpowers/specs/2026-12-10-private-release-readiness.md`, keep PR-01–PR-11 acceptance criteria and the release decision rule aligned with F0–F4; in `docs/PRIVATE_RELEASE_EVIDENCE.md`, reconcile each initial status against F0 findings and document the observed PR #153 endpoint/evidence behavior. Do not duplicate the refresh feature or imply an automatic poller.
 - **Not checked:** Latest CI run, fresh checkout test run, target host, current network exposure, and real restore exercise. These are tasks in the plan.
 
 ## Open questions
