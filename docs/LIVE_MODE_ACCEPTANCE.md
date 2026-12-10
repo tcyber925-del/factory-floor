@@ -21,7 +21,7 @@ prove the GitHub outbound path and the gates.
 
 | Claim | Status | Evidence |
 |---|---|---|
-| One recorded run per live harness, with artifact ids and the commit it ran against | **Partially recorded** | `openhands` produced a live IMPLEMENT run against `tcyber925-del/pm-pilot-todo`: conversation `2e325652498f4c02b51df4285b7fa259`, commit `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`, and an open non-draft pull request. The other four harnesses produced no run. See "Recorded runs per live harness" and "OpenHands live run (2026-12-09)". |
+| One recorded run per live harness, with artifact ids and the commit it ran against | **Partially recorded** | `openhands` produced a live IMPLEMENT run against `tcyber925-del/pm-pilot-todo`: conversation `2e325652498f4c02b51df4285b7fa259`, commit `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`, and a non-draft pull request that was open on 2026-12-09. The other four harnesses produced no run. See "Recorded runs per live harness" and "OpenHands live run (2026-12-09)". |
 | One judge result produced by a model, with the scorer and run ids | **Not exercised** | `OPENAI_API_KEY` is unset, so the live judge never left the deterministic path. No scorer id, run id, or result id is claimed. See "Judge". |
 | One `SENT` and one `FAILED` outbox row, with the redacted error | **Recorded** | GitHub comment sender: `obx_01M9BA7VC9QJY085BZYWMGY7BC` (`SENT`) and `obx_01M9BA7W7BFJC2J04RPRRJG89T` (`FAILED`, `GitHub rejected the comment with status 404: Not Found`). See "Outbound". |
 | Every gate command's result stated as measured | **Recorded** | `typecheck`, `lint`, `test`, `build`, and `test:e2e` were run on this branch. See "Gates". |
@@ -134,8 +134,8 @@ Three live defects were found and fixed in the same change:
 The TEST_OUTPUT artifact from this run was written before defect 2 was fixed; it captured a later
 memory command. It is listed for completeness but is not used as acceptance evidence; the
 conversation itself records `39 passed in 0.23s`. The extractor is now covered by
-`tests/unit/live-openhands.test.ts`. The target pull request #16 is open and non-draft; it was not
-merged.
+`tests/unit/live-openhands.test.ts`. At the 2026-12-09 observation, the target pull request #16 was
+open and non-draft; it had not been merged.
 
 Reconciled 2026-12-10 (F0, issue #156): the observation above describes the 2026-12-09 state. The
 target pull request #16 was merged on 2026-12-10T06:13:08Z at head

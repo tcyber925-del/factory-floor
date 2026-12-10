@@ -1,9 +1,13 @@
 # Private Release Readiness — Evidence Matrix
 
 **Status:** F0 baseline reconciled; provisional, not a release verdict
+
 **Date prepared:** 2026-12-10
+
 **F0 issue:** [#156](https://github.com/tcyber925-del/factory-floor/issues/156)
+
 **Specification:** [Private Release Readiness](superpowers/specs/2026-12-10-private-release-readiness.md)
+
 **Plan:** [Private Release Readiness Plan](superpowers/plans/2026-12-10-private-release-readiness.md)
 
 This matrix is an evidence index. It is not a declaration that the release is ready. A source
@@ -33,8 +37,9 @@ F0 step 1: record the default branch, current HEAD, and the latest CI run for th
 | HEAD commit | `Merge pull request #155 from tcyber925-del/docs/private-release-readiness-review-fixes` | `git log -1` |
 | Latest CI run for that SHA | [CI run 48565359783](https://github.com/tcyber925-del/factory-floor/actions/runs/48565359783), `push`, `completed`, conclusion `success`, 2026-12-10T14:14:21Z–14:23:12Z | GitHub Actions API `GET /repos/.../actions/runs/48565359783` |
 | CI jobs | `Deterministic checks`, `Python SDK`, `Fleet skill`, `Accessibility`, `Responsive`, `End-to-end` — all `success` | GitHub Actions API `.../runs/48565359783/jobs` |
-| Local F0 gates | `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` **1344 tests in 96 files**, all passed; `npm run build` exit 0 | Run on branch `issue/156-release-baseline` from this SHA, Node v24.22.3, npm 12.2.2 |
-| Local E2E | Not rerun locally | The `End-to-end` CI job passed on the same SHA. No local Playwright browser bundle was installed, so the local Playwright suite was not exercised. |
+| Local full F0 gates | `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` **1344 tests in 96 files**, all passed; `npm run build` exit 0 | Run at `3c68c041cd5dbf7397b579c7a4eb7c1b330178fe` on `issue/156-release-baseline`; the source code is unchanged from `eae5535`. Node v24.22.3, npm 12.2.2 |
+| Docs guard tests | 3 files, 37 tests passed | Run at `c743bc69687b505da8ebaeb80c9f3331a6dc2eb5`; re-run after the four review corrections on the docs-only tree. Node v24.22.3 |
+| Local E2E | Not rerun locally | The `End-to-end` CI job passed on `eae5535`. No local Playwright browser bundle was installed, so the local Playwright suite was not exercised. |
 
 The F0 branch adds documentation only. Application code, host state, network configuration, and
 secrets were not modified.
@@ -72,7 +77,7 @@ F0 step 3: one canonical status per criterion. Paths are repository-relative unl
 | PR-08 Private network boundary | **Unverified** | Repository defaults only: `src/shared/config.ts` (`HOST` default `127.0.0.1`, `PORT` 3000 production / 3001 development, `TRUST_PROXY` false); `README.md` and `docs/agents/commands.md` bind/exposure notes | No authorized host, bind-address, firewall, reverse-proxy, Tailscale, or public-reachability observation exists. Repository defaults are not evidence of host exposure. **Release blocker.** |
 | PR-09 Persistent storage and recovery | **Unverified** | Persistent components identified in “Deployment inspection”: `data/factory.db`, `data/repos/`, `data/workspaces/`, `data/artifacts/`, `data/definitions/`, demo secret files, and the `FACTORY_SECRET_KEY` dependency | No backup procedure, restore target, SQLite integrity check, or post-restore smoke test. A backup file without a tested restore does not pass. |
 | PR-10 Operability and rollback | **Partial** | `package.json` `build`/`start`; `README.md` build-and-run; `docs/agents/commands.md` production smoke; `src/server/routes/health.ts` `/api/health`; `docs/PHASE_6_ACCEPTANCE.md` records a production smoke | No selected deployment host or service supervisor; no restart, upgrade, or rollback exercise; no operator runbook. `/api/health` reports `worker` and `scheduler` as hardcoded `'idle'`, so it is not a real liveness signal for those components. |
-| PR-11 Evidence-backed Go/No-Go | **Unverified** | This matrix and the companion plan | Criteria PR-01–PR-10 are not all passing, no rollback trigger or recovery owner is assigned, and no Founder decision is recorded. |
+| PR-11 Release evidence and decision | **Unverified** | [This matrix](PRIVATE_RELEASE_EVIDENCE.md) and the [plan](superpowers/plans/2026-12-10-private-release-readiness.md) | Criteria PR-01–PR-10 are not all passing, no rollback trigger or recovery owner is assigned, and no Founder decision is recorded. |
 
 ## PR-04 evidence record
 
