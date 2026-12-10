@@ -535,6 +535,7 @@ function recordForgeSuccess(
     // number rather than thrown; the audit keeps the provider's own number.
     let number = opened.number;
     while (taken.has(number)) number += 1;
+    const from = row?.status ?? null;
     const status =
       opened.draft === true ? 'DRAFT' : opened.draft === false ? 'OPEN' : undefined;
     tx.update(pullRequests)
@@ -566,6 +567,8 @@ function recordForgeSuccess(
         url: opened.url,
         draft: opened.draft ?? null,
         adopted: opened.adopted === true,
+        from,
+        to: status ?? from,
       },
     });
   });

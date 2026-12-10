@@ -1225,6 +1225,16 @@ describe('openPr', () => {
     expect(pr.number).toBe(9);
     expect(pr.url).toBe('https://github.com/acme/payments/pull/9');
     expect(pr.status).toBe('DRAFT');
+    const forgeAudit = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'pull_request.forge_opened');
+    expect(JSON.parse(forgeAudit[0]!.detail!)).toMatchObject({
+      from: 'OPEN',
+      to: 'DRAFT',
+      adopted: true,
+    });
     sqlite.close();
   });
 

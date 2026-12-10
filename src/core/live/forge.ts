@@ -182,6 +182,8 @@ async function findExistingForgePr(
   if (response.status < 200 || response.status >= 300) return null;
   const payload = readJson<unknown>(response.body);
   if (!Array.isArray(payload)) return null;
+  // Only an open PR can be the one that caused "already exists"; a closed
+  // same-head PR is not a recovery target, even though the error can mention it.
   const chosen = payload
     .map(toForgePr)
     .filter((pr): pr is ForgePrCandidate => pr !== null)

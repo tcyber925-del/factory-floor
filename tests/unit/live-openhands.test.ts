@@ -590,6 +590,21 @@ describe('openhands harness', () => {
     });
   });
 
+  it('does not adopt a PR from another repository', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/evil/other/pull/7","number":7,"isDraft":false,"baseRefName":"main"}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('not a acme/payments pull request');
+  });
+
   it('does not adopt a PR with a non-positive number', async () => {
     stubFetch(
       successfulRunReplies(

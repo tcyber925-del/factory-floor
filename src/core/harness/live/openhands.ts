@@ -799,12 +799,18 @@ export class OpenHandsHarness implements Harness {
       );
       const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
       const candidates = Array.isArray(parsed) ? parsed : [];
-      let ignoredBase: string | null = null;
-      let ignoredNumber: string | null = null;
+      const ignoredBase: string[] = [];
+      const ignoredNumber: string[] = [];
+      const ignoredRepository: string[] = [];
+      const expectedUrlPrefix = `https://github.com/${repository}/pull/`;
       for (const candidate of candidates) {
         if (!isRecord(candidate)) continue;
         const url = textField(candidate, 'url');
         if (!url) continue;
+        if (!url.startsWith(expectedUrlPrefix)) {
+          ignoredRepository.push(url);
+          continue;
+        }
         const fieldNumber = numberField(candidate, 'number');
         const urlNumber = pullRequestNumber(url);
         const number =
@@ -815,21 +821,23 @@ export class OpenHandsHarness implements Harness {
               : null;
         const baseRef = textField(candidate, 'baseRefName');
         if (baseRef !== undefined && baseRef !== baseBranch) {
-          ignoredBase ??= `${url} because its base is ${baseRef}, not ${baseBranch}`;
+          ignoredBase.push(`${url} because its base is ${baseRef}, not ${baseBranch}`);
           continue;
         }
         if (number === null) {
-          ignoredNumber ??= url;
+          ignoredNumber.push(url);
           continue;
         }
         forgePr = { url, number, draft: candidate.isDraft === true };
         break;
       }
-      const ignored: string[] = [];
-      if (ignoredBase) ignored.push(`ignored ${ignoredBase}`);
-      if (ignoredNumber) {
-        ignored.push(`ignored ${ignoredNumber} because its number could not be read`);
-      }
+      const ignored = [
+        ...ignoredRepository.map(
+          (url) => `ignored ${url} because it is not a ${repository} pull request`,
+        ),
+        ...ignoredBase.map((entry) => `ignored ${entry}`),
+        ...ignoredNumber.map((url) => `ignored ${url} because its number could not be read`),
+      ];
       if (!forgePr && ignored.length > 0) {
         forgePrNote = `pull request: ${ignored.join('; ')}`;
       }
