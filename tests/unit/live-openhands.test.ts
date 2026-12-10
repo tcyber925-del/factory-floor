@@ -605,6 +605,22 @@ describe('openhands harness', () => {
     expect(log?.content).toContain('number could not be read');
   });
 
+  it('logs both wrong-base and unreadable-number candidates', async () => {
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/6","number":6,"baseRefName":"develop"},{"url":"https://github.com/acme/payments/pull/zero","number":0,"baseRefName":"main"}]',
+      ),
+    );
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its base is develop, not main');
+    expect(log?.content).toContain('number could not be read');
+  });
+
   it('skips a wrong-base candidate and adopts the next matching PR', async () => {
     stubFetch(
       successfulRunReplies(

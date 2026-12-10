@@ -301,7 +301,7 @@ describe('openForgePr', () => {
     }
   });
 
-  it('falls back to the first match when no open PR is returned', async () => {
+  it('does not adopt a closed PR when no open candidate exists', async () => {
     const server = await stubServer((request, response) => {
       if (request.method === 'POST') {
         response.writeHead(422, { 'content-type': 'application/json' });
@@ -333,19 +333,19 @@ describe('openForgePr', () => {
       );
     });
     try {
-      const opened = await openForgePr({
-        owner: 'acme',
-        repo: 'payments',
-        branch: 'feature',
-        baseBranch: 'main',
-        title: 'Add refunds',
-        body: '',
-        draft: true,
-        token: 'ghp-test',
-        baseUrl: server.baseUrl,
-      });
-
-      expect(opened).toEqual({ number: 4, url: 'https://github.com/acme/payments/pull/4' });
+      await expect(
+        openForgePr({
+          owner: 'acme',
+          repo: 'payments',
+          branch: 'feature',
+          baseBranch: 'main',
+          title: 'Add refunds',
+          body: '',
+          draft: true,
+          token: 'ghp-test',
+          baseUrl: server.baseUrl,
+        }),
+      ).rejects.toThrow(/422.*Validation Failed/);
       expect(server.requests.map((request) => request.method)).toEqual(['POST', 'GET']);
     } finally {
       await server.close();
@@ -408,6 +408,7 @@ describe('openForgePr', () => {
         number: 5,
         url: 'https://github.com/acme/payments/pull/5',
         draft: true,
+        adopted: true,
       });
       expect(server.requests.map((request) => request.method)).toEqual(['POST', 'GET']);
     } finally {
@@ -464,6 +465,7 @@ describe('openForgePr', () => {
         number: 4,
         url: 'https://github.com/acme/payments/pull/4',
         draft: false,
+        adopted: true,
       });
     } finally {
       await server.close();
@@ -1137,13 +1139,18 @@ describe('openPr', () => {
     expect(pr.number).toBe(9);
     expect(pr.url).toBe('https://github.com/acme/payments/pull/9');
     expect(pr.status).toBe('DRAFT');
+    expect(JSON.stringify(pr.checks)).toContain('adopted #9');
     const forgeAudit = db
       .select()
       .from(auditLog)
       .all()
       .filter((row) => row.action === 'pull_request.forge_opened');
     expect(forgeAudit).toHaveLength(1);
-    expect(JSON.parse(forgeAudit[0]!.detail!)).toMatchObject({ number: 9, forgeNumber: 9 });
+    expect(JSON.parse(forgeAudit[0]!.detail!)).toMatchObject({
+      number: 9,
+      forgeNumber: 9,
+      adopted: true,
+    });
     sqlite.close();
   });
 

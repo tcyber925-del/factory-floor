@@ -118,6 +118,8 @@ describe('pull requests', () => {
       number: 16,
       forgeNumber: 16,
       url: 'https://github.com/acme/payments/pull/16',
+      status: 'OPEN',
+      draft: false,
     });
     sqlite.close();
   });
@@ -144,6 +146,12 @@ describe('pull requests', () => {
       status: 'success',
       summary: 'adopted #16',
     });
+    const opened = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.opened' && row.subjectId === pr.id);
+    expect(JSON.parse(opened!.detail)).toMatchObject({ status: 'DRAFT', draft: true });
     sqlite.close();
   });
 

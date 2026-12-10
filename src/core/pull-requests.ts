@@ -258,6 +258,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
       .all();
     const maxNumber = siblings.reduce((max, row) => Math.max(max, row.number), 0);
     const number = nextPrNumber(siblings, null, input.number, maxNumber + 1);
+    const status = input.url ? (input.draft ? 'DRAFT' : 'OPEN') : 'DRAFT';
     tx.insert(pullRequests)
       .values({
         id,
@@ -271,7 +272,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         body: input.body ?? '',
         branch: input.branch,
         baseBranch: input.baseBranch,
-        status: input.url ? (input.draft ? 'DRAFT' : 'OPEN') : 'DRAFT',
+        status,
         url: input.url ?? null,
         checks: input.url
           ? JSON.stringify([
@@ -301,6 +302,8 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         url: input.url ?? null,
         forgeNumber: input.number ?? null,
         branch: input.branch,
+        status,
+        draft: input.url ? input.draft === true : null,
       },
     });
   });
@@ -516,7 +519,7 @@ function recordForgeSuccess(
   db: Db,
   events: EventPublisher,
   pr: PullRequestDto,
-  opened: { number: number; url: string; draft?: boolean | null },
+  opened: { number: number; url: string; draft?: boolean | null; adopted?: boolean },
 ): PullRequestDto {
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
@@ -541,7 +544,11 @@ function recordForgeSuccess(
         ...(status ? { status } : {}),
         checks: JSON.stringify([
           ...checks,
-          { name: 'forge', status: 'success', summary: `opened #${opened.number}` },
+          {
+            name: 'forge',
+            status: 'success',
+            summary: `${opened.adopted ? 'adopted' : 'opened'} #${opened.number}`,
+          },
         ]),
       })
       .where(eq(pullRequests.id, pr.id))
@@ -558,6 +565,7 @@ function recordForgeSuccess(
         forgeNumber: opened.number,
         url: opened.url,
         draft: opened.draft ?? null,
+        adopted: opened.adopted === true,
       },
     });
   });

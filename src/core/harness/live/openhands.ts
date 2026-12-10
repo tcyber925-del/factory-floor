@@ -825,10 +825,13 @@ export class OpenHandsHarness implements Harness {
         forgePr = { url, number, draft: candidate.isDraft === true };
         break;
       }
-      if (!forgePr && ignoredBase) {
-        forgePrNote = `pull request: ignored ${ignoredBase}`;
-      } else if (!forgePr && ignoredNumber) {
-        forgePrNote = `pull request: ignored ${ignoredNumber} because its number could not be read`;
+      const ignored: string[] = [];
+      if (ignoredBase) ignored.push(`ignored ${ignoredBase}`);
+      if (ignoredNumber) {
+        ignored.push(`ignored ${ignoredNumber} because its number could not be read`);
+      }
+      if (!forgePr && ignored.length > 0) {
+        forgePrNote = `pull request: ${ignored.join('; ')}`;
       }
     } catch {
       forgePrNote = 'pull request: could not be read';
