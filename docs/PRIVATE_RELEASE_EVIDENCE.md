@@ -37,6 +37,7 @@ F0 step 1: record the default branch, current HEAD, and the latest CI run for th
 | HEAD commit | `Merge pull request #155 from tcyber925-del/docs/private-release-readiness-review-fixes` | `git log -1` |
 | Latest CI run for that SHA | [CI run 48565359783](https://github.com/tcyber925-del/factory-floor/actions/runs/48565359783), `push`, `completed`, conclusion `success`, 2026-12-10T14:14:21Z–14:23:12Z | GitHub Actions API `GET /repos/.../actions/runs/48565359783` |
 | CI jobs | `Deterministic checks`, `Python SDK`, `Fleet skill`, `Accessibility`, `Responsive`, `End-to-end` — all `success` | GitHub Actions API `.../runs/48565359783/jobs` |
+| Branch-head CI (review head) | [CI run 48614785696](https://github.com/tcyber925-del/factory-floor/actions/runs/48614785696) at `11c3bab518d9273d894c02741cc0fff2c67d3ca1`, conclusion `success`, all jobs passed | GitHub Actions API `GET /repos/.../actions/runs/48614785696`; PR #161 body cites the current head run after each docs-only commit |
 | Local full F0 gates | `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` **1344 tests in 96 files**, all passed; `npm run build` exit 0 | Run at `3c68c041cd5dbf7397b579c7a4eb7c1b330178fe` on `issue/156-release-baseline`; the source code is unchanged from `eae5535`. Node v24.22.3, npm 12.2.2 |
 | Docs guard tests | 3 files, 37 tests passed | Run at `c743bc69687b505da8ebaeb80c9f3331a6dc2eb5`; re-run at `ec3a889aa4b26a72df8ef73256d75b0935717e18` after the four review corrections. Node v24.22.3 |
 | Local E2E | Not rerun locally | The `End-to-end` CI job passed on `eae5535`. No local Playwright browser bundle was installed, so the local Playwright suite was not exercised. |
@@ -157,10 +158,10 @@ was inspected; host inspection requires the Founder's explicit candidate-host au
 
 | Area | Observation | Evidence |
 |---|---|---|
-| Supported path | Source checkout, Node.js >= 24, `npm ci`, `npm run build`, then `npm start` with `PORT=3000` and `APP_URL` describing the same origin | `package.json` `engines` and scripts; `README.md` “Build and run”; `docs/agents/commands.md` “Production smoke” |
+| Supported path | Source checkout, Node.js >= 24, `npm ci`, `npm run build`, then `npm start` with `PORT=3000`, `APP_URL` matching the origin, `DEMO_MODE=false`, `SESSION_SECRET` (>= 16 characters), and `FACTORY_SECRET_KEY`; set `LIVE_MODE=true` where live harness execution is intended. Following this path without `DEMO_MODE=false` and both secrets leaves demo mode on (the default), seeds demo data, and does not produce the private release. | `package.json` `engines` and scripts; `README.md` “Build and run”; `docs/agents/commands.md` “Production smoke”; `src/shared/config.ts` (`DEMO_MODE` default `true`, `LIVE_MODE` default `false`); `src/core/seed.ts` |
 | Deployment artifacts | No `Dockerfile`, `docker-compose`, systemd unit, `Procfile`, `fly.toml`, `render.yaml`, Caddyfile, or nginx config exists in the repository | Repository tree inspection |
 | Persistent data | `DATABASE_URL` defaults to `file:./data/factory.db`; `dataDir` is the database directory. Under it: `repos/` (git mirrors), `workspaces/<run-id>` (worktrees), `artifacts/<run-id>/` for artifacts at or above 256 KiB, and `definitions/<factory-uid>/` | `src/shared/config.ts` `resolveDataDir`; `src/core/workspaces.ts`; `src/core/artifacts.ts`; `src/core/seed.ts` |
-| Secret material | Non-demo mode requires `SESSION_SECRET` (>= 16 characters) and `FACTORY_SECRET_KEY`; factory secrets are AES-256-GCM encrypted at rest and decrypted with `FACTORY_SECRET_KEY`. Losing that key makes stored secrets unrecoverable. Demo mode generates `data/demo-session-secret` and `data/demo-factory-secret` with mode `0600`. | `src/shared/config.ts`; `src/core/crypto.ts`; `src/core/secrets.ts` |
+| Secret material | Non-demo mode requires `DEMO_MODE=false`, `SESSION_SECRET` (>= 16 characters), and `FACTORY_SECRET_KEY`; factory secrets are AES-256-GCM encrypted at rest and decrypted with `FACTORY_SECRET_KEY`. Losing that key makes stored secrets unrecoverable. Set `LIVE_MODE=true` where live harness execution is intended; the default is `false`. Demo mode (the default) generates `data/demo-session-secret` and `data/demo-factory-secret` with mode `0600`. | `src/shared/config.ts`; `src/core/crypto.ts`; `src/core/secrets.ts` |
 | Key dependencies | `better-sqlite3` native module (prebuild or Python/make/g++); Node.js >= 24; Chromium for the demo browser verifier; `bwrap` for live `run_command`; network access for live providers and the forge | `package.json`; `src/core/harness/demo/verify.ts`; `src/core/harness/live/tools.ts`; `docs/agents/commands.md` |
 | Health check | `GET /api/health` returns `status`, `db`, `worker`, `scheduler`, harness probes, and `time`; it returns `503` when the database check fails. `worker` and `scheduler` are hardcoded `'idle'`, so they are not liveness signals. | `src/server/routes/health.ts`; `tests/api/health.test.ts` |
 | Ports and bind | Production `PORT` defaults to 3000, development to 3001; `HOST` defaults to `127.0.0.1`; `APP_URL` must match the served origin; `TRUST_PROXY` defaults to false | `src/shared/config.ts`; `docs/agents/commands.md` |
@@ -168,6 +169,10 @@ was inspected; host inspection requires the Founder's explicit candidate-host au
 
 Repository defaults are not evidence of host exposure. `HOST=127.0.0.1` is a default, not a
 demonstration that the deployed instance is loopback-only.
+
+Following the supported path without `DEMO_MODE=false`, `SESSION_SECRET`, and
+`FACTORY_SECRET_KEY` produces demo mode, not the private release. `LIVE_MODE=true` is additionally
+required for live harness execution.
 
 ## Known-gap register
 
