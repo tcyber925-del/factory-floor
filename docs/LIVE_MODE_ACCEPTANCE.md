@@ -97,7 +97,7 @@ would invent a result.
 | `anthropic` | **Not exercised** | `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` are unset; the probe returns unavailable. | none | none |
 | `claude-code` | **Not exercised** | The `claude` binary is not on `PATH`; the probe returns the install remediation. | none | none |
 | `codex` | **Not exercised** | The `codex` binary is not on `PATH`; the probe returns the install remediation. | none | none |
-| `openhands` | **Recorded** (2026-12-09) | Live IMPLEMENT run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff` on `tcyber925-del/pm-pilot-todo`; conversation `2e325652498f4c02b51df4285b7fa259`; the conversation ran `python -m pytest -q` and reported `39 passed in 0.23s`. | `art_01M9DZW7A94XWQNE2WRWPYC0HJ` (DIFF), `art_01M9DZW7ABR6FX6E4EC9Y1T0P4` (TEST_OUTPUT), `art_01M9DZW7AEYNB10KCF809NTHBZ` (LOG) | `b54457e1df52e0d5e0261aec2c6db3c1079cae9d` |
+| `openhands` | **Recorded** (2026-12-09) | Live IMPLEMENT run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff` on `tcyber925-del/pm-pilot-todo`; conversation `2e325652498f4c02b51df4285b7fa259`; the conversation ran `python -m pytest -q` and reported `39 passed in 0.23s`. | `art_01M9DZW7A94XWQNE2WRWPYC0HJ` (DIFF), `art_01M9DZW7ABR6FX6E4EC9Y1T0P4` (TEST_OUTPUT; not evidence), `art_01M9DZW7AEYNB10KCF809NTHBZ` (LOG) | `b54457e1df52e0d5e0261aec2c6db3c1079cae9d` |
 
 ### OpenHands live run (2026-12-09)
 
@@ -132,9 +132,10 @@ Three live defects were found and fixed in the same change:
    the branch.
 
 The TEST_OUTPUT artifact from this run was written before defect 2 was fixed; it captured a later
-memory command, while the conversation itself records `39 passed in 0.23s`. The extractor is now
-covered by `tests/unit/live-openhands.test.ts`. The target pull request #16 is open and non-draft;
-it was not merged.
+memory command. It is listed for completeness but is not used as acceptance evidence; the
+conversation itself records `39 passed in 0.23s`. The extractor is now covered by
+`tests/unit/live-openhands.test.ts`. The target pull request #16 is open and non-draft; it was not
+merged.
 
 The harness implementations and their evidence contract are covered by unit tests against
 stubbed transports, which passed in the gate: `tests/unit/live-openai.test.ts`,
@@ -251,7 +252,7 @@ After the OpenHands live run and the three fixes above, the same commands were r
 |---|---|
 | `npm run typecheck` | exit 0, no diagnostics |
 | `npm run lint` | exit 0, no warnings |
-| `npm test` | exit 0, **1313 tests in 96 files**, all passed |
+| `npm test` | exit 0, **1314 tests in 96 files**, all passed |
 | `npm run build` | exit 0; Vite built `dist/web`, then `tsc --noEmit` passed |
 
 `npm run test:e2e` was not rerun for this follow-up; the 2026-12-08 result above remains the
