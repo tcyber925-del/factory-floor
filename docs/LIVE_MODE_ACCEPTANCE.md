@@ -119,7 +119,9 @@ The first attempt (`3e7b9025-1b66-4ebe-bbe2-786d4b809e62`) failed before evaluat
 searched only `/workspace/*/` and missed the OpenHands mount at `/workspace/project/<repo>`, so its
 base-ref command ran against `/workspace/project`. The second attempt
 (`546986d5-e011-4e97-80bb-57cc260b0e26`) succeeded after that fix. The final attempt above added
-the last test and produced the recorded row.
+the last test and produced the recorded row. PR #16 was created by an earlier harness attempt at
+2026-12-09T17:41:08Z; the final recorded run at 18:06:42Z–18:08:30Z added commit `b54457e1` to that
+same PR.
 
 Three live defects were found and fixed in the same change:
 

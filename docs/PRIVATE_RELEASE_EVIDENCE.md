@@ -100,7 +100,7 @@ are filled in here so the reviewer can check them.
 | Expected result | An agent identity is rejected with `403` for spec approval and PR merge even when its API key inherits an Admin or Factory-user role; no state mutates |
 | Observed result | `canMerge` and `canApproveSpec` reject `isAgent` and `actorType === 'AGENT'` before the role check; the API tests receive `403` and assert the work item and pull request are unchanged; the E2E unauthenticated calls receive `401` |
 | Status | Partial — reviewer sign-off missing |
-| Evidence links / artifact IDs | `tests/unit/rbac.test.ts`; `tests/api/gates.test.ts`; `tests/e2e/gates.spec.ts`; CI run [48565359783](https://github.com/tcyber925-del/factory-floor/actions/runs/48565359783) |
+| Evidence links / artifact IDs | `tests/unit/rbac.test.ts`; `tests/api/gates.test.ts`; `tests/e2e/gates.spec.ts`; CI run [48601930942](https://github.com/tcyber925-del/factory-floor/actions/runs/48601930942) at `3c68c041cd5dbf7397b579c7a4eb7c1b330178fe`; the source code is unchanged from `eae5535` |
 | Independent reviewer | Unassigned. The F0 author measured the result. Under the matrix vocabulary, a Verified row needs a named reviewer; until then this row stays Partial. |
 | Known limitations / follow-up | The tests cover agent API-key inheritance and factory-role precedence. A reviewer should enumerate any other authorization path added later. No Verified claim is made until a named reviewer signs off. |
 
@@ -117,11 +117,11 @@ F0 step 4: reconcile the 2026-12-09 record against current code. The record is
 | Branch | `factory/6ff57103-add-a-stats-subcommand-to-the-cli` | Recorded |
 | Tested target commit | `b54457e1df52e0d5e0261aec2c6db3c1079cae9d` | Confirmed through the GitHub API; author date 2026-12-09T18:07:46Z. The merged head is `f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a`; the tested commit is an ancestor of it (4 commits behind), not the final merged head. |
 | Producing Factory Floor SHA | Not recorded | **Gap.** The 2026-12-08 record was based on `main` at `d8ed313c1f75651d8440808ec4edb99fdb4b8082`; the OpenHands fixes merged through PRs #148 and #149. The record cannot claim the current HEAD produced the run. |
-| Pull request | #16, recorded as `OPEN`, `isDraft: false` | Created 2026-12-09T17:41:08Z and non-draft at the time. It was **merged 2026-12-10T06:13:08Z** at head `f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a` and is now `closed`. The 2026-12-09 observation is historical, not current. |
+| Pull request | #16, recorded as `OPEN`, `isDraft: false` | Created by an earlier harness attempt at 2026-12-09T17:41:08Z and non-draft at the time. The final recorded run at 18:06:42Z–18:08:30Z added commit `b54457e1` to that same PR; the PR creation time therefore precedes the recorded run window, and the final run did not create the PR. It was **merged 2026-12-10T06:13:08Z** at head `f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a` and is now `closed`. The 2026-12-09 observation is historical, not current. |
 | Artifacts | DIFF `art_01M9DZW7A94XWQNE2WRWPYC0HJ`; TEST_OUTPUT `art_01M9DZW7ABR6FX6E4EC9Y1T0P4`; LOG `art_01M9DZW7AEYNB10KCF809NTHBZ` | The TEST_OUTPUT artifact was written before the extraction fix and captured a later memory command; the record already marks it not evidence. |
 | Verification evidence | The conversation ran `python -m pytest -q` and reported `39 passed in 0.23s` | Self-reported by the producing agent. Factory Floor did not independently re-run the tests on the diff. This is the PR-03 gap. |
 | Current code match | Nested discovery at `src/core/harness/live/openhands.ts` searches `/workspace/*/` and `/workspace/*/*/`; `observation.content` extraction and local PR adoption are present; `tests/unit/live-openhands.test.ts` covers the extractor | The three fixes described in the record are still in the tree. |
-| Limitations | Only `openhands` has a recorded live run; the other four harnesses and the model-backed judge remain not exercised; forge PR opening by the server (`openForgePr`) was not exercised; the run's pull request was opened by the harness inside the sandbox | Unchanged and still explicit |
+| Limitations | Only `openhands` has a recorded live run; the other four harnesses and the model-backed judge remain not exercised; forge PR opening by the server (`openForgePr`) was not exercised; the pull request was opened by an earlier harness attempt inside the sandbox, not by the final recorded run | Unchanged and still explicit |
 
 Reconciliation note added to `docs/LIVE_MODE_ACCEPTANCE.md` on 2026-12-10: PR #16 is now merged,
 and the producing Factory Floor SHA is not stated by the record.
@@ -187,7 +187,7 @@ F0 step 7: prioritized gaps, each mapped to a criterion and a phase or a Founder
 | G-06 | `/api/health` hardcodes `worker` and `scheduler` to `'idle'` | Medium | PR-10 | `src/server/routes/health.ts` | F2/F3; make the signal truthful before relying on it |
 | G-07 | The 2026-12-09 OpenHands run does not record the producing Factory Floor SHA and did not run on the release candidate | Medium | PR-02 | `docs/LIVE_MODE_ACCEPTANCE.md` | F1 re-run on the release candidate |
 | G-08 | Only `openhands` has a recorded live run; the other four harnesses and the model-backed judge are not exercised | Medium | PR-01/PR-02 | `docs/LIVE_MODE_ACCEPTANCE.md` “Recorded runs per live harness” and “Judge” | F1 if they are in release scope; otherwise Founder decision to exclude |
-| G-09 | The live acceptance record's PR #16 state is stale; the pull request was merged on 2026-12-10 | Low | PR-01 | GitHub API for `tcyber925-del/pm-pilot-todo` PR #16 | F0 annotation; F4 final record |
+| G-09 | Closed in F0: the live acceptance record's PR #16 state was annotated with the 2026-12-10 merge at head `f2ddf4cc`; no open action remains | — | PR-01 | `docs/LIVE_MODE_ACCEPTANCE.md`; GitHub API for `tcyber925-del/pm-pilot-todo` PR #16 | None |
 | G-10 | The README audit sentence does not mention the documented derived-projection carve-out | Low | PR-01 | `README.md`; `docs/agents/domain-invariants.md` | F4 documentation correction |
 | G-11 | Check-run refresh is on-demand only; no UI, CLI, SDK, OpenAPI, or background-poller path exists | Low | PR-02/PR-03/PR-11 | `src/core/pull-requests.ts`; `src/server/routes/work-items.ts`; repository-wide search | F4 evidence procedure; do not add a poller in this release |
 | G-12 | No external reviewer has signed off on the PR-04 evidence | Medium | PR-04 | This matrix's PR-04 record | F4; assign an independent reviewer |
@@ -241,9 +241,9 @@ spec's hard-blocker list names PR-04, PR-06, and PR-08.
   `docs/superpowers/specs/2026-12-05-live-mode-design.md`;
   `docs/superpowers/specs/2026-12-10-private-release-readiness.md`;
   `docs/superpowers/plans/2026-12-10-private-release-readiness.md`; issue #152 and PR #153.
-- **Conflicts:** The live acceptance record's PR #16 state is stale and is annotated. The README
-  audit sentence is imprecise about the derived-projection carve-out. No conflict was found that
-  requires an application-code change.
+- **Conflicts:** The live acceptance record's PR #16 state was reconciled with the 2026-12-10 merge;
+  no open conflict remains for it. The README audit sentence is imprecise about the
+  derived-projection carve-out. No conflict was found that requires an application-code change.
 - **Affected:** This matrix, and a dated reconciliation note in `docs/LIVE_MODE_ACCEPTANCE.md`. No
   application code, host, network, secret, or production configuration was changed.
 - **Not checked:** Candidate-host resources and exposure, backup/restore, `bwrap` and Chromium on a
