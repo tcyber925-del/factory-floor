@@ -61,7 +61,7 @@ For every criterion, record:
 
 - **Checked against:** Master design spec §§10.3, 10.5, 17, 21, and 24; Live Mode design and acceptance record; Feature Matrix; agent status record; issue #152 and merged PR #153.
 - **Conflicts:** None found in what was read. The initial statuses deliberately distinguish recorded OpenHands evidence from the unverified private deployment and recovery lifecycle.
-- **Affected:** Companion spec and plan. F0 should revise this matrix if current source evidence contradicts the initial inventory.
+- **Affected:** In `docs/superpowers/specs/2026-12-10-private-release-readiness.md`, update criterion status or scope only if F0 evidence changes the acceptance assessment; in `docs/superpowers/plans/2026-12-10-private-release-readiness.md`, record the concrete F0 evidence and adjust downstream phase steps only when findings require it. Keep this matrix's statuses, evidence links, and observed PR #153 behavior synchronized with those changes.
 - **Not checked:** Latest CI, fresh checkout tests, target host/network exposure, backup restore, and current release-candidate behavior.
 
 ## Open questions
