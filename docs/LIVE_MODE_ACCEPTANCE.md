@@ -137,6 +137,13 @@ conversation itself records `39 passed in 0.23s`. The extractor is now covered b
 `tests/unit/live-openhands.test.ts`. The target pull request #16 is open and non-draft; it was not
 merged.
 
+Reconciled 2026-12-10 (F0, issue #156): the observation above describes the 2026-12-09 state. The
+target pull request #16 was merged on 2026-12-10T06:13:08Z. This record does not state the Factory
+Floor commit of the producing instance; the 2026-12-08 base was
+`d8ed313c1f75651d8440808ec4edb99fdb4b8082`, and the OpenHands fixes landed through PRs #148 and
+#149. The `39 passed` result is the producing conversation's report, not an independent Factory
+Floor verification.
+
 The harness implementations and their evidence contract are covered by unit tests against
 stubbed transports, which passed in the gate: `tests/unit/live-openai.test.ts`,
 `tests/unit/live-anthropic.test.ts`, `tests/unit/live-cli.test.ts`,
