@@ -449,21 +449,92 @@ describe('operator recovery', () => {
     expect(() => markUserReal(ctx.db, 'ulid@example.com')).toThrow(/non-legacy account/);
   });
 
-  it('is a no-op for an already-real account and writes no audit row', async () => {
+  it('protects an already-real legacy account and survives the next demo seed', async () => {
     const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
     apps.push(ctx);
-    insertUser(ctx, { id: 'usr_legacy_real', email: 'real@example.com', isSynthetic: false });
+    insertUser(ctx, { id: 'usr_legacy_lin', email: 'lin@acme.dev', isSynthetic: false });
 
-    const result = markUserReal(ctx.db, 'real@example.com');
+    const result = markUserReal(ctx.db, 'lin@acme.dev');
     expect(result.wasSynthetic).toBe(false);
-    const user = ctx.db.select().from(users).where(eq(users.id, 'usr_legacy_real')).get();
+    const user = ctx.db.select().from(users).where(eq(users.id, 'usr_legacy_lin')).get();
     expect(user?.isSynthetic).toBe(false);
     expect(user?.passwordHash).toBe('legacy-hash');
+    const protection = ctx.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'operator.user.protected_real'))
+      .get();
+    expect(protection?.subjectId).toBe('usr_legacy_lin');
+    expect(JSON.parse(protection?.detail ?? '{}')).toMatchObject({
+      email: 'lin@acme.dev',
+      wasSynthetic: false,
+    });
     expect(
       ctx.db
         .select()
         .from(auditLog)
         .where(eq(auditLog.action, 'operator.user.marked_real'))
+        .all(),
+    ).toHaveLength(0);
+
+    seed(ctx.db, { secretKey: Buffer.alloc(32, 7), dataDir: ctx.dataDir });
+    const after = ctx.db.select().from(users).where(eq(users.id, 'usr_legacy_lin')).get();
+    expect(after?.isSynthetic).toBe(false);
+    const demoted = ctx.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'seed.user.marked_synthetic'))
+      .all();
+    expect(demoted.some((row) => row.subjectId === 'usr_legacy_lin')).toBe(false);
+  });
+
+  it.each([
+    {
+      name: 'canonical demo identity',
+      id: 'usr_ada',
+      email: 'ada@acme.dev',
+      seedOwned: false,
+      error: /canonical demo identity/,
+    },
+    {
+      name: 'prefixed-ULID row',
+      id: newId.user(),
+      email: 'ulid-real@example.com',
+      seedOwned: false,
+      error: /non-legacy account/,
+    },
+    {
+      name: 'seed-owned row',
+      id: 'usr_legacy_seeded_real',
+      email: 'seeded-real@acme.dev',
+      seedOwned: true,
+      error: /seed-owned/,
+    },
+  ])('refuses an already-real $name', async ({ id, email, seedOwned, error }) => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    insertUser(ctx, { id, email, isSynthetic: false });
+    if (seedOwned) {
+      ctx.db
+        .insert(auditLog)
+        .values({
+          id: newId.audit(),
+          actorUserId: null,
+          action: 'seed.user.created',
+          subjectType: 'user',
+          subjectId: id,
+          detail: '{}',
+          createdAt: new Date().toISOString(),
+        })
+        .run();
+    }
+
+    expect(() => markUserReal(ctx.db, email)).toThrow(error);
+    expect(
+      ctx.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, 'operator.user.protected_real'))
         .all(),
     ).toHaveLength(0);
   });

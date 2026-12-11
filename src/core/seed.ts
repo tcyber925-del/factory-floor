@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,7 +86,7 @@ const demoUsers: Array<{
 ];
 
 /** Canonical demo identities; recovery must never promote these to real. */
-export const demoUserIds: readonly string[] = demoUsers.map((user) => user.id);
+const demoUserIds: readonly string[] = demoUsers.map((user) => user.id);
 
 export function isDemoUserId(id: string): boolean {
   return demoUserIds.includes(id);
@@ -491,16 +491,21 @@ function ensureUser(tx: SeedTx, user: (typeof demoUsers)[number], timestamp: str
         .get(),
     );
     const legacyFixture = !isPrefixedUlid(byEmail.id, 'usr_');
-    // `operator:mark-real` is a deliberate human recovery. Honour it for the
-    // legacy-id heuristic so the next demo seed does not demote the row again;
-    // a canonical id or a `seed.user.created` row is still a demo fixture.
+    // `operator:mark-real` records a deliberate human recovery, and
+    // `operator.user.protected_real` records that an already-real legacy row was
+    // deliberately protected. Honour either marker for the legacy-id heuristic
+    // so the next demo seed does not demote the row again; a canonical id or a
+    // `seed.user.created` row is still a demo fixture.
     const markedReal = Boolean(
       tx
         .select()
         .from(auditLog)
         .where(
           and(
-            eq(auditLog.action, 'operator.user.marked_real'),
+            inArray(auditLog.action, [
+              'operator.user.marked_real',
+              'operator.user.protected_real',
+            ]),
             eq(auditLog.subjectType, 'user'),
             eq(auditLog.subjectId, byEmail.id),
           ),

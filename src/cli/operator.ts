@@ -155,11 +155,9 @@ export function markUserReal(db: Db, emailInput: string): MarkRealResult {
     const user = tx.select().from(users).where(eq(users.email, email)).get();
     if (!user) throw new Error(`No user with email ${email}`);
     if (user.isAgent) throw new Error(`Refusing to mark an agent row real: ${email}`);
-    // An already-real account is a no-op. Do not write the recovery audit row:
-    // the seed treats it as proof that a legacy row was deliberately recovered.
-    if (!user.isSynthetic) {
-      return { userId: user.id, email, wasSynthetic: false };
-    }
+    // Only a legacy row is eligible. Check this before the already-real branch so
+    // an already-real canonical, seed-owned, or ULID row is refused, not
+    // reported as a successful no-op.
     if (isDemoUserId(user.id)) {
       throw new Error(`Refusing to mark a canonical demo identity real: ${email}`);
     }
@@ -178,6 +176,20 @@ export function markUserReal(db: Db, emailInput: string): MarkRealResult {
       )
       .get();
     if (seedOwned) throw new Error(`Refusing to mark a seed-owned user real: ${email}`);
+
+    if (!user.isSynthetic) {
+      // Already real and eligible: record a protection marker so a later demo
+      // seed's legacy-id heuristic does not demote it. The account itself is
+      // unchanged.
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'operator.user.protected_real',
+        subjectType: 'user',
+        subjectId: user.id,
+        detail: { email, name: user.name, wasSynthetic: false },
+      });
+      return { userId: user.id, email, wasSynthetic: false };
+    }
 
     tx.update(users).set({ isSynthetic: false }).where(eq(users.id, user.id)).run();
     writeAudit(tx, {

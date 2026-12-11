@@ -111,13 +111,13 @@ memberships:
 npm run operator:mark-real -- --email operator@example.com
 ```
 
-The command runs migrations and, inside one transaction, sets `is_synthetic=0` and writes an
-`operator.user.marked_real` audit row. It only recovers a synthetic legacy row: a canonical demo
-id (`usr_ada`, `usr_lin`, `usr_sam`, `usr_vic`), a prefixed-ULID id, or a row the seed created is
-refused, as is an agent row and an unknown email. It never changes the password. An already-real
-account is a no-op and writes no audit row. This is the only supported recovery path; do not edit
-`is_synthetic` by hand. The seed's legacy-id fallback honours the audit row, so the next demo seed
-does not demote the account again.
+The command runs migrations and, inside one transaction, either sets `is_synthetic=0` and writes
+`operator.user.marked_real`, or, for an already-real legacy account, writes
+`operator.user.protected_real`. It only accepts a legacy row: a canonical demo id (`usr_ada`,
+`usr_lin`, `usr_sam`, `usr_vic`), a prefixed-ULID id, or a row the seed created is refused, as is
+an agent row and an unknown email. It never changes the password. This is the only supported
+recovery path; do not edit `is_synthetic` by hand. The seed's legacy-id fallback honours both
+audit rows, so the next demo seed does not demote the account again.
 
 ## Python SDK
 
