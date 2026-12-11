@@ -19,13 +19,13 @@ afterEach(async () => {
 });
 
 describe('health and security', () => {
-  it('reports database and worker health', async () => {
+  it('reports degraded health when the worker and scheduler are not started', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
     const response = await ctx.app.inject({ method: 'GET', url: '/api/health' });
-    expect(response.statusCode).toBe(200);
+    expect(response.statusCode).toBe(503);
     expect(response.json()).toMatchObject({
-      status: 'ok',
+      status: 'degraded',
       db: 'ok',
       worker: 'stopped',
       scheduler: 'stopped',
@@ -34,9 +34,9 @@ describe('health and security', () => {
     });
   });
 
-  it('reports the live worker and scheduler states from the injected readers', async () => {
-    let worker: 'stopped' | 'idle' | 'running' = 'idle';
-    let scheduler: 'stopped' | 'idle' | 'running' = 'stopped';
+  it('derives the overall status from the injected worker and scheduler states', async () => {
+    let worker: 'stopped' | 'stopping' | 'idle' | 'running' = 'idle';
+    let scheduler: 'stopped' | 'idle' | 'running' = 'idle';
     let lastTickAt: string | null = null;
     const ctx = await makeApp({
       workerStatus: () => worker,
@@ -46,9 +46,11 @@ describe('health and security', () => {
     apps.push(ctx);
 
     const idle = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    expect(idle.statusCode).toBe(200);
     expect(idle.json()).toMatchObject({
+      status: 'ok',
       worker: 'idle',
-      scheduler: 'stopped',
+      scheduler: 'idle',
       schedulerLastTickAt: null,
     });
 
@@ -56,10 +58,42 @@ describe('health and security', () => {
     scheduler = 'running';
     lastTickAt = '2026-12-11T12:00:00.000Z';
     const running = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    expect(running.statusCode).toBe(200);
     expect(running.json()).toMatchObject({
+      status: 'ok',
       worker: 'running',
       scheduler: 'running',
       schedulerLastTickAt: '2026-12-11T12:00:00.000Z',
+    });
+
+    worker = 'stopping';
+    scheduler = 'idle';
+    const stopping = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    expect(stopping.statusCode).toBe(503);
+    expect(stopping.json()).toMatchObject({
+      status: 'degraded',
+      worker: 'stopping',
+      scheduler: 'idle',
+    });
+
+    worker = 'stopped';
+    scheduler = 'idle';
+    const stoppedWorker = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    expect(stoppedWorker.statusCode).toBe(503);
+    expect(stoppedWorker.json()).toMatchObject({
+      status: 'degraded',
+      worker: 'stopped',
+      scheduler: 'idle',
+    });
+
+    worker = 'idle';
+    scheduler = 'stopped';
+    const stoppedScheduler = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    expect(stoppedScheduler.statusCode).toBe(503);
+    expect(stoppedScheduler.json()).toMatchObject({
+      status: 'degraded',
+      worker: 'idle',
+      scheduler: 'stopped',
     });
   });
 
