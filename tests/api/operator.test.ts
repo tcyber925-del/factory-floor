@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { provisionOperator } from '../../src/cli/operator';
+import { markUserReal, provisionOperator, readPassword } from '../../src/cli/operator';
 import { resolveFactoryAccess } from '../../src/core/access';
+import { createSpecReview } from '../../src/core/orchestrator/gates';
 import { demoTeamId, seed } from '../../src/core/seed';
-import { createWorkItem } from '../../src/core/work-items';
+import { createWorkItem, transitionWorkItem } from '../../src/core/work-items';
 import { auditLog, factories, teamMemberships, teams, users, workItems } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
@@ -176,6 +177,64 @@ describe('operator provisioning', () => {
     expect(after?.stage).toBe('CANCELLED');
   });
 
+  it('approves a spec on a no-seed live database with a provisioned operator', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'spec@example.com',
+      name: 'Spec Operator',
+      role: 'ADMIN',
+      password: 'correct horse battery staple',
+    });
+    const cookie = await loginAs(ctx.app, 'spec@example.com', 'correct horse battery staple');
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories',
+      headers: { cookie },
+      payload: { name: 'No Seed Spec Factory' },
+    });
+    expect(created.statusCode).toBe(201);
+    const factoryUid = (created.json().factory as { uid: string }).uid;
+    const factory = ctx.db.select().from(factories).where(eq(factories.uid, factoryUid)).get();
+    expect(factory).toBeTruthy();
+
+    const item = createWorkItem(ctx.db, {
+      factoryId: factory!.id,
+      requesterUserId: result.userId,
+      title: 'No-seed spec approval',
+      prompt: 'Approve this spec to prove the live gate on a fresh database.',
+    });
+    transitionWorkItem(ctx.db, ctx.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'SPEC',
+      reason: 'triage done',
+    });
+    createSpecReview(ctx.db, {
+      workItemId: item.id,
+      runId: null,
+      status: 'PENDING',
+      requestedBy: result.userId,
+    });
+    transitionWorkItem(ctx.db, ctx.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toCheckpoint: 'SPEC_APPROVAL',
+      reason: 'awaiting spec approval',
+    });
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/approve-spec`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const after = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get();
+    expect(after?.stage).toBe('IMPLEMENT');
+  });
+
   it('keeps a real operator on a demo email real across the demo seed', async () => {
     const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
     apps.push(ctx);
@@ -267,5 +326,110 @@ describe('operator provisioning', () => {
         password: 'correct horse battery staple',
       }),
     ).toThrow(/already exists/);
+  });
+});
+
+describe('operator recovery', () => {
+  function insertUser(
+    ctx: TestContext,
+    input: { id: string; email: string; isSynthetic: boolean; isAgent?: boolean },
+  ): void {
+    ctx.db
+      .insert(users)
+      .values({
+        id: input.id,
+        name: 'Recovery Target',
+        email: input.email,
+        passwordHash: 'legacy-hash',
+        avatarColor: '#000000',
+        isAgent: input.isAgent ?? false,
+        isSynthetic: input.isSynthetic,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+  }
+
+  it('flips a legacy demo-email account real without changing its password', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    insertUser(ctx, { id: 'usr_legacy_lin', email: 'lin@acme.dev', isSynthetic: true });
+
+    const result = markUserReal(ctx.db, 'Lin@Acme.dev');
+    expect(result.wasSynthetic).toBe(true);
+
+    const user = ctx.db.select().from(users).where(eq(users.id, 'usr_legacy_lin')).get();
+    expect(user?.isSynthetic).toBe(false);
+    expect(user?.passwordHash).toBe('legacy-hash');
+    const audit = ctx.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'operator.user.marked_real'))
+      .get();
+    expect(audit?.subjectId).toBe('usr_legacy_lin');
+    expect(JSON.parse(audit?.detail ?? '{}')).toMatchObject({
+      email: 'lin@acme.dev',
+      wasSynthetic: true,
+    });
+  });
+
+  it('survives the next demo seed for a legacy non-ULID account', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    insertUser(ctx, { id: 'usr_legacy_lin', email: 'lin@acme.dev', isSynthetic: true });
+
+    markUserReal(ctx.db, 'lin@acme.dev');
+    seed(ctx.db, { secretKey: Buffer.alloc(32, 7), dataDir: ctx.dataDir });
+
+    const user = ctx.db.select().from(users).where(eq(users.id, 'usr_legacy_lin')).get();
+    expect(user?.isSynthetic).toBe(false);
+    const marked = ctx.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'seed.user.marked_synthetic'))
+      .all();
+    expect(marked.some((row) => row.subjectId === 'usr_legacy_lin')).toBe(false);
+  });
+
+  it('refuses an agent row and mutates nothing', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    insertUser(ctx, {
+      id: 'usr_legacy_bot',
+      email: 'bot@acme.dev',
+      isSynthetic: true,
+      isAgent: true,
+    });
+
+    expect(() => markUserReal(ctx.db, 'bot@acme.dev')).toThrow(/agent row/);
+    const user = ctx.db.select().from(users).where(eq(users.id, 'usr_legacy_bot')).get();
+    expect(user?.isSynthetic).toBe(true);
+    expect(
+      ctx.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, 'operator.user.marked_real'))
+        .all(),
+    ).toHaveLength(0);
+  });
+
+  it('rejects an unknown email', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    expect(() => markUserReal(ctx.db, 'nobody@example.com')).toThrow(/No user/);
+  });
+});
+
+describe('operator password input', () => {
+  it('trims the environment variable the same way as piped stdin', async () => {
+    const previous = process.env.TEST_OPERATOR_PASSWORD;
+    process.env.TEST_OPERATOR_PASSWORD = '  correct horse battery staple \n';
+    try {
+      await expect(readPassword('TEST_OPERATOR_PASSWORD')).resolves.toBe(
+        'correct horse battery staple',
+      );
+    } finally {
+      if (previous === undefined) delete process.env.TEST_OPERATOR_PASSWORD;
+      else process.env.TEST_OPERATOR_PASSWORD = previous;
+    }
   });
 });

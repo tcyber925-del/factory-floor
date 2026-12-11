@@ -131,6 +131,43 @@ export function provisionOperator(db: Db, input: OperatorInput): OperatorResult 
   });
 }
 
+export interface MarkRealResult {
+  userId: string;
+  email: string;
+  wasSynthetic: boolean;
+}
+
+/**
+ * Recovery path for a real human that the demo-email fallback classified as
+ * synthetic. It changes provenance only: the password, roles, and memberships
+ * are left exactly as they are, and an agent row is refused outright.
+ */
+export function markUserReal(db: Db, emailInput: string): MarkRealResult {
+  const email = emailInput.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error(`Invalid email: ${emailInput}`);
+  }
+
+  return db.transaction((tx) => {
+    const user = tx.select().from(users).where(eq(users.email, email)).get();
+    if (!user) throw new Error(`No user with email ${email}`);
+    if (user.isAgent) throw new Error(`Refusing to mark an agent row real: ${email}`);
+
+    const wasSynthetic = user.isSynthetic;
+    if (wasSynthetic) {
+      tx.update(users).set({ isSynthetic: false }).where(eq(users.id, user.id)).run();
+    }
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'operator.user.marked_real',
+      subjectType: 'user',
+      subjectId: user.id,
+      detail: { email, name: user.name, wasSynthetic },
+    });
+    return { userId: user.id, email, wasSynthetic };
+  });
+}
+
 function readLine(): Promise<string> {
   return new Promise((resolve, reject) => {
     const rl = createInterface({ input: process.stdin });
@@ -147,9 +184,11 @@ function readLine(): Promise<string> {
   });
 }
 
-async function readPassword(envName: string): Promise<string> {
+export async function readPassword(envName: string): Promise<string> {
   const fromEnv = process.env[envName];
-  if (fromEnv) return fromEnv;
+  // Trim both sources: a trailing newline from a pipe or a stray space in the
+  // environment variable must not become part of the stored password.
+  if (fromEnv) return fromEnv.trim();
   if (process.stdin.isTTY) {
     throw new Error(
       `No password. Set ${envName} or pipe one on stdin; the interactive prompt is disabled so the password is not echoed.`,

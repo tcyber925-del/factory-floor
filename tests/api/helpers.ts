@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { hashUserPassword } from '../../src/core/auth';
+import { newId } from '../../src/core/ids';
 import { demoTeamId, seed } from '../../src/core/seed';
 import { createDb, type Db, type Sqlite } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
@@ -123,7 +124,9 @@ export async function loginAsRealHuman(
 ): Promise<string> {
   realHumanCount += 1;
   const email = options.email ?? `human${realHumanCount}@acme.dev`;
-  const id = `usr_real_human_${realHumanCount}`;
+  // A prefixed ULID keeps this fixture distinguishable from a legacy demo row,
+  // which `ensureUser` treats as synthetic when its id is not a `usr_` ULID.
+  const id = newId.user();
   ctx.db
     .insert(users)
     .values({

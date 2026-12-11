@@ -484,7 +484,23 @@ function ensureUser(tx: SeedTx, user: (typeof demoUsers)[number], timestamp: str
         .get(),
     );
     const legacyFixture = !isPrefixedUlid(byEmail.id, 'usr_');
-    if (!byEmail.isSynthetic && (canonical || audited || legacyFixture)) {
+    // `operator:mark-real` is a deliberate human recovery. Honour it for the
+    // legacy-id heuristic so the next demo seed does not demote the row again;
+    // a canonical id or a `seed.user.created` row is still a demo fixture.
+    const markedReal = Boolean(
+      tx
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.action, 'operator.user.marked_real'),
+            eq(auditLog.subjectType, 'user'),
+            eq(auditLog.subjectId, byEmail.id),
+          ),
+        )
+        .get(),
+    );
+    if (!byEmail.isSynthetic && (canonical || audited || (legacyFixture && !markedReal))) {
       tx.update(users).set({ isSynthetic: true }).where(eq(users.id, byEmail.id)).run();
       writeAudit(tx, {
         actorUserId: null,

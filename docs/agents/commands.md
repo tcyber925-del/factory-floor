@@ -34,6 +34,7 @@ is read at boot (a missing file is tolerated). There is no `dotenv` dependency a
 | `npm run setup:browsers` | `playwright install chromium` |
 | `npm run db:migrate` | Apply SQL migrations |
 | `npm run operator:create -- --email … --name … --role …` | Create a real (`is_synthetic=0`) human operator with a team membership; password from `OPERATOR_PASSWORD` or stdin. See below |
+| `npm run operator:mark-real -- --email …` | Flip an existing human account back to real (`is_synthetic=0`) after the demo-email fallback misclassified it. See below |
 | `npm run schemas:fetch` | Refresh vendored JSON Schemas |
 | `npm run cli -- <verb>` | Run the Factory CLI from source (see below) |
 
@@ -82,13 +83,14 @@ exists, otherwise the only existing team, otherwise it creates `default`. On an 
 database this joins `acme`, so the operator sees the demo factories; a fresh live database gets
 `default`. Pass `--team` to choose when several teams exist.
 
-The command runs migrations first, inserts the user with `is_synthetic=0`, adds one team
-membership, and writes `operator.user.created` (plus `operator.team.created` when it makes the
-team) inside one transaction. It adds exactly one membership; adding an existing operator to a
-second team is not supported by this command.
+The command runs migrations first and, inside one transaction, inserts the user with
+`is_synthetic=0`, adds one team membership, and writes three audit rows:
+`operator.user.created`, `operator.team_membership.created`, and `operator.team.created` when it
+creates the team. It adds exactly one membership; adding an existing operator to a second team is
+not supported by this command.
 
 The password is read from `OPERATOR_PASSWORD` by default, or from stdin when that variable is
-empty:
+empty. Both sources are trimmed, so a trailing newline or space is never stored:
 
 ```bash
 printf '%s\n' "$OPERATOR_PASSWORD" | npm run operator:create -- --email … --name … --role ADMIN
@@ -98,6 +100,22 @@ printf '%s\n' "$OPERATOR_PASSWORD" | npm run operator:create -- --email … --na
 is a terminal and the variable is empty, the command exits instead of echoing a typed password.
 Do not put a password on the command line; it would land in shell history and process listings.
 The command never prints the password.
+
+## Recover a misclassified real account
+
+The demo seed's legacy fallback marks a demo-email row with a non-`usr_`-ULID id as synthetic. If
+that row belongs to a real person, flip it back without touching the password, roles, or
+memberships:
+
+```bash
+npm run operator:mark-real -- --email operator@example.com
+```
+
+The command runs migrations, sets `is_synthetic=0`, and writes an `operator.user.marked_real`
+audit row inside one transaction. It refuses an agent row, rejects an unknown email, and never
+changes the password. This is the only supported recovery path; do not edit `is_synthetic` by
+hand. The seed's legacy-id fallback honours the audit row, so the next demo seed does not demote
+the account again.
 
 ## Python SDK
 
