@@ -300,9 +300,9 @@ export function createWorkItemRoutes(deps: {
     // Every gate is a FACTORY_USER action that an agent key can never take:
     // `assertCanApproveSpec`/`assertCanMerge` reject agent identities, and the
     // role check rejects viewers. Live mode also rejects synthetic identities;
-    // demo mode passes that exception explicitly from `config.demoMode`. Each
-    // gate writes its transition and audit row through the same core call the
-    // worker uses, so there is one writer.
+    // the non-live demo exception comes from `allowsSyntheticActors(config)`.
+    // Each gate writes its transition and audit row through the same core call
+    // the worker uses, so there is one writer.
 
     const actorOf = (user: AuthUser) => ({
       isAgent: user.isAgent,
