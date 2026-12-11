@@ -6,23 +6,27 @@ Usage: python3 scan.py <factory.db> <server.log> [extra files...]
 Reads secret values from the environment and prints counts and file hashes
 only. It never prints a secret value. The scan covers every text column of
 every SQLite table (including inline artifacts), the on-disk artifact
-directory next to the database when it exists, the server stdout log, and the
-extra files passed on the command line.
+directory next to the database, the server stdout log, and the extra files
+passed on the command line.
 
 The secret env names mirror SECRET_FIELDS in src/shared/config.ts, plus the
-client credentials that live outside that list. The worker can also pass
-per-agent or per-factory secrets from the `secrets` table; those are not
-environment values, so the caller must state whether any were configured. For
-F1a the `secrets` table had 0 rows.
+client credentials that live outside that list. The script verifies the mirror
+against that file when it is present. The worker can also pass per-agent or
+per-factory secrets from the `secrets` table; those are not environment values,
+so the caller must state whether any were configured. For F1a the `secrets`
+table had 0 rows.
 
-The script fails (nonzero exit) when the database, log, an expected extra
-file, or a required on-disk artifact directory is missing, when no secret is
-configured, when a configured secret is too short to scan, or when any scanned
+The script fails (nonzero exit) when the database, log, or an expected extra
+file is missing, when a file-backed artifact has no file on disk, when the
+walked artifact files do not match the DB's file-backed count, when no secret
+is configured, when a configured secret is too short to scan, when the
+`SECRET_FIELDS` mirror drifts from src/shared/config.ts, or when any scanned
 secret has a nonzero occurrence count.
 """
 
 import hashlib
 import os
+import re
 import sqlite3
 import sys
 
@@ -62,6 +66,26 @@ def file_sha256(path: str) -> str:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def config_secret_fields() -> list[str]:
+    path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..",
+        "..",
+        "..",
+        "src",
+        "shared",
+        "config.ts",
+    )
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    match = re.search(r"export const SECRET_FIELDS = \[(.*?)\] as const;", text, re.S)
+    if not match:
+        return []
+    return re.findall(r"'([A-Za-z0-9]+)'", match.group(1))
 
 
 def main() -> int:
@@ -110,30 +134,16 @@ def main() -> int:
         ok = False
     hits = {name: 0 for name in values}
 
-    scanned_tables = 0
-    file_artifacts = 0
-    if os.path.isfile(db_path):
-        for suffix in ("", "-wal", "-shm"):
-            path = db_path + suffix
-            if os.path.exists(path):
-                label = "db" if suffix == "" else "db_sidecar"
-                print(f"{label}={path} sha256={file_sha256(path)} bytes={os.path.getsize(path)}")
-        db = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
-        tables = [row[0] for row in db.execute("select name from sqlite_master where type='table'")]
-        for table in tables:
-            columns = [row[1] for row in db.execute(f'pragma table_info("{table}")')]
-            if not columns:
-                continue
-            scanned_tables += 1
-            for row in db.execute(f'select * from "{table}"'):
-                for value in row:
-                    if isinstance(value, str):
-                        for name, secret in values.items():
-                            hits[name] += value.count(secret)
-        if "artifacts" in tables:
-            file_artifacts = db.execute(
-                "select count(*) from artifacts where path is not null"
-            ).fetchone()[0]
+    declared = config_secret_fields()
+    if declared:
+        drift = sorted(set(declared) ^ set(SECRET_FIELDS))
+        if drift:
+            print("secret_fields_drift=" + ",".join(drift))
+            ok = False
+        else:
+            print("secret_fields_config=verified")
+    else:
+        print("secret_fields_config=absent")
 
     artifact_dir = os.path.join(os.path.dirname(db_path), "artifacts")
     artifact_files = []
@@ -142,9 +152,46 @@ def main() -> int:
             artifact_files.extend(os.path.join(root, name) for name in names)
     else:
         print(f"artifact_dir_absent={artifact_dir}")
-        if file_artifacts:
-            print(f"unscanned_file_artifacts={file_artifacts}")
+
+    scanned_tables = 0
+    file_paths = []
+    if os.path.isfile(db_path):
+        for suffix in ("", "-wal", "-shm"):
+            path = db_path + suffix
+            if os.path.exists(path):
+                label = "db" if suffix == "" else "db_sidecar"
+                print(f"{label}={path} sha256={file_sha256(path)} bytes={os.path.getsize(path)}")
+        db = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
+        try:
+            tables = [row[0] for row in db.execute("select name from sqlite_master where type='table'")]
+            for table in tables:
+                columns = [row[1] for row in db.execute(f'pragma table_info("{table}")')]
+                if not columns:
+                    continue
+                scanned_tables += 1
+                for row in db.execute(f'select * from "{table}"'):
+                    for value in row:
+                        if isinstance(value, str):
+                            for name, secret in values.items():
+                                hits[name] += value.count(secret)
+            if "artifacts" in tables:
+                file_paths = [
+                    row[0]
+                    for row in db.execute("select path from artifacts where path is not null")
+                ]
+        finally:
+            db.close()
+
+    if not os.path.isdir(artifact_dir) and file_paths:
+        print(f"unscanned_file_artifacts={len(file_paths)}")
+        ok = False
+    for path in file_paths:
+        if not os.path.isfile(path):
+            print(f"missing_artifact_file={path}")
             ok = False
+    if len(artifact_files) < len(file_paths):
+        print(f"artifact_file_count_mismatch=walked:{len(artifact_files)} db:{len(file_paths)}")
+        ok = False
 
     files = []
     if os.path.isfile(log_path):
@@ -153,11 +200,12 @@ def main() -> int:
     files.extend(present_extras)
     for path in files:
         print(f"file={path} sha256={file_sha256(path)} bytes={os.path.getsize(path)}")
-        data = open(path, "rb").read().decode("utf-8", "ignore")
+        with open(path, "rb") as handle:
+            data = handle.read().decode("utf-8", "ignore")
         for name, secret in values.items():
             hits[name] += data.count(secret)
 
-    print(f"artifact_files={len(artifact_files)} file_artifacts={file_artifacts}")
+    print(f"artifact_files={len(artifact_files)} file_artifacts={len(file_paths)}")
     print(f"scanned_tables={scanned_tables}")
     print(f"scanned_files={len(files)}")
     for name in values:

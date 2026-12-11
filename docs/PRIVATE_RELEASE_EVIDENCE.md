@@ -145,10 +145,12 @@ PR-02/PR-03/PR-04/PR-06/PR-07 rows stay **Partial**. A redacted bundle is in
 The SPEC approval was issued by the agent operator through a seeded HUMAN-type fixture
 (`usr_live162`, `is_agent=0`). That is an agent approving a spec on a human's behalf, which
 `AGENTS.md` and the private-release spec forbid. The bypass is not only a documentation issue:
-`assertCanApproveSpec`/`canApproveSpec` in `src/core/rbac.ts` check only `isAgent`/`actorType`, so a
-seeded `is_agent=0` fixture satisfies the spec-approval gate (`assertHumanActor`, which guards gate
-questions and cancellation, has the same flaw). The whole `SPEC approved → IMPLEMENT → REVIEW`
-lifecycle in this run was enabled by that bypass. **F1a is blocked by
+`assertCanApproveSpec`/`canApproveSpec` in `src/core/rbac.ts` reject agent identities and require a
+`FACTORY_USER` role, but a seeded `is_agent=0` fixture with that role satisfies the spec-approval
+gate; the check does not distinguish synthetic/seed users from real humans. `assertHumanActor`,
+which guards gate questions and cancellation, has the same `isAgent`/`actorType`-only flaw. The
+whole `SPEC approved → IMPLEMENT → REVIEW` lifecycle in this run was enabled by that bypass.
+**F1a is blocked by
 [#164](https://github.com/tcyber925-del/factory-floor/issues/164), which tracks the code/test fix;
 this docs-only PR does not fix it.** The run is retained only as an attempt, not as F1 pass
 evidence: it does not advance PR-02's human-review claim or PR-04, and a retained audit row must not
@@ -195,7 +197,9 @@ Artifacts (run `e6c03a6a…`):
 
 A retry produced a second DIFF artifact, `art_01M9HQWPVYTHQ3DY47V4BQGBWA` (uid
 `021fc3b8-26fd-4383-bf58-48acff449117`, same SHA-256); the table lists one row per kind, and
-`docs/evidence/f1a/run-rows.json` has all four rows.
+`docs/evidence/f1a/run-rows.json` has all four rows. The bundle also carries the `users` row
+(`usr_live162`: `is_agent=0`) and the two `factories` rows, so the compliance claim is inspectable
+without the raw database; user emails and password hashes are omitted.
 
 The live diff changes two target files: the CLI gains `--version`
 (`action='version'`, `version=f"%(prog)s {__version__}"`) and a test asserts `pm-pilot-todo 0.1.0`
@@ -377,7 +381,7 @@ F0 step 7: prioritized gaps, each mapped to a criterion and a phase or a Founder
 | G-10 | The README audit sentence does not mention the documented derived-projection carve-out | Low | PR-01 | `README.md`; `docs/agents/domain-invariants.md` | F4 documentation correction |
 | G-11 | Check-run refresh is on-demand only; no UI, CLI, SDK, OpenAPI, or background-poller path exists | Low | PR-02/PR-03/PR-11 | `src/core/pull-requests.ts`; `src/server/routes/work-items.ts`; repository-wide search | F4 evidence procedure; do not add a poller in this release |
 | G-12 | No external reviewer has signed off on the PR-04 evidence | Medium | PR-04 | This matrix's PR-04 record | F4; assign an independent reviewer |
-| G-13 | A seeded `is_agent=0` fixture satisfies the human-only spec-approval gate; `assertCanApproveSpec`/`canApproveSpec` (and `assertHumanActor` on the gate-question/cancel paths) do not distinguish synthetic/seed users from real humans | High | PR-04 | `src/core/rbac.ts` `assertCanApproveSpec`/`canApproveSpec`, `assertHumanActor`; F1a “Compliance finding” | Fix in [#164](https://github.com/tcyber925-del/factory-floor/issues/164); do not use the F1a approval as human-authority evidence |
+| G-13 | A seeded `is_agent=0` fixture that holds a `FACTORY_USER` role satisfies the human-only spec-approval gate; `assertCanApproveSpec`/`canApproveSpec` (and `assertHumanActor` on the gate-question/cancel paths) do not distinguish synthetic/seed users from real humans | High | PR-04 | `src/core/rbac.ts` `assertCanApproveSpec`/`canApproveSpec`, `assertHumanActor`; F1a “Compliance finding” | Fix in [#164](https://github.com/tcyber925-del/factory-floor/issues/164); do not use the F1a approval as human-authority evidence |
 
 F1a update (2026-12-11): F1a adds a new run on `3233ceb` but does not close G-07 — the 2026-12-09
 record still lacks its producing SHA. G-03 has an agent-authored operator re-run and a PR-07

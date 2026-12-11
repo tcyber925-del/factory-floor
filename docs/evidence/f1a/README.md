@@ -8,10 +8,11 @@ Redacted, inspectable record for issue #162 (tracker #157). The narrative record
 The live run's SPEC approval was issued by the agent operator through a seeded HUMAN-type fixture
 (`usr_live162`, `is_agent=0`). That is an agent approving a spec on a human's behalf, which
 `AGENTS.md` and the private-release spec forbid. The bypass is in
-`assertCanApproveSpec`/`canApproveSpec` (`src/core/rbac.ts`), which check only `isAgent`/`actorType`,
-so a seeded `is_agent=0` fixture satisfies the spec-approval gate (`assertHumanActor`, which guards
-gate questions and cancellation, has the same flaw); the whole `SPEC approved → IMPLEMENT → REVIEW`
-lifecycle was enabled by it. **F1a is blocked by [#164](https://github.com/tcyber925-del/factory-floor/issues/164), which
+`assertCanApproveSpec`/`canApproveSpec` (`src/core/rbac.ts`), which reject agent identities and
+require a `FACTORY_USER` role, but a seeded `is_agent=0` fixture with that role satisfies the
+spec-approval gate; the check does not distinguish synthetic/seed users from real humans
+(`assertHumanActor`, which guards gate questions and cancellation, has the same flaw); the whole
+`SPEC approved → IMPLEMENT → REVIEW` lifecycle was enabled by it. **F1a is blocked by [#164](https://github.com/tcyber925-del/factory-floor/issues/164), which
 tracks the code/test fix; this docs-only PR does not fix it.** The run is retained only as an
 attempt, not as F1 pass evidence: the approval step is discounted, and the run does not advance
 PR-02 or PR-04. The live `openhands` harness, the forge/PR handoff, the operator re-run, and the
@@ -22,15 +23,16 @@ human approval (or a workflow that does not perform a human-only action) after #
 
 | File | Contents |
 |---|---|
-| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing surface, a skipped short secret, or no configured secret. Requires at least one extra file (the changed target files). |
+| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, an absent file-backed artifact, a walked-file count below the DB's file-backed count, a `SECRET_FIELDS` mirror drift, a skipped short secret, or no configured secret. Requires at least one extra file (the changed target files). |
 | `scan-output.txt` | The output of `scan.py` against the F1a database, server log, and the two changed target files at the PR head. |
-| `run-rows.json` | Redacted work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit, and run-event rows. No artifact content, no agent transcript, no secret values. |
+| `run-rows.json` | Redacted `users` (`is_agent`), `factories`, work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit, and run-event rows. No artifact content, no agent transcript, no password hashes, no user emails, no secret values. |
 
 ## Reproduction
 
 ```bash
-OPENHANDS_API_KEY=... GITHUB_TOKEN=... OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB=... \
-SESSION_SECRET=... FACTORY_SECRET_KEY=... \
+# Export the five secrets from your environment or a file; do not paste them
+# into the command line.
+set -a; . /path/to/f1a.env; set +a
 python3 docs/evidence/f1a/scan.py /path/to/factory.db /path/to/server.log \
   /path/to/cli.py /path/to/test_cli.py
 ```
@@ -53,16 +55,21 @@ database plus the WAL and SHM sidecars. It covers the five secret values that we
 `OPENHANDS_API_KEY`, `GITHUB_TOKEN`, `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, and
 `FACTORY_SECRET_KEY`. `FACTORY_API_KEY` and `FACTORY_SESSION` were unset. The repository's
 `SECRET_FIELDS` list is the broader configured set; the unset fields had no value to leak. The
-`secrets` table had 0 rows, so no per-agent or per-factory secret was configured; the scan covers
-environment credentials only. HTTP response payloads were not separately captured. The retained
-output records the database, log, and
-target-file paths with SHA-256 and the unset secret names.
+script verifies its `SECRET_FIELDS` mirror against `src/shared/config.ts`
+(`secret_fields_config=verified`). The `secrets` table had 0 rows, so no per-agent or per-factory
+secret was configured; the scan covers environment credentials only. The script cross-checks the
+walked artifact-file count against the DB's file-backed `path` count and fails on a missing file.
+HTTP response payloads were not separately captured. The retained output records the database, log,
+and target-file paths with SHA-256 and the unset secret names.
 
 ## Bundle query
 
 `run-rows.json` is produced from the disposable database with these selections. Artifact `content`,
 the agent transcript, and secret values are omitted.
 
+- `users` where `id` is `usr_live162` (`id`, `name`, `is_agent`, `created_at`; email and password
+  hash omitted).
+- `factories` where `id` is the `factory_id` of one of those work items.
 - `work_items` where `uid` is one of the two F1a work-item uids.
 - `runs` where `work_item_id` is one of those work items.
 - `artifacts` where `run_id` is one of those runs; `content` is replaced by `length(content)` as

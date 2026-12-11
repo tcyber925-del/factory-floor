@@ -1,7 +1,8 @@
+secret_fields_config=verified
+artifact_dir_absent=/tmp/ff-live-162/data/artifacts
 db=/tmp/ff-live-162/data/factory.db sha256=c7d14f43a12c45573a27d9e560ce4d6854b0c565ea5bae573b3cbed3ded5dab7 bytes=856064
 db_sidecar=/tmp/ff-live-162/data/factory.db-wal sha256=36421186721c28074d19619236aa84f84350279846bf85d5e33ca8b9cd0bce08 bytes=4132392
 db_sidecar=/tmp/ff-live-162/data/factory.db-shm sha256=8ca6acae1e09ce6ea6b3fff261883b1ba3fdf31523ea272dff007e1ea6d4e0e2 bytes=32768
-artifact_dir_absent=/tmp/ff-live-162/data/artifacts
 file=/tmp/ff-live-162/server.log sha256=c8182fd30b00fee0c9965ee57022cd9fcd73f1fec93a0a90b04aaeda03f9c16f bytes=24801
 file=/tmp/ff-live-162/target/src_pm_pilot_todo_cli.py sha256=f73346804e157613266fea5399656a0e6fee8056fded98730d653ae0bac9ad8c bytes=7344
 file=/tmp/ff-live-162/target/tests_test_cli.py sha256=5eada84e0a7af40b5ee0af1b7263fb5c792a90fb63103ad94a86e874dd9141a4 bytes=19858
