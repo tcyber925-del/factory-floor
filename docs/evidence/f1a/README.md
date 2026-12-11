@@ -25,7 +25,7 @@ human approval (or a workflow that does not perform a human-only action) after #
 
 | File | Contents |
 |---|---|
-| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, an absent file-backed artifact, a walked-file count below the DB's file-backed count or a DB path missing from the walk, a `SECRET_FIELDS` field-name or env-var mapping drift, an absent/unparseable config, a skipped short secret, or no configured secret. Requires at least one extra file (the reproduction passes the two changed target files; the output records both hashes). |
+| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, a DB with no scanned tables or missing `audit_log`/`run_events`/`artifacts`, an absent file-backed artifact, a walked-file count below the DB's file-backed count or a DB path missing from the walk, a `SECRET_FIELDS` field-name or env-var mapping drift, an absent/unparseable config, a skipped short secret, or no configured secret. Requires at least one extra file (the reproduction passes the two changed target files; the output records both hashes). |
 | `scan-output.txt` | The output of `scan.py` against the F1a database, server log, and the two changed target files at the PR head. |
 | `run-rows.json` | Redacted `users` (`is_agent`), `factories`, `factory_members`/`team_memberships` (roles), the `secrets` count, work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit (with `actor_user_id`), and run-event rows. No artifact content, no agent transcript, no password hashes, no user emails, no secret values. |
 
@@ -55,7 +55,9 @@ It reads live SQLite rows, not raw database pages, the WAL, or freelist content,
 rolled-back secret text is not covered. The script opens the database read-only and hashes the main
 database plus the WAL and SHM sidecars. It covers the five secret values that were set for the run:
 `OPENHANDS_API_KEY`, `GITHUB_TOKEN`, `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, and
-`FACTORY_SECRET_KEY`. `FACTORY_API_KEY` and `FACTORY_SESSION` were unset. The repository's
+`FACTORY_SECRET_KEY`. The scan reads the values from the environment at scan time; a credential
+rotated or unset before a rerun would not be scanned. `FACTORY_API_KEY` and `FACTORY_SESSION` were
+unset. The repository's
 `SECRET_FIELDS` list is the broader configured set; the unset fields had no value to leak. The
 script verifies its `SECRET_FIELDS` field names and env-var mapping against `src/shared/config.ts`
 (`secret_fields_config=verified`); an absent or unparseable config fails the scan. The

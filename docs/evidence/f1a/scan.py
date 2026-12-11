@@ -17,12 +17,13 @@ so the caller must state whether any were configured. For F1a the `secrets`
 table had 0 rows.
 
 The script fails (nonzero exit) when the database, log, or an expected extra
-file is missing, when a DB file-backed artifact path is missing from disk or
-from the walked artifact files, when the walked count is below the DB's
-file-backed count, when no secret is configured, when a configured secret is
-too short to scan, when the `SECRET_FIELDS` field names or their env-var
-mapping drift from src/shared/config.ts, or when any scanned secret has a
-nonzero occurrence count.
+file is missing, when the DB has no scanned tables or lacks
+`audit_log`/`run_events`/`artifacts`, when a DB file-backed artifact path is
+missing from disk or from the walked artifact files, when the walked count is
+below the DB's file-backed count, when no secret is configured, when a
+configured secret is too short to scan, when the `SECRET_FIELDS` field names or
+their env-var mapping drift from src/shared/config.ts, or when any scanned
+secret has a nonzero occurrence count.
 """
 
 import hashlib
@@ -189,6 +190,10 @@ def main() -> int:
         db = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
         try:
             tables = [row[0] for row in db.execute("select name from sqlite_master where type='table'")]
+            missing = sorted({"audit_log", "run_events", "artifacts"} - set(tables))
+            if missing:
+                print("missing_tables=" + ",".join(missing))
+                ok = False
             for table in tables:
                 columns = [row[1] for row in db.execute(f'pragma table_info("{table}")')]
                 if not columns:
@@ -206,6 +211,10 @@ def main() -> int:
                 ]
         finally:
             db.close()
+
+    if scanned_tables == 0:
+        print("scanned_tables=0")
+        ok = False
 
     walked = {os.path.abspath(path) for path in artifact_files}
     if not os.path.isdir(artifact_dir) and file_paths:

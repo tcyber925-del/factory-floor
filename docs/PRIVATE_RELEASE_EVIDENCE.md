@@ -271,6 +271,8 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
   linted by the repository. The scan covered every
   secret value that was set for this run: `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
   `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY`.
+  The scan reads the values from the environment at scan time; the F1a scan was run with the same
+  five values set for the run, so a credential rotated or unset before a rerun would not be scanned.
   `src/shared/config.ts` `SECRET_FIELDS` is the full repository set; the unset fields had no value to
   leak, and `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB` is an extra OpenHands variable outside
   `SECRET_FIELDS`. `FACTORY_API_KEY` and `FACTORY_SESSION` (client credentials outside
@@ -395,7 +397,7 @@ F0 step 7: prioritized gaps, each mapped to a criterion and a phase or a Founder
 | G-11 | Check-run refresh is on-demand only; no UI, CLI, SDK, OpenAPI, or background-poller path exists | Low | PR-02/PR-03/PR-11 | `src/core/pull-requests.ts`; `src/server/routes/work-items.ts`; repository-wide search | F4 evidence procedure; do not add a poller in this release |
 | G-12 | No external reviewer has signed off on the PR-04 evidence | Medium | PR-04 | This matrix's PR-04 record | F4; assign an independent reviewer |
 | G-13 | A seeded `is_agent=0` fixture that holds at least a `FACTORY_USER` role satisfies the human-only spec-approval and merge gates; `assertCanApproveSpec`/`canApproveSpec`, `canMerge`, and `assertHumanActor` do not distinguish synthetic/seed users from real humans | High | PR-04 | `src/core/rbac.ts` `assertCanApproveSpec`/`canApproveSpec`, `canMerge`, `assertHumanActor`; F1a “Compliance finding” | Fix in [#164](https://github.com/tcyber925-del/factory-floor/issues/164); do not use the F1a approval as human-authority evidence |
-| G-14 | The foreman auto-skip writes `spec_review.created`/`resolved` audit rows with `actor_user_id` set to the requester, so the audit log reads as a user action when no user acted | Low | PR-04 | `src/core/orchestrator/worker.ts` (`createSpecReview`); `src/core/orchestrator/gates.ts` | Distinguish auto-skip in the audit actor or action |
+| G-14 | The foreman auto-skip writes `spec_review.created`/`resolved` audit rows with `actor_user_id` set to the requester, so the audit log reads as a user action when no user acted | Low | PR-04 | `src/core/orchestrator/gates.ts` (`createSpecReview`); `src/core/orchestrator/worker.ts:677,692` (callers) | Distinguish auto-skip in the audit actor or action |
 
 F1a update (2026-12-11): F1a adds a new run on `3233ceb` but does not close G-07 — the 2026-12-09
 record still lacks its producing SHA. G-03 has an agent-authored operator re-run and a PR-07
