@@ -266,7 +266,7 @@ export function tick(db: Db, options: TickOptions): { fired: number } {
 export interface SchedulerHandle {
   /** This handle's own state; independent of any other scheduler instance. */
   status(): SchedulerStatus;
-  /** When this handle last ran a tick, or null before the first one. */
+  /** When this handle last completed a tick successfully, or null. */
   lastTickAt(): string | null;
   stop(): void;
 }
@@ -276,24 +276,33 @@ const TICK_INTERVAL_MS = 15_000;
 export type SchedulerStatus = 'stopped' | 'idle' | 'running';
 
 /**
- * The most recently started handle. The server runs one scheduler and passes
- * this handle's own readers into `buildApp`; this module-level default exists
- * only for callers that did not inject one. Multi-instance health is out of
- * scope: each handle's `status()` remains correct, but this default follows the
- * newest handle.
+ * Every started handle, in start order. The server runs one scheduler and
+ * passes that handle's own readers into `buildApp`; these module-level defaults
+ * exist only for callers that did not inject one. They follow the newest handle
+ * that is still live, so stopping one handle falls back to another. Multi-
+ * instance health aggregation is out of scope.
  */
-let activeScheduler: SchedulerHandle | null = null;
+const activeSchedulers = new Set<SchedulerHandle>();
+
+function newestActiveScheduler(): SchedulerHandle | null {
+  let newest: SchedulerHandle | null = null;
+  for (const handle of activeSchedulers) {
+    if (handle.status() !== 'stopped') newest = handle;
+  }
+  return newest;
+}
 
 export function getSchedulerStatus(): SchedulerStatus {
-  return activeScheduler?.status() ?? 'stopped';
+  return newestActiveScheduler()?.status() ?? 'stopped';
 }
 
 export function getSchedulerLastTickAt(): string | null {
-  return activeScheduler?.lastTickAt() ?? null;
+  return newestActiveScheduler()?.lastTickAt() ?? null;
 }
 
 /** The 15-second ticker. Returns a handle so shutdown (and tests) can stop it. */
 export function startScheduler(db: Db, options: TickOptions): SchedulerHandle {
+  const now = options.now ?? (() => new Date().toISOString());
   let stopped = false;
   let status: SchedulerStatus = 'idle';
   let lastTickAt: string | null = null;
@@ -302,11 +311,12 @@ export function startScheduler(db: Db, options: TickOptions): SchedulerHandle {
     status = 'running';
     try {
       tick(db, options);
+      lastTickAt = now();
     } catch (error) {
       // A single bad schedule must not kill the ticker; the next tick retries.
+      // A failed tick does not advance `lastTickAt`.
       options.logger?.error({ err: error }, 'scheduler tick failed');
     } finally {
-      lastTickAt = new Date().toISOString();
       if (!stopped) status = 'idle';
     }
   }, TICK_INTERVAL_MS);
@@ -318,9 +328,9 @@ export function startScheduler(db: Db, options: TickOptions): SchedulerHandle {
       stopped = true;
       clearInterval(timer);
       status = 'stopped';
-      if (activeScheduler === handle) activeScheduler = null;
+      activeSchedulers.delete(handle);
     },
   };
-  activeScheduler = handle;
+  activeSchedulers.add(handle);
   return handle;
 }

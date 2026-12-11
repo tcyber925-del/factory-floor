@@ -816,6 +816,7 @@ export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): Ru
 
 let interval: NodeJS.Timeout | null = null;
 let running = false;
+const idleWaiters: Array<() => void> = [];
 
 export type WorkerStatus = 'stopped' | 'idle' | 'running';
 
@@ -823,6 +824,12 @@ export type WorkerStatus = 'stopped' | 'idle' | 'running';
 export function getWorkerStatus(): WorkerStatus {
   if (!interval) return 'stopped';
   return running ? 'running' : 'idle';
+}
+
+/** Resolves when the in-flight runOnce call, if any, has unwound. */
+export function whenWorkerIdle(): Promise<void> {
+  if (!running) return Promise.resolve();
+  return new Promise((resolve) => idleWaiters.push(resolve));
 }
 
 /**
@@ -862,6 +869,7 @@ export function startWorker(deps: WorkerDeps, intervalMs = 500): void {
       })
       .finally(() => {
         running = false;
+        for (const resolve of idleWaiters.splice(0)) resolve();
       });
   }, intervalMs);
   interval.unref?.();

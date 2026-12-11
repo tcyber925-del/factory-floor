@@ -3,6 +3,7 @@ import { createDb } from '../../src/db/client';
 import { eq } from 'drizzle-orm';
 import { migrate } from '../../src/db/migrate';
 import {
+  getSchedulerLastTickAt,
   getSchedulerStatus,
   parseCron,
   startScheduler,
@@ -367,6 +368,7 @@ describe('scheduler status', () => {
         expect(handle.status()).toBe('idle');
         expect(getSchedulerStatus()).toBe('idle');
         expect(handle.lastTickAt()).not.toBeNull();
+        expect(handle.lastTickAt()).toBe(NOW);
       } finally {
         handle.stop();
       }
@@ -385,16 +387,41 @@ describe('scheduler status', () => {
       const first = startScheduler(ctx.db, { dataDir: ctx.dataDir });
       const second = startScheduler(ctx.db, { dataDir: ctx.dataDir });
       try {
-        first.stop();
-        expect(first.status()).toBe('stopped');
-        expect(second.status()).toBe('idle');
-        // The module default follows the newest handle; the server injects the
-        // handle it actually started instead of relying on this.
-        expect(getSchedulerStatus()).toBe('idle');
-      } finally {
+        // Stopping the newest handle falls back to the older live one instead
+        // of reporting a false `stopped`.
         second.stop();
+        expect(second.status()).toBe('stopped');
+        expect(first.status()).toBe('idle');
+        expect(getSchedulerStatus()).toBe('idle');
+        expect(getSchedulerLastTickAt()).toBeNull();
+      } finally {
+        first.stop();
       }
       expect(getSchedulerStatus()).toBe('stopped');
+    } finally {
+      vi.useRealTimers();
+      ctx.sqlite.close();
+    }
+  });
+
+  it('does not stamp lastTickAt when a tick fails', () => {
+    const ctx = fixture();
+    vi.useFakeTimers();
+    try {
+      const handle = startScheduler(ctx.db, {
+        dataDir: ctx.dataDir,
+        now: () => {
+          throw new Error('clock failed');
+        },
+        logger: { warn: () => {}, error: () => {} },
+      });
+      try {
+        vi.advanceTimersByTime(15_000);
+        expect(handle.status()).toBe('idle');
+        expect(handle.lastTickAt()).toBeNull();
+      } finally {
+        handle.stop();
+      }
     } finally {
       vi.useRealTimers();
       ctx.sqlite.close();

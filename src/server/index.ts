@@ -7,7 +7,7 @@ import { migrate } from '../db/migrate';
 import { deriveKey } from '../core/crypto';
 import { seed } from '../core/seed';
 import { recoverStaleRuns } from '../core/runs';
-import { startWorker, stopWorker } from '../core/orchestrator';
+import { startWorker, stopWorker, whenWorkerIdle } from '../core/orchestrator';
 import { startScheduler, type SchedulerHandle } from '../core/scheduler';
 import { buildApp } from './app';
 import { buildServerWorkerDeps } from './worker-deps';
@@ -59,6 +59,7 @@ async function main() {
   const shutdown = async () => {
     scheduler?.stop();
     stopWorker();
+    await whenWorkerIdle();
     await app.close();
     sqlite.close();
     process.exit(0);

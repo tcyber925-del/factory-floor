@@ -24,6 +24,7 @@ import {
   runOnce,
   startWorker,
   stopWorker,
+  whenWorkerIdle,
   type WorkerDeps,
 } from '../../src/core/orchestrator/worker';
 import { commitAll, createWorktree, removeWorktree } from '../../src/core/git';
@@ -131,8 +132,9 @@ describe('orchestrator worker', () => {
   beforeEach(() => {
     f = fixture();
   });
-  afterEach(() => {
+  afterEach(async () => {
     stopWorker();
+    await whenWorkerIdle();
     f.sqlite.close();
     rmSync(f.dataDir, { recursive: true, force: true });
   });
