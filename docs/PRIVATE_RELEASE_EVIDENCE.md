@@ -285,7 +285,8 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
   on-disk artifact directory is absent (all 13 artifacts are inline, max 20,318 bytes; `file_artifacts=0`), so the scan does
   not cover a ≥256 KiB on-disk artifact case. The raw DB and log are not preserved; the redacted
   bundle (scan script, output, and audit/run-event rows) is in `docs/evidence/f1a/`. The output
-  records the DB, log, and target-file paths with SHA-256 and the unset secret names.
+  records the DB, log, and target-file paths with SHA-256 and the unset secret names. A reproduction
+  can pin the DB with `EXPECT_DB_SHA256`; without it the output prints `db_sha256_unpinned`.
 - F1a branch gates (`npm run typecheck && npm run lint && npm test && npm run build`):
   `typecheck`, `lint`, `test` (1344 tests in 96 files), and `build` all exited 0.
 

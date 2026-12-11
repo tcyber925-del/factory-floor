@@ -25,7 +25,7 @@ human approval (or a workflow that does not perform a human-only action) after #
 
 | File | Contents |
 |---|---|
-| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, a DB with no scanned tables or missing `audit_log`/`run_events`/`artifacts`, an absent file-backed artifact, a walked-file count below the DB's file-backed count or a DB path missing from the walk, a `SECRET_FIELDS` field-name or env-var mapping drift, an absent/unparseable config, a skipped short secret, or no configured secret. Requires at least one extra file (the reproduction passes the two changed target files; the output records both hashes). |
+| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, a DB with no rows, no scanned tables, or missing `audit_log`/`run_events`/`artifacts`, a mismatched `EXPECT_DB_SHA256`, an absent file-backed artifact, a walked-file count below the DB's file-backed count or a DB path missing from the walk, a `SECRET_FIELDS` field-name or env-var mapping drift, an absent/unparseable config, a skipped short secret, or no configured secret. Requires at least one extra file (the reproduction passes the two changed target files; the output records both hashes). |
 | `scan-output.txt` | The output of `scan.py` against the F1a database, server log, and the two changed target files at the PR head. |
 | `run-rows.json` | Redacted `users` (`is_agent`), `factories`, `factory_members`/`team_memberships` (roles), the `secrets` count, work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit (with `actor_user_id`), and run-event rows. No artifact content, no agent transcript, no password hashes, no user emails, no secret values. |
 
@@ -42,8 +42,9 @@ python3 docs/evidence/f1a/scan.py /path/to/factory.db /path/to/server.log \
 The F1a run used a disposable SQLite file and server log under `/tmp/ff-live-162/`. Those raw files
 are not preserved and are not committed: the database and log contain the full run history, and the
 target repository is private. `run-rows.json` and `scan-output.txt` are the retained redacted
-record. The target diff, test output, and agent log are represented by their artifact `id`/`uid`
-and SHA-256 in `run-rows.json`; the DIFF SHA-256 is
+record. Set `EXPECT_DB_SHA256` to the recorded main-DB hash (`c7d14f43…`) to pin the corpus; without
+it the output prints `db_sha256_unpinned`. The target diff, test output, and agent log are
+represented by their artifact `id`/`uid` and SHA-256 in `run-rows.json`; the DIFF SHA-256 is
 `3a52e27f752bf3ab6c49ea63cebb5540fff6310147f963aa23fb91d4338e39cc`.
 
 ## Scan scope
@@ -51,9 +52,10 @@ and SHA-256 in `run-rows.json`; the DIFF SHA-256 is
 The scan covers every text column of every SQLite table (including inline artifacts), the on-disk
 artifact directory next to the database when it exists (it is absent for F1a; all 13 artifacts are
 inline, max 20,318 bytes), the server stdout log, and the two changed target files at the PR head.
-It reads live SQLite rows, not raw database pages, the WAL, or freelist content, so deleted or
-rolled-back secret text is not covered. The script opens the database read-only and hashes the main
-database plus the WAL and SHM sidecars. It covers the five secret values that were set for the run:
+It reads live SQLite rows through SQLite (including committed WAL frames), not raw database pages or
+freelist content, so deleted or rolled-back secret text is not covered. The script opens the
+database read-only and hashes the main database plus the WAL and SHM sidecars. It covers the five
+secret values that were set for the run:
 `OPENHANDS_API_KEY`, `GITHUB_TOKEN`, `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, and
 `FACTORY_SECRET_KEY`. The scan reads the values from the environment at scan time; a credential
 rotated or unset before a rerun would not be scanned. `FACTORY_API_KEY` and `FACTORY_SESSION` were
@@ -62,7 +64,7 @@ unset. The repository's
 script verifies its `SECRET_FIELDS` field names and env-var mapping against `src/shared/config.ts`
 (`secret_fields_config=verified`); an absent or unparseable config fails the scan. The
 `EXTRA_SECRETS` (`OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `FACTORY_API_KEY`, `FACTORY_SESSION`) are
-outside `SECRET_FIELDS` and are listed manually. The `secrets`
+outside `SECRET_FIELDS`, are listed manually, and are not drift-checked. The `secrets`
 table had 0 rows, so no per-agent or per-factory secret was configured; the scan covers environment
 credentials only. The script cross-checks the walked artifact files against the DB's file-backed
 `path` values and fails on a missing or unwalked path.

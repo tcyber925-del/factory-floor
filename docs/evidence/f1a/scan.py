@@ -17,13 +17,14 @@ so the caller must state whether any were configured. For F1a the `secrets`
 table had 0 rows.
 
 The script fails (nonzero exit) when the database, log, or an expected extra
-file is missing, when the DB has no scanned tables or lacks
-`audit_log`/`run_events`/`artifacts`, when a DB file-backed artifact path is
-missing from disk or from the walked artifact files, when the walked count is
-below the DB's file-backed count, when no secret is configured, when a
-configured secret is too short to scan, when the `SECRET_FIELDS` field names or
-their env-var mapping drift from src/shared/config.ts, or when any scanned
-secret has a nonzero occurrence count.
+file is missing, when the DB has no rows, no scanned tables, or lacks
+`audit_log`/`run_events`/`artifacts`, when `EXPECT_DB_SHA256` is set and the
+main DB hash differs, when a DB file-backed artifact path is missing from disk
+or from the walked artifact files, when the walked count is below the DB's
+file-backed count, when no secret is configured, when a configured secret is
+too short to scan, when the `SECRET_FIELDS` field names or their env-var
+mapping drift from src/shared/config.ts, or when any scanned secret has a
+nonzero occurrence count.
 """
 
 import hashlib
@@ -180,13 +181,24 @@ def main() -> int:
         print(f"artifact_dir_absent={artifact_dir}")
 
     scanned_tables = 0
+    total_rows = 0
     file_paths = []
     if os.path.isfile(db_path):
+        db_sha = file_sha256(db_path)
         for suffix in ("", "-wal", "-shm"):
             path = db_path + suffix
             if os.path.exists(path):
                 label = "db" if suffix == "" else "db_sidecar"
                 print(f"{label}={path} sha256={file_sha256(path)} bytes={os.path.getsize(path)}")
+        expected = os.environ.get("EXPECT_DB_SHA256")
+        if expected:
+            if expected != db_sha:
+                print(f"db_sha256_mismatch=expected:{expected} actual:{db_sha}")
+                ok = False
+            else:
+                print("db_sha256_pinned")
+        else:
+            print("db_sha256_unpinned")
         db = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
         try:
             tables = [row[0] for row in db.execute("select name from sqlite_master where type='table'")]
@@ -200,20 +212,26 @@ def main() -> int:
                     continue
                 scanned_tables += 1
                 for row in db.execute(f'select * from "{table}"'):
+                    total_rows += 1
                     for value in row:
                         if isinstance(value, str):
                             for name, secret in values.items():
                                 hits[name] += value.count(secret)
             if "artifacts" in tables:
-                file_paths = [
-                    row[0]
-                    for row in db.execute("select path from artifacts where path is not null")
-                ]
+                artifact_columns = [row[1] for row in db.execute('pragma table_info("artifacts")')]
+                if "path" in artifact_columns:
+                    file_paths = [
+                        row[0]
+                        for row in db.execute("select path from artifacts where path is not null")
+                    ]
         finally:
             db.close()
 
     if scanned_tables == 0:
         print("scanned_tables=0")
+        ok = False
+    print(f"scanned_rows={total_rows}")
+    if total_rows == 0:
         ok = False
 
     walked = {os.path.abspath(path) for path in artifact_files}
