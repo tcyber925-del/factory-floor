@@ -334,7 +334,12 @@ export function registerTaskTools(server: McpServer, deps: ToolDeps): void {
       runTool(() => {
         const { workItem } = loadTask(deps, task_uid, factory_uid, 'FACTORY_USER');
         assertHumanActor(
-          { isAgent: auth.isAgent, actorType: auth.actorType, roles: auth.roles },
+          {
+            isAgent: auth.isAgent,
+            actorType: auth.actorType,
+            isSynthetic: auth.isSynthetic,
+            roles: auth.roles,
+          },
           'complete a task',
         );
         if (isTerminalStage(workItem.stage)) {

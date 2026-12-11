@@ -77,4 +77,33 @@ describe('validateSession', () => {
 
     sqlite.close();
   });
+
+  it('carries the synthetic provenance from the row into the auth user', () => {
+    const { sqlite, db } = setup();
+    db.insert(users)
+      .values({
+        id: 'usr_seed',
+        name: 'Seed Fixture',
+        email: 'seed@acme.dev',
+        passwordHash: 'scrypt$salt$hash',
+        avatarColor: '#ffffff',
+        isAgent: false,
+        isSynthetic: true,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+    db.insert(sessions)
+      .values({
+        id: 'ses_seed',
+        tokenHash: hashToken('token-seed'),
+        userId: 'usr_seed',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+
+    expect(validateSession(db, 'token-seed')?.isSynthetic).toBe(true);
+
+    sqlite.close();
+  });
 });

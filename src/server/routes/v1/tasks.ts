@@ -71,6 +71,7 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus; config: Run
     const actorOf = (user: ReturnType<typeof requireUser>) => ({
       isAgent: user.isAgent,
       actorType: user.actorType,
+      isSynthetic: user.isSynthetic,
       roles: user.roles,
     });
 

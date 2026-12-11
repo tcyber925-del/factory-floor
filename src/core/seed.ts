@@ -480,6 +480,7 @@ function ensureUser(tx: SeedTx, user: (typeof demoUsers)[number], timestamp: str
       passwordHash: hashUserPassword('factory'),
       avatarColor: user.color,
       isAgent: false,
+      isSynthetic: true,
       createdAt: timestamp,
     })
     .run();

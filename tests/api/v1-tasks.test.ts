@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { compareDesc } from '../../src/server/routes/v1/envelope';
 import { auditLog, conversations, factories, runs, workItems } from '../../src/db/schema';
-import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+import { closeApp, loginAs, loginAsRealHuman, makeApp, type TestContext } from './helpers';
 
 const apps: TestContext[] = [];
 
@@ -313,7 +313,7 @@ describe('v1 task routes', () => {
 
   it('cancels a task and finishes its queued run', async () => {
     const ctx = await setup();
-    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const sam = await loginAsRealHuman(ctx);
     const { task, run } = await createTask(ctx, sam, {
       title: 'Cancel me',
       prompt: 'This will be cancelled.',
@@ -347,7 +347,7 @@ describe('v1 task routes', () => {
 
   it('flags an in-flight run instead of finishing it, leaving the finish to the worker', async () => {
     const ctx = await setup();
-    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const sam = await loginAsRealHuman(ctx);
     const { task, run } = await createTask(ctx, sam, {
       title: 'Abort me',
       prompt: 'This run is in flight when the task is cancelled.',

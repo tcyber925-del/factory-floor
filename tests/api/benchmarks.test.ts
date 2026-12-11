@@ -15,7 +15,7 @@ import {
   selfImprovementProposals,
   workItems,
 } from '../../src/db/schema';
-import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+import { closeApp, loginAs, loginAsRealHuman, makeApp, type TestContext } from './helpers';
 
 const FACTORY_UID = 'demo-payments';
 const apps: TestContext[] = [];
@@ -363,7 +363,7 @@ describe('benchmark API', () => {
   it('cancels pending trials and preserves a finished trial and its score', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const scorer = await createScorerApi(ctx, cookie);
     const suite = await createSuiteApi(ctx, cookie, {
       tasks: [
@@ -615,7 +615,7 @@ describe('benchmark API', () => {
   it('refuses to cancel a benchmark run that already finished', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const suite = await createSuiteApi(ctx, cookie);
 
     const launched = await launchApi(ctx, cookie, suite.uid, {
@@ -745,7 +745,7 @@ describe('benchmark API', () => {
   it('keeps an in-flight trial cost when a benchmark run is cancelled', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const suite = await createSuiteApi(ctx, cookie, {
       tasks: [
         { name: 'Refund bug', prompt: 'Fix the refund rounding bug.' },

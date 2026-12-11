@@ -15,7 +15,7 @@ import {
   users,
   workItems,
 } from '../../src/db/schema';
-import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+import { closeApp, loginAs, loginAsRealHuman, makeApp, type TestContext } from './helpers';
 
 const EXPECTED_TOOLS = [
   'complete_task',
@@ -60,7 +60,14 @@ async function setup(): Promise<TestContext> {
 }
 
 async function mintKey(ctx: TestContext, email: string): Promise<string> {
-  const cookie = await loginAs(ctx.app, email);
+  return mintKeyForCookie(ctx, await loginAs(ctx.app, email));
+}
+
+async function mintKeyForRealHuman(ctx: TestContext): Promise<string> {
+  return mintKeyForCookie(ctx, await loginAsRealHuman(ctx));
+}
+
+async function mintKeyForCookie(ctx: TestContext, cookie: string): Promise<string> {
   const response = await ctx.app.inject({
     method: 'POST',
     url: '/api/app/api-keys',
@@ -305,7 +312,7 @@ describe('MCP task tools', () => {
 
   it('refuses complete_task while the pull request is unmerged', async () => {
     const ctx = await setup();
-    const key = await mintKey(ctx, 'lin@acme.dev');
+    const key = await mintKeyForRealHuman(ctx);
 
     const result = await callTool(ctx, key, 'complete_task', { task_uid: DEMO_TASK_WITH_OPEN_PR });
 
@@ -315,7 +322,7 @@ describe('MCP task tools', () => {
 
   it('completes a task whose pull request is merged', async () => {
     const ctx = await setup();
-    const key = await mintKey(ctx, 'lin@acme.dev');
+    const key = await mintKeyForRealHuman(ctx);
     const now = new Date().toISOString();
     const repository = ctx.db
       .select()

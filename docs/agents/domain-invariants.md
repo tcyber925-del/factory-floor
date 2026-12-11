@@ -30,6 +30,12 @@ inherits its owner's roles, so a role check alone would let an agent act for a h
 type check is what actually enforces the rule. Answering gate questions and cancelling items are
 likewise human decisions.
 
+A **synthetic** identity — a seeded, demo, or test user — must not satisfy a human-only gate
+either. Provenance lives in `users.is_synthetic`, mapped to `AuthUser.isSynthetic`, and
+`src/core/rbac.ts` rejects it in `canMerge`, `canApproveSpec`, and `assertHumanActor`. The seed
+marks every demo user synthetic. Never infer provenance from a display name, an email pattern,
+or a role.
+
 ## Audit log
 
 Every mutation writes an `audit_log` row **in the same transaction**, via `writeAudit(tx, …)`

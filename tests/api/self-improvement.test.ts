@@ -14,7 +14,7 @@ import {
   users,
   workItems,
 } from '../../src/db/schema';
-import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+import { closeApp, loginAs, loginAsRealHuman, makeApp, type TestContext } from './helpers';
 
 const FACTORY_UID = 'demo-payments';
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -383,7 +383,7 @@ describe('self-improvement API', () => {
     const scorer = seedFailures(ctx, 3, '{}', {
       at: new Date(Date.now() - 60_000).toISOString(),
     });
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const groups = await getGroups(ctx, cookie);
     const group = groupFor(groups, scorer.uid);
     const created = await ctx.app.inject({

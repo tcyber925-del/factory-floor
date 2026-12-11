@@ -11,7 +11,7 @@ import {
   workItems,
 } from '../../src/db/schema';
 import { openLocalPr } from '../../src/core/pull-requests';
-import { closeApp, loginAs, makeApp } from './helpers';
+import { closeApp, loginAs, loginAsRealHuman, makeApp } from './helpers';
 
 async function seedSlackItem(
   ctx: Awaited<ReturnType<typeof makeApp>>,
@@ -380,7 +380,7 @@ describe('work item API', () => {
 
   it('cancels the item and its active runs together', async () => {
     const ctx = await makeApp();
-    const sam = await loginAs(ctx.app, 'sam@acme.dev');
+    const sam = await loginAsRealHuman(ctx);
     const created = await ctx.app.inject({
       method: 'POST',
       url: '/api/app/factories/demo-payments/work-items',

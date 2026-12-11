@@ -29,6 +29,8 @@ export const users = sqliteTable(
     passwordHash: text('password_hash').notNull(),
     avatarColor: text('avatar_color').notNull(),
     isAgent: integer('is_agent', { mode: 'boolean' }).notNull().default(false),
+    // Seeded, demo, and test identities hold roles but are not real people.
+    isSynthetic: integer('is_synthetic', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull(),
   },
   (table) => [uniqueIndex('users_email_idx').on(table.email)],

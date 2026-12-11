@@ -9,6 +9,11 @@ export interface AuthUser {
   email: string;
   isAgent: boolean;
   actorType: ActorType;
+  /**
+   * True for seeded, demo, or test identities. Synthetic identities hold roles
+   * but are not real people, so they cannot satisfy a human-only gate.
+   */
+  isSynthetic: boolean;
   roles: Role[];
 }
 

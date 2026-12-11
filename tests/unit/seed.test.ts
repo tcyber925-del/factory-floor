@@ -74,6 +74,8 @@ describe('seed', () => {
     expect(db.select().from(users).where(eq(users.email, 'ada@acme.dev')).get()?.name).toBe(
       'Ada Lovelace',
     );
+    // Demo users are fixtures, not people: the human-only gates must refuse them.
+    expect(db.select().from(users).all().every((user) => user.isSynthetic)).toBe(true);
     expect(
       db.select().from(factories).where(eq(factories.uid, 'demo-payments')).get()?.name,
     ).toBe('Payments');

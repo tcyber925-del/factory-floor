@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assertCanApproveSpec,
   assertCanMerge,
+  assertHumanActor,
   canApproveSpec,
   canMerge,
   resolveRole,
@@ -9,7 +10,8 @@ import {
 import { AppError } from '../../src/shared/errors';
 import type { Role } from '../../src/shared/types';
 
-const human = { isAgent: false, actorType: 'USER' as const, roles: [] as Role[] };
+const human = { isAgent: false, actorType: 'USER' as const, isSynthetic: false, roles: [] as Role[] };
+const synthetic = { ...human, isSynthetic: true };
 
 describe('rbac', () => {
   it('prefers a factory role over a team role', () => {
@@ -23,11 +25,32 @@ describe('rbac', () => {
   });
 
   it('never allows agents to merge or approve specs', () => {
-    const agent = { isAgent: true, actorType: 'AGENT' as const, roles: ['ADMIN' as const] };
+    const agent = {
+      isAgent: true,
+      actorType: 'AGENT' as const,
+      isSynthetic: false,
+      roles: ['ADMIN' as const],
+    };
     expect(canMerge(agent)).toBe(false);
     expect(canApproveSpec(agent)).toBe(false);
     expect(() => assertCanMerge(agent, 'ADMIN')).toThrow(AppError);
     expect(() => assertCanApproveSpec(agent, 'ADMIN')).toThrow(AppError);
+  });
+
+  it('never allows a synthetic identity to satisfy a human-only gate', () => {
+    expect(canMerge({ ...synthetic, role: 'ADMIN' })).toBe(false);
+    expect(canApproveSpec({ ...synthetic, role: 'ADMIN' })).toBe(false);
+    expect(() => assertCanMerge(synthetic, 'ADMIN')).toThrow(AppError);
+    expect(() => assertCanApproveSpec(synthetic, 'ADMIN')).toThrow(AppError);
+    expect(() => assertHumanActor(synthetic, 'cancel a work item')).toThrow(AppError);
+  });
+
+  it('allows a real human with the required role through every human-only gate', () => {
+    expect(canMerge({ ...human, role: 'ADMIN' })).toBe(true);
+    expect(canApproveSpec({ ...human, role: 'ADMIN' })).toBe(true);
+    expect(() => assertCanMerge(human, 'ADMIN')).not.toThrow();
+    expect(() => assertCanApproveSpec(human, 'ADMIN')).not.toThrow();
+    expect(() => assertHumanActor(human, 'cancel a work item')).not.toThrow();
   });
 
   it('requires at least Factory user for merge and spec approval', () => {

@@ -298,6 +298,7 @@ export function createWorkItemRoutes(deps: {
     const actorOf = (user: AuthUser) => ({
       isAgent: user.isAgent,
       actorType: user.actorType,
+      isSynthetic: user.isSynthetic,
       roles: user.roles,
     });
 

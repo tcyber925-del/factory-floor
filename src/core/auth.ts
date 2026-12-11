@@ -36,6 +36,7 @@ function toAuthUser(
     email: row.email,
     isAgent: row.isAgent || actorType === 'AGENT',
     actorType,
+    isSynthetic: row.isSynthetic,
     roles,
   };
 }

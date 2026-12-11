@@ -2,13 +2,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { seed } from '../../src/core/seed';
+import { hashUserPassword } from '../../src/core/auth';
+import { demoTeamId, seed } from '../../src/core/seed';
 import { createDb, type Db, type Sqlite } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
+import { teamMemberships, users } from '../../src/db/schema';
 import { buildApp } from '../../src/server/app';
 import { EventBus } from '../../src/server/events';
 import { deriveKey } from '../../src/core/crypto';
 import { loadConfig, type RuntimeConfig } from '../../src/shared/config';
+import type { Role } from '../../src/shared/types';
 
 const testKey = Buffer.alloc(32, 7).toString('base64');
 
@@ -97,6 +100,41 @@ export async function loginAs(app: FastifyInstance, email: string): Promise<stri
   const cookie = setCookie ? String(setCookie).split(';')[0] : '';
   if (!cookie) throw new Error('missing session cookie');
   return cookie;
+}
+
+let realHumanCount = 0;
+
+/**
+ * Creates a real (non-synthetic) human on the demo team and logs them in.
+ *
+ * Seeded demo users are synthetic and may not pass a human-only gate, so a test
+ * that exercises the success path of a gate needs an identity like this one.
+ */
+export async function loginAsRealHuman(
+  ctx: TestContext,
+  options: { role?: Role; email?: string } = {},
+): Promise<string> {
+  realHumanCount += 1;
+  const email = options.email ?? `human${realHumanCount}@acme.dev`;
+  const id = `usr_real_human_${realHumanCount}`;
+  ctx.db
+    .insert(users)
+    .values({
+      id,
+      name: `Real Human ${realHumanCount}`,
+      email,
+      passwordHash: hashUserPassword('factory'),
+      avatarColor: '#111111',
+      isAgent: false,
+      isSynthetic: false,
+      createdAt: new Date().toISOString(),
+    })
+    .run();
+  ctx.db
+    .insert(teamMemberships)
+    .values({ teamId: demoTeamId, userId: id, role: options.role ?? 'ADMIN' })
+    .run();
+  return loginAs(ctx.app, email);
 }
 
 export async function closeApp(ctx: TestContext): Promise<void> {

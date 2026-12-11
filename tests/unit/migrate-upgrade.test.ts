@@ -30,6 +30,11 @@ const hasColumn = (sqlite: { prepare: (sql: string) => { get: () => unknown } })
     .prepare("select count(*) c from pragma_table_info('webhook_endpoints') where name='source'")
     .get() as { c: number }).c > 0;
 
+const hasUserSynthetic = (sqlite: { prepare: (sql: string) => { get: () => unknown } }): boolean =>
+  (sqlite
+    .prepare("select count(*) c from pragma_table_info('users') where name='is_synthetic'")
+    .get() as { c: number }).c > 0;
+
 describe('migrate: upgrading an existing database', () => {
   let dir: string | undefined;
 
@@ -56,6 +61,16 @@ describe('migrate: upgrading an existing database', () => {
     // column would still be missing here.
     migrate(sqlite, migrationsDir);
     expect(hasColumn(sqlite)).toBe(true);
+  });
+
+  it('adds users.is_synthetic to a database that predates the column', () => {
+    const { sqlite } = createDb(':memory:');
+    dir = coreMigrationsUpTo('0011_v1_inbox_user_created_idx.sql');
+    migrate(sqlite, dir);
+    expect(hasUserSynthetic(sqlite)).toBe(false);
+
+    migrate(sqlite, migrationsDir);
+    expect(hasUserSynthetic(sqlite)).toBe(true);
   });
 
   it('defaults an existing endpoint to UI so operator-owned rows survive', () => {

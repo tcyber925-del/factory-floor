@@ -29,7 +29,9 @@ export function highestRole(roles: Role[]): Role | null {
   );
 }
 
-export type Actor = Pick<AuthUser, 'isAgent' | 'actorType' | 'roles'> & { role?: Role | null };
+export type Actor = Pick<AuthUser, 'isAgent' | 'actorType' | 'isSynthetic' | 'roles'> & {
+  role?: Role | null;
+};
 
 /**
  * Resolves the effective role for an actor.
@@ -42,13 +44,23 @@ function effectiveRole(actor: Actor): Role | null {
   return actor.role === undefined ? highestRole(actor.roles) : actor.role;
 }
 
+/**
+ * A human-only gate needs a real person. An agent key inherits its owner's
+ * roles, and a seeded, demo, or test identity holds roles too; neither is a
+ * human acting for themselves. Provenance comes from `users.is_synthetic`, so
+ * the decision never depends on a display name or an email pattern.
+ */
+function isRealHuman(actor: Actor): boolean {
+  return !actor.isAgent && actor.actorType !== 'AGENT' && !actor.isSynthetic;
+}
+
 export function canMerge(actor: Actor): boolean {
-  if (actor.isAgent || actor.actorType === 'AGENT') return false;
+  if (!isRealHuman(actor)) return false;
   return atLeast(effectiveRole(actor), 'FACTORY_USER');
 }
 
 export function canApproveSpec(actor: Actor): boolean {
-  if (actor.isAgent || actor.actorType === 'AGENT') return false;
+  if (!isRealHuman(actor)) return false;
   return atLeast(effectiveRole(actor), 'FACTORY_USER');
 }
 
@@ -67,10 +79,14 @@ export function assertCanApproveSpec(actor: Actor, role: Role | null): void {
 /**
  * Answering a gate question and cancelling an item are human decisions about the
  * work, not agent actions: an agent API key inherits its owner's roles, so the
- * role check alone would let an agent answer on a human's behalf.
+ * role check alone would let an agent answer on a human's behalf. A synthetic
+ * identity is rejected for the same reason: it is a fixture, not a person.
  */
 export function assertHumanActor(actor: Actor, action: string): void {
   if (actor.isAgent || actor.actorType === 'AGENT') {
     throw new AppError('not_authorized', `An agent identity cannot ${action}`, 403);
+  }
+  if (actor.isSynthetic) {
+    throw new AppError('not_authorized', `A synthetic identity cannot ${action}`, 403);
   }
 }
