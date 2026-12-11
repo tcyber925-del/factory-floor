@@ -11,8 +11,15 @@ interface Props {
   workItem: WorkItem;
   pullRequests: PullRequest[];
   question: string | null;
-  capabilities: GateCapabilities;
+  capabilities?: GateCapabilities;
 }
+
+const NO_GATE_CAPABILITIES: GateCapabilities = {
+  approveSpec: false,
+  merge: false,
+  answer: false,
+  cancel: false,
+};
 
 /**
  * The human gates for one work item. Every control is shown only when the
@@ -55,8 +62,9 @@ export default function WorkItemActions({
   const [changesOpen, setChangesOpen] = useState(false);
   const [comment, setComment] = useState('');
 
-  const canApprove = capabilities.approveSpec;
-  const canCancel = capabilities.cancel;
+  const caps = capabilities ?? NO_GATE_CAPABILITIES;
+  const canApprove = caps.approveSpec;
+  const canCancel = caps.cancel;
   const openPr = pullRequests.find((pr) => pr.status === 'OPEN');
   const run = (path: string, body?: unknown) => gate.mutate({ path, body });
 
@@ -77,7 +85,7 @@ export default function WorkItemActions({
     );
   }
 
-  if (capabilities.merge && workItem.checkpoint === 'PR_REVIEW' && openPr) {
+  if (caps.merge && workItem.checkpoint === 'PR_REVIEW' && openPr) {
     buttons.push(
       <Button key="merge" variant="primary" disabled={gate.isPending} onClick={() => run('merge')}>
         Merge pull request
@@ -93,7 +101,7 @@ export default function WorkItemActions({
     );
   }
 
-  const answering = capabilities.answer && workItem.checkpoint === 'QUESTION';
+  const answering = caps.answer && workItem.checkpoint === 'QUESTION';
 
   if (buttons.length === 0 && !answering) return null;
 

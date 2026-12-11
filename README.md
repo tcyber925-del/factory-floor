@@ -39,8 +39,11 @@ a real (`is_synthetic=0`) human before a live run:
 npm run operator:create -- --email operator@example.com --name "Live Operator" --role ADMIN
 ```
 
-The password comes from `OPERATOR_PASSWORD` or stdin. `--team <slug>` adds the membership and
-creates the team when missing. See
+The password comes from `OPERATOR_PASSWORD` or piped stdin; there is no interactive prompt, so it
+is never echoed. `--team <slug>` selects a team and creates it when missing. When omitted, the
+command joins `acme` if it exists, otherwise the only existing team, otherwise it creates
+`default`. It adds one team membership; adding an existing operator to a second team is not
+supported by this command. See
 [`docs/agents/commands.md`](docs/agents/commands.md#provision-a-real-operator).
 
 ### Build and run

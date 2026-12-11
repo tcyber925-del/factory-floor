@@ -321,6 +321,18 @@ describe('MCP task tools', () => {
     expect(result.structuredContent.error?.code).toBe('conflict');
   });
 
+  it('rejects complete_task from a seeded user when demo and live modes are both on', async () => {
+    const ctx = await makeApp({ demoMode: true, liveMode: true });
+    apps.push(ctx);
+    const key = await mintKey(ctx, 'lin@acme.dev');
+
+    const result = await callTool(ctx, key, 'complete_task', { task_uid: DEMO_COMPLETE_TASK });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.error?.code).toBe('not_authorized');
+    expect(result.structuredContent.error?.message).toMatch(/synthetic/i);
+  });
+
   it('completes a task whose pull request is merged', async () => {
     const ctx = await setup();
     const key = await mintKeyForRealHuman(ctx);

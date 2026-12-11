@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { provisionOperator } from '../../src/cli/operator';
+import { demoTeamId } from '../../src/core/seed';
 import { createWorkItem } from '../../src/core/work-items';
 import { auditLog, teamMemberships, teams, users, workItems } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
@@ -59,6 +60,42 @@ describe('operator provisioning', () => {
     expect(response.statusCode).toBe(200);
     const after = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get();
     expect(after?.stage).toBe('CANCELLED');
+  });
+
+  it('joins the demo team when --team is omitted so the operator sees demo factories', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'default-team@example.com',
+      name: 'Default Team',
+      role: 'ADMIN',
+      password: 'correct horse battery staple',
+    });
+
+    expect(result.teamSlug).toBe('acme');
+    expect(result.teamId).toBe(demoTeamId);
+    expect(result.teamCreated).toBe(false);
+    const membership = ctx.db
+      .select()
+      .from(teamMemberships)
+      .where(eq(teamMemberships.userId, result.userId))
+      .get();
+    expect(membership?.teamId).toBe(demoTeamId);
+
+    const cookie = await loginAs(
+      ctx.app,
+      'default-team@example.com',
+      'correct horse battery staple',
+    );
+    const factories = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/app/factories',
+      headers: { cookie },
+    });
+    expect(factories.statusCode).toBe(200);
+    const visible = factories.json().factories as Array<{ uid: string }>;
+    expect(visible.map((factory) => factory.uid)).toContain('demo-payments');
   });
 
   it('creates the requested team when it does not exist yet', async () => {

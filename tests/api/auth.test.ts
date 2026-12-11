@@ -39,7 +39,7 @@ describe('auth API', () => {
   });
 
   it('does not publish unscoped capabilities in live mode', async () => {
-    const ctx = await makeApp({ demoMode: false });
+    const ctx = await makeApp({ demoMode: false, liveMode: true });
     apps.push(ctx);
     const cookie = await loginAs(ctx.app, 'ada@acme.dev');
 

@@ -73,14 +73,19 @@ ones. Create the operator directly against the database:
 npm run operator:create -- \
   --email operator@example.com \
   --name "Live Operator" \
-  --role ADMIN \
-  --team default
+  --role ADMIN
 ```
 
-`--role` is one of `ADMIN`, `EDITOR`, `FACTORY_USER`, or `VIEWER`; `--team` is a team slug and is
-created when missing (default `default`). The command runs migrations first, inserts the user with
-`is_synthetic=0`, adds the team membership, and writes `operator.user.created` (plus
-`operator.team.created` when it makes the team) inside one transaction.
+`--role` is one of `ADMIN`, `EDITOR`, `FACTORY_USER`, or `VIEWER`. `--team <slug>` selects a team
+and creates it when missing. When `--team` is omitted, the command joins `acme` if that team
+exists, otherwise the only existing team, otherwise it creates `default`. On an upgraded demo
+database this joins `acme`, so the operator sees the demo factories; a fresh live database gets
+`default`. Pass `--team` to choose when several teams exist.
+
+The command runs migrations first, inserts the user with `is_synthetic=0`, adds one team
+membership, and writes `operator.user.created` (plus `operator.team.created` when it makes the
+team) inside one transaction. It adds exactly one membership; adding an existing operator to a
+second team is not supported by this command.
 
 The password is read from `OPERATOR_PASSWORD` by default, or from stdin when that variable is
 empty:
@@ -89,8 +94,10 @@ empty:
 printf '%s\n' "$OPERATOR_PASSWORD" | npm run operator:create -- --email … --name … --role ADMIN
 ```
 
-`--password-env <name>` selects a different variable. Do not put a password on the command line;
-it would land in shell history and process listings. The command never prints the password.
+`--password-env <name>` selects a different variable. There is no interactive prompt: when stdin
+is a terminal and the variable is empty, the command exits instead of echoing a typed password.
+Do not put a password on the command line; it would land in shell history and process listings.
+The command never prints the password.
 
 ## Python SDK
 

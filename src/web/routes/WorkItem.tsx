@@ -153,7 +153,7 @@ export default function WorkItemPage() {
         workItem: WorkItem;
         factory: Factory;
         role: string;
-        capabilities: GateCapabilities;
+        capabilities?: GateCapabilities;
         runs: Run[];
         pullRequests: PullRequest[];
         question: { question: string } | null;

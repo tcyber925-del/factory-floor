@@ -363,7 +363,7 @@ export function getBenchmark(uid: string, benchmarkUid: string) {
     benchmark: BenchmarkSummary;
     tasks: BenchmarkTask[];
     runs: BenchmarkRun[];
-    capabilities: { cancelRun: boolean };
+    capabilities?: { cancelRun: boolean };
   }>(`/api/app/factories/${uid}/benchmarks/${benchmarkUid}`);
 }
 

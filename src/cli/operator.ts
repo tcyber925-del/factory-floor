@@ -19,13 +19,15 @@ export interface OperatorInput {
   email: string;
   name: string;
   role: Role;
-  teamSlug: string;
+  /** Omitted: join `acme`, the only team, or a new `default` team. */
+  teamSlug?: string;
   password: string;
 }
 
 export interface OperatorResult {
   userId: string;
   teamId: string;
+  teamSlug: string;
   teamCreated: boolean;
 }
 
@@ -45,13 +47,13 @@ function teamName(slug: string): string {
 export function provisionOperator(db: Db, input: OperatorInput): OperatorResult {
   const email = input.email.trim().toLowerCase();
   const name = input.name.trim();
-  const teamSlug = input.teamSlug.trim();
+  const requestedTeam = input.teamSlug?.trim() ?? '';
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error(`Invalid email: ${input.email}`);
   }
   if (!name) throw new Error('Name is required');
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(teamSlug)) {
+  if (requestedTeam && !/^[a-z0-9][a-z0-9-]*$/.test(requestedTeam)) {
     throw new Error(`Invalid team slug: ${input.teamSlug}`);
   }
   if (input.password.length < 8) {
@@ -63,22 +65,34 @@ export function provisionOperator(db: Db, input: OperatorInput): OperatorResult 
     if (existing) throw new Error(`A user with email ${email} already exists`);
 
     const now = new Date().toISOString();
-    let team = tx.select().from(teams).where(eq(teams.slug, teamSlug)).get();
+    let team = requestedTeam
+      ? tx.select().from(teams).where(eq(teams.slug, requestedTeam)).get()
+      : tx.select().from(teams).where(eq(teams.slug, 'acme')).get();
+    if (!team && !requestedTeam) {
+      const existing = tx.select().from(teams).all();
+      if (existing.length === 1) team = existing[0];
+    }
+
     let teamCreated = false;
     if (!team) {
-      const teamId = newId.team();
-      tx.insert(teams)
-        .values({ id: teamId, name: teamName(teamSlug) || teamSlug, slug: teamSlug, createdAt: now })
-        .run();
-      team = { id: teamId, name: teamName(teamSlug) || teamSlug, slug: teamSlug, createdAt: now };
-      teamCreated = true;
-      writeAudit(tx, {
-        actorUserId: null,
-        action: 'operator.team.created',
-        subjectType: 'team',
-        subjectId: teamId,
-        detail: { slug: teamSlug },
-      });
+      const slug = requestedTeam || 'default';
+      team = tx.select().from(teams).where(eq(teams.slug, slug)).get();
+      if (!team) {
+        const teamId = newId.team();
+        const nameForTeam = teamName(slug) || slug;
+        tx.insert(teams)
+          .values({ id: teamId, name: nameForTeam, slug, createdAt: now })
+          .run();
+        team = { id: teamId, name: nameForTeam, slug, createdAt: now };
+        teamCreated = true;
+        writeAudit(tx, {
+          actorUserId: null,
+          action: 'operator.team.created',
+          subjectType: 'team',
+          subjectId: teamId,
+          detail: { slug },
+        });
+      }
     }
 
     const userId = newId.user();
@@ -100,10 +114,10 @@ export function provisionOperator(db: Db, input: OperatorInput): OperatorResult 
       action: 'operator.user.created',
       subjectType: 'user',
       subjectId: userId,
-      detail: { email, name, role: input.role, teamSlug, teamCreated },
+      detail: { email, name, role: input.role, teamSlug: team.slug, teamCreated },
     });
 
-    return { userId, teamId: team.id, teamCreated };
+    return { userId, teamId: team.id, teamSlug: team.slug, teamCreated };
   });
 }
 
@@ -126,7 +140,11 @@ function readLine(): Promise<string> {
 async function readPassword(envName: string): Promise<string> {
   const fromEnv = process.env[envName];
   if (fromEnv) return fromEnv;
-  if (process.stdin.isTTY) process.stderr.write('Password: ');
+  if (process.stdin.isTTY) {
+    throw new Error(
+      `No password. Set ${envName} or pipe one on stdin; the interactive prompt is disabled so the password is not echoed.`,
+    );
+  }
   return (await readLine()).trim();
 }
 
@@ -138,14 +156,14 @@ export async function main(argv: string[]): Promise<number> {
     .requiredOption('--email <email>', 'operator email')
     .requiredOption('--name <name>', 'operator display name')
     .requiredOption('--role <role>', 'ADMIN, EDITOR, FACTORY_USER, or VIEWER')
-    .option('--team <slug>', 'team slug; created when missing', 'default')
+    .option('--team <slug>', 'team slug; defaults to acme, the only team, or default')
     .option('--password-env <name>', 'environment variable holding the password', 'OPERATOR_PASSWORD');
   program.parse(argv, { from: 'user' });
   const options = program.opts<{
     email: string;
     name: string;
     role: string;
-    team: string;
+    team?: string;
     passwordEnv: string;
   }>();
 
@@ -174,7 +192,7 @@ export async function main(argv: string[]): Promise<number> {
       password,
     });
     console.log(
-      `Created operator ${options.email} (${result.userId}) in team ${options.team} as ${role}.`,
+      `Created operator ${options.email} (${result.userId}) in team ${result.teamSlug} as ${role}.`,
     );
     return 0;
   } finally {

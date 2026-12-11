@@ -246,7 +246,7 @@ describe('demo mode lets seeded identities use the human gates', () => {
 describe('synthetic identity prohibition on human gates in live mode', () => {
   beforeEach(async () => {
     await closeApp(ctx);
-    ctx = await makeApp({ demoMode: false });
+    ctx = await makeApp({ demoMode: false, liveMode: true });
   });
 
   it('rejects a seeded user approving a spec, and mutates nothing', async () => {
