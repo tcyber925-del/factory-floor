@@ -353,6 +353,54 @@ describe('synthetic identity prohibition on human gates in live mode', () => {
   });
 });
 
+describe('demo mode does not weaken gates when live execution is enabled', () => {
+  beforeEach(async () => {
+    await closeApp(ctx);
+    ctx = await makeApp({ demoMode: true, liveMode: true });
+  });
+
+  it('rejects a seeded user approving a spec and reports no capabilities', async () => {
+    const item = itemAwaitingSpecApproval();
+    const before = workItemRow(item.id);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+
+    const detail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${item.uid}`,
+      headers: { cookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().capabilities).toEqual({
+      approveSpec: false,
+      merge: false,
+      answer: false,
+      cancel: false,
+    });
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/approve-spec`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(403);
+    const after = workItemRow(item.id);
+    expect(after.stage).toBe(before.stage);
+    expect(after.checkpoint).toBe(before.checkpoint);
+  });
+
+  it('rejects a seeded user cancelling a work item', async () => {
+    const item = makeItem('Demo plus live cancel');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(workItemRow(item.id).stage).toBe('TRIAGE');
+  });
+});
+
 describe('agent prohibition covers every human gate', () => {
   it('rejects an agent key answering a gate question', async () => {
     const item = makeItem('Needs an answer');

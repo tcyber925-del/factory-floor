@@ -359,9 +359,12 @@ export function getBenchmarks(uid: string) {
 }
 
 export function getBenchmark(uid: string, benchmarkUid: string) {
-  return api<{ benchmark: BenchmarkSummary; tasks: BenchmarkTask[]; runs: BenchmarkRun[] }>(
-    `/api/app/factories/${uid}/benchmarks/${benchmarkUid}`,
-  );
+  return api<{
+    benchmark: BenchmarkSummary;
+    tasks: BenchmarkTask[];
+    runs: BenchmarkRun[];
+    capabilities: { cancelRun: boolean };
+  }>(`/api/app/factories/${uid}/benchmarks/${benchmarkUid}`);
 }
 
 export function getBenchmarkResults(uid: string, benchmarkUid: string, runUid: string) {

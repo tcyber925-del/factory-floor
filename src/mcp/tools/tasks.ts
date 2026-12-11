@@ -5,7 +5,7 @@ import { listArtifactsForWorkItem } from '../../core/artifacts';
 import { createMessage } from '../../core/conversations';
 import { parseJson } from '../../core/json';
 import { dispatchNextRun } from '../../core/orchestrator/worker';
-import { assertHumanActor } from '../../core/rbac';
+import { allowsSyntheticActors, assertHumanActor } from '../../core/rbac';
 import { listPrsForWorkItem } from '../../core/pull-requests';
 import { hasActiveStageAdvancingRun, listRunsForWorkItem } from '../../core/runs';
 import { searchFactoryData } from '../../core/search';
@@ -338,7 +338,7 @@ export function registerTaskTools(server: McpServer, deps: ToolDeps): void {
             isAgent: auth.isAgent,
             actorType: auth.actorType,
             isSynthetic: auth.isSynthetic,
-            allowSynthetic: deps.demoMode,
+            allowSynthetic: allowsSyntheticActors(deps),
             roles: auth.roles,
           },
           'complete a task',

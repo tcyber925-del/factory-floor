@@ -141,6 +141,10 @@ outbound rows stay `SIMULATED`; no test touches the network. There is no fallbac
 failure fails the run (harness), writes no result row (judge), or writes a `FAILED` outbox row
 (outbound).
 
+Live mode also rejects synthetic identities at every human gate, even when `DEMO_MODE=true`.
+Create a real operator with `npm run operator:create` before a live run; see
+[commands.md](commands.md#provision-a-real-operator).
+
 | Wave | Work | Issues |
 |---|---|---|
 | 1 Foundation | `src/core/live/http.ts` (timeout, JSON, redactor); credential probe and an honest `/api/health` | #121, #123 |

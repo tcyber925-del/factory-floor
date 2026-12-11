@@ -32,12 +32,18 @@ likewise human decisions.
 
 A **synthetic** identity — a seeded, demo, or test user — is not a real person. Provenance
 lives in `users.is_synthetic`, mapped to `AuthUser.isSynthetic`. In live mode
-(`DEMO_MODE=false`), `src/core/rbac.ts` rejects it in `canMerge`, `canApproveSpec`, and
-`assertHumanActor`, so it cannot satisfy a human-only gate. Demo mode (`DEMO_MODE=true`) is an
-explicit, server-side, non-production mode: the server passes `allowSynthetic:
-config.demoMode` into the actor, which lets the documented demo approve/merge/answer/cancel
-flows work. Agent identities are rejected in every mode. Never infer the mode or the
-provenance from a display name, an email pattern, or a role.
+(`LIVE_MODE=true`), `src/core/rbac.ts` rejects it in `canMerge`, `canApproveSpec`, and
+`assertHumanActor`, so it cannot satisfy a human-only gate — even when `DEMO_MODE=true`. Only
+non-live demo mode (`DEMO_MODE=true` **and** `LIVE_MODE=false`) allows it, and the server passes
+that decision explicitly as `allowSynthetic: allowsSyntheticActors(config)`. The helper is the
+single place that keys the exception off both flags; no route may pass `config.demoMode`
+directly. Agent identities are rejected in every mode.
+
+A live deployment needs a real human operator, because a fresh live database has no users and
+an upgraded demo database has only synthetic ones. `npm run operator:create` inserts an
+`is_synthetic=0` user with a team membership and audit rows; see
+[commands.md](commands.md#provision-a-real-operator). Never infer the mode or the provenance
+from a display name, an email pattern, or a role.
 
 ## Audit log
 
@@ -60,6 +66,18 @@ Migration backfills that change authorization state are not exempt: they write t
 `audit_log` rows inside the migration transaction. `0012_v1_users_is_synthetic.sql` records one
 `migration.0012.user.synthetic` row per user it marks synthetic, and the seed records
 `seed.user.marked_synthetic` when it upgrades an existing demo row.
+
+Two deliberate carve-outs in `0012` keep the general rule intact:
+
+- **Exact-email upgrade signal.** The migration marks the exact known demo IDs
+  (`usr_ada`, `usr_lin`, `usr_sam`, `usr_vic`) and exact known emails (`@acme.dev`) because a
+  database seeded before seed audit rows existed has no other provenance. This is a one-time
+  upgrade carve-out, not a runtime inference: no request path may derive provenance from an
+  email or name.
+- **Deterministic migration audit IDs.** The backfill writes
+  `aud_mig0012_<user-id>` rather than a prefixed ULID because SQL cannot generate a ULID. The
+  stable ID names the migration and makes a replay traceable; it is the documented exception to
+  the `newId.audit()` format.
 
 ### Derived projections are exempt (decided: ENG-135)
 

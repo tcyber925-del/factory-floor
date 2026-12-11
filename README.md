@@ -30,6 +30,19 @@ to loopback by default; set `HOST=0.0.0.0` to expose it beyond this machine.
 Demo mode generates `data/demo-session-secret` and `data/demo-factory-secret` on first start. Set
 `SESSION_SECRET` and `FACTORY_SECRET_KEY` to use explicit values; non-demo mode requires both.
 
+### Live mode needs a real operator
+
+`LIVE_MODE=true` rejects seeded demo users at every human gate, even when `DEMO_MODE=true`. Create
+a real (`is_synthetic=0`) human before a live run:
+
+```bash
+npm run operator:create -- --email operator@example.com --name "Live Operator" --role ADMIN
+```
+
+The password comes from `OPERATOR_PASSWORD` or stdin. `--team <slug>` adds the membership and
+creates the team when missing. See
+[`docs/agents/commands.md`](docs/agents/commands.md#provision-a-real-operator).
+
 ### Build and run
 
 ```bash

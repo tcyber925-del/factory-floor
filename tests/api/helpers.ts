@@ -87,11 +87,15 @@ export async function makeApp(
   return { app, db, sqlite, events, dataDir };
 }
 
-export async function loginAs(app: FastifyInstance, email: string): Promise<string> {
+export async function loginAs(
+  app: FastifyInstance,
+  email: string,
+  password = 'factory',
+): Promise<string> {
   const response = await app.inject({
     method: 'POST',
     url: '/api/app/login',
-    payload: { email, password: 'factory' },
+    payload: { email, password },
   });
   if (response.statusCode !== 200) {
     throw new Error(`login failed for ${email}: ${response.statusCode} ${response.body}`);

@@ -17,7 +17,9 @@ WHERE id IN ('usr_ada', 'usr_lin', 'usr_sam', 'usr_vic')
 
 -- Changing authorization state is audited like any other mutation. The rows
 -- are written in this migration's transaction; only backfilled users are 1 at
--- this point because the column was just added.
+-- this point because the column was just added. The IDs are deterministic, not
+-- ULIDs, because SQL cannot generate a ULID; docs/agents/domain-invariants.md
+-- records that exception and the exact-email upgrade carve-out above.
 INSERT INTO audit_log (id, actor_user_id, action, subject_type, subject_id, detail, created_at)
 SELECT
   'aud_mig0012_' || id,

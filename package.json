@@ -25,6 +25,7 @@
     "setup:browsers": "playwright install chromium",
     "schemas:fetch": "node scripts/fetch-schemas.mjs",
     "db:migrate": "tsx src/db/migrate-cli.ts",
+    "operator:create": "tsx src/cli/operator.ts",
     "mcp": "tsx src/mcp/stdio.ts",
     "cli": "tsx src/cli/index.ts",
     "test:a11y": "playwright test --config=playwright.a11y.config.ts",

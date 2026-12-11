@@ -35,10 +35,10 @@ export type Actor = Pick<
 > & {
   role?: Role | null;
   /**
-   * Set by the server from `config.demoMode`. Demo mode is an explicit,
-   * non-production mode, so it may exercise the documented gate flows with
-   * seeded identities. Live mode never allows that. This is never inferred
-   * from a name, an email, or a role.
+   * Set by the server from `allowsSyntheticActors(config)`: demo mode with live
+   * execution off. The default demo database is also the database a live run
+   * uses, so `DEMO_MODE` alone is not enough. Never inferred from a name, an
+   * email, or a role.
    */
   allowSynthetic: boolean;
 };
@@ -58,13 +58,23 @@ function effectiveRole(actor: Actor): Role | null {
  * A human-only gate needs a real person. An agent key inherits its owner's
  * roles, and in live mode a seeded, demo, or test identity holds roles too;
  * neither is a human acting for themselves. Provenance comes from
- * `users.is_synthetic`, and the demo-mode exception comes from the server's
+ * `users.is_synthetic`, and the non-live demo exception comes from the server's
  * `allowSynthetic` flag, so the decision never depends on a display name or an
  * email pattern.
  */
 function isRealHuman(actor: Actor): boolean {
   if (actor.isAgent || actor.actorType === 'AGENT') return false;
   return !actor.isSynthetic || actor.allowSynthetic;
+}
+
+/**
+ * The only mode that may use synthetic identities at a human-only gate is a
+ * demo run with live execution off. `DEMO_MODE` alone is not enough: the
+ * default demo database is also the database a live run uses, so a live run
+ * must reject every synthetic identity even when `DEMO_MODE=true`.
+ */
+export function allowsSyntheticActors(mode: { demoMode: boolean; liveMode: boolean }): boolean {
+  return mode.demoMode && !mode.liveMode;
 }
 
 /** Provenance-only check: agent identities are rejected in every mode. */

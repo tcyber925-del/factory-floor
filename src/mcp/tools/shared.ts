@@ -20,6 +20,8 @@ export interface ToolDeps {
    * here so their answer cannot disagree with the route's.
    */
   demoMode: boolean;
+  /** Live execution is on; synthetic identities may never satisfy a gate. */
+  liveMode: boolean;
 }
 
 export type McpServerDeps = ToolDeps;

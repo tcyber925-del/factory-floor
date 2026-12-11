@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allowsSyntheticActors,
   assertCanApproveSpec,
   assertCanMerge,
   assertHumanActor,
@@ -59,7 +60,7 @@ describe('rbac', () => {
     expect(() => assertHumanActor(synthetic, 'cancel a work item')).toThrow(AppError);
   });
 
-  it('allows a synthetic identity through the gates when the server sets demo mode', () => {
+  it('allows a synthetic identity only in non-live demo mode', () => {
     expect(canMerge({ ...demoSynthetic, role: 'ADMIN' })).toBe(true);
     expect(canApproveSpec({ ...demoSynthetic, role: 'FACTORY_USER' })).toBe(true);
     expect(() => assertHumanActor(demoSynthetic, 'cancel a work item')).not.toThrow();
@@ -69,6 +70,13 @@ describe('rbac', () => {
       answer: true,
       cancel: true,
     });
+  });
+
+  it('keys the synthetic exception off both demo mode and live mode', () => {
+    expect(allowsSyntheticActors({ demoMode: true, liveMode: false })).toBe(true);
+    expect(allowsSyntheticActors({ demoMode: true, liveMode: true })).toBe(false);
+    expect(allowsSyntheticActors({ demoMode: false, liveMode: false })).toBe(false);
+    expect(allowsSyntheticActors({ demoMode: false, liveMode: true })).toBe(false);
   });
 
   it('computes no gate capabilities for a viewer or a live-mode synthetic user', () => {

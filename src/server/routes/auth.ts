@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { Db } from '../../db/client';
 import { deleteSession, login, validateSession } from '../../core/auth';
 import { writeAudit } from '../../core/audit';
-import { gateCapabilities } from '../../core/rbac';
 import { createRateLimiter } from '../../core/rate-limit';
 import type { RuntimeConfig } from '../../shared/config';
 import { AppError } from '../../shared/errors';
@@ -75,20 +74,8 @@ export function createAuthRoutes(deps: { db: Db; config: RuntimeConfig }) {
       return { ok: true };
     });
 
-    app.get('/api/app/me', { preHandler: app.authenticate }, async (request) => {
-      const user = request.auth;
-      return {
-        user,
-        capabilities: user
-          ? gateCapabilities({
-              isAgent: user.isAgent,
-              actorType: user.actorType,
-              isSynthetic: user.isSynthetic,
-              allowSynthetic: deps.config.demoMode,
-              roles: user.roles,
-            })
-          : null,
-      };
-    });
+    app.get('/api/app/me', { preHandler: app.authenticate }, async (request) => ({
+      user: request.auth,
+    }));
   };
 }

@@ -18,7 +18,12 @@ import {
   updateBenchmark,
   type BenchmarkConfiguration,
 } from '../../core/benchmarks';
-import { assertHumanActor, type Actor } from '../../core/rbac';
+import {
+  allowsSyntheticActors,
+  assertHumanActor,
+  gateCapabilities,
+  type Actor,
+} from '../../core/rbac';
 import type { ProbeConfig } from '../../core/live/probe';
 import type { EventPublisher } from '../../core/work-items';
 import type { Db } from '../../db/client';
@@ -126,12 +131,22 @@ export function createBenchmarkRoutes(deps: {
       '/api/app/factories/:uid/benchmarks/:suiteUid',
       { preHandler: app.authenticate },
       async (request) => {
-        const { factory } = await app.authorizeFactory(request, request.params.uid, 'VIEWER');
+        const { factory, role } = await app.authorizeFactory(
+          request,
+          request.params.uid,
+          'VIEWER',
+        );
         const benchmark = suiteOr404(factory.id, request.params.suiteUid);
         return {
           benchmark,
           tasks: listBenchmarkTasks(db, benchmark.id),
           runs: listBenchmarkRuns(db, benchmark.id),
+          capabilities: {
+            cancelRun: gateCapabilities({
+              ...actorOf(request, allowsSyntheticActors(config)),
+              role,
+            }).cancel,
+          },
         };
       },
     );
@@ -269,7 +284,7 @@ export function createBenchmarkRoutes(deps: {
       async (request) => {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'FACTORY_USER');
         // Stopping work is a human decision, the same as cancelling a work item.
-        assertHumanActor(actorOf(request, config.demoMode), 'cancel a benchmark run');
+        assertHumanActor(actorOf(request, allowsSyntheticActors(config)), 'cancel a benchmark run');
         const benchmark = suiteOr404(factory.id, request.params.suiteUid);
         const run = runOr404(benchmark.id, request.params.runUid);
         const cancelled = cancelBenchmarkRun(db, run.id, request.auth?.id ?? null);

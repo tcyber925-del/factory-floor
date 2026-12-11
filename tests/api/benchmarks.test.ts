@@ -160,6 +160,32 @@ describe('benchmark API', () => {
     expect(response.json().error.code).toBe('authentication_required');
   });
 
+  it('reports cancel capability only when the human gate would allow it', async () => {
+    const demo = await makeApp();
+    apps.push(demo);
+    const demoCookie = await loginAs(demo.app, 'ada@acme.dev');
+    const demoSuite = await createSuiteApi(demo, demoCookie);
+    const demoDetail = await demo.app.inject({
+      method: 'GET',
+      url: benchUrl(`/${demoSuite.uid}`),
+      headers: { cookie: demoCookie },
+    });
+    expect(demoDetail.statusCode).toBe(200);
+    expect(demoDetail.json().capabilities).toEqual({ cancelRun: true });
+
+    const live = await makeApp({ demoMode: false, liveMode: true });
+    apps.push(live);
+    const liveCookie = await loginAs(live.app, 'ada@acme.dev');
+    const liveSuite = await createSuiteApi(live, liveCookie);
+    const liveDetail = await live.app.inject({
+      method: 'GET',
+      url: benchUrl(`/${liveSuite.uid}`),
+      headers: { cookie: liveCookie },
+    });
+    expect(liveDetail.statusCode).toBe(200);
+    expect(liveDetail.json().capabilities).toEqual({ cancelRun: false });
+  });
+
   it('returns 404 for an unknown factory', async () => {
     const ctx = await makeApp();
     apps.push(ctx);

@@ -24,6 +24,7 @@ import {
   requestRunCancel,
 } from '../../core/runs';
 import {
+  allowsSyntheticActors,
   assertCanApproveSpec,
   assertCanMerge,
   assertHumanActor,
@@ -307,7 +308,7 @@ export function createWorkItemRoutes(deps: {
       isAgent: user.isAgent,
       actorType: user.actorType,
       isSynthetic: user.isSynthetic,
-      allowSynthetic: config.demoMode,
+      allowSynthetic: allowsSyntheticActors(config),
       roles: user.roles,
     });
 

@@ -6,7 +6,7 @@ import {
   buildWorkerDeps,
   dispatchNextRun,
 } from '../../../core/orchestrator/worker';
-import { assertHumanActor } from '../../../core/rbac';
+import { allowsSyntheticActors, assertHumanActor } from '../../../core/rbac';
 import {
   activeRunsForWorkItem,
   finishRun,
@@ -72,7 +72,7 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus; config: Run
       isAgent: user.isAgent,
       actorType: user.actorType,
       isSynthetic: user.isSynthetic,
-      allowSynthetic: config.demoMode,
+      allowSynthetic: allowsSyntheticActors(config),
       roles: user.roles,
     });
 
