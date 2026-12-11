@@ -63,14 +63,31 @@ describe('migrate: upgrading an existing database', () => {
     expect(hasColumn(sqlite)).toBe(true);
   });
 
-  it('adds users.is_synthetic to a database that predates the column', () => {
+  it('adds users.is_synthetic and backfills users the seed created', () => {
     const { sqlite } = createDb(':memory:');
     dir = coreMigrationsUpTo('0011_v1_inbox_user_created_idx.sql');
     migrate(sqlite, dir);
     expect(hasUserSynthetic(sqlite)).toBe(false);
 
+    // Stage 1 holds a seeded demo user (with its seed audit row) and a user
+    // created another way. Only the seeded one is synthetic.
+    sqlite.exec(`
+      insert into users (id,name,email,password_hash,avatar_color,is_agent,created_at)
+      values ('usr_seeded','Seeded','seeded@acme.dev','h','#fff',0,'t'),
+             ('usr_other','Other','other@acme.dev','h','#fff',0,'t');
+      insert into audit_log (id,actor_user_id,action,subject_type,subject_id,detail,created_at)
+      values ('aud_1',null,'seed.user.created','user','usr_seeded','{}','t');
+    `);
+
     migrate(sqlite, migrationsDir);
     expect(hasUserSynthetic(sqlite)).toBe(true);
+    const rows = sqlite
+      .prepare('select id, is_synthetic from users order by id')
+      .all() as Array<{ id: string; is_synthetic: number }>;
+    expect(rows).toEqual([
+      { id: 'usr_other', is_synthetic: 0 },
+      { id: 'usr_seeded', is_synthetic: 1 },
+    ]);
   });
 
   it('defaults an existing endpoint to UI so operator-owned rows survive', () => {
