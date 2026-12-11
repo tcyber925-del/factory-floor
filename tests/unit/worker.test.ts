@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
@@ -20,9 +20,11 @@ import { enqueueRun } from '../../src/core/runs';
 import {
   abortRun,
   dispatchNextRun,
+  getWorkerStatus,
   runOnce,
   startWorker,
   stopWorker,
+  whenWorkerIdle,
   type WorkerDeps,
 } from '../../src/core/orchestrator/worker';
 import { commitAll, createWorktree, removeWorktree } from '../../src/core/git';
@@ -130,7 +132,9 @@ describe('orchestrator worker', () => {
   beforeEach(() => {
     f = fixture();
   });
-  afterEach(() => {
+  afterEach(async () => {
+    stopWorker();
+    await whenWorkerIdle();
     f.sqlite.close();
     rmSync(f.dataDir, { recursive: true, force: true });
   });
@@ -420,6 +424,73 @@ describe('orchestrator worker', () => {
     commitAll(setup, 'change without a test');
     removeWorktree(f.repoDir, setup);
   }
+
+  it('reports stopped, idle, and running worker states', async () => {
+    expect(getWorkerStatus()).toBe('stopped');
+
+    startWorker(f.deps, 60_000);
+    expect(getWorkerStatus()).toBe('idle');
+    stopWorker();
+    expect(getWorkerStatus()).toBe('stopped');
+
+    const item = makeItem();
+    const run = enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    startWorker({ ...f.deps, demoSpeed: 40 }, 10);
+    await waitFor(() => runRow(run.id).status === 'INPROGRESS');
+    expect(getWorkerStatus()).toBe('running');
+
+    stopWorker();
+    expect(getWorkerStatus()).toBe('stopped');
+    await waitFor(() => runRow(run.id).status === 'INTERRUPTED');
+  });
+
+  it('keeps the run guard while an aborted run unwinds, so a restart cannot overlap', async () => {
+    const first = makeItem();
+    const firstRun = enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: first.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: first.prompt,
+    });
+
+    vi.useFakeTimers();
+    try {
+      startWorker({ ...f.deps, demoSpeed: 40 }, 10);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(runRow(firstRun.id).status).toBe('INPROGRESS');
+
+      const second = makeItem('Second queued run');
+      const secondRun = enqueueRun(f.db, f.events, {
+        factoryId: 'fac_1',
+        workItemId: second.id,
+        agentId: 'agt_triage_1',
+        stage: 'TRIAGE',
+        title: 'Triage',
+        prompt: second.prompt,
+      });
+
+      // Same macrotask: the aborted run has not unwound, so its guard must still
+      // block the restarted interval from claiming the second run.
+      stopWorker();
+      startWorker({ ...f.deps, demoSpeed: 40 }, 10);
+      vi.advanceTimersByTime(10);
+      expect(runRow(secondRun.id).status).toBe('QUEUED');
+    } finally {
+      stopWorker();
+      vi.useRealTimers();
+    }
+
+    await waitFor(() => runRow(firstRun.id).status === 'INTERRUPTED');
+  });
 
   it('D1: stopWorker aborts an in-flight run as INTERRUPTED and cleans up its worktree', async () => {
     const item = makeItem();

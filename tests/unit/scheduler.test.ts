@@ -1,8 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDb } from '../../src/db/client';
 import { eq } from 'drizzle-orm';
 import { migrate } from '../../src/db/migrate';
-import { parseCron, tick } from '../../src/core/scheduler';
+import {
+  getSchedulerLastTickAt,
+  getSchedulerStatus,
+  parseCron,
+  startScheduler,
+  tick,
+} from '../../src/core/scheduler';
 import { runs, workItems } from '../../src/db/schema';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -335,5 +341,90 @@ describe('tick: due schedules', () => {
     tick(ctx.db, { now: () => NOW, dataDir: ctx.dataDir });
 
     expect(ctx.db.select().from(workItems).all()).toHaveLength(2);
+  });
+});
+
+describe('scheduler status', () => {
+  it('reports stopped, idle, and running scheduler states', () => {
+    const ctx = fixture();
+    vi.useFakeTimers();
+    try {
+      expect(getSchedulerStatus()).toBe('stopped');
+      const seen: string[] = [];
+      const handle = startScheduler(ctx.db, {
+        now: () => {
+          seen.push(getSchedulerStatus());
+          return NOW;
+        },
+        dataDir: ctx.dataDir,
+      });
+      try {
+        expect(handle.status()).toBe('idle');
+        expect(getSchedulerStatus()).toBe('idle');
+        expect(handle.lastTickAt()).toBeNull();
+
+        vi.advanceTimersByTime(15_000);
+        expect(seen).toContain('running');
+        expect(handle.status()).toBe('idle');
+        expect(getSchedulerStatus()).toBe('idle');
+        expect(handle.lastTickAt()).not.toBeNull();
+        expect(handle.lastTickAt()).toBe(NOW);
+      } finally {
+        handle.stop();
+      }
+      expect(handle.status()).toBe('stopped');
+      expect(getSchedulerStatus()).toBe('stopped');
+    } finally {
+      vi.useRealTimers();
+      ctx.sqlite.close();
+    }
+  });
+
+  it('keeps status per handle when more than one scheduler is started', () => {
+    const ctx = fixture();
+    vi.useFakeTimers();
+    try {
+      const first = startScheduler(ctx.db, { dataDir: ctx.dataDir });
+      const second = startScheduler(ctx.db, { dataDir: ctx.dataDir });
+      try {
+        // Stopping the newest handle falls back to the older live one instead
+        // of reporting a false `stopped`.
+        second.stop();
+        expect(second.status()).toBe('stopped');
+        expect(first.status()).toBe('idle');
+        expect(getSchedulerStatus()).toBe('idle');
+        expect(getSchedulerLastTickAt()).toBeNull();
+      } finally {
+        first.stop();
+      }
+      expect(getSchedulerStatus()).toBe('stopped');
+    } finally {
+      vi.useRealTimers();
+      ctx.sqlite.close();
+    }
+  });
+
+  it('does not stamp lastTickAt when a tick fails', () => {
+    const ctx = fixture();
+    vi.useFakeTimers();
+    try {
+      const handle = startScheduler(ctx.db, {
+        dataDir: ctx.dataDir,
+        now: () => {
+          throw new Error('clock failed');
+        },
+        logger: { warn: () => {}, error: () => {} },
+      });
+      try {
+        vi.advanceTimersByTime(15_000);
+        expect(handle.status()).toBe('idle');
+        expect(handle.lastTickAt()).toBeNull();
+      } finally {
+        handle.stop();
+      }
+    } finally {
+      vi.useRealTimers();
+      ctx.sqlite.close();
+    }
   });
 });

@@ -816,6 +816,22 @@ export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): Ru
 
 let interval: NodeJS.Timeout | null = null;
 let running = false;
+const idleWaiters: Array<() => void> = [];
+
+export type WorkerStatus = 'stopped' | 'idle' | 'running';
+
+/** The loop is stopped when no interval exists; `running` covers the whole runOnce call. */
+export function getWorkerStatus(): WorkerStatus {
+  if (!interval) return 'stopped';
+  return running ? 'running' : 'idle';
+}
+
+/** Resolves when the in-flight runOnce call, if any, has unwound. */
+export function whenWorkerIdle(): Promise<void> {
+  if (!running) return Promise.resolve();
+  return new Promise((resolve) => idleWaiters.push(resolve));
+}
+
 /**
  * Controllers of the runs executing right now, keyed by run id. A run is
  * interruptible only while its harness is in flight, so this is the handle the
@@ -853,6 +869,7 @@ export function startWorker(deps: WorkerDeps, intervalMs = 500): void {
       })
       .finally(() => {
         running = false;
+        for (const resolve of idleWaiters.splice(0)) resolve();
       });
   }, intervalMs);
   interval.unref?.();
@@ -863,6 +880,8 @@ export function stopWorker(): void {
     clearInterval(interval);
     interval = null;
   }
+  // `running` stays true until the aborted run's own finally clears it. Clearing
+  // it here would let a restart start a second run while the first unwinds.
   for (const controller of activeControllers.values()) controller.abort();
   activeControllers.clear();
 }

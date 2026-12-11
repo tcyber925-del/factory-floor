@@ -1,9 +1,17 @@
 import type { FastifyInstance } from 'fastify';
 import { binaryOnPath, probeHarness } from '../../core/live/probe';
+import type { WorkerStatus } from '../../core/orchestrator';
+import type { SchedulerStatus } from '../../core/scheduler';
 import type { Sqlite } from '../../db/client';
 import type { RuntimeConfig } from '../../shared/config';
 
-export function createHealthRoutes(deps: { sqlite: Sqlite; config: RuntimeConfig }) {
+export function createHealthRoutes(deps: {
+  sqlite: Sqlite;
+  config: RuntimeConfig;
+  workerStatus: () => WorkerStatus;
+  schedulerStatus: () => SchedulerStatus;
+  schedulerLastTickAt: () => string | null;
+}) {
   return async function healthRoutes(app: FastifyInstance): Promise<void> {
     const probeDeps = {
       config: deps.config,
@@ -34,8 +42,9 @@ export function createHealthRoutes(deps: { sqlite: Sqlite; config: RuntimeConfig
       return {
         status: dbStatus === 'ok' ? 'ok' : 'degraded',
         db: dbStatus,
-        worker: 'idle',
-        scheduler: 'idle',
+        worker: deps.workerStatus(),
+        scheduler: deps.schedulerStatus(),
+        schedulerLastTickAt: deps.schedulerLastTickAt(),
         demoMode: deps.config.demoMode,
         harnesses,
         harnessReasons,

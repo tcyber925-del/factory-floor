@@ -1,4 +1,14 @@
-export { runOnce, startWorker, stopWorker, dispatchNextRun, type WorkerDeps } from './worker';
+export {
+  runOnce,
+  startWorker,
+  stopWorker,
+  getWorkerStatus,
+  whenWorkerIdle,
+  buildWorkerDeps,
+  dispatchNextRun,
+  type WorkerDeps,
+  type WorkerStatus,
+} from './worker';
 export { nextDispatchFor, hasVerifyAgent, workItemStageForRun } from './lifecycle';
 export {
   answerQuestion,
