@@ -17,11 +17,12 @@ so the caller must state whether any were configured. For F1a the `secrets`
 table had 0 rows.
 
 The script fails (nonzero exit) when the database, log, or an expected extra
-file is missing, when a file-backed artifact has no file on disk, when the
-walked artifact files do not match the DB's file-backed count, when no secret
-is configured, when a configured secret is too short to scan, when the
-`SECRET_FIELDS` mirror drifts from or cannot be verified against
-src/shared/config.ts, or when any scanned secret has a nonzero occurrence count.
+file is missing, when a DB file-backed artifact path is missing from disk or
+from the walked artifact files, when the walked count is below the DB's
+file-backed count, when no secret is configured, when a configured secret is
+too short to scan, when the `SECRET_FIELDS` field names or their env-var
+mapping drift from src/shared/config.ts, or when any scanned secret has a
+nonzero occurrence count.
 """
 
 import hashlib
@@ -88,6 +89,23 @@ def config_secret_fields() -> list[str]:
     return re.findall(r"'([A-Za-z0-9]+)'", match.group(1))
 
 
+def config_secret_env() -> dict[str, str]:
+    path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..",
+        "..",
+        "..",
+        "src",
+        "shared",
+        "config.ts",
+    )
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    return dict(re.findall(r"(\w+): parsed\.([A-Z0-9_]+),", text))
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         print("usage: scan.py <factory.db> <server.log> [extra files...]", file=sys.stderr)
@@ -135,10 +153,16 @@ def main() -> int:
     hits = {name: 0 for name in values}
 
     declared = config_secret_fields()
+    mapping = config_secret_env()
     if declared:
         drift = sorted(set(declared) ^ set(SECRET_FIELDS))
-        if drift:
-            print("secret_fields_drift=" + ",".join(drift))
+        env_drift = sorted(
+            f"{field}:{SECRET_FIELDS.get(field)}!={mapping.get(field)}"
+            for field in declared
+            if mapping.get(field) != SECRET_FIELDS.get(field)
+        )
+        if drift or env_drift:
+            print("secret_fields_drift=" + ",".join(drift + env_drift))
             ok = False
         else:
             print("secret_fields_config=verified")
@@ -183,12 +207,16 @@ def main() -> int:
         finally:
             db.close()
 
+    walked = {os.path.abspath(path) for path in artifact_files}
     if not os.path.isdir(artifact_dir) and file_paths:
         print(f"unscanned_file_artifacts={len(file_paths)}")
         ok = False
     for path in file_paths:
         if not os.path.isfile(path):
             print(f"missing_artifact_file={path}")
+            ok = False
+        elif os.path.abspath(path) not in walked:
+            print(f"artifact_file_not_walked={path}")
             ok = False
     if len(artifact_files) < len(file_paths):
         print(f"artifact_file_count_mismatch=walked:{len(artifact_files)} db:{len(file_paths)}")

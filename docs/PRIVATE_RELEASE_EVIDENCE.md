@@ -105,7 +105,7 @@ are filled in here so the reviewer can check them.
 | Status | Partial — reviewer sign-off missing |
 | Evidence links / artifact IDs | `tests/unit/rbac.test.ts`; `tests/api/gates.test.ts`; `tests/e2e/gates.spec.ts`; CI run [48601930942](https://github.com/tcyber925-del/factory-floor/actions/runs/48601930942) at `3c68c041cd5dbf7397b579c7a4eb7c1b330178fe`; the source code is unchanged from `eae5535` |
 | Independent reviewer | Unassigned. The F0 author measured the result. Under the matrix vocabulary, a Verified row needs a named reviewer; until then this row stays Partial. |
-| Known limitations / follow-up | The tests cover agent API-key inheritance and factory-role precedence. A reviewer should enumerate any other authorization path added later. No Verified claim is made until a named reviewer signs off. |
+| Known limitations / follow-up | The tests cover agent API-key inheritance and factory-role precedence. A reviewer should enumerate any other authorization path added later; F1a found one such path (G-13, [#164](https://github.com/tcyber925-del/factory-floor/issues/164)). No Verified claim is made until a named reviewer signs off. |
 
 ## OpenHands live run reconciliation
 
@@ -147,9 +147,11 @@ The SPEC approval was issued by the agent operator through a seeded HUMAN-type f
 `AGENTS.md` and the private-release spec forbid. The bypass is not only a documentation issue:
 `assertCanApproveSpec`/`canApproveSpec` in `src/core/rbac.ts` reject agent identities and require a
 `FACTORY_USER` role, but a seeded `is_agent=0` fixture with that role satisfies the spec-approval
-gate; the check does not distinguish synthetic/seed users from real humans. `assertHumanActor`,
-which guards gate questions and cancellation, has the same `isAgent`/`actorType`-only flaw. The
-whole `SPEC approved → IMPLEMENT → REVIEW` lifecycle in this run was enabled by that bypass.
+gate (the bundle's `factory_members`/`team_memberships` rows show `usr_live162` as `ADMIN`, which
+satisfies the role); the check does not distinguish synthetic/seed users from real humans.
+`assertHumanActor`, which guards gate questions and cancellation, has the same
+`isAgent`/`actorType`-only flaw. The whole `SPEC approved → IMPLEMENT → REVIEW` lifecycle in this
+run was enabled by that bypass.
 **F1a is blocked by
 [#164](https://github.com/tcyber925-del/factory-floor/issues/164), which tracks the code/test fix;
 this docs-only PR does not fix it.** The run is retained only as an attempt, not as F1 pass
@@ -198,8 +200,9 @@ Artifacts (run `e6c03a6a…`):
 A retry produced a second DIFF artifact, `art_01M9HQWPVYTHQ3DY47V4BQGBWA` (uid
 `021fc3b8-26fd-4383-bf58-48acff449117`, same SHA-256); the table lists one row per kind, and
 `docs/evidence/f1a/run-rows.json` has all four rows. The bundle also carries the `users` row
-(`usr_live162`: `is_agent=0`) and the two `factories` rows, so the compliance claim is inspectable
-without the raw database; user emails and password hashes are omitted.
+(`usr_live162`: `is_agent=0`), the two `factories` rows, the `factory_members`/`team_memberships`
+rows (`ADMIN`), and the audit `actor_user_id`, so the compliance claim is inspectable without the
+raw database; user emails and password hashes are omitted.
 
 The live diff changes two target files: the CLI gains `--version`
 (`action='version'`, `version=f"%(prog)s {__version__}"`) and a test asserts `pm-pilot-todo 0.1.0`
