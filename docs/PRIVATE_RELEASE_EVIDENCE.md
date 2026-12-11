@@ -81,7 +81,7 @@ required shape.
 | PR-03 Independent verification | **Partial** | `src/core/harness/demo/verify.ts`; `tests/unit/demo-harness.test.ts` (“verify reports BLOCKED when no start command is documented, never a pass”, “verify reports BLOCKED when no real Playwright drive can run”, and the Chromium-gated “verify reports SUCCEEDED only after a real Playwright drive”); `tests/unit/worker.test.ts` (“an unavailable live harness fails with an error event…”, “fails a run when a real live harness lacks its credential”); `tests/unit/live-redaction.test.ts`. F1a adds an operator re-run (agent-authored, fresh clone) of the target's own tests on the PR head (`57 passed in 0.37s`) and a matching diff hash; see “F1a live verification record”. | The browser verifier is a demo-harness stage (`src/core/harness/demo/index.ts` maps `VERIFY` to `verify`). Default agents exclude `VERIFY` (`src/core/defaults.ts`). F1a's re-run is agent-authored, not an independent party, and no PR-03 failed, missing, or unavailable verification case is recorded. No named independent reviewer has signed off. |
 | PR-04 Human authority | **Partial** | `src/core/rbac.ts` `canMerge`/`canApproveSpec`/`assertHumanActor`; `tests/unit/rbac.test.ts` “never allows agents to merge or approve specs”; `tests/api/gates.test.ts` “rejects an agent key approving a spec, and mutates nothing”, “rejects an agent key merging a pull request, and mutates nothing”, “rejects an agent key answering a gate question”, “rejects an agent key cancelling a work item”; `tests/e2e/gates.spec.ts` unauthenticated merge/approve `401` | A named independent reviewer has not signed off, so the row cannot be Verified under the matrix vocabulary. Alternate authorization paths beyond the tested API key inheritance and factory-role precedence were not enumerated by an external reviewer. |
 | PR-05 Isolation and untrusted input | **Partial** | `src/core/harness/live/tools.ts` (40-step/15-minute loop, 10-minute command cap, environment allowlist, `bwrap` fail-closed); `tests/unit/live-tools.test.ts` (path traversal, absolute paths outside the workspace, `.git` internals, symlink escapes, poisoned `.git`, rewritten worktree `commondir`, sibling-secret read, command timeout, abort, `ALLOW_AGENT_COMMANDS`, bwrap argv, fail-closed without bwrap); `tests/unit/git-workspace.test.ts` | `bwrap` is not installed in the F0 environment, so no command actually ran inside the sandbox; the suite uses a fake `bwrap` binary and the test-only `none` seam. No hostile-repository end-to-end run on the target host. The limit is documented: without `bwrap`, `run_command` fails closed rather than running unsandboxed. |
-| PR-06 Secrets and audit | **Partial** | `src/core/crypto.ts` (AES-256-GCM); `src/core/secrets.ts`; `src/shared/config.ts` `SECRET_FIELDS`; `tests/unit/secrets.test.ts`; `tests/api/secrets.test.ts`; `tests/unit/live-redaction.test.ts` (“persists a redacted provider error body and keeps every key out of the run record”, “redacts a decrypted agent secret echoed in a verdict before it is persisted”, “redacts a provider error body before throwing an AppError”, “fails closed when the run agent secret cannot be decrypted for redaction”); `tests/unit/worker.test.ts` “never leaks secret plaintext into run events, artifacts, audit rows, or SSE”; `tests/unit/outbox.test.ts`. F1a scans the live SQLite text columns (44 tables, including inline artifacts and thrown-error run events), the empty on-disk artifact directory, the changed target files, and the server stdout log for five configured secrets and finds 0 occurrences; see “F1a live verification record”. | The F1a scan covers a disposable local SQLite file, the empty on-disk artifact directory, the changed target files, and the server stdout log, not a release host or a ≥256 KiB on-disk artifact. No named reviewer has signed off. |
+| PR-06 Secrets and audit | **Partial** | `src/core/crypto.ts` (AES-256-GCM); `src/core/secrets.ts`; `src/shared/config.ts` `SECRET_FIELDS`; `tests/unit/secrets.test.ts`; `tests/api/secrets.test.ts`; `tests/unit/live-redaction.test.ts` (“persists a redacted provider error body and keeps every key out of the run record”, “redacts a decrypted agent secret echoed in a verdict before it is persisted”, “redacts a provider error body before throwing an AppError”, “fails closed when the run agent secret cannot be decrypted for redaction”); `tests/unit/worker.test.ts` “never leaks secret plaintext into run events, artifacts, audit rows, or SSE”; `tests/unit/outbox.test.ts`. F1a scans the live SQLite text columns (44 tables, including inline artifacts and thrown-error run events), the empty on-disk artifact directory, the changed target files, and the server stdout log for every secret set for the run (five; the rest of `SECRET_FIELDS` were unset) and finds 0 occurrences; see “F1a live verification record”. | The F1a scan covers a disposable local SQLite file, the empty on-disk artifact directory, the changed target files, and the server stdout log, not a release host or a ≥256 KiB on-disk artifact. The raw DB and log are not preserved. No named reviewer has signed off. |
 | PR-07 Failure consistency | **Partial** | `tests/unit/runs-queue.test.ts` (stale `INPROGRESS` recovery, monotonic run events and duplicate rejection, cancelled/interrupted hand-back, terminal-run resurrection, timeout stamp, failed `VERIFY`); `tests/unit/worker.test.ts` (harness failure, unavailable harness, cancellation before and during execution, interrupt cleanup); `tests/unit/webhook-delivery.test.ts` (deduplication); `tests/unit/lifecycle.test.ts` (cancellation and terminal transitions). F1a records an unavailable-harness run (`35792d10…`) that stays `FAILED` with no artifact, commit, or PR; see “F1a live verification record”. | F1a adds one unavailable-harness case on a disposable server. No process-restart exercise on a real host, no provider-timeout case, and no duplicate live webhook delivery against a running server. No named reviewer has signed off. |
 | PR-08 Private network boundary | **Unverified** | Repository defaults only: `src/shared/config.ts` (`HOST` default `127.0.0.1`, `PORT` 3000 production / 3001 development, `TRUST_PROXY` false); `README.md` and `docs/agents/commands.md` bind/exposure notes | No authorized host, bind-address, firewall, reverse-proxy, Tailscale, or public-reachability observation exists. Repository defaults are not evidence of host exposure. **Release blocker.** |
 | PR-09 Persistent storage and recovery | **Unverified** | `src/shared/config.ts` (`DATABASE_URL`, `resolveDataDir`); `src/core/seed.ts`; `src/core/workspaces.ts`; `src/core/artifacts.ts`; deployment inspection identifies `data/factory.db`, `data/repos/`, `data/workspaces/`, `data/artifacts/`, `data/definitions/`, demo secret files, and the `FACTORY_SECRET_KEY` dependency | No backup procedure, restore target, SQLite integrity check, or post-restore smoke test. A backup file without a tested restore does not pass. |
@@ -152,18 +152,18 @@ not made on a release host.
 
 | Field | Value |
 |---|---|
-| Work item | `e31a95d0-c700-48bd-9bd1-c5ed2f0cea87` — `REVIEW` / `WAITING_ON_HUMAN` / `PR_REVIEW` |
-| Factory | `d2dfc079-f96b-4cc3-9d5b-1f8d173f0b16` (`pm-pilot-live-162c`) |
-| TRIAGE run | `fc2d1e9c-7e97-46af-945c-86cf2f92211e` (`demo`, `SUCCEEDED`) |
-| SPEC run | `96370d17-c84c-476e-9fd9-652a29a0263f` (`openhands`, `SUCCEEDED`, 2026-12-11T05:01:19Z–05:03:18Z); conversation `8a2bd93c2def4c95acd5350cbf9b9026`; sandbox `5Pvk25Jsq49zR4T0qL2rwb`; no commit, no PR |
-| Spec approval | `spec_reviews` row `srev_01M9HQQXNXX1EMAAEDDEKQWV4Y`, `APPROVED` through the authenticated API session of the disposable test user `usr_live162` (`POST /api/app/work-items/:uid/approve-spec`). The user is a seeded HUMAN-type test user (`is_agent=0`) with a non-ULID id; no agent actor approved. This exercises the gate path, not human authority (PR-04). |
-| IMPLEMENT run | `e6c03a6a-1aec-4d7d-b44b-fa3110962ec3` (`openhands`, `SUCCEEDED`, 2026-12-11T05:03:28Z–05:05:56Z) |
+| Work item uid | `e31a95d0-c700-48bd-9bd1-c5ed2f0cea87` — `REVIEW` / `WAITING_ON_HUMAN` / `PR_REVIEW` |
+| Factory uid | `d2dfc079-f96b-4cc3-9d5b-1f8d173f0b16` (`pm-pilot-live-162c`) |
+| TRIAGE run uid | `fc2d1e9c-7e97-46af-945c-86cf2f92211e` (`demo`, `SUCCEEDED`) |
+| SPEC run uid | `96370d17-c84c-476e-9fd9-652a29a0263f` (`openhands`, `SUCCEEDED`, 2026-12-11T05:01:19Z–05:03:18Z); conversation `8a2bd93c2def4c95acd5350cbf9b9026`; sandbox `5Pvk25Jsq49zR4T0qL2rwb`; no commit, no PR |
+| Spec approval | `spec_reviews` row `srev_01M9HQQXNXX1EMAAEDDEKQWV4Y`, `APPROVED` by the agent operator through a seeded HUMAN-type fixture (`usr_live162`, `is_agent=0`, non-ULID id). No human performed this approval; it is not human-authority evidence, and PR-04 is not claimed. |
+| IMPLEMENT run uid | `e6c03a6a-1aec-4d7d-b44b-fa3110962ec3` (`openhands`, `SUCCEEDED`, 2026-12-11T05:03:28Z–05:05:56Z) |
 | IMPLEMENT conversation / sandbox | `243521ff7d7b4f22b880760d81a84e2d` / `6q9OGzzBqbF4iikDveDWj6` |
 | IMPLEMENT model | `openhands/deepseek-v4.1-flash` via `https://llm-proxy.app.all-hands.dev/` (from the LOG artifact's conversation state) |
 | Commit | `0de178592dc394b07cc19fb9ffc22d14250d3983`, one commit on `factory/e31a95d0-add-version-flag-to-the-pm-pilot-todo-cl` |
 | Pull request | [#20](https://github.com/tcyber925-del/pm-pilot-todo/pull/20), `open`, non-draft, not merged; head `0de1785`, base `0d409f3`; 2 files, +29/−0 |
 | PR creation | The OpenHands sandbox opened the ready PR; the server adopted it (`pull_request.forge_opened` audit row: `adopted: true`, `draft: false`, `from: DRAFT`, `to: OPEN`) |
-| REVIEW run | `1451bc0e-d96f-46cc-9f9b-5f0a8cfff450` (`demo`, `SUCCEEDED`) |
+| REVIEW run uid | `1451bc0e-d96f-46cc-9f9b-5f0a8cfff450` (`demo`, `SUCCEEDED`) |
 
 Artifacts (run `e6c03a6a…`):
 
@@ -196,16 +196,17 @@ a PR-03 independent-party sign-off:
 The GitHub PR file list (`pm-pilot-todo/src/pm_pilot_todo/cli.py` +12/−0,
 `pm-pilot-todo/tests/test_cli.py` +17/−0) matches the diff. The target base was fetchable.
 
-### Negative verification path
+### Negative path: unavailable harness (PR-07)
 
 A second work item on a factory with `specApproval: 'never'` used an `IMPLEMENT` agent whose harness
 is `openai` while `OPENAI_API_KEY` is unset:
 
 | Field | Value |
 |---|---|
-| Work item | `e213cf46-03aa-4ac1-8798-ee55e159cafd` — stays `IMPLEMENT` / `FAILED` / `NONE` |
-| TRIAGE run | `6231d584-ff5f-4d36-beb2-07aa76816cdf` (`demo`, `SUCCEEDED`) |
-| IMPLEMENT run | `35792d10-ff83-488b-b767-2b4937389e93` (`openai`, `FAILED`) |
+| Tested Factory Floor SHA | `3233ceb` (same disposable instance as the primary run) |
+| Work item uid | `e213cf46-03aa-4ac1-8798-ee55e159cafd` — stays `IMPLEMENT` / `FAILED` / `NONE` |
+| TRIAGE run uid | `6231d584-ff5f-4d36-beb2-07aa76816cdf` (`demo`, `SUCCEEDED`) |
+| IMPLEMENT run uid | `35792d10-ff83-488b-b767-2b4937389e93` (`openai`, `FAILED`) |
 | Error | `OPENAI_API_KEY is not set; configure it to run the OpenAI-compatible harness.` |
 | Events | `Harness unavailable` → `run.finished` / `Run failed` |
 | Artifacts / branch / commit / PR | 0 / none / none / none |
@@ -222,10 +223,14 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
 - Secret scan: the disposable SQLite file was scanned table-by-table (44 tables, all text columns,
   which includes inline artifacts under 256 KiB and thrown-error run events), plus the on-disk
   artifact directory, the two changed target files at the PR head, and the server stdout log
-  (`/tmp/ff-live-162/server.log`, 24,801 bytes). Scanned for `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
-  `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY`. Occurrences:
-  0 for each. The on-disk artifact directory was empty (all artifacts for this run were inline), so
-  the scan does not cover a ≥256 KiB on-disk artifact case.
+  (`/tmp/ff-live-162/server.log`, 24,801 bytes). The scan covered every secret value that was set for
+  this run: `OPENHANDS_API_KEY`, `GITHUB_TOKEN`, `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`,
+  `SESSION_SECRET`, and `FACTORY_SECRET_KEY`. `src/shared/config.ts` `SECRET_FIELDS` is the full
+  repository set; the unset fields had no value to leak, and
+  `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB` is an extra OpenHands variable outside `SECRET_FIELDS`.
+  Occurrences: 0 for each. The on-disk artifact directory was empty (all artifacts for this run were
+  inline), so the scan does not cover a ≥256 KiB on-disk artifact case. The raw DB and log are not
+  preserved.
 - F1a branch gates (`npm run typecheck && npm run lint && npm test && npm run build`):
   `typecheck`, `lint`, `test` (1344 tests in 96 files), and `build` all exited 0.
 
@@ -246,6 +251,9 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
 - The scan covers a disposable local SQLite file (including inline artifacts and thrown-error run
   events), the empty on-disk artifact directory, the changed target files, and the server stdout log,
   not a release host or a ≥256 KiB on-disk artifact. PR-06 stays **Partial**.
+- The disposable SQLite file and server log under `/tmp/ff-live-162/` are not preserved. The record
+  captures the identifiers and scan results, but a human cannot re-inspect the raw run after the temp
+  directory is gone; no redacted evidence bundle was committed.
 - Earlier attempts in this session opened target PRs #17, #18, and #19. They were closed without
   merging; they are not evidence and are not part of the record above.
 - The target PR #20 is open and unmerged. This record does not merge it and does not push to the
