@@ -264,6 +264,10 @@ export function tick(db: Db, options: TickOptions): { fired: number } {
 }
 
 export interface SchedulerHandle {
+  /** This handle's own state; independent of any other scheduler instance. */
+  status(): SchedulerStatus;
+  /** When this handle last ran a tick, or null before the first one. */
+  lastTickAt(): string | null;
   stop(): void;
 }
 
@@ -271,35 +275,52 @@ const TICK_INTERVAL_MS = 15_000;
 
 export type SchedulerStatus = 'stopped' | 'idle' | 'running';
 
-let schedulerStatus: SchedulerStatus = 'stopped';
+/**
+ * The most recently started handle. The server runs one scheduler and passes
+ * this handle's own readers into `buildApp`; this module-level default exists
+ * only for callers that did not inject one. Multi-instance health is out of
+ * scope: each handle's `status()` remains correct, but this default follows the
+ * newest handle.
+ */
+let activeScheduler: SchedulerHandle | null = null;
 
-/** Stopped when no ticker runs, idle between ticks, running while a tick executes. */
 export function getSchedulerStatus(): SchedulerStatus {
-  return schedulerStatus;
+  return activeScheduler?.status() ?? 'stopped';
+}
+
+export function getSchedulerLastTickAt(): string | null {
+  return activeScheduler?.lastTickAt() ?? null;
 }
 
 /** The 15-second ticker. Returns a handle so shutdown (and tests) can stop it. */
 export function startScheduler(db: Db, options: TickOptions): SchedulerHandle {
   let stopped = false;
-  schedulerStatus = 'idle';
+  let status: SchedulerStatus = 'idle';
+  let lastTickAt: string | null = null;
   const timer = setInterval(() => {
     if (stopped) return;
-    schedulerStatus = 'running';
+    status = 'running';
     try {
       tick(db, options);
     } catch (error) {
       // A single bad schedule must not kill the ticker; the next tick retries.
       options.logger?.error({ err: error }, 'scheduler tick failed');
     } finally {
-      if (!stopped) schedulerStatus = 'idle';
+      lastTickAt = new Date().toISOString();
+      if (!stopped) status = 'idle';
     }
   }, TICK_INTERVAL_MS);
   timer.unref();
-  return {
+  const handle: SchedulerHandle = {
+    status: () => status,
+    lastTickAt: () => lastTickAt,
     stop: () => {
       stopped = true;
       clearInterval(timer);
-      schedulerStatus = 'stopped';
+      status = 'stopped';
+      if (activeScheduler === handle) activeScheduler = null;
     },
   };
+  activeScheduler = handle;
+  return handle;
 }

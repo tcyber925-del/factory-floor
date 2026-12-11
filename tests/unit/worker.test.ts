@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
@@ -447,6 +447,47 @@ describe('orchestrator worker', () => {
     stopWorker();
     expect(getWorkerStatus()).toBe('stopped');
     await waitFor(() => runRow(run.id).status === 'INTERRUPTED');
+  });
+
+  it('keeps the run guard while an aborted run unwinds, so a restart cannot overlap', async () => {
+    const first = makeItem();
+    const firstRun = enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: first.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: first.prompt,
+    });
+
+    vi.useFakeTimers();
+    try {
+      startWorker({ ...f.deps, demoSpeed: 40 }, 10);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(runRow(firstRun.id).status).toBe('INPROGRESS');
+
+      const second = makeItem('Second queued run');
+      const secondRun = enqueueRun(f.db, f.events, {
+        factoryId: 'fac_1',
+        workItemId: second.id,
+        agentId: 'agt_triage_1',
+        stage: 'TRIAGE',
+        title: 'Triage',
+        prompt: second.prompt,
+      });
+
+      // Same macrotask: the aborted run has not unwound, so its guard must still
+      // block the restarted interval from claiming the second run.
+      stopWorker();
+      startWorker({ ...f.deps, demoSpeed: 40 }, 10);
+      vi.advanceTimersByTime(10);
+      expect(runRow(secondRun.id).status).toBe('QUEUED');
+    } finally {
+      stopWorker();
+      vi.useRealTimers();
+    }
+
+    await waitFor(() => runRow(firstRun.id).status === 'INTERRUPTED');
   });
 
   it('D1: stopWorker aborts an in-flight run as INTERRUPTED and cleans up its worktree', async () => {

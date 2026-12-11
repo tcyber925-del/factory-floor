@@ -358,13 +358,41 @@ describe('scheduler status', () => {
         dataDir: ctx.dataDir,
       });
       try {
+        expect(handle.status()).toBe('idle');
         expect(getSchedulerStatus()).toBe('idle');
+        expect(handle.lastTickAt()).toBeNull();
 
         vi.advanceTimersByTime(15_000);
         expect(seen).toContain('running');
+        expect(handle.status()).toBe('idle');
         expect(getSchedulerStatus()).toBe('idle');
+        expect(handle.lastTickAt()).not.toBeNull();
       } finally {
         handle.stop();
+      }
+      expect(handle.status()).toBe('stopped');
+      expect(getSchedulerStatus()).toBe('stopped');
+    } finally {
+      vi.useRealTimers();
+      ctx.sqlite.close();
+    }
+  });
+
+  it('keeps status per handle when more than one scheduler is started', () => {
+    const ctx = fixture();
+    vi.useFakeTimers();
+    try {
+      const first = startScheduler(ctx.db, { dataDir: ctx.dataDir });
+      const second = startScheduler(ctx.db, { dataDir: ctx.dataDir });
+      try {
+        first.stop();
+        expect(first.status()).toBe('stopped');
+        expect(second.status()).toBe('idle');
+        // The module default follows the newest handle; the server injects the
+        // handle it actually started instead of relying on this.
+        expect(getSchedulerStatus()).toBe('idle');
+      } finally {
+        second.stop();
       }
       expect(getSchedulerStatus()).toBe('stopped');
     } finally {

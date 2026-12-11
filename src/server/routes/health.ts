@@ -10,6 +10,7 @@ export function createHealthRoutes(deps: {
   config: RuntimeConfig;
   workerStatus: () => WorkerStatus;
   schedulerStatus: () => SchedulerStatus;
+  schedulerLastTickAt: () => string | null;
 }) {
   return async function healthRoutes(app: FastifyInstance): Promise<void> {
     const probeDeps = {
@@ -43,6 +44,7 @@ export function createHealthRoutes(deps: {
         db: dbStatus,
         worker: deps.workerStatus(),
         scheduler: deps.schedulerStatus(),
+        schedulerLastTickAt: deps.schedulerLastTickAt(),
         demoMode: deps.config.demoMode,
         harnesses,
         harnessReasons,

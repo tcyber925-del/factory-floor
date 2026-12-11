@@ -67,6 +67,7 @@ export async function makeApp(
     env?: Record<string, string>;
     workerStatus?: () => WorkerStatus;
     schedulerStatus?: () => SchedulerStatus;
+    schedulerLastTickAt?: () => string | null;
   } = {},
 ): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
@@ -93,6 +94,7 @@ export async function makeApp(
     events,
     workerStatus: options.workerStatus,
     schedulerStatus: options.schedulerStatus,
+    schedulerLastTickAt: options.schedulerLastTickAt,
   });
   return { app, db, sqlite, events, dataDir };
 }

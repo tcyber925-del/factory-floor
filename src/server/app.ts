@@ -43,7 +43,7 @@ import { maybeSample } from '../core/scorers';
 import { generateProposals } from '../core/self-improvement';
 import { onRunFinished } from '../core/runs';
 import { buildWorkerDeps, getWorkerStatus, type WorkerStatus } from '../core/orchestrator/worker';
-import { getSchedulerStatus, type SchedulerStatus } from '../core/scheduler';
+import { getSchedulerLastTickAt, getSchedulerStatus, type SchedulerStatus } from '../core/scheduler';
 
 export interface AppDeps {
   db: Db;
@@ -65,6 +65,8 @@ export interface AppDeps {
   workerStatus?: () => WorkerStatus;
   /** Live scheduler state for `/api/health`; tests inject a reader they can drive. */
   schedulerStatus?: () => SchedulerStatus;
+  /** Last scheduler tick timestamp for `/api/health`, or null before the first tick. */
+  schedulerLastTickAt?: () => string | null;
 }
 
 /**
@@ -115,6 +117,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       config: deps.config,
       workerStatus: deps.workerStatus ?? getWorkerStatus,
       schedulerStatus: deps.schedulerStatus ?? getSchedulerStatus,
+      schedulerLastTickAt: deps.schedulerLastTickAt ?? getSchedulerLastTickAt,
     }),
   );
   await app.register(createAuthRoutes(deps));

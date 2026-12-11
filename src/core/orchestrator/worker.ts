@@ -819,7 +819,7 @@ let running = false;
 
 export type WorkerStatus = 'stopped' | 'idle' | 'running';
 
-/** The loop is stopped when no interval exists, idle between ticks, running during a tick. */
+/** The loop is stopped when no interval exists; `running` covers the whole runOnce call. */
 export function getWorkerStatus(): WorkerStatus {
   if (!interval) return 'stopped';
   return running ? 'running' : 'idle';
@@ -872,7 +872,8 @@ export function stopWorker(): void {
     clearInterval(interval);
     interval = null;
   }
-  running = false;
+  // `running` stays true until the aborted run's own finally clears it. Clearing
+  // it here would let a restart start a second run while the first unwinds.
   for (const controller of activeControllers.values()) controller.abort();
   activeControllers.clear();
 }

@@ -29,6 +29,7 @@ describe('health and security', () => {
       db: 'ok',
       worker: 'stopped',
       scheduler: 'stopped',
+      schedulerLastTickAt: null,
       demoMode: true,
     });
   });
@@ -36,19 +37,30 @@ describe('health and security', () => {
   it('reports the live worker and scheduler states from the injected readers', async () => {
     let worker: 'stopped' | 'idle' | 'running' = 'idle';
     let scheduler: 'stopped' | 'idle' | 'running' = 'stopped';
+    let lastTickAt: string | null = null;
     const ctx = await makeApp({
       workerStatus: () => worker,
       schedulerStatus: () => scheduler,
+      schedulerLastTickAt: () => lastTickAt,
     });
     apps.push(ctx);
 
     const idle = await ctx.app.inject({ method: 'GET', url: '/api/health' });
-    expect(idle.json()).toMatchObject({ worker: 'idle', scheduler: 'stopped' });
+    expect(idle.json()).toMatchObject({
+      worker: 'idle',
+      scheduler: 'stopped',
+      schedulerLastTickAt: null,
+    });
 
     worker = 'running';
     scheduler = 'running';
+    lastTickAt = '2026-12-11T12:00:00.000Z';
     const running = await ctx.app.inject({ method: 'GET', url: '/api/health' });
-    expect(running.json()).toMatchObject({ worker: 'running', scheduler: 'running' });
+    expect(running.json()).toMatchObject({
+      worker: 'running',
+      scheduler: 'running',
+      schedulerLastTickAt: '2026-12-11T12:00:00.000Z',
+    });
   });
 
   it('reports why a live harness is unavailable, without an unknown status', async () => {
