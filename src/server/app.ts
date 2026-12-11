@@ -42,7 +42,7 @@ import { upsertDailyMetricsForDays } from '../core/metrics-cache';
 import { maybeSample } from '../core/scorers';
 import { generateProposals } from '../core/self-improvement';
 import { onRunFinished } from '../core/runs';
-import { buildWorkerDeps, getWorkerStatus, type WorkerStatus } from '../core/orchestrator/worker';
+import { buildWorkerDeps, getWorkerStatus, type WorkerStatus } from '../core/orchestrator';
 import { getSchedulerLastTickAt, getSchedulerStatus, type SchedulerStatus } from '../core/scheduler';
 
 export interface AppDeps {

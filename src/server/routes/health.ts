@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { binaryOnPath, probeHarness } from '../../core/live/probe';
-import type { WorkerStatus } from '../../core/orchestrator/worker';
+import type { WorkerStatus } from '../../core/orchestrator';
 import type { SchedulerStatus } from '../../core/scheduler';
 import type { Sqlite } from '../../db/client';
 import type { RuntimeConfig } from '../../shared/config';

@@ -4,6 +4,7 @@ export {
   stopWorker,
   getWorkerStatus,
   whenWorkerIdle,
+  buildWorkerDeps,
   dispatchNextRun,
   type WorkerDeps,
   type WorkerStatus,

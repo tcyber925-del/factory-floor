@@ -12,6 +12,8 @@ import { startScheduler, type SchedulerHandle } from '../core/scheduler';
 import { buildApp } from './app';
 import { buildServerWorkerDeps } from './worker-deps';
 
+const WORKER_DRAIN_TIMEOUT_MS = 5_000;
+
 try {
   loadEnvFile();
 } catch (error) {
@@ -59,7 +61,14 @@ async function main() {
   const shutdown = async () => {
     scheduler?.stop();
     stopWorker();
-    await whenWorkerIdle();
+    const drained = await Promise.race([
+      whenWorkerIdle().then(() => true),
+      new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), WORKER_DRAIN_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+    if (!drained) app.log.warn('worker did not finish unwinding before shutdown');
     await app.close();
     sqlite.close();
     process.exit(0);
