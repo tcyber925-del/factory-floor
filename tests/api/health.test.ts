@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { WorkerStatus } from '../../src/core/orchestrator/worker';
 import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
 
 const apps: TestContext[] = [];
@@ -35,7 +36,7 @@ describe('health and security', () => {
   });
 
   it('derives the overall status from the injected worker and scheduler states', async () => {
-    let worker: 'stopped' | 'stopping' | 'idle' | 'running' = 'idle';
+    let worker: WorkerStatus = 'idle';
     let scheduler: 'stopped' | 'idle' | 'running' = 'idle';
     let lastTickAt: string | null = null;
     const ctx = await makeApp({
@@ -94,6 +95,26 @@ describe('health and security', () => {
       status: 'degraded',
       worker: 'idle',
       scheduler: 'stopped',
+    });
+  });
+
+  it('reports degraded health when the database probe fails', async () => {
+    const ctx = await makeApp({
+      workerStatus: () => 'idle',
+      schedulerStatus: () => 'idle',
+    });
+    apps.push(ctx);
+    vi.spyOn(ctx.sqlite, 'prepare').mockImplementation(() => {
+      throw new Error('database unavailable');
+    });
+
+    const response = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({
+      status: 'degraded',
+      db: 'error',
+      worker: 'idle',
+      scheduler: 'idle',
     });
   });
 

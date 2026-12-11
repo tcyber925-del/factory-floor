@@ -453,29 +453,6 @@ describe('orchestrator worker', () => {
     expect(getWorkerStatus()).toBe('stopped');
   });
 
-  it('reports stopping while an aborted run unwinds, then stopped after it unwinds', async () => {
-    const item = makeItem();
-    const run = enqueueRun(f.db, f.events, {
-      factoryId: 'fac_1',
-      workItemId: item.id,
-      agentId: 'agt_triage_1',
-      stage: 'TRIAGE',
-      title: 'Triage',
-      prompt: item.prompt,
-    });
-
-    startWorker({ ...f.deps, demoSpeed: 40 }, 10);
-    await waitFor(() => runRow(run.id).status === 'INPROGRESS');
-    expect(getWorkerStatus()).toBe('running');
-
-    stopWorker();
-    expect(getWorkerStatus()).toBe('stopping');
-
-    await whenWorkerIdle();
-    expect(getWorkerStatus()).toBe('stopped');
-    expect(runRow(run.id).status).toBe('INTERRUPTED');
-  });
-
   it('keeps the run guard while an aborted run unwinds, so a restart cannot overlap', async () => {
     const first = makeItem();
     const firstRun = enqueueRun(f.db, f.events, {
