@@ -1,11 +1,12 @@
 -- Actor provenance: seeded, demo, and test identities are not real people.
 ALTER TABLE users ADD COLUMN is_synthetic integer NOT NULL DEFAULT 0;
 
--- Backfill the canonical demo IDs and users the seed itself audited. Some
--- databases were seeded before the seed wrote `seed.user.created` audit rows,
--- and those rows must still be marked synthetic on upgrade. Do not infer from
--- an email: a real account may legitimately use a demo address. A non-canonical
--- pre-audit demo row is upgraded by `ensureUser` on the next demo seed.
+-- Backfill the canonical demo IDs, users the seed itself audited, and legacy
+-- demo fixtures that predate ULID ids. A real operator may legitimately use a
+-- demo email; their id is a 30-character `usr_` ULID and must stay real. SQL
+-- cannot run the ULID regex, so `length(id) != 30` is the migration's
+-- approximation; `ensureUser` uses `isPrefixedUlid` for the exact check on the
+-- next demo seed.
 UPDATE users
 SET is_synthetic = 1
 WHERE id IN ('usr_ada', 'usr_lin', 'usr_sam', 'usr_vic')
@@ -13,6 +14,10 @@ WHERE id IN ('usr_ada', 'usr_lin', 'usr_sam', 'usr_vic')
      SELECT subject_id
      FROM audit_log
      WHERE action = 'seed.user.created' AND subject_type = 'user'
+   )
+   OR (
+     email IN ('ada@acme.dev', 'lin@acme.dev', 'sam@acme.dev', 'vic@acme.dev')
+     AND length(id) != 30
    );
 
 -- Changing authorization state is audited like any other mutation. The rows

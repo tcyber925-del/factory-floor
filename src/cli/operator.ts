@@ -114,6 +114,13 @@ export function provisionOperator(db: Db, input: OperatorInput): OperatorResult 
     tx.insert(teamMemberships).values({ teamId: team.id, userId, role: input.role }).run();
     writeAudit(tx, {
       actorUserId: null,
+      action: 'operator.team_membership.created',
+      subjectType: 'team_membership',
+      subjectId: `${team.id}:${userId}`,
+      detail: { teamId: team.id, teamSlug: team.slug, userId, role: input.role },
+    });
+    writeAudit(tx, {
+      actorUserId: null,
       action: 'operator.user.created',
       subjectType: 'user',
       subjectId: userId,

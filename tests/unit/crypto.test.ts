@@ -8,7 +8,7 @@ import {
   newToken,
   verifyPassword,
 } from '../../src/core/crypto';
-import { newId, uuid } from '../../src/core/ids';
+import { isPrefixedUlid, newId, uuid } from '../../src/core/ids';
 import { AppError, errorResponse } from '../../src/shared/errors';
 import { writeAudit } from '../../src/core/audit';
 import { createDb } from '../../src/db/client';
@@ -18,6 +18,13 @@ describe('core primitives', () => {
   it('creates prefixed ULIDs and UUIDs', () => {
     expect(newId.factory()).toMatch(/^fac_[0-9A-HJKMNP-TV-Z]{26}$/);
     expect(uuid()).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('recognizes prefixed ULIDs and rejects legacy fixture ids', () => {
+    expect(isPrefixedUlid(newId.user(), 'usr_')).toBe(true);
+    expect(isPrefixedUlid('usr_01ARZ3NDEKTSV4RRFFQ69G5FAV', 'usr_')).toBe(true);
+    expect(isPrefixedUlid('usr_legacy_sam', 'usr_')).toBe(false);
+    expect(isPrefixedUlid(newId.factory(), 'usr_')).toBe(false);
   });
 
   it('hashes and verifies passwords', () => {

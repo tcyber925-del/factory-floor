@@ -67,10 +67,13 @@ Migration backfills that change authorization state are not exempt: they write t
 `migration.0012.user.synthetic` row per user it marks synthetic, and the seed records
 `seed.user.marked_synthetic` when it upgrades an existing demo row.
 
-`0012` marks the canonical demo IDs (`usr_ada`, `usr_lin`, `usr_sam`, `usr_vic`) and the users
-named by `seed.user.created` audit rows. It does not infer provenance from an email: a real
-account may legitimately use a demo address. A demo row with a non-canonical id and no seed audit
-row is upgraded by `ensureUser` on the next demo seed, which writes `seed.user.marked_synthetic`.
+The `0012` upgrade uses an **ID-format carve-out**, not email-only inference. It marks the
+canonical demo IDs (`usr_ada`, `usr_lin`, `usr_sam`, `usr_vic`), the users named by
+`seed.user.created` audit rows, and legacy demo-email rows whose id is not a 30-character `usr_`
+ULID. Operator-created ids are 30-character `usr_` ULIDs, so a real operator who uses a demo
+address stays real. SQL cannot run the ULID regex, so the migration approximates the check with
+`length(id) != 30`; `ensureUser` uses `isPrefixedUlid(id, 'usr_')` on the next demo seed. A legacy
+non-ULID fixture is marked synthetic and audited `seed.user.marked_synthetic`.
 
 One deliberate carve-out in `0012` keeps the general audit rule intact:
 

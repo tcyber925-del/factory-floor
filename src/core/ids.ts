@@ -7,6 +7,12 @@ export function uuid(): string {
 
 const prefixed = (prefix: string) => () => `${prefix}${ulid()}`;
 
+const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+export function isPrefixedUlid(value: string, prefix: string): boolean {
+  return value.startsWith(prefix) && ULID_PATTERN.test(value.slice(prefix.length));
+}
+
 export const newId = {
   team: prefixed('team_'),
   user: prefixed('usr_'),

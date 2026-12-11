@@ -63,21 +63,21 @@ describe('migrate: upgrading an existing database', () => {
     expect(hasColumn(sqlite)).toBe(true);
   });
 
-  it('adds users.is_synthetic and backfills canonical ids and audited demo users', () => {
+  it('backfills canonical, audited, and legacy demo rows but not real operator ULIDs', () => {
     const { sqlite } = createDb(':memory:');
     dir = coreMigrationsUpTo('0011_v1_inbox_user_created_idx.sql');
     migrate(sqlite, dir);
     expect(hasUserSynthetic(sqlite)).toBe(false);
 
-    // A pre-audit database: only the canonical demo id is inferred. An email
-    // match alone must not mark a row, because a real account could use it.
-    // The audit-backed row covers a demo user seeded under another identifier;
-    // a non-canonical pre-audit row is upgraded by `ensureUser` on the next
-    // demo seed.
+    // A pre-audit database: canonical ids and legacy non-ULID demo fixtures
+    // are marked. A demo-email row with a 30-character `usr_` ULID is a real
+    // operator and stays real. The audit-backed row covers a demo user seeded
+    // under another identifier.
     sqlite.exec(`
       insert into users (id,name,email,password_hash,avatar_color,is_agent,created_at)
       values ('usr_ada','Ada','ada@acme.dev','h','#fff',0,'t'),
              ('usr_legacy_sam','Sam','sam@acme.dev','h','#fff',0,'t'),
+             ('usr_01ARZ3NDEKTSV4RRFFQ69G5FAV','Real Lin','lin@acme.dev','h','#fff',0,'t'),
              ('usr_seeded','Seeded','seeded@acme.dev','h','#fff',0,'t'),
              ('usr_other','Other','other@example.com','h','#fff',0,'t');
       insert into audit_log (id,actor_user_id,action,subject_type,subject_id,detail,created_at)
@@ -90,8 +90,9 @@ describe('migrate: upgrading an existing database', () => {
       .prepare('select id, is_synthetic from users order by id')
       .all() as Array<{ id: string; is_synthetic: number }>;
     expect(rows).toEqual([
+      { id: 'usr_01ARZ3NDEKTSV4RRFFQ69G5FAV', is_synthetic: 0 },
       { id: 'usr_ada', is_synthetic: 1 },
-      { id: 'usr_legacy_sam', is_synthetic: 0 },
+      { id: 'usr_legacy_sam', is_synthetic: 1 },
       { id: 'usr_other', is_synthetic: 0 },
       { id: 'usr_seeded', is_synthetic: 1 },
     ]);
@@ -100,7 +101,11 @@ describe('migrate: upgrading an existing database', () => {
         "select subject_id from audit_log where action='migration.0012.user.synthetic' order by subject_id",
       )
       .all() as Array<{ subject_id: string }>;
-    expect(audited.map((row) => row.subject_id)).toEqual(['usr_ada', 'usr_seeded']);
+    expect(audited.map((row) => row.subject_id)).toEqual([
+      'usr_ada',
+      'usr_legacy_sam',
+      'usr_seeded',
+    ]);
   });
 
   it('defaults an existing endpoint to UI so operator-owned rows survive', () => {
