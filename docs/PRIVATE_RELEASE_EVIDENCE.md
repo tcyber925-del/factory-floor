@@ -81,7 +81,7 @@ required shape.
 | PR-03 Independent verification | **Partial** | `src/core/harness/demo/verify.ts`; `tests/unit/demo-harness.test.ts` (“verify reports BLOCKED when no start command is documented, never a pass”, “verify reports BLOCKED when no real Playwright drive can run”, and the Chromium-gated “verify reports SUCCEEDED only after a real Playwright drive”); `tests/unit/worker.test.ts` (“an unavailable live harness fails with an error event…”, “fails a run when a real live harness lacks its credential”); `tests/unit/live-redaction.test.ts`. F1a adds an operator re-run (agent-authored, fresh clone) of the target's own tests on the PR head (`57 passed in 0.37s`) and a matching diff hash; see “F1a live verification record”. | The browser verifier is a demo-harness stage (`src/core/harness/demo/index.ts` maps `VERIFY` to `verify`). Default agents exclude `VERIFY` (`src/core/defaults.ts`). F1a's re-run is agent-authored, not an independent party, and no PR-03 failed, missing, or unavailable verification case is recorded. No named independent reviewer has signed off. |
 | PR-04 Human authority | **Partial** | `src/core/rbac.ts` `canMerge`/`canApproveSpec`/`assertHumanActor`; `tests/unit/rbac.test.ts` “never allows agents to merge or approve specs”; `tests/api/gates.test.ts` “rejects an agent key approving a spec, and mutates nothing”, “rejects an agent key merging a pull request, and mutates nothing”, “rejects an agent key answering a gate question”, “rejects an agent key cancelling a work item”; `tests/e2e/gates.spec.ts` unauthenticated merge/approve `401` | A named independent reviewer has not signed off, so the row cannot be Verified under the matrix vocabulary. F1a enumerated and exploited an alternate path: a seeded `is_agent=0` fixture satisfies the human-only gate (G-13). A code/test fix ([#164](https://github.com/tcyber925-del/factory-floor/issues/164)) is required before release. |
 | PR-05 Isolation and untrusted input | **Partial** | `src/core/harness/live/tools.ts` (40-step/15-minute loop, 10-minute command cap, environment allowlist, `bwrap` fail-closed); `tests/unit/live-tools.test.ts` (path traversal, absolute paths outside the workspace, `.git` internals, symlink escapes, poisoned `.git`, rewritten worktree `commondir`, sibling-secret read, command timeout, abort, `ALLOW_AGENT_COMMANDS`, bwrap argv, fail-closed without bwrap); `tests/unit/git-workspace.test.ts` | `bwrap` is not installed in the F0 environment, so no command actually ran inside the sandbox; the suite uses a fake `bwrap` binary and the test-only `none` seam. No hostile-repository end-to-end run on the target host. The limit is documented: without `bwrap`, `run_command` fails closed rather than running unsandboxed. |
-| PR-06 Secrets and audit | **Partial** | `src/core/crypto.ts` (AES-256-GCM); `src/core/secrets.ts`; `src/shared/config.ts` `SECRET_FIELDS`; `tests/unit/secrets.test.ts`; `tests/api/secrets.test.ts`; `tests/unit/live-redaction.test.ts` (“persists a redacted provider error body and keeps every key out of the run record”, “redacts a decrypted agent secret echoed in a verdict before it is persisted”, “redacts a provider error body before throwing an AppError”, “fails closed when the run agent secret cannot be decrypted for redaction”); `tests/unit/worker.test.ts` “never leaks secret plaintext into run events, artifacts, audit rows, or SSE”; `tests/unit/outbox.test.ts`. F1a's `docs/evidence/f1a/scan.py` scans the live SQLite text columns (44 tables, including inline artifacts and thrown-error run events), the empty on-disk artifact directory, the changed target files, and the server stdout log for every secret set for the run (five; the rest of `SECRET_FIELDS` were unset) and finds 0 occurrences; see “F1a live verification record”. | The F1a scan covers a disposable local SQLite file, the empty on-disk artifact directory, the changed target files, and the server stdout log, not a release host or a ≥256 KiB on-disk artifact. It reads live rows, not raw DB pages, the WAL, or freelist content, and it does not capture HTTP response payloads. The raw DB and log are not preserved. No named reviewer has signed off. |
+| PR-06 Secrets and audit | **Partial** | `src/core/crypto.ts` (AES-256-GCM); `src/core/secrets.ts`; `src/shared/config.ts` `SECRET_FIELDS`; `tests/unit/secrets.test.ts`; `tests/api/secrets.test.ts`; `tests/unit/live-redaction.test.ts` (“persists a redacted provider error body and keeps every key out of the run record”, “redacts a decrypted agent secret echoed in a verdict before it is persisted”, “redacts a provider error body before throwing an AppError”, “fails closed when the run agent secret cannot be decrypted for redaction”); `tests/unit/worker.test.ts` “never leaks secret plaintext into run events, artifacts, audit rows, or SSE”; `tests/unit/outbox.test.ts`. F1a's `docs/evidence/f1a/scan.py` scans the live SQLite text columns (44 tables, including inline artifacts and thrown-error run events), no on-disk artifact directory (all artifacts are inline), the changed target files, and the server stdout log for every secret set for the run (five; the rest of `SECRET_FIELDS` were unset) and finds 0 occurrences; see “F1a live verification record”. | The F1a scan covers a disposable local SQLite file, no on-disk artifact directory (all artifacts are inline), the changed target files, and the server stdout log, not a release host; no on-disk artifact exists, so the ≥256 KiB case is not covered. It reads live rows, not raw DB pages, the WAL, or freelist content, and it does not capture HTTP response payloads. The raw DB and log are not preserved. No named reviewer has signed off. |
 | PR-07 Failure consistency | **Partial** | `tests/unit/runs-queue.test.ts` (stale `INPROGRESS` recovery, monotonic run events and duplicate rejection, cancelled/interrupted hand-back, terminal-run resurrection, timeout stamp, failed `VERIFY`); `tests/unit/worker.test.ts` (harness failure, unavailable harness, cancellation before and during execution, interrupt cleanup); `tests/unit/webhook-delivery.test.ts` (deduplication); `tests/unit/lifecycle.test.ts` (cancellation and terminal transitions). F1a records an unavailable-harness run (`35792d10…`) that stays `FAILED` with no artifact, commit, or PR; see “F1a live verification record”. | F1a adds one unavailable-harness case on a disposable server. No process-restart exercise on a real host, no provider-timeout case, and no duplicate live webhook delivery against a running server. No named reviewer has signed off. |
 | PR-08 Private network boundary | **Unverified** | Repository defaults only: `src/shared/config.ts` (`HOST` default `127.0.0.1`, `PORT` 3000 production / 3001 development, `TRUST_PROXY` false); `README.md` and `docs/agents/commands.md` bind/exposure notes | No authorized host, bind-address, firewall, reverse-proxy, Tailscale, or public-reachability observation exists. Repository defaults are not evidence of host exposure. **Release blocker.** |
 | PR-09 Persistent storage and recovery | **Unverified** | `src/shared/config.ts` (`DATABASE_URL`, `resolveDataDir`); `src/core/seed.ts`; `src/core/workspaces.ts`; `src/core/artifacts.ts`; deployment inspection identifies `data/factory.db`, `data/repos/`, `data/workspaces/`, `data/artifacts/`, `data/definitions/`, demo secret files, and the `FACTORY_SECRET_KEY` dependency | No backup procedure, restore target, SQLite integrity check, or post-restore smoke test. A backup file without a tested restore does not pass. |
@@ -145,9 +145,10 @@ PR-02/PR-03/PR-04/PR-06/PR-07 rows stay **Partial**. A redacted bundle is in
 The SPEC approval was issued by the agent operator through a seeded HUMAN-type fixture
 (`usr_live162`, `is_agent=0`). That is an agent approving a spec on a human's behalf, which
 `AGENTS.md` and the private-release spec forbid. The bypass is not only a documentation issue:
-`assertHumanActor` in `src/core/rbac.ts` checks only `isAgent`/`actorType`, so a seeded `is_agent=0`
-fixture satisfies the human gate. The whole `SPEC approved → IMPLEMENT → REVIEW` lifecycle in this
-run was enabled by that bypass. **F1a is blocked by
+`assertCanApproveSpec`/`canApproveSpec` in `src/core/rbac.ts` check only `isAgent`/`actorType`, so a
+seeded `is_agent=0` fixture satisfies the spec-approval gate (`assertHumanActor`, which guards gate
+questions and cancellation, has the same flaw). The whole `SPEC approved → IMPLEMENT → REVIEW`
+lifecycle in this run was enabled by that bypass. **F1a is blocked by
 [#164](https://github.com/tcyber925-del/factory-floor/issues/164), which tracks the code/test fix;
 this docs-only PR does not fix it.** The run is retained only as an attempt, not as F1 pass
 evidence: it does not advance PR-02's human-review claim or PR-04, and a retained audit row must not
@@ -234,6 +235,9 @@ is `openai` while `OPENAI_API_KEY` is unset:
 | Events | `Harness unavailable` → `run.finished` / `Run failed` |
 | Artifacts / branch / commit / PR (IMPLEMENT run) | 0 / none / none / none; the TRIAGE run's 2 `FINDINGS` artifacts are not IMPLEMENT artifacts |
 
+The negative work item's `spec_reviews` row is `APPROVED` with `resolved_by: null`; this is the
+foreman auto-skip for `specApproval: 'never'`, not a human approval.
+
 The failure is visible in the run row and events, no demo fallback or simulated artifact is written,
 and the work item does not advance. This is the **PR-07** unavailable-harness case. It is not a
 PR-03 negative *verification* case: PR-03's failed, missing, or unavailable verification case is still unrecorded.
@@ -242,10 +246,12 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
 
 - Work item, runs, spec review, PR row, and audit rows agree: `TRIAGE → SPEC → SPEC (awaiting
   approval) → IMPLEMENT → REVIEW (awaiting PR review)`; the PR row is `OPEN` with the forge check
-  `adopted #20`; the run rows carry the commit and PR id above.
+  `adopted #20`; the run rows carry the commit and PR id above. The `pull_request.opened` audit row
+  is the local placeholder (`number: 1`, `url: null`, `status: DRAFT`); `pull_request.forge_opened`
+  records the adopted PR #20. The two rows are expected, not a disagreement.
 - Secret scan: `docs/evidence/f1a/scan.py` was run against the disposable SQLite file (44 tables,
   all text columns, which includes inline artifacts under 256 KiB and thrown-error run events), the
-  on-disk artifact directory, the server stdout log (`/tmp/ff-live-162/server.log`, 24,801 bytes),
+  on-disk artifact directory when it exists (it is absent for this run; all artifacts are inline), the server stdout log (`/tmp/ff-live-162/server.log`, 24,801 bytes),
   and the two changed target files at the PR head. It reads live SQLite rows, not raw pages, the WAL,
   or freelist content, so deleted or rolled-back secret text is not covered. The scan covered every
   secret value that was set for this run: `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
@@ -253,9 +259,11 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
   `src/shared/config.ts` `SECRET_FIELDS` is the full repository set; the unset fields had no value to
   leak, and `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB` is an extra OpenHands variable outside
   `SECRET_FIELDS`. `FACTORY_API_KEY` and `FACTORY_SESSION` (client credentials outside
-  `SECRET_FIELDS`) were unset. HTTP response payloads were not separately captured; the persisted
-  run events, artifacts, audit rows, and server log were scanned. Occurrences: 0 for each. The
-  on-disk artifact directory was empty (all artifacts for this run were inline), so the scan does
+  `SECRET_FIELDS`) were unset. The `secrets` table had 0 rows, so no per-agent or per-factory secret
+  was configured; the scan covers environment credentials only. HTTP response payloads were not
+  separately captured; the persisted run events, artifacts (including `artifact.created` audit rows),
+  audit rows, and server log were scanned. Occurrences: 0 for each. The
+  on-disk artifact directory is absent (all 13 artifacts are inline, max 20,318 bytes; `file_artifacts=0`), so the scan does
   not cover a ≥256 KiB on-disk artifact case. The raw DB and log are not preserved; the redacted
   bundle (scan script, output, and audit/run-event rows) is in `docs/evidence/f1a/`. The output
   records the DB, log, and target-file paths with SHA-256 and the unset secret names.
@@ -277,8 +285,8 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
 - One live run and one PR-07 negative case. No PR-03 failed, missing, or unavailable verification case is recorded.
   No named independent reviewer has signed off, so PR-02/03/06/07 stay **Partial**.
 - The scan covers a disposable local SQLite file (including inline artifacts and thrown-error run
-  events), the empty on-disk artifact directory, the changed target files, and the server stdout log,
-  not a release host or a ≥256 KiB on-disk artifact. PR-06 stays **Partial**.
+  events), no on-disk artifact directory (all artifacts are inline), the changed target files, and the server stdout log,
+  not a release host; no on-disk artifact exists, so the ≥256 KiB case is not covered. PR-06 stays **Partial**.
 - The disposable SQLite file and server log under `/tmp/ff-live-162/` are not preserved. The record
   and the redacted bundle in `docs/evidence/f1a/` capture the identifiers, scan script, scan output,
   and audit/run rows, but not the raw DB, server log, target diff, or agent transcript. The target
@@ -295,7 +303,8 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
 F1 cannot pass on the current attempt. The rerun needs:
 
 1. [#164](https://github.com/tcyber925-del/factory-floor/issues/164) merged, with a regression test
-   that a seeded/synthetic user cannot satisfy `assertHumanActor`/`canApproveSpec`/`canMerge`.
+   that a seeded/synthetic user cannot satisfy `assertCanApproveSpec`/`canApproveSpec` on the
+   approval path (and `assertHumanActor` on the gate-question/cancel paths), plus `canMerge`.
 2. A real human spec approval, or a workflow that does not perform a human-only action.
 3. A clean target baseline; the current `0d409f3` is broken, so PR #20 is repair-plus-feature.
 4. A PR-03 failed, missing, or unavailable verification case.
@@ -368,7 +377,7 @@ F0 step 7: prioritized gaps, each mapped to a criterion and a phase or a Founder
 | G-10 | The README audit sentence does not mention the documented derived-projection carve-out | Low | PR-01 | `README.md`; `docs/agents/domain-invariants.md` | F4 documentation correction |
 | G-11 | Check-run refresh is on-demand only; no UI, CLI, SDK, OpenAPI, or background-poller path exists | Low | PR-02/PR-03/PR-11 | `src/core/pull-requests.ts`; `src/server/routes/work-items.ts`; repository-wide search | F4 evidence procedure; do not add a poller in this release |
 | G-12 | No external reviewer has signed off on the PR-04 evidence | Medium | PR-04 | This matrix's PR-04 record | F4; assign an independent reviewer |
-| G-13 | A seeded `is_agent=0` fixture satisfies the human-only spec-approval gate; `assertHumanActor` does not distinguish synthetic/seed users from real humans | High | PR-04 | `src/core/rbac.ts` `assertHumanActor`; F1a “Compliance finding” | Fix in [#164](https://github.com/tcyber925-del/factory-floor/issues/164); do not use the F1a approval as human-authority evidence |
+| G-13 | A seeded `is_agent=0` fixture satisfies the human-only spec-approval gate; `assertCanApproveSpec`/`canApproveSpec` (and `assertHumanActor` on the gate-question/cancel paths) do not distinguish synthetic/seed users from real humans | High | PR-04 | `src/core/rbac.ts` `assertCanApproveSpec`/`canApproveSpec`, `assertHumanActor`; F1a “Compliance finding” | Fix in [#164](https://github.com/tcyber925-del/factory-floor/issues/164); do not use the F1a approval as human-authority evidence |
 
 F1a update (2026-12-11): F1a adds a new run on `3233ceb` but does not close G-07 — the 2026-12-09
 record still lacks its producing SHA. G-03 has an agent-authored operator re-run and a PR-07

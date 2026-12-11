@@ -1,4 +1,5 @@
 {
+  "redaction": "Artifact content, agent transcript, and secret values are omitted. Rows are selected by work-item, run, spec-review, PR, and artifact ids; see docs/evidence/f1a/README.md for the queries.",
   "work_items": [
     {
       "id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
@@ -129,7 +130,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "FINDINGS",
       "sha256": "067050822e2917e4bc2dfab752983510e0c663061a494b62728baa99fe31ef52",
-      "size": 192
+      "size": 192,
+      "path": null
     },
     {
       "id": "art_01M9HQM9HNY97NQAAHBSYGNFHB",
@@ -138,7 +140,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "FINDINGS",
       "sha256": "00f9c70500d64b9dbb126e62fdc24c543862826fb8d09d148459564552c49b41",
-      "size": 90
+      "size": 90,
+      "path": null
     },
     {
       "id": "art_01M9HQQXN2J5KZ148T1C92S1Z6",
@@ -147,7 +150,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "TEST_OUTPUT",
       "sha256": "b7b9e5f53c44b668c25a5426dcbeb82c88829286a5a35e436950600b1c991cf6",
-      "size": 600
+      "size": 600,
+      "path": null
     },
     {
       "id": "art_01M9HQQXN537BR7JEXNRX3YYDG",
@@ -156,7 +160,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "LOG",
       "sha256": "7a1d94dc89581dccf48c303d8418738c4740d1a19a404e0a8f1cad449b9c8c88",
-      "size": 20259
+      "size": 20259,
+      "path": null
     },
     {
       "id": "art_01M9HQWPV05ZKWEZN8VC3GDNKG",
@@ -165,7 +170,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "DIFF",
       "sha256": "3a52e27f752bf3ab6c49ea63cebb5540fff6310147f963aa23fb91d4338e39cc",
-      "size": 2669
+      "size": 2669,
+      "path": null
     },
     {
       "id": "art_01M9HQWPV312Y622SDT4HWNK1V",
@@ -174,7 +180,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "TEST_OUTPUT",
       "sha256": "5904e1047f10cfa43975a293a307954255bcba211d33ec40c8bea557f6a48a94",
-      "size": 879
+      "size": 879,
+      "path": null
     },
     {
       "id": "art_01M9HQWPV5EABPMAYEBND05B94",
@@ -183,7 +190,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "LOG",
       "sha256": "dceeecf532b0c8e955882b3c0c23a54fc6f23a1a6a8cd72fd1da1d8bc805d860",
-      "size": 20318
+      "size": 20318,
+      "path": null
     },
     {
       "id": "art_01M9HQWPVYTHQ3DY47V4BQGBWA",
@@ -192,7 +200,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "DIFF",
       "sha256": "3a52e27f752bf3ab6c49ea63cebb5540fff6310147f963aa23fb91d4338e39cc",
-      "size": 2669
+      "size": 2669,
+      "path": null
     },
     {
       "id": "art_01M9HQWRQ7FBXV9AG1RR0FW469",
@@ -201,7 +210,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "REVIEW",
       "sha256": "d37e87d20e0a0dc40d48acef8f17d6c7bc4d1ca7afe7460497f22f942ad288d7",
-      "size": 95
+      "size": 95,
+      "path": null
     },
     {
       "id": "art_01M9HQWRQAC8VFBVE2PWYGD8RJ",
@@ -210,7 +220,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "TEST_OUTPUT",
       "sha256": "1c230a9a81d21d9ffd64af605dd81455414bd0930cde00717b014b912777511e",
-      "size": 27
+      "size": 27,
+      "path": null
     },
     {
       "id": "art_01M9HQWRR34Q6RFKV40CQGXVET",
@@ -219,7 +230,8 @@
       "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
       "kind": "DIFF",
       "sha256": "3a52e27f752bf3ab6c49ea63cebb5540fff6310147f963aa23fb91d4338e39cc",
-      "size": 2669
+      "size": 2669,
+      "path": null
     },
     {
       "id": "art_01M9HQYVB3Z4SD0Z4YD0YP542S",
@@ -228,7 +240,8 @@
       "work_item_id": "wi_01M9HQYV2WYWANE56T28PV35SC",
       "kind": "FINDINGS",
       "sha256": "067050822e2917e4bc2dfab752983510e0c663061a494b62728baa99fe31ef52",
-      "size": 192
+      "size": 192,
+      "path": null
     },
     {
       "id": "art_01M9HQYVB6VF054TYXY0GFCKGW",
@@ -237,7 +250,8 @@
       "work_item_id": "wi_01M9HQYV2WYWANE56T28PV35SC",
       "kind": "FINDINGS",
       "sha256": "26d5c03b53b5077d1063d173c90825c0bd28b79235bb0a29a9e147e8caf612c6",
-      "size": 131
+      "size": 131,
+      "path": null
     }
   ],
   "spec_reviews": [
@@ -309,6 +323,20 @@
       "created_at": "2026-12-11T05:01:19.268Z"
     },
     {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQM9HKQW3JAN708J0QGZ6H",
+      "detail": "{\"kind\":\"FINDINGS\",\"name\":\"triage-findings.md\",\"runId\":\"run_01M9HQM9AMWQFWNSJ1CSCRT4AD\"}",
+      "created_at": "2026-12-11T05:01:19.283Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQM9HNY97NQAAHBSYGNFHB",
+      "detail": "{\"kind\":\"FINDINGS\",\"name\":\"foreman-plan.md\",\"runId\":\"run_01M9HQM9AMWQFWNSJ1CSCRT4AD\"}",
+      "created_at": "2026-12-11T05:01:19.285Z"
+    },
+    {
       "action": "run.finished",
       "subject_type": "run",
       "subject_id": "run_01M9HQM9AMWQFWNSJ1CSCRT4AD",
@@ -342,6 +370,20 @@
       "subject_id": "run_01M9HQM9J2ASBGWVM5K6FYCETA",
       "detail": "{\"uid\":\"96370d17-c84c-476e-9fd9-652a29a0263f\",\"stage\":\"SPEC\"}",
       "created_at": "2026-12-11T05:01:19.771Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQQXN2J5KZ148T1C92S1Z6",
+      "detail": "{\"kind\":\"TEST_OUTPUT\",\"name\":\"test-output.txt\",\"runId\":\"run_01M9HQM9J2ASBGWVM5K6FYCETA\"}",
+      "created_at": "2026-12-11T05:03:18.178Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQQXN537BR7JEXNRX3YYDG",
+      "detail": "{\"kind\":\"LOG\",\"name\":\"agent.log\",\"runId\":\"run_01M9HQM9J2ASBGWVM5K6FYCETA\"}",
+      "created_at": "2026-12-11T05:03:18.181Z"
     },
     {
       "action": "spec_review.created",
@@ -400,6 +442,34 @@
       "created_at": "2026-12-11T05:03:28.077Z"
     },
     {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQWPV05ZKWEZN8VC3GDNKG",
+      "detail": "{\"kind\":\"DIFF\",\"name\":\"diff.patch\",\"runId\":\"run_01M9HQR7846BMSF7C93T60T3RP\"}",
+      "created_at": "2026-12-11T05:05:55.041Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQWPV312Y622SDT4HWNK1V",
+      "detail": "{\"kind\":\"TEST_OUTPUT\",\"name\":\"test-output.txt\",\"runId\":\"run_01M9HQR7846BMSF7C93T60T3RP\"}",
+      "created_at": "2026-12-11T05:05:55.043Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQWPV5EABPMAYEBND05B94",
+      "detail": "{\"kind\":\"LOG\",\"name\":\"agent.log\",\"runId\":\"run_01M9HQR7846BMSF7C93T60T3RP\"}",
+      "created_at": "2026-12-11T05:05:55.046Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQWPVYTHQ3DY47V4BQGBWA",
+      "detail": "{\"kind\":\"DIFF\",\"name\":\"diff.patch\",\"runId\":\"run_01M9HQR7846BMSF7C93T60T3RP\"}",
+      "created_at": "2026-12-11T05:05:55.071Z"
+    },
+    {
       "action": "pull_request.opened",
       "subject_type": "pull_request",
       "subject_id": "pr_01M9HQWPW115G9NRQRBCVGEKXA",
@@ -449,6 +519,27 @@
       "created_at": "2026-12-11T05:05:56.896Z"
     },
     {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQWRQ7FBXV9AG1RR0FW469",
+      "detail": "{\"kind\":\"REVIEW\",\"name\":\"review.md\",\"runId\":\"run_01M9HQWR9S9QV6MFR56YSGQ4QQ\"}",
+      "created_at": "2026-12-11T05:05:56.968Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQWRQAC8VFBVE2PWYGD8RJ",
+      "detail": "{\"kind\":\"TEST_OUTPUT\",\"name\":\"review-tests.txt\",\"runId\":\"run_01M9HQWR9S9QV6MFR56YSGQ4QQ\"}",
+      "created_at": "2026-12-11T05:05:56.970Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQWRR34Q6RFKV40CQGXVET",
+      "detail": "{\"kind\":\"DIFF\",\"name\":\"diff.patch\",\"runId\":\"run_01M9HQWR9S9QV6MFR56YSGQ4QQ\"}",
+      "created_at": "2026-12-11T05:05:56.996Z"
+    },
+    {
       "action": "run.finished",
       "subject_type": "run",
       "subject_id": "run_01M9HQWR9S9QV6MFR56YSGQ4QQ",
@@ -489,6 +580,20 @@
       "subject_id": "run_01M9HQYV30ZPS6GMF3GATSEJAW",
       "detail": "{\"uid\":\"6231d584-ff5f-4d36-beb2-07aa76816cdf\",\"stage\":\"TRIAGE\"}",
       "created_at": "2026-12-11T05:07:05.176Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQYVB3Z4SD0Z4YD0YP542S",
+      "detail": "{\"kind\":\"FINDINGS\",\"name\":\"triage-findings.md\",\"runId\":\"run_01M9HQYV30ZPS6GMF3GATSEJAW\"}",
+      "created_at": "2026-12-11T05:07:05.188Z"
+    },
+    {
+      "action": "artifact.created",
+      "subject_type": "artifact",
+      "subject_id": "art_01M9HQYVB6VF054TYXY0GFCKGW",
+      "detail": "{\"kind\":\"FINDINGS\",\"name\":\"foreman-plan.md\",\"runId\":\"run_01M9HQYV30ZPS6GMF3GATSEJAW\"}",
+      "created_at": "2026-12-11T05:07:05.190Z"
     },
     {
       "action": "spec_review.created",

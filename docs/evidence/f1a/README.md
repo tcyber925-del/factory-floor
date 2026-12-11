@@ -7,10 +7,11 @@ Redacted, inspectable record for issue #162 (tracker #157). The narrative record
 
 The live run's SPEC approval was issued by the agent operator through a seeded HUMAN-type fixture
 (`usr_live162`, `is_agent=0`). That is an agent approving a spec on a human's behalf, which
-`AGENTS.md` and the private-release spec forbid. The bypass is in `assertHumanActor`
-(`src/core/rbac.ts`), which checks only `isAgent`/`actorType`, so a seeded `is_agent=0` fixture
-satisfies the human gate; the whole `SPEC approved → IMPLEMENT → REVIEW` lifecycle was enabled by
-it. **F1a is blocked by [#164](https://github.com/tcyber925-del/factory-floor/issues/164), which
+`AGENTS.md` and the private-release spec forbid. The bypass is in
+`assertCanApproveSpec`/`canApproveSpec` (`src/core/rbac.ts`), which check only `isAgent`/`actorType`,
+so a seeded `is_agent=0` fixture satisfies the spec-approval gate (`assertHumanActor`, which guards
+gate questions and cancellation, has the same flaw); the whole `SPEC approved → IMPLEMENT → REVIEW`
+lifecycle was enabled by it. **F1a is blocked by [#164](https://github.com/tcyber925-del/factory-floor/issues/164), which
 tracks the code/test fix; this docs-only PR does not fix it.** The run is retained only as an
 attempt, not as F1 pass evidence: the approval step is discounted, and the run does not advance
 PR-02 or PR-04. The live `openhands` harness, the forge/PR handoff, the operator re-run, and the
@@ -21,7 +22,7 @@ human approval (or a workflow that does not perform a human-only action) after #
 
 | File | Contents |
 |---|---|
-| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing surface, or no configured secret. |
+| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing surface, a skipped short secret, or no configured secret. Requires at least one extra file (the changed target files). |
 | `scan-output.txt` | The output of `scan.py` against the F1a database, server log, and the two changed target files at the PR head. |
 | `run-rows.json` | Redacted work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit, and run-event rows. No artifact content, no agent transcript, no secret values. |
 
@@ -43,12 +44,35 @@ and SHA-256 in `run-rows.json`; the DIFF SHA-256 is
 
 ## Scan scope
 
-The scan covers every text column of every SQLite table, the on-disk artifact directory next to the
-database, the server stdout log, and the two changed target files at the PR head. It reads live
-SQLite rows, not raw database pages, the WAL, or freelist content, so deleted or rolled-back secret
-text is not covered. It covers the five secret values that were set for the run:
+The scan covers every text column of every SQLite table (including inline artifacts), the on-disk
+artifact directory next to the database when it exists (it is absent for F1a; all 13 artifacts are
+inline, max 20,318 bytes), the server stdout log, and the two changed target files at the PR head.
+It reads live SQLite rows, not raw database pages, the WAL, or freelist content, so deleted or
+rolled-back secret text is not covered. The script opens the database read-only and hashes the main
+database plus the WAL and SHM sidecars. It covers the five secret values that were set for the run:
 `OPENHANDS_API_KEY`, `GITHUB_TOKEN`, `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, and
 `FACTORY_SECRET_KEY`. `FACTORY_API_KEY` and `FACTORY_SESSION` were unset. The repository's
-`SECRET_FIELDS` list is the broader configured set; the unset fields had no value to leak. HTTP
-response payloads were not separately captured. The retained output records the database, log, and
+`SECRET_FIELDS` list is the broader configured set; the unset fields had no value to leak. The
+`secrets` table had 0 rows, so no per-agent or per-factory secret was configured; the scan covers
+environment credentials only. HTTP response payloads were not separately captured. The retained
+output records the database, log, and
 target-file paths with SHA-256 and the unset secret names.
+
+## Bundle query
+
+`run-rows.json` is produced from the disposable database with these selections. Artifact `content`,
+the agent transcript, and secret values are omitted.
+
+- `work_items` where `uid` is one of the two F1a work-item uids.
+- `runs` where `work_item_id` is one of those work items.
+- `artifacts` where `run_id` is one of those runs; `content` is replaced by `length(content)` as
+  `size`, and `path` is kept (all null, so every artifact is inline).
+- `spec_reviews` where `work_item_id` is one of those work items.
+- `pull_requests` where `id` is the `pull_request_id` of one of those runs.
+- `audit_log` where `subject_id` is one of the work-item, run, spec-review, pull-request, or
+  artifact ids.
+- `run_events` where `run_id` is one of those runs.
+
+The `audit_rows` set includes `work_item.created`/`transitioned`, `spec_review.created`/`resolved`,
+`run.created`/`claimed`/`started`/`finished`, `artifact.created`, `pull_request.opened`, and
+`pull_request.forge_opened`.
