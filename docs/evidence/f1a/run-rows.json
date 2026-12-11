@@ -1,0 +1,417 @@
+{
+  "work_items": [
+    {
+      "id": "wi_01M9HQYV2WYWANE56T28PV35SC",
+      "uid": "e213cf46-03aa-4ac1-8798-ee55e159cafd",
+      "title": "Add --version flag to the pm-pilot-todo CLI",
+      "stage": "IMPLEMENT",
+      "status": "FAILED",
+      "checkpoint": "NONE",
+      "requester_user_id": "usr_live162",
+      "created_at": "2026-12-11T05:07:04.924Z",
+      "updated_at": "2026-12-11T05:07:05.686Z"
+    },
+    {
+      "id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
+      "uid": "e31a95d0-c700-48bd-9bd1-c5ed2f0cea87",
+      "title": "Add --version flag to the pm-pilot-todo CLI",
+      "stage": "REVIEW",
+      "status": "WAITING_ON_HUMAN",
+      "checkpoint": "PR_REVIEW",
+      "requester_user_id": "usr_live162",
+      "created_at": "2026-12-11T05:01:19.057Z",
+      "updated_at": "2026-12-11T05:05:57.001Z"
+    }
+  ],
+  "runs": [
+    {
+      "id": "run_01M9HQM9AMWQFWNSJ1CSCRT4AD",
+      "uid": "fc2d1e9c-7e97-46af-945c-86cf2f92211e",
+      "stage": "TRIAGE",
+      "harness": "demo",
+      "status": "SUCCEEDED",
+      "error": null,
+      "branch": "factory/e31a95d0-add-version-flag-to-the-pm-pilot-todo-cl",
+      "base_branch": "main",
+      "commit_sha": null,
+      "pull_request_id": null,
+      "queued_at": "2026-12-11T05:01:19.060Z",
+      "started_at": "2026-12-11T05:01:19.264Z",
+      "finished_at": "2026-12-11T05:01:19.287Z"
+    },
+    {
+      "id": "run_01M9HQM9J2ASBGWVM5K6FYCETA",
+      "uid": "96370d17-c84c-476e-9fd9-652a29a0263f",
+      "stage": "SPEC",
+      "harness": "openhands",
+      "status": "SUCCEEDED",
+      "error": null,
+      "branch": "factory/e31a95d0-add-version-flag-to-the-pm-pilot-todo-cl",
+      "base_branch": "main",
+      "commit_sha": null,
+      "pull_request_id": null,
+      "queued_at": "2026-12-11T05:01:19.298Z",
+      "started_at": "2026-12-11T05:01:19.767Z",
+      "finished_at": "2026-12-11T05:03:18.207Z"
+    },
+    {
+      "id": "run_01M9HQR7846BMSF7C93T60T3RP",
+      "uid": "e6c03a6a-1aec-4d7d-b44b-fa3110962ec3",
+      "stage": "IMPLEMENT",
+      "harness": "openhands",
+      "status": "SUCCEEDED",
+      "error": null,
+      "branch": "factory/e31a95d0-add-version-flag-to-the-pm-pilot-todo-cl",
+      "base_branch": "main",
+      "commit_sha": "0de178592dc394b07cc19fb9ffc22d14250d3983",
+      "pull_request_id": "pr_01M9HQWPW115G9NRQRBCVGEKXA",
+      "queued_at": "2026-12-11T05:03:28.004Z",
+      "started_at": "2026-12-11T05:03:28.073Z",
+      "finished_at": "2026-12-11T05:05:56.517Z"
+    },
+    {
+      "id": "run_01M9HQWR9S9QV6MFR56YSGQ4QQ",
+      "uid": "1451bc0e-d96f-46cc-9f9b-5f0a8cfff450",
+      "stage": "REVIEW",
+      "harness": "demo",
+      "status": "SUCCEEDED",
+      "error": null,
+      "branch": "factory/e31a95d0-add-version-flag-to-the-pm-pilot-todo-cl",
+      "base_branch": "main",
+      "commit_sha": null,
+      "pull_request_id": null,
+      "queued_at": "2026-12-11T05:05:56.537Z",
+      "started_at": "2026-12-11T05:05:56.893Z",
+      "finished_at": "2026-12-11T05:05:56.997Z"
+    },
+    {
+      "id": "run_01M9HQYV30ZPS6GMF3GATSEJAW",
+      "uid": "6231d584-ff5f-4d36-beb2-07aa76816cdf",
+      "stage": "TRIAGE",
+      "harness": "demo",
+      "status": "SUCCEEDED",
+      "error": null,
+      "branch": "factory/e213cf46-add-version-flag-to-the-pm-pilot-todo-cl",
+      "base_branch": "main",
+      "commit_sha": null,
+      "pull_request_id": null,
+      "queued_at": "2026-12-11T05:07:04.928Z",
+      "started_at": "2026-12-11T05:07:05.174Z",
+      "finished_at": "2026-12-11T05:07:05.193Z"
+    },
+    {
+      "id": "run_01M9HQYVBFEQDGB28VS7K70GGX",
+      "uid": "35792d10-ff83-488b-b767-2b4937389e93",
+      "stage": "IMPLEMENT",
+      "harness": "openai",
+      "status": "FAILED",
+      "error": "OPENAI_API_KEY is not set; configure it to run the OpenAI-compatible harness.",
+      "branch": null,
+      "base_branch": "main",
+      "commit_sha": null,
+      "pull_request_id": null,
+      "queued_at": "2026-12-11T05:07:05.199Z",
+      "started_at": "2026-12-11T05:07:05.677Z",
+      "finished_at": "2026-12-11T05:07:05.682Z"
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "art_01M9HQM9HKQW3JAN708J0QGZ6H",
+      "uid": "8847f075-73ae-4710-9cae-daa138df090d",
+      "kind": "FINDINGS",
+      "sha256": "067050822e2917e4bc2dfab752983510e0c663061a494b62728baa99fe31ef52",
+      "size": 192
+    },
+    {
+      "id": "art_01M9HQM9HNY97NQAAHBSYGNFHB",
+      "uid": "de27cce1-6655-400d-a7b8-c3ffda347b26",
+      "kind": "FINDINGS",
+      "sha256": "00f9c70500d64b9dbb126e62fdc24c543862826fb8d09d148459564552c49b41",
+      "size": 90
+    },
+    {
+      "id": "art_01M9HQQXN2J5KZ148T1C92S1Z6",
+      "uid": "4e0779fa-e906-4120-8c07-1ac92a456d20",
+      "kind": "TEST_OUTPUT",
+      "sha256": "b7b9e5f53c44b668c25a5426dcbeb82c88829286a5a35e436950600b1c991cf6",
+      "size": 600
+    },
+    {
+      "id": "art_01M9HQQXN537BR7JEXNRX3YYDG",
+      "uid": "c3c66268-3f3a-4ea4-99e8-b1aeded3e7d0",
+      "kind": "LOG",
+      "sha256": "7a1d94dc89581dccf48c303d8418738c4740d1a19a404e0a8f1cad449b9c8c88",
+      "size": 20259
+    },
+    {
+      "id": "art_01M9HQWPV05ZKWEZN8VC3GDNKG",
+      "uid": "4306d217-3011-4ea4-b0af-6951e0528441",
+      "kind": "DIFF",
+      "sha256": "3a52e27f752bf3ab6c49ea63cebb5540fff6310147f963aa23fb91d4338e39cc",
+      "size": 2669
+    },
+    {
+      "id": "art_01M9HQWPV312Y622SDT4HWNK1V",
+      "uid": "0657fb51-1ad0-4be7-b5da-bdfc31f1a63b",
+      "kind": "TEST_OUTPUT",
+      "sha256": "5904e1047f10cfa43975a293a307954255bcba211d33ec40c8bea557f6a48a94",
+      "size": 879
+    },
+    {
+      "id": "art_01M9HQWPV5EABPMAYEBND05B94",
+      "uid": "247ddabe-75ae-475d-9e97-c260153ea32c",
+      "kind": "LOG",
+      "sha256": "dceeecf532b0c8e955882b3c0c23a54fc6f23a1a6a8cd72fd1da1d8bc805d860",
+      "size": 20318
+    },
+    {
+      "id": "art_01M9HQWPVYTHQ3DY47V4BQGBWA",
+      "uid": "021fc3b8-26fd-4383-bf58-48acff449117",
+      "kind": "DIFF",
+      "sha256": "3a52e27f752bf3ab6c49ea63cebb5540fff6310147f963aa23fb91d4338e39cc",
+      "size": 2669
+    },
+    {
+      "id": "art_01M9HQWRQ7FBXV9AG1RR0FW469",
+      "uid": "dc6882e2-c996-4a93-a55f-dd6ac463013d",
+      "kind": "REVIEW",
+      "sha256": "d37e87d20e0a0dc40d48acef8f17d6c7bc4d1ca7afe7460497f22f942ad288d7",
+      "size": 95
+    },
+    {
+      "id": "art_01M9HQWRQAC8VFBVE2PWYGD8RJ",
+      "uid": "d54226b7-ca17-4425-b7a8-d2cf502166cc",
+      "kind": "TEST_OUTPUT",
+      "sha256": "1c230a9a81d21d9ffd64af605dd81455414bd0930cde00717b014b912777511e",
+      "size": 27
+    },
+    {
+      "id": "art_01M9HQWRR34Q6RFKV40CQGXVET",
+      "uid": "21753175-c655-4c17-898c-6bfbc494baae",
+      "kind": "DIFF",
+      "sha256": "3a52e27f752bf3ab6c49ea63cebb5540fff6310147f963aa23fb91d4338e39cc",
+      "size": 2669
+    },
+    {
+      "id": "art_01M9HQYVB3Z4SD0Z4YD0YP542S",
+      "uid": "933068ab-b942-4320-b91f-0553a40af54b",
+      "kind": "FINDINGS",
+      "sha256": "067050822e2917e4bc2dfab752983510e0c663061a494b62728baa99fe31ef52",
+      "size": 192
+    },
+    {
+      "id": "art_01M9HQYVB6VF054TYXY0GFCKGW",
+      "uid": "896958f9-8bab-42f7-957d-3b1feec0a502",
+      "kind": "FINDINGS",
+      "sha256": "26d5c03b53b5077d1063d173c90825c0bd28b79235bb0a29a9e147e8caf612c6",
+      "size": 131
+    }
+  ],
+  "spec_reviews": [
+    {
+      "id": "srev_01M9HQQXNXX1EMAAEDDEKQWV4Y",
+      "work_item_id": "wi_01M9HQM9AHC5MWNQ8X93Q5YX05",
+      "status": "APPROVED",
+      "requested_by": "usr_live162",
+      "resolved_by": "usr_live162",
+      "created_at": "2026-12-11T05:03:18.205Z",
+      "resolved_at": "2026-12-11T05:03:27.999Z"
+    },
+    {
+      "id": "srev_01M9HQYVB7Z992M97P35JSB5X5",
+      "work_item_id": "wi_01M9HQYV2WYWANE56T28PV35SC",
+      "status": "APPROVED",
+      "requested_by": "usr_live162",
+      "resolved_by": null,
+      "created_at": "2026-12-11T05:07:05.192Z",
+      "resolved_at": "2026-12-11T05:07:05.192Z"
+    }
+  ],
+  "pull_requests": [
+    {
+      "uid": "1dfbd90a-992a-453e-9b90-fab5753d4679",
+      "number": 20,
+      "status": "OPEN",
+      "url": "https://github.com/tcyber925-del/pm-pilot-todo/pull/20",
+      "branch": "factory/e31a95d0-add-version-flag-to-the-pm-pilot-todo-cl",
+      "base_branch": "main",
+      "title": "Add --version flag to the pm-pilot-todo CLI",
+      "additions": 29,
+      "deletions": 0,
+      "files_changed": 2,
+      "checks": "[{\"name\":\"forge\",\"status\":\"success\",\"summary\":\"adopted #20\"}]",
+      "created_at": "2026-12-11T05:05:55.073Z"
+    }
+  ],
+  "audit_rows": [
+    {
+      "action": "run.created",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQM9AMWQFWNSJ1CSCRT4AD",
+      "detail": "{\"uid\":\"fc2d1e9c-7e97-46af-945c-86cf2f92211e\",\"stage\":\"TRIAGE\",\"source\":\"MANUAL\"}",
+      "created_at": "2026-12-11T05:01:19.060Z"
+    },
+    {
+      "action": "run.claimed",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQM9AMWQFWNSJ1CSCRT4AD",
+      "detail": "{\"uid\":\"fc2d1e9c-7e97-46af-945c-86cf2f92211e\",\"stage\":\"TRIAGE\"}",
+      "created_at": "2026-12-11T05:01:19.265Z"
+    },
+    {
+      "action": "run.started",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQM9AMWQFWNSJ1CSCRT4AD",
+      "detail": "{\"uid\":\"fc2d1e9c-7e97-46af-945c-86cf2f92211e\",\"stage\":\"TRIAGE\"}",
+      "created_at": "2026-12-11T05:01:19.268Z"
+    },
+    {
+      "action": "run.finished",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQM9AMWQFWNSJ1CSCRT4AD",
+      "detail": "{\"uid\":\"fc2d1e9c-7e97-46af-945c-86cf2f92211e\",\"stage\":\"TRIAGE\",\"status\":\"SUCCEEDED\"}",
+      "created_at": "2026-12-11T05:01:19.288Z"
+    },
+    {
+      "action": "run.created",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQM9J2ASBGWVM5K6FYCETA",
+      "detail": "{\"uid\":\"96370d17-c84c-476e-9fd9-652a29a0263f\",\"stage\":\"SPEC\",\"source\":\"MANUAL\"}",
+      "created_at": "2026-12-11T05:01:19.299Z"
+    },
+    {
+      "action": "run.claimed",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQM9J2ASBGWVM5K6FYCETA",
+      "detail": "{\"uid\":\"96370d17-c84c-476e-9fd9-652a29a0263f\",\"stage\":\"SPEC\"}",
+      "created_at": "2026-12-11T05:01:19.767Z"
+    },
+    {
+      "action": "run.started",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQM9J2ASBGWVM5K6FYCETA",
+      "detail": "{\"uid\":\"96370d17-c84c-476e-9fd9-652a29a0263f\",\"stage\":\"SPEC\"}",
+      "created_at": "2026-12-11T05:01:19.771Z"
+    },
+    {
+      "action": "run.finished",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQM9J2ASBGWVM5K6FYCETA",
+      "detail": "{\"uid\":\"96370d17-c84c-476e-9fd9-652a29a0263f\",\"stage\":\"SPEC\",\"status\":\"SUCCEEDED\"}",
+      "created_at": "2026-12-11T05:03:18.207Z"
+    },
+    {
+      "action": "run.created",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQR7846BMSF7C93T60T3RP",
+      "detail": "{\"uid\":\"e6c03a6a-1aec-4d7d-b44b-fa3110962ec3\",\"stage\":\"IMPLEMENT\",\"source\":\"MANUAL\"}",
+      "created_at": "2026-12-11T05:03:28.004Z"
+    },
+    {
+      "action": "run.claimed",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQR7846BMSF7C93T60T3RP",
+      "detail": "{\"uid\":\"e6c03a6a-1aec-4d7d-b44b-fa3110962ec3\",\"stage\":\"IMPLEMENT\"}",
+      "created_at": "2026-12-11T05:03:28.074Z"
+    },
+    {
+      "action": "run.started",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQR7846BMSF7C93T60T3RP",
+      "detail": "{\"uid\":\"e6c03a6a-1aec-4d7d-b44b-fa3110962ec3\",\"stage\":\"IMPLEMENT\"}",
+      "created_at": "2026-12-11T05:03:28.077Z"
+    },
+    {
+      "action": "run.finished",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQR7846BMSF7C93T60T3RP",
+      "detail": "{\"uid\":\"e6c03a6a-1aec-4d7d-b44b-fa3110962ec3\",\"stage\":\"IMPLEMENT\",\"status\":\"SUCCEEDED\"}",
+      "created_at": "2026-12-11T05:05:56.518Z"
+    },
+    {
+      "action": "run.created",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQWR9S9QV6MFR56YSGQ4QQ",
+      "detail": "{\"uid\":\"1451bc0e-d96f-46cc-9f9b-5f0a8cfff450\",\"stage\":\"REVIEW\",\"source\":\"MANUAL\"}",
+      "created_at": "2026-12-11T05:05:56.538Z"
+    },
+    {
+      "action": "run.claimed",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQWR9S9QV6MFR56YSGQ4QQ",
+      "detail": "{\"uid\":\"1451bc0e-d96f-46cc-9f9b-5f0a8cfff450\",\"stage\":\"REVIEW\"}",
+      "created_at": "2026-12-11T05:05:56.894Z"
+    },
+    {
+      "action": "run.started",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQWR9S9QV6MFR56YSGQ4QQ",
+      "detail": "{\"uid\":\"1451bc0e-d96f-46cc-9f9b-5f0a8cfff450\",\"stage\":\"REVIEW\"}",
+      "created_at": "2026-12-11T05:05:56.896Z"
+    },
+    {
+      "action": "run.finished",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQWR9S9QV6MFR56YSGQ4QQ",
+      "detail": "{\"uid\":\"1451bc0e-d96f-46cc-9f9b-5f0a8cfff450\",\"stage\":\"REVIEW\",\"status\":\"SUCCEEDED\"}",
+      "created_at": "2026-12-11T05:05:56.997Z"
+    },
+    {
+      "action": "run.created",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQYV30ZPS6GMF3GATSEJAW",
+      "detail": "{\"uid\":\"6231d584-ff5f-4d36-beb2-07aa76816cdf\",\"stage\":\"TRIAGE\",\"source\":\"MANUAL\"}",
+      "created_at": "2026-12-11T05:07:04.929Z"
+    },
+    {
+      "action": "run.claimed",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQYV30ZPS6GMF3GATSEJAW",
+      "detail": "{\"uid\":\"6231d584-ff5f-4d36-beb2-07aa76816cdf\",\"stage\":\"TRIAGE\"}",
+      "created_at": "2026-12-11T05:07:05.174Z"
+    },
+    {
+      "action": "run.started",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQYV30ZPS6GMF3GATSEJAW",
+      "detail": "{\"uid\":\"6231d584-ff5f-4d36-beb2-07aa76816cdf\",\"stage\":\"TRIAGE\"}",
+      "created_at": "2026-12-11T05:07:05.176Z"
+    },
+    {
+      "action": "run.finished",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQYV30ZPS6GMF3GATSEJAW",
+      "detail": "{\"uid\":\"6231d584-ff5f-4d36-beb2-07aa76816cdf\",\"stage\":\"TRIAGE\",\"status\":\"SUCCEEDED\"}",
+      "created_at": "2026-12-11T05:07:05.193Z"
+    },
+    {
+      "action": "run.created",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQYVBFEQDGB28VS7K70GGX",
+      "detail": "{\"uid\":\"35792d10-ff83-488b-b767-2b4937389e93\",\"stage\":\"IMPLEMENT\",\"source\":\"MANUAL\"}",
+      "created_at": "2026-12-11T05:07:05.200Z"
+    },
+    {
+      "action": "run.claimed",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQYVBFEQDGB28VS7K70GGX",
+      "detail": "{\"uid\":\"35792d10-ff83-488b-b767-2b4937389e93\",\"stage\":\"IMPLEMENT\"}",
+      "created_at": "2026-12-11T05:07:05.678Z"
+    },
+    {
+      "action": "run.started",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQYVBFEQDGB28VS7K70GGX",
+      "detail": "{\"uid\":\"35792d10-ff83-488b-b767-2b4937389e93\",\"stage\":\"IMPLEMENT\"}",
+      "created_at": "2026-12-11T05:07:05.679Z"
+    },
+    {
+      "action": "run.finished",
+      "subject_type": "run",
+      "subject_id": "run_01M9HQYVBFEQDGB28VS7K70GGX",
+      "detail": "{\"uid\":\"35792d10-ff83-488b-b767-2b4937389e93\",\"stage\":\"IMPLEMENT\",\"status\":\"FAILED\"}",
+      "created_at": "2026-12-11T05:07:05.682Z"
+    }
+  ]
+}

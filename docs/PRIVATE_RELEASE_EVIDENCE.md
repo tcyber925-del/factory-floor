@@ -1,6 +1,6 @@
 # Private Release Readiness — Evidence Matrix
 
-**Status:** F0 baseline reconciled; F1a live verification recorded; provisional, not a release verdict
+**Status:** F0 baseline reconciled; F1a live verification recorded (non-compliant approval step); provisional, not a release verdict
 
 **Date prepared:** 2026-12-10; F1a record added 2026-12-11
 
@@ -77,7 +77,7 @@ required shape.
 | Criterion | Status | Inspectable evidence | What remains unproven |
 |---|---|---|---|
 | PR-01 Capability truth | **Partial** | `README.md`; `docs/FEATURE_MATRIX.md`; `docs/agents/status.md`; `docs/LIVE_MODE_ACCEPTANCE.md`; `docs/superpowers/specs/2026-12-05-live-mode-design.md`; `tests/unit/feature-matrix.test.ts`; `tests/unit/docs-consistency.test.ts`; `tests/unit/live-mode-acceptance.test.ts` | The README audit sentence omits the derived-projection carve-out. |
-| PR-02 End-to-end OpenHands run | **Partial** | `docs/LIVE_MODE_ACCEPTANCE.md` “OpenHands live run (2026-12-09)”; run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff`; conversation `2e325652498f4c02b51df4285b7fa259`; target commit [`b54457e1`](https://github.com/tcyber925-del/pm-pilot-todo/commit/b54457e1df52e0d5e0261aec2c6db3c1079cae9d) (an ancestor of the merged head `f2ddf4cc`); [PR #16](https://github.com/tcyber925-del/pm-pilot-todo/pull/16). F1a adds a fresh run on `3233ceb` (the F1a release candidate; SPEC and IMPLEMENT live, TRIAGE and REVIEW demo): IMPLEMENT run `e6c03a6a-1aec-4d7d-b44b-fa3110962ec3`, conversation `243521ff7d7b4f22b880760d81a84e2d`, target commit `0de1785`, [PR #20](https://github.com/tcyber925-del/pm-pilot-todo/pull/20); see “F1a live verification record”. | The 2026-12-09 record still lacks a producing SHA. F1a is one run: the target base `0d409f3` was broken (baseline exception), the PR is unmerged, and the F0 baseline `eae5535` is superseded for this record. No named independent reviewer has signed off, so the row stays Partial. |
+| PR-02 End-to-end OpenHands run | **Partial** | `docs/LIVE_MODE_ACCEPTANCE.md` “OpenHands live run (2026-12-09)”; run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff`; conversation `2e325652498f4c02b51df4285b7fa259`; target commit [`b54457e1`](https://github.com/tcyber925-del/pm-pilot-todo/commit/b54457e1df52e0d5e0261aec2c6db3c1079cae9d) (an ancestor of the merged head `f2ddf4cc`); [PR #16](https://github.com/tcyber925-del/pm-pilot-todo/pull/16). F1a adds a fresh run on `3233ceb` (the F1a release candidate; SPEC and IMPLEMENT live, TRIAGE and REVIEW demo): IMPLEMENT run `e6c03a6a-1aec-4d7d-b44b-fa3110962ec3`, conversation `243521ff7d7b4f22b880760d81a84e2d`, target commit `0de1785`, [PR #20](https://github.com/tcyber925-del/pm-pilot-todo/pull/20); see “F1a live verification record”. | The 2026-12-09 record still lacks a producing SHA. F1a is one run: the target base `0d409f3` was broken (baseline exception), the PR is unmerged, and the F0 baseline `eae5535` is superseded for this record. The F1a SPEC approval was agent-issued through a synthetic HUMAN fixture and the run never received actual human review, so F1a is not compliant end-to-end evidence for PR-02's human-review part. No named independent reviewer has signed off, so the row stays Partial. |
 | PR-03 Independent verification | **Partial** | `src/core/harness/demo/verify.ts`; `tests/unit/demo-harness.test.ts` (“verify reports BLOCKED when no start command is documented, never a pass”, “verify reports BLOCKED when no real Playwright drive can run”, and the Chromium-gated “verify reports SUCCEEDED only after a real Playwright drive”); `tests/unit/worker.test.ts` (“an unavailable live harness fails with an error event…”, “fails a run when a real live harness lacks its credential”); `tests/unit/live-redaction.test.ts`. F1a adds an operator re-run (agent-authored, fresh clone) of the target's own tests on the PR head (`57 passed in 0.37s`) and a matching diff hash; see “F1a live verification record”. | The browser verifier is a demo-harness stage (`src/core/harness/demo/index.ts` maps `VERIFY` to `verify`). Default agents exclude `VERIFY` (`src/core/defaults.ts`). F1a's re-run is agent-authored, not an independent party, and no PR-03 failed, missing, or unavailable verification case is recorded. No named independent reviewer has signed off. |
 | PR-04 Human authority | **Partial** | `src/core/rbac.ts` `canMerge`/`canApproveSpec`/`assertHumanActor`; `tests/unit/rbac.test.ts` “never allows agents to merge or approve specs”; `tests/api/gates.test.ts` “rejects an agent key approving a spec, and mutates nothing”, “rejects an agent key merging a pull request, and mutates nothing”, “rejects an agent key answering a gate question”, “rejects an agent key cancelling a work item”; `tests/e2e/gates.spec.ts` unauthenticated merge/approve `401` | A named independent reviewer has not signed off, so the row cannot be Verified under the matrix vocabulary. Alternate authorization paths beyond the tested API key inheritance and factory-role precedence were not enumerated by an external reviewer. |
 | PR-05 Isolation and untrusted input | **Partial** | `src/core/harness/live/tools.ts` (40-step/15-minute loop, 10-minute command cap, environment allowlist, `bwrap` fail-closed); `tests/unit/live-tools.test.ts` (path traversal, absolute paths outside the workspace, `.git` internals, symlink escapes, poisoned `.git`, rewritten worktree `commondir`, sibling-secret read, command timeout, abort, `ALLOW_AGENT_COMMANDS`, bwrap argv, fail-closed without bwrap); `tests/unit/git-workspace.test.ts` | `bwrap` is not installed in the F0 environment, so no command actually ran inside the sandbox; the suite uses a fake `bwrap` binary and the test-only `none` seam. No hostile-repository end-to-end run on the target host. The limit is documented: without `bwrap`, `run_command` fails closed rather than running unsandboxed. |
@@ -135,7 +135,19 @@ F1a issue: [#162](https://github.com/tcyber925-del/factory-floor/issues/162) und
 [#157](https://github.com/tcyber925-del/factory-floor/issues/157). This is one controlled live run
 plus one negative path, not a release verdict. The PR-02/PR-03/PR-06/PR-07 rows stay **Partial**:
 F1a fills their evidence fields, but no named independent reviewer has signed off and the run was
-not made on a release host.
+not made on a release host. The run's SPEC approval was agent-issued through a synthetic HUMAN
+fixture, so the run is **non-compliant for the human-approval step**; it is harness/forge/failure
+evidence only. A redacted bundle is in `docs/evidence/f1a/`.
+
+### Compliance finding
+
+The SPEC approval was issued by the agent operator through a seeded HUMAN-type fixture
+(`usr_live162`, `is_agent=0`). That is an agent approving a spec on a human's behalf, which
+`AGENTS.md` and the private-release spec bar. The approval step is discounted: this run does not
+advance PR-02's human-review claim or PR-04, and a retained audit row must not be read as real human
+approval. The live `openhands` IMPLEMENT run, its diff and PR #20, the operator re-run, and the
+PR-07 unavailable-harness case remain valid evidence for the harness, forge, and failure behavior. A
+compliant run needs a real human approval or a workflow that does not perform a human-only action.
 
 ### Environment and target
 
@@ -228,9 +240,12 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
   `SESSION_SECRET`, and `FACTORY_SECRET_KEY`. `src/shared/config.ts` `SECRET_FIELDS` is the full
   repository set; the unset fields had no value to leak, and
   `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB` is an extra OpenHands variable outside `SECRET_FIELDS`.
-  Occurrences: 0 for each. The on-disk artifact directory was empty (all artifacts for this run were
-  inline), so the scan does not cover a ≥256 KiB on-disk artifact case. The raw DB and log are not
-  preserved.
+  `FACTORY_API_KEY` and `FACTORY_SESSION` (client credentials outside `SECRET_FIELDS`) were unset.
+  HTTP response payloads were not separately captured; the persisted run events, artifacts, audit
+  rows, and server log were scanned. Occurrences: 0 for each. The on-disk artifact directory was
+  empty (all artifacts for this run were inline), so the scan does not cover a ≥256 KiB on-disk
+  artifact case. The raw DB and log are not preserved; the redacted bundle is in
+  `docs/evidence/f1a/`.
 - F1a branch gates (`npm run typecheck && npm run lint && npm test && npm run build`):
   `typecheck`, `lint`, `test` (1344 tests in 96 files), and `build` all exited 0.
 
@@ -252,8 +267,11 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
   events), the empty on-disk artifact directory, the changed target files, and the server stdout log,
   not a release host or a ≥256 KiB on-disk artifact. PR-06 stays **Partial**.
 - The disposable SQLite file and server log under `/tmp/ff-live-162/` are not preserved. The record
-  captures the identifiers and scan results, but a human cannot re-inspect the raw run after the temp
-  directory is gone; no redacted evidence bundle was committed.
+  and the redacted bundle in `docs/evidence/f1a/` capture the identifiers, scan script, scan output,
+  and audit/run rows, but not the raw DB, server log, target diff, or agent transcript. The target
+  repository is private, so those raw surfaces are not committed.
+- The SPEC approval was agent-issued through a synthetic HUMAN fixture. The run is non-compliant for
+  the human-approval step and does not advance PR-02's human-review claim or PR-04.
 - Earlier attempts in this session opened target PRs #17, #18, and #19. They were closed without
   merging; they are not evidence and are not part of the record above.
 - The target PR #20 is open and unmerged. This record does not merge it and does not push to the
@@ -325,11 +343,13 @@ F0 step 7: prioritized gaps, each mapped to a criterion and a phase or a Founder
 | G-11 | Check-run refresh is on-demand only; no UI, CLI, SDK, OpenAPI, or background-poller path exists | Low | PR-02/PR-03/PR-11 | `src/core/pull-requests.ts`; `src/server/routes/work-items.ts`; repository-wide search | F4 evidence procedure; do not add a poller in this release |
 | G-12 | No external reviewer has signed off on the PR-04 evidence | Medium | PR-04 | This matrix's PR-04 record | F4; assign an independent reviewer |
 
-F1a update (2026-12-11): G-07 now has a recorded live run on `3233ceb`; G-03 has an agent-authored
-operator re-run and a PR-07 unavailable-harness case, but PR-03's failed, missing, or unavailable verification case is
-still unrecorded. They stay open until a named independent reviewer signs off; G-08 is unchanged
-because only `openhands` has a successful live run. The F1a evidence is in “F1a live verification
-record”.
+F1a update (2026-12-11): F1a adds a new run on `3233ceb` but does not close G-07 — the 2026-12-09
+record still lacks its producing SHA. G-03 has an agent-authored operator re-run and a PR-07
+unavailable-harness case, but PR-03's failed, missing, or unavailable verification case is still
+unrecorded. Both stay open until a named independent reviewer signs off; G-08 is unchanged because
+only `openhands` has a successful live run. The F1a run is also non-compliant for the
+human-approval step (see “Compliance finding”). The F1a evidence is in “F1a live verification
+record” and `docs/evidence/f1a/`.
 
 ## Weakest gate and release blockers
 
