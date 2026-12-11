@@ -263,8 +263,10 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
   `src/shared/config.ts` `SECRET_FIELDS` is the full repository set; the unset fields had no value to
   leak, and `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB` is an extra OpenHands variable outside
   `SECRET_FIELDS`. `FACTORY_API_KEY` and `FACTORY_SESSION` (client credentials outside
-  `SECRET_FIELDS`) were unset. The `secrets` table had 0 rows, so no per-agent or per-factory secret
-  was configured; the scan covers environment credentials only. HTTP response payloads were not
+  `SECRET_FIELDS`) were unset. The `secrets` table had 0 rows (the bundle records `secrets_count: 0`),
+  so no per-agent or per-factory secret was configured; the scan covers environment credentials
+  only. The script verifies its `SECRET_FIELDS` mirror against `src/shared/config.ts` and fails if
+  the mirror drifts or the config is absent or unparseable. HTTP response payloads were not
   separately captured; the persisted run events, artifacts (including `artifact.created` audit rows),
   audit rows, and server log were scanned. Occurrences: 0 for each. The
   on-disk artifact directory is absent (all 13 artifacts are inline, max 20,318 bytes; `file_artifacts=0`), so the scan does

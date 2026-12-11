@@ -23,9 +23,9 @@ human approval (or a workflow that does not perform a human-only action) after #
 
 | File | Contents |
 |---|---|
-| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, an absent file-backed artifact, a walked-file count below the DB's file-backed count, a `SECRET_FIELDS` mirror drift, a skipped short secret, or no configured secret. Requires at least one extra file (the changed target files). |
+| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, an absent file-backed artifact, a walked-file count below the DB's file-backed count, a `SECRET_FIELDS` mirror drift or an absent/unparseable config, a skipped short secret, or no configured secret. Requires at least one extra file (the changed target files). |
 | `scan-output.txt` | The output of `scan.py` against the F1a database, server log, and the two changed target files at the PR head. |
-| `run-rows.json` | Redacted `users` (`is_agent`), `factories`, work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit, and run-event rows. No artifact content, no agent transcript, no password hashes, no user emails, no secret values. |
+| `run-rows.json` | Redacted `users` (`is_agent`), `factories`, the `secrets` count, work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit, and run-event rows. No artifact content, no agent transcript, no password hashes, no user emails, no secret values. |
 
 ## Reproduction
 
@@ -56,8 +56,9 @@ database plus the WAL and SHM sidecars. It covers the five secret values that we
 `FACTORY_SECRET_KEY`. `FACTORY_API_KEY` and `FACTORY_SESSION` were unset. The repository's
 `SECRET_FIELDS` list is the broader configured set; the unset fields had no value to leak. The
 script verifies its `SECRET_FIELDS` mirror against `src/shared/config.ts`
-(`secret_fields_config=verified`). The `secrets` table had 0 rows, so no per-agent or per-factory
-secret was configured; the scan covers environment credentials only. The script cross-checks the
+(`secret_fields_config=verified`); an absent or unparseable config fails the scan. The `secrets`
+table had 0 rows, so no per-agent or per-factory secret was configured; the scan covers environment
+credentials only. The script cross-checks the
 walked artifact-file count against the DB's file-backed `path` count and fails on a missing file.
 HTTP response payloads were not separately captured. The retained output records the database, log,
 and target-file paths with SHA-256 and the unset secret names.
@@ -70,6 +71,7 @@ the agent transcript, and secret values are omitted.
 - `users` where `id` is `usr_live162` (`id`, `name`, `is_agent`, `created_at`; email and password
   hash omitted).
 - `factories` where `id` is the `factory_id` of one of those work items.
+- `secrets` count only (`select count(*) from secrets`; no rows are exported).
 - `work_items` where `uid` is one of the two F1a work-item uids.
 - `runs` where `work_item_id` is one of those work items.
 - `artifacts` where `run_id` is one of those runs; `content` is replaced by `length(content)` as

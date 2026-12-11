@@ -20,8 +20,8 @@ The script fails (nonzero exit) when the database, log, or an expected extra
 file is missing, when a file-backed artifact has no file on disk, when the
 walked artifact files do not match the DB's file-backed count, when no secret
 is configured, when a configured secret is too short to scan, when the
-`SECRET_FIELDS` mirror drifts from src/shared/config.ts, or when any scanned
-secret has a nonzero occurrence count.
+`SECRET_FIELDS` mirror drifts from or cannot be verified against
+src/shared/config.ts, or when any scanned secret has a nonzero occurrence count.
 """
 
 import hashlib
@@ -144,6 +144,7 @@ def main() -> int:
             print("secret_fields_config=verified")
     else:
         print("secret_fields_config=absent")
+        ok = False
 
     artifact_dir = os.path.join(os.path.dirname(db_path), "artifacts")
     artifact_files = []
