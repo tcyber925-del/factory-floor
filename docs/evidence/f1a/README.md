@@ -25,7 +25,7 @@ human approval (or a workflow that does not perform a human-only action) after #
 
 | File | Contents |
 |---|---|
-| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, an absent file-backed artifact, a walked-file count below the DB's file-backed count or a DB path missing from the walk, a `SECRET_FIELDS` field-name or env-var mapping drift, an absent/unparseable config, a skipped short secret, or no configured secret. Requires at least one extra file (the changed target files). |
+| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing database/log/extra file, an absent file-backed artifact, a walked-file count below the DB's file-backed count or a DB path missing from the walk, a `SECRET_FIELDS` field-name or env-var mapping drift, an absent/unparseable config, a skipped short secret, or no configured secret. Requires at least one extra file (the reproduction passes the two changed target files; the output records both hashes). |
 | `scan-output.txt` | The output of `scan.py` against the F1a database, server log, and the two changed target files at the PR head. |
 | `run-rows.json` | Redacted `users` (`is_agent`), `factories`, `factory_members`/`team_memberships` (roles), the `secrets` count, work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit (with `actor_user_id`), and run-event rows. No artifact content, no agent transcript, no password hashes, no user emails, no secret values. |
 
@@ -89,4 +89,6 @@ the agent transcript, and secret values are omitted.
 
 The `audit_rows` set includes `work_item.created`/`transitioned`, `spec_review.created`/`resolved`,
 `run.created`/`claimed`/`started`/`finished`, `artifact.created`, `pull_request.opened`, and
-`pull_request.forge_opened`.
+`pull_request.forge_opened`. The negative work item's auto-skip `spec_review.created`/`resolved`
+rows carry `actor_user_id: usr_live162` because `createSpecReview` uses the requester as the audit
+actor (G-14); its `spec_reviews.resolved_by` is `null`.

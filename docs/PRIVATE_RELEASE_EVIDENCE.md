@@ -90,9 +90,11 @@ required shape.
 
 ## PR-04 evidence record
 
-No criterion is claimed Verified. PR-04 has the strongest evidence, but the matrix does not claim
-Verified until a named independent reviewer signs off; its status stays Partial. The record fields
-are filled in here so the reviewer can check them.
+No criterion is claimed Verified. PR-04 has the strongest happy-path evidence, but G-13
+([#164](https://github.com/tcyber925-del/factory-floor/issues/164)) shows the same
+`isAgent`/`actorType` + role check accepts a seeded non-agent fixture (and `canMerge` shares it), so
+the matrix does not claim Verified until a named independent reviewer signs off and #164 lands; its
+status stays Partial. The record fields are filled in here so the reviewer can check them.
 
 | Field | Value |
 |---|---|
@@ -243,7 +245,11 @@ is `openai` while `OPENAI_API_KEY` is unset:
 | Artifacts / branch / commit / PR (IMPLEMENT run) | 0 / none / none / none; the TRIAGE run's 2 `FINDINGS` artifacts are not IMPLEMENT artifacts |
 
 The negative work item's `spec_reviews` row is `APPROVED` with `resolved_by: null`; this is the
-foreman auto-skip for `specApproval: 'never'`, not a human approval.
+foreman auto-skip for `specApproval: 'never'`, not a human approval. The auto-skip's
+`spec_review.created`/`resolved` audit rows carry `actor_user_id: usr_live162` because
+`createSpecReview` uses the requester as the audit actor
+(`src/core/orchestrator/gates.ts:78-93`), not because a human acted; that audit-attribution
+artifact is recorded as G-14.
 
 The failure is visible in the run row and events, no demo fallback or simulated artifact is written,
 and the work item does not advance. This is the **PR-07** unavailable-harness case. It is not a
@@ -259,8 +265,10 @@ PR-03 negative *verification* case: PR-03's failed, missing, or unavailable veri
 - Secret scan: `docs/evidence/f1a/scan.py` was run against the disposable SQLite file (44 tables,
   all text columns, which includes inline artifacts under 256 KiB and thrown-error run events), the
   on-disk artifact directory when it exists (it is absent for this run; all artifacts are inline), the server stdout log (`/tmp/ff-live-162/server.log`, 24,801 bytes),
-  and the two changed target files at the PR head. It reads live SQLite rows, not raw pages, the WAL,
-  or freelist content, so deleted or rolled-back secret text is not covered. The scan covered every
+  and the two changed target files at the PR head. It reads live SQLite rows through the WAL (not raw
+  database pages or freelist content) and hashes the main DB plus the WAL/SHM sidecars, so deleted or
+  rolled-back secret text is not covered. The script is evidence tooling outside CI and is not
+  linted by the repository. The scan covered every
   secret value that was set for this run: `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
   `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY`.
   `src/shared/config.ts` `SECRET_FIELDS` is the full repository set; the unset fields had no value to
@@ -386,7 +394,8 @@ F0 step 7: prioritized gaps, each mapped to a criterion and a phase or a Founder
 | G-10 | The README audit sentence does not mention the documented derived-projection carve-out | Low | PR-01 | `README.md`; `docs/agents/domain-invariants.md` | F4 documentation correction |
 | G-11 | Check-run refresh is on-demand only; no UI, CLI, SDK, OpenAPI, or background-poller path exists | Low | PR-02/PR-03/PR-11 | `src/core/pull-requests.ts`; `src/server/routes/work-items.ts`; repository-wide search | F4 evidence procedure; do not add a poller in this release |
 | G-12 | No external reviewer has signed off on the PR-04 evidence | Medium | PR-04 | This matrix's PR-04 record | F4; assign an independent reviewer |
-| G-13 | A seeded `is_agent=0` fixture that holds a `FACTORY_USER` role satisfies the human-only spec-approval gate; `assertCanApproveSpec`/`canApproveSpec` (and `assertHumanActor` on the gate-question/cancel paths) do not distinguish synthetic/seed users from real humans | High | PR-04 | `src/core/rbac.ts` `assertCanApproveSpec`/`canApproveSpec`, `assertHumanActor`; F1a “Compliance finding” | Fix in [#164](https://github.com/tcyber925-del/factory-floor/issues/164); do not use the F1a approval as human-authority evidence |
+| G-13 | A seeded `is_agent=0` fixture that holds at least a `FACTORY_USER` role satisfies the human-only spec-approval and merge gates; `assertCanApproveSpec`/`canApproveSpec`, `canMerge`, and `assertHumanActor` do not distinguish synthetic/seed users from real humans | High | PR-04 | `src/core/rbac.ts` `assertCanApproveSpec`/`canApproveSpec`, `canMerge`, `assertHumanActor`; F1a “Compliance finding” | Fix in [#164](https://github.com/tcyber925-del/factory-floor/issues/164); do not use the F1a approval as human-authority evidence |
+| G-14 | The foreman auto-skip writes `spec_review.created`/`resolved` audit rows with `actor_user_id` set to the requester, so the audit log reads as a user action when no user acted | Low | PR-04 | `src/core/orchestrator/worker.ts` (`createSpecReview`); `src/core/orchestrator/gates.ts` | Distinguish auto-skip in the audit actor or action |
 
 F1a update (2026-12-11): F1a adds a new run on `3233ceb` but does not close G-07 — the 2026-12-09
 record still lacks its producing SHA. G-03 has an agent-authored operator re-run and a PR-07
@@ -406,7 +415,7 @@ F0 step 8: assess the five gates named by the issue.
 | Isolation | Path traversal, symlinks, `.git` poisoning, worktree escapes, environment allowlist, timeout, abort, and bwrap fail-closed are covered by `tests/unit/live-tools.test.ts`; `bwrap` was absent, so no real sandbox execution | Moderate: strong unit evidence, no host exercise |
 | Tools and context | Fourteen tools, 40-step/15-minute loop, 10-minute command cap, redaction, and artifact limits are covered by `tests/unit/live-tools.test.ts`, `tests/unit/live-redaction.test.ts`, and `tests/unit/worker.test.ts` | Moderate to strong: bounded and tested; F1a adds a live SPEC/IMPLEMENT run |
 | Verification | The browser verifier is demo-only; `VERIFY` is not a default agent. F1a is blocked by [#164](https://github.com/tcyber925-del/factory-floor/issues/164) (synthetic-human bypass) and re-ran the target's own tests at the PR head (agent-authored); it recorded a PR-07 unavailable-harness case, but no PR-03 failed, missing, or unavailable verification case and no independent-party sign-off | **Weakest** |
-| Merge and review | Agent merge/approve rejection is enforced in `src/core/rbac.ts` and tested at unit, API, and E2E level with state-mutation assertions | Strongest |
+| Merge and review | Agent merge/approve rejection is enforced in `src/core/rbac.ts` and tested at unit, API, and E2E level with state-mutation assertions | Strongest on the happy path; G-13 ([#164](https://github.com/tcyber925-del/factory-floor/issues/164)) shows a seeded non-agent fixture can approve and merge, so not Verified |
 
 **Weakest gate: verification.** The repository can prove that the demo verifier refuses to report a
 pass it did not observe, and that an unavailable harness fails a run. F1a adds an operator re-run of
