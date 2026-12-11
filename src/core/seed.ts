@@ -85,6 +85,13 @@ const demoUsers: Array<{
   { id: 'usr_vic', name: 'Vic Owen', email: 'vic@acme.dev', role: 'VIEWER', color: '#059669' },
 ];
 
+/** Canonical demo identities; recovery must never promote these to real. */
+export const demoUserIds: readonly string[] = demoUsers.map((user) => user.id);
+
+export function isDemoUserId(id: string): boolean {
+  return demoUserIds.includes(id);
+}
+
 const demoFactories = [
   {
     id: demoFactoryIds.payments,

@@ -1,17 +1,18 @@
 #!/usr/bin/env tsx
 import { Command } from 'commander';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { hashUserPassword } from '../core/auth';
 import { writeAudit } from '../core/audit';
-import { newId } from '../core/ids';
+import { isPrefixedUlid, newId } from '../core/ids';
 import { parseRole } from '../core/rbac';
+import { isDemoUserId } from '../core/seed';
 import { createDb, type Db } from '../db/client';
 import { migrate } from '../db/migrate';
-import { teamMemberships, teams, users } from '../db/schema';
+import { auditLog, teamMemberships, teams, users } from '../db/schema';
 import { loadConfig } from '../shared/config';
 import type { Role } from '../shared/types';
 
@@ -139,8 +140,10 @@ export interface MarkRealResult {
 
 /**
  * Recovery path for a real human that the demo-email fallback classified as
- * synthetic. It changes provenance only: the password, roles, and memberships
- * are left exactly as they are, and an agent row is refused outright.
+ * synthetic. It only covers the legacy case: a synthetic row whose id is not a
+ * prefixed ULID and that the seed does not own. It changes provenance only: the
+ * password, roles, and memberships are left exactly as they are, and an agent
+ * row is refused outright.
  */
 export function markUserReal(db: Db, emailInput: string): MarkRealResult {
   const email = emailInput.trim().toLowerCase();
@@ -152,19 +155,39 @@ export function markUserReal(db: Db, emailInput: string): MarkRealResult {
     const user = tx.select().from(users).where(eq(users.email, email)).get();
     if (!user) throw new Error(`No user with email ${email}`);
     if (user.isAgent) throw new Error(`Refusing to mark an agent row real: ${email}`);
-
-    const wasSynthetic = user.isSynthetic;
-    if (wasSynthetic) {
-      tx.update(users).set({ isSynthetic: false }).where(eq(users.id, user.id)).run();
+    // An already-real account is a no-op. Do not write the recovery audit row:
+    // the seed treats it as proof that a legacy row was deliberately recovered.
+    if (!user.isSynthetic) {
+      return { userId: user.id, email, wasSynthetic: false };
     }
+    if (isDemoUserId(user.id)) {
+      throw new Error(`Refusing to mark a canonical demo identity real: ${email}`);
+    }
+    if (isPrefixedUlid(user.id, 'usr_')) {
+      throw new Error(`Refusing to mark a non-legacy account real: ${email}`);
+    }
+    const seedOwned = tx
+      .select()
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.action, 'seed.user.created'),
+          eq(auditLog.subjectType, 'user'),
+          eq(auditLog.subjectId, user.id),
+        ),
+      )
+      .get();
+    if (seedOwned) throw new Error(`Refusing to mark a seed-owned user real: ${email}`);
+
+    tx.update(users).set({ isSynthetic: false }).where(eq(users.id, user.id)).run();
     writeAudit(tx, {
       actorUserId: null,
       action: 'operator.user.marked_real',
       subjectType: 'user',
       subjectId: user.id,
-      detail: { email, name: user.name, wasSynthetic },
+      detail: { email, name: user.name, wasSynthetic: true },
     });
-    return { userId: user.id, email, wasSynthetic };
+    return { userId: user.id, email, wasSynthetic: true };
   });
 }
 

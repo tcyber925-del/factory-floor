@@ -34,7 +34,7 @@ export async function main(argv: string[]): Promise<number> {
     console.log(
       result.wasSynthetic
         ? `Marked ${result.email} (${result.userId}) real.`
-        : `${result.email} (${result.userId}) was already real; provenance audit row written.`,
+        : `${result.email} (${result.userId}) was already real; no change.`,
     );
     return 0;
   } finally {

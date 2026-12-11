@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { markUserReal, provisionOperator, readPassword } from '../../src/cli/operator';
 import { resolveFactoryAccess } from '../../src/core/access';
+import { newId } from '../../src/core/ids';
 import { createSpecReview } from '../../src/core/orchestrator/gates';
 import { demoTeamId, seed } from '../../src/core/seed';
 import { createWorkItem, transitionWorkItem } from '../../src/core/work-items';
@@ -198,10 +199,10 @@ describe('operator provisioning', () => {
     expect(created.statusCode).toBe(201);
     const factoryUid = (created.json().factory as { uid: string }).uid;
     const factory = ctx.db.select().from(factories).where(eq(factories.uid, factoryUid)).get();
-    expect(factory).toBeTruthy();
+    if (!factory) throw new Error('created factory not found');
 
     const item = createWorkItem(ctx.db, {
-      factoryId: factory!.id,
+      factoryId: factory.id,
       requesterUserId: result.userId,
       title: 'No-seed spec approval',
       prompt: 'Approve this spec to prove the live gate on a fresh database.',
@@ -388,6 +389,83 @@ describe('operator recovery', () => {
       .where(eq(auditLog.action, 'seed.user.marked_synthetic'))
       .all();
     expect(marked.some((row) => row.subjectId === 'usr_legacy_lin')).toBe(false);
+  });
+
+  it('refuses a canonical demo identity', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    insertUser(ctx, { id: 'usr_ada', email: 'ada@acme.dev', isSynthetic: true });
+
+    expect(() => markUserReal(ctx.db, 'ada@acme.dev')).toThrow(/canonical demo identity/);
+    const user = ctx.db.select().from(users).where(eq(users.id, 'usr_ada')).get();
+    expect(user?.isSynthetic).toBe(true);
+    expect(
+      ctx.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, 'operator.user.marked_real'))
+        .all(),
+    ).toHaveLength(0);
+  });
+
+  it('refuses a row the seed owns', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    insertUser(ctx, { id: 'usr_legacy_seeded', email: 'seeded@acme.dev', isSynthetic: true });
+    ctx.db
+      .insert(auditLog)
+      .values({
+        id: newId.audit(),
+        actorUserId: null,
+        action: 'seed.user.created',
+        subjectType: 'user',
+        subjectId: 'usr_legacy_seeded',
+        detail: '{}',
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+
+    expect(() => markUserReal(ctx.db, 'seeded@acme.dev')).toThrow(/seed-owned/);
+    const user = ctx.db
+      .select()
+      .from(users)
+      .where(eq(users.id, 'usr_legacy_seeded'))
+      .get();
+    expect(user?.isSynthetic).toBe(true);
+    expect(
+      ctx.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, 'operator.user.marked_real'))
+        .all(),
+    ).toHaveLength(0);
+  });
+
+  it('refuses a non-legacy prefixed-ULID row', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    insertUser(ctx, { id: newId.user(), email: 'ulid@example.com', isSynthetic: true });
+
+    expect(() => markUserReal(ctx.db, 'ulid@example.com')).toThrow(/non-legacy account/);
+  });
+
+  it('is a no-op for an already-real account and writes no audit row', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    insertUser(ctx, { id: 'usr_legacy_real', email: 'real@example.com', isSynthetic: false });
+
+    const result = markUserReal(ctx.db, 'real@example.com');
+    expect(result.wasSynthetic).toBe(false);
+    const user = ctx.db.select().from(users).where(eq(users.id, 'usr_legacy_real')).get();
+    expect(user?.isSynthetic).toBe(false);
+    expect(user?.passwordHash).toBe('legacy-hash');
+    expect(
+      ctx.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, 'operator.user.marked_real'))
+        .all(),
+    ).toHaveLength(0);
   });
 
   it('refuses an agent row and mutates nothing', async () => {
