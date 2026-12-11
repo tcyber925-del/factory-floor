@@ -18,13 +18,13 @@ table had 0 rows.
 
 The script fails (nonzero exit) when the database, log, or an expected extra
 file is missing, when the DB has no rows, no scanned tables, or lacks
-`audit_log`/`run_events`/`artifacts`, when `EXPECT_DB_SHA256` is set and the
-main DB hash differs, when a DB file-backed artifact path is missing from disk
-or from the walked artifact files, when the walked count is below the DB's
-file-backed count, when no secret is configured, when a configured secret is
-too short to scan, when the `SECRET_FIELDS` field names or their env-var
-mapping drift from src/shared/config.ts, or when any scanned secret has a
-nonzero occurrence count.
+`audit_log`/`run_events`/`artifacts`, when `EXPECT_DB_SHA256`/`EXPECT_WAL_SHA256`/
+`EXPECT_SHM_SHA256` is set and the corresponding DB/WAL/SHM hash differs, when a
+DB file-backed artifact path is missing from disk or from the walked artifact
+files, when the walked count is below the DB's file-backed count, when no secret
+is configured, when a configured secret is too short to scan, when the
+`SECRET_FIELDS` field names or their env-var mapping drift from
+src/shared/config.ts, or when any scanned secret has a nonzero occurrence count.
 """
 
 import hashlib
@@ -184,21 +184,28 @@ def main() -> int:
     total_rows = 0
     file_paths = []
     if os.path.isfile(db_path):
-        db_sha = file_sha256(db_path)
+        hashes = {}
         for suffix in ("", "-wal", "-shm"):
             path = db_path + suffix
             if os.path.exists(path):
+                hashes[suffix] = file_sha256(path)
                 label = "db" if suffix == "" else "db_sidecar"
-                print(f"{label}={path} sha256={file_sha256(path)} bytes={os.path.getsize(path)}")
-        expected = os.environ.get("EXPECT_DB_SHA256")
-        if expected:
-            if expected != db_sha:
-                print(f"db_sha256_mismatch=expected:{expected} actual:{db_sha}")
-                ok = False
-            else:
-                print("db_sha256_pinned")
-        else:
-            print("db_sha256_unpinned")
+                print(f"{label}={path} sha256={hashes[suffix]} bytes={os.path.getsize(path)}")
+        for suffix, env_name in (
+            ("", "EXPECT_DB_SHA256"),
+            ("-wal", "EXPECT_WAL_SHA256"),
+            ("-shm", "EXPECT_SHM_SHA256"),
+        ):
+            expected = os.environ.get(env_name)
+            if expected:
+                actual = hashes.get(suffix)
+                if actual != expected:
+                    print(f"{env_name.lower()}_mismatch=expected:{expected} actual:{actual}")
+                    ok = False
+                else:
+                    print(f"{env_name.lower()}_pinned")
+            elif suffix == "":
+                print("db_sha256_unpinned")
         db = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
         try:
             tables = [row[0] for row in db.execute("select name from sqlite_master where type='table'")]
