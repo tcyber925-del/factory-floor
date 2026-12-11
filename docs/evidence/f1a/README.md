@@ -10,18 +10,18 @@ The live run's SPEC approval was issued by the agent operator through a seeded H
 `AGENTS.md` and the private-release spec forbid. The bypass is in `assertHumanActor`
 (`src/core/rbac.ts`), which checks only `isAgent`/`actorType`, so a seeded `is_agent=0` fixture
 satisfies the human gate; the whole `SPEC approved → IMPLEMENT → REVIEW` lifecycle was enabled by
-it. A separate code/test issue (G-13) must prevent synthetic/seed users from satisfying human gates.
-The run is therefore **non-compliant as end-to-end human-review evidence**: the approval step is
-discounted, and the run does not advance PR-02 or PR-04. It remains valid evidence for the live
-`openhands` harness, the forge/PR handoff, the operator re-run, and the PR-07 unavailable-harness
-failure. A compliant run needs a real human approval or a workflow that does not perform a
-human-only action.
+it. **F1a is blocked by [#164](https://github.com/tcyber925-del/factory-floor/issues/164), which
+tracks the code/test fix; this docs-only PR does not fix it.** The run is retained only as an
+attempt, not as F1 pass evidence: the approval step is discounted, and the run does not advance
+PR-02 or PR-04. The live `openhands` harness, the forge/PR handoff, the operator re-run, and the
+PR-07 failure are useful observations, but they do not make F1 pass. A compliant run needs a real
+human approval (or a workflow that does not perform a human-only action) after #164.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts only. Exits nonzero on a hit. |
+| `scan.py` | The secret-scan procedure. Reads secret values from the environment and prints counts and file hashes only. Exits nonzero on a hit, a missing surface, or no configured secret. |
 | `scan-output.txt` | The output of `scan.py` against the F1a database, server log, and the two changed target files at the PR head. |
 | `run-rows.json` | Redacted work-item, run, artifact-metadata (with `run_id`/`work_item_id`), spec-review, pull-request, audit, and run-event rows. No artifact content, no agent transcript, no secret values. |
 
@@ -50,4 +50,5 @@ text is not covered. It covers the five secret values that were set for the run:
 `OPENHANDS_API_KEY`, `GITHUB_TOKEN`, `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, and
 `FACTORY_SECRET_KEY`. `FACTORY_API_KEY` and `FACTORY_SESSION` were unset. The repository's
 `SECRET_FIELDS` list is the broader configured set; the unset fields had no value to leak. HTTP
-response payloads were not separately captured.
+response payloads were not separately captured. The retained output records the database, log, and
+target-file paths with SHA-256 and the unset secret names.
