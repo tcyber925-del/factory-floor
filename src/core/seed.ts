@@ -9,6 +9,7 @@ import {
   agentMcpServers,
   agents,
   artifacts,
+  auditLog,
   benchmarkRuns,
   benchmarkTasks,
   benchmarkTrials,
@@ -45,7 +46,7 @@ import {
   readDefinitionDir,
   writeDefinitionMirror,
 } from './definitions';
-import { newId, uuid } from './ids';
+import { isPrefixedUlid, newId, uuid } from './ids';
 import { seedRuns } from './seed-runs';
 
 export const demoTeamId = 'team_demo';
@@ -462,7 +463,39 @@ function ensureTeam(tx: SeedTx, timestamp: string): string {
  */
 function ensureUser(tx: SeedTx, user: (typeof demoUsers)[number], timestamp: string): string {
   const byEmail = tx.select().from(users).where(eq(users.email, user.email)).get();
-  if (byEmail) return byEmail.id;
+  if (byEmail) {
+    // A row seeded before migration 0012 may still look real. Only mark a row
+    // the seed can prove it owns: a canonical demo id, a `seed.user.created`
+    // audit row, or a demo-email row whose id is a legacy non-ULID fixture.
+    // A real operator may legitimately use a demo address; their 30-character
+    // `usr_` ULID keeps the row real.
+    const canonical = demoUsers.some((demo) => demo.id === byEmail.id);
+    const audited = Boolean(
+      tx
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.action, 'seed.user.created'),
+            eq(auditLog.subjectType, 'user'),
+            eq(auditLog.subjectId, byEmail.id),
+          ),
+        )
+        .get(),
+    );
+    const legacyFixture = !isPrefixedUlid(byEmail.id, 'usr_');
+    if (!byEmail.isSynthetic && (canonical || audited || legacyFixture)) {
+      tx.update(users).set({ isSynthetic: true }).where(eq(users.id, byEmail.id)).run();
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'seed.user.marked_synthetic',
+        subjectType: 'user',
+        subjectId: byEmail.id,
+        detail: { name: byEmail.name, email: byEmail.email },
+      });
+    }
+    return byEmail.id;
+  }
 
   const byId = tx.select().from(users).where(eq(users.id, user.id)).get();
   if (byId) {
@@ -480,6 +513,7 @@ function ensureUser(tx: SeedTx, user: (typeof demoUsers)[number], timestamp: str
       passwordHash: hashUserPassword('factory'),
       avatarColor: user.color,
       isAgent: false,
+      isSynthetic: true,
       createdAt: timestamp,
     })
     .run();

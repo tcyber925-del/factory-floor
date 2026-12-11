@@ -30,6 +30,22 @@ to loopback by default; set `HOST=0.0.0.0` to expose it beyond this machine.
 Demo mode generates `data/demo-session-secret` and `data/demo-factory-secret` on first start. Set
 `SESSION_SECRET` and `FACTORY_SECRET_KEY` to use explicit values; non-demo mode requires both.
 
+### Live mode needs a real operator
+
+`LIVE_MODE=true` rejects seeded demo users at every human gate, even when `DEMO_MODE=true`. Create
+a real (`is_synthetic=0`) human before a live run:
+
+```bash
+npm run operator:create -- --email operator@example.com --name "Live Operator" --role ADMIN
+```
+
+The password comes from `OPERATOR_PASSWORD` or piped stdin; there is no interactive prompt, so it
+is never echoed. `--team <slug>` selects a team and creates it when missing. When omitted, the
+command joins `acme` if it exists, otherwise the only existing team, otherwise it creates
+`default`. It adds one team membership; adding an existing operator to a second team is not
+supported by this command. See
+[`docs/agents/commands.md`](docs/agents/commands.md#provision-a-real-operator).
+
 ### Build and run
 
 ```bash

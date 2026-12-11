@@ -76,6 +76,7 @@ export default function FactoryBenchmark() {
   }
 
   const canEdit = atLeast(factory.data?.role ?? 'VIEWER', 'FACTORY_USER');
+  const canCancelRun = detail.data?.capabilities?.cancelRun ?? false;
   const benchmark = detail.data?.benchmark;
   const tasks = detail.data?.tasks ?? [];
   const launchError = launch.error instanceof ApiError ? launch.error.message : null;
@@ -178,7 +179,7 @@ export default function FactoryBenchmark() {
                         >
                           <Play size={12} aria-hidden="true" /> View results
                         </Button>
-                        {canEdit && (run.status === 'QUEUED' || run.status === 'RUNNING') && (
+                        {canCancelRun && (run.status === 'QUEUED' || run.status === 'RUNNING') && (
                           <Button
                             size="sm"
                             variant="danger"

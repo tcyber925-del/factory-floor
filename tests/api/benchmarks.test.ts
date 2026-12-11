@@ -15,7 +15,7 @@ import {
   selfImprovementProposals,
   workItems,
 } from '../../src/db/schema';
-import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+import { closeApp, loginAs, loginAsRealHuman, makeApp, type TestContext } from './helpers';
 
 const FACTORY_UID = 'demo-payments';
 const apps: TestContext[] = [];
@@ -158,6 +158,32 @@ describe('benchmark API', () => {
     const response = await ctx.app.inject({ method: 'GET', url: benchUrl() });
     expect(response.statusCode).toBe(401);
     expect(response.json().error.code).toBe('authentication_required');
+  });
+
+  it('reports cancel capability only when the human gate would allow it', async () => {
+    const demo = await makeApp();
+    apps.push(demo);
+    const demoCookie = await loginAs(demo.app, 'ada@acme.dev');
+    const demoSuite = await createSuiteApi(demo, demoCookie);
+    const demoDetail = await demo.app.inject({
+      method: 'GET',
+      url: benchUrl(`/${demoSuite.uid}`),
+      headers: { cookie: demoCookie },
+    });
+    expect(demoDetail.statusCode).toBe(200);
+    expect(demoDetail.json().capabilities).toEqual({ cancelRun: true });
+
+    const live = await makeApp({ demoMode: false, liveMode: true });
+    apps.push(live);
+    const liveCookie = await loginAs(live.app, 'ada@acme.dev');
+    const liveSuite = await createSuiteApi(live, liveCookie);
+    const liveDetail = await live.app.inject({
+      method: 'GET',
+      url: benchUrl(`/${liveSuite.uid}`),
+      headers: { cookie: liveCookie },
+    });
+    expect(liveDetail.statusCode).toBe(200);
+    expect(liveDetail.json().capabilities).toEqual({ cancelRun: false });
   });
 
   it('returns 404 for an unknown factory', async () => {
@@ -363,7 +389,7 @@ describe('benchmark API', () => {
   it('cancels pending trials and preserves a finished trial and its score', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const scorer = await createScorerApi(ctx, cookie);
     const suite = await createSuiteApi(ctx, cookie, {
       tasks: [
@@ -615,7 +641,7 @@ describe('benchmark API', () => {
   it('refuses to cancel a benchmark run that already finished', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const suite = await createSuiteApi(ctx, cookie);
 
     const launched = await launchApi(ctx, cookie, suite.uid, {
@@ -745,7 +771,7 @@ describe('benchmark API', () => {
   it('keeps an in-flight trial cost when a benchmark run is cancelled', async () => {
     const ctx = await makeApp();
     apps.push(ctx);
-    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const suite = await createSuiteApi(ctx, cookie, {
       tasks: [
         { name: 'Refund bug', prompt: 'Fix the refund rounding bug.' },

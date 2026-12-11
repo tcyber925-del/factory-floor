@@ -30,6 +30,21 @@ inherits its owner's roles, so a role check alone would let an agent act for a h
 type check is what actually enforces the rule. Answering gate questions and cancelling items are
 likewise human decisions.
 
+A **synthetic** identity — a seeded, demo, or test user — is not a real person. Provenance
+lives in `users.is_synthetic`, mapped to `AuthUser.isSynthetic`. In live mode
+(`LIVE_MODE=true`), `src/core/rbac.ts` rejects it in `canMerge`, `canApproveSpec`, and
+`assertHumanActor`, so it cannot satisfy a human-only gate — even when `DEMO_MODE=true`. Only
+non-live demo mode (`DEMO_MODE=true` **and** `LIVE_MODE=false`) allows it, and the server passes
+that decision explicitly as `allowSynthetic: allowsSyntheticActors(config)`. The helper is the
+single place that keys the exception off both flags; no route may pass `config.demoMode`
+directly. Agent identities are rejected in every mode.
+
+A live deployment needs a real human operator, because a fresh live database has no users and
+an upgraded demo database has only synthetic ones. `npm run operator:create` inserts an
+`is_synthetic=0` user with a team membership and audit rows; see
+[commands.md](commands.md#provision-a-real-operator). Never infer the mode or the provenance
+from a display name, an email pattern, or a role.
+
 ## Audit log
 
 Every mutation writes an `audit_log` row **in the same transaction**, via `writeAudit(tx, …)`
@@ -46,6 +61,27 @@ Known exceptions, all deliberate and all verified in source:
 
 The pattern: a low-level primitive may skip auditing when its caller audits. If you add a new
 mutating primitive, either audit it or document which audited caller owns the row.
+
+Migration backfills that change authorization state are not exempt: they write their own
+`audit_log` rows inside the migration transaction. `0012_v1_users_is_synthetic.sql` records one
+`migration.0012.user.synthetic` row per user it marks synthetic, and the seed records
+`seed.user.marked_synthetic` when it upgrades an existing demo row.
+
+The `0012` upgrade uses an **ID-format carve-out**, not email-only inference. It marks the
+canonical demo IDs (`usr_ada`, `usr_lin`, `usr_sam`, `usr_vic`), the users named by
+`seed.user.created` audit rows, and legacy demo-email rows whose id is not a 30-character `usr_`
+ULID. Operator-created ids are 30-character `usr_` ULIDs, so a real operator who uses a demo
+address stays real. SQL cannot run the ULID regex, so the migration approximates the check with
+`length(id) != 30`; `ensureUser` uses `isPrefixedUlid(id, 'usr_')` on the next demo seed. A legacy
+non-ULID fixture is marked synthetic and audited `seed.user.marked_synthetic`.
+
+One deliberate carve-out in `0012` keeps the general audit rule intact:
+
+- **Deterministic migration audit IDs.** The backfill writes
+  `aud_mig0012_<user-id>` rather than a prefixed ULID because SQL cannot generate a ULID. The
+  stable ID names the migration and makes a replay traceable; it is the documented exception to
+  the `newId.audit()` format. `docs/agents/typescript-and-conventions.md` also records it beside
+  the ULID rule.
 
 ### Derived projections are exempt (decided: ENG-135)
 

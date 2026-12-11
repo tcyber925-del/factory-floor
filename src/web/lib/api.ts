@@ -62,7 +62,15 @@ export interface User {
   email: string;
   isAgent: boolean;
   actorType: 'USER' | 'AGENT';
+  isSynthetic: boolean;
   roles: string[];
+}
+
+export interface GateCapabilities {
+  approveSpec: boolean;
+  merge: boolean;
+  answer: boolean;
+  cancel: boolean;
 }
 
 export interface Factory {
@@ -351,9 +359,12 @@ export function getBenchmarks(uid: string) {
 }
 
 export function getBenchmark(uid: string, benchmarkUid: string) {
-  return api<{ benchmark: BenchmarkSummary; tasks: BenchmarkTask[]; runs: BenchmarkRun[] }>(
-    `/api/app/factories/${uid}/benchmarks/${benchmarkUid}`,
-  );
+  return api<{
+    benchmark: BenchmarkSummary;
+    tasks: BenchmarkTask[];
+    runs: BenchmarkRun[];
+    capabilities?: { cancelRun: boolean };
+  }>(`/api/app/factories/${uid}/benchmarks/${benchmarkUid}`);
 }
 
 export function getBenchmarkResults(uid: string, benchmarkUid: string, runUid: string) {

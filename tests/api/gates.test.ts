@@ -8,7 +8,7 @@ import { createWorkItem, transitionWorkItem } from '../../src/core/work-items';
 import { enqueueRun, finishRun } from '../../src/core/runs';
 import { createSpecReview, createQuestion } from '../../src/core/orchestrator/gates';
 import { openLocalPr, updatePrStatus } from '../../src/core/pull-requests';
-import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+import { closeApp, loginAs, loginAsRealHuman, makeApp, type TestContext } from './helpers';
 
 const PAYMENTS = 'fac_demo_payments';
 
@@ -129,6 +129,278 @@ describe('agent prohibition on human gates', () => {
   });
 });
 
+describe('demo mode lets seeded identities use the human gates', () => {
+  it('reports working capabilities to a seeded demo user', async () => {
+    const item = makeItem('Demo capabilities');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${item.uid}`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().capabilities).toEqual({
+      approveSpec: true,
+      merge: true,
+      answer: true,
+      cancel: true,
+    });
+  });
+
+  it('approves a spec as a seeded demo user', async () => {
+    const item = itemAwaitingSpecApproval();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/approve-spec`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(workItemRow(item.id).stage).toBe('IMPLEMENT');
+  });
+
+  it('merges a pull request as a seeded demo user', async () => {
+    const item = makeItem('Demo merge');
+    for (const stage of ['SPEC', 'IMPLEMENT', 'REVIEW'] as const) {
+      transitionWorkItem(ctx.db, ctx.events, {
+        workItemId: item.id,
+        actorUserId: null,
+        toStage: stage,
+        reason: stage,
+      });
+    }
+    const repoDir = repoDirOf();
+    const branch = 'factory/demo-merge';
+    execFileSync('git', ['checkout', '-b', branch], { cwd: repoDir });
+    execFileSync('sh', ['-c', 'echo change >> README.md'], { cwd: repoDir });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-am', 'change'], {
+      cwd: repoDir,
+    });
+    execFileSync('git', ['checkout', 'main'], { cwd: repoDir });
+
+    const pr = openLocalPr(ctx.db, ctx.events, {
+      factoryId: PAYMENTS,
+      workItemId: item.id,
+      runId: null,
+      repositoryId: repoId(),
+      title: 'Demo merge',
+      branch,
+      baseBranch: 'main',
+      authorType: 'AGENT',
+    });
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/merge`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(ctx.db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()?.status).toBe(
+      'MERGED',
+    );
+  });
+
+  it('answers a gate question as a seeded demo user', async () => {
+    const item = makeItem('Demo answer');
+    transitionWorkItem(ctx.db, ctx.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'SPEC',
+      reason: 'triage done',
+    });
+    createQuestion(ctx.db, {
+      workItemId: item.id,
+      runId: null,
+      agentId: null,
+      question: 'Which region?',
+    });
+    transitionWorkItem(ctx.db, ctx.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toCheckpoint: 'QUESTION',
+      reason: 'awaiting an answer',
+    });
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/answer`,
+      headers: { cookie },
+      payload: { answer: 'eu-west-1' },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it('cancels a work item as a seeded demo user', async () => {
+    const item = makeItem('Demo cancel');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(workItemRow(item.id).stage).toBe('CANCELLED');
+  });
+});
+
+describe('synthetic identity prohibition on human gates in live mode', () => {
+  beforeEach(async () => {
+    await closeApp(ctx);
+    ctx = await makeApp({ demoMode: false, liveMode: true });
+  });
+
+  it('rejects a seeded user approving a spec, and mutates nothing', async () => {
+    const item = itemAwaitingSpecApproval();
+    const before = workItemRow(item.id);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/approve-spec`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(403);
+    const after = workItemRow(item.id);
+    expect(after.stage).toBe(before.stage);
+    expect(after.checkpoint).toBe(before.checkpoint);
+    const reviews = ctx.db.select().from(specReviews).where(eq(specReviews.workItemId, item.id)).all();
+    expect(reviews.every((review) => review.status === 'PENDING')).toBe(true);
+  });
+
+  it('rejects a seeded user merging a pull request, and mutates nothing', async () => {
+    const item = makeItem('Synthetic merge');
+    const pr = openLocalPr(ctx.db, ctx.events, {
+      factoryId: PAYMENTS,
+      workItemId: item.id,
+      runId: null,
+      repositoryId: repoId(),
+      title: 'Synthetic merge',
+      branch: 'factory/abc-synthetic-merge',
+      baseBranch: 'main',
+    });
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/merge`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(403);
+    const row = ctx.db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()!;
+    expect(row.status).toBe('DRAFT');
+  });
+
+  it('rejects a seeded user answering a gate question', async () => {
+    const item = makeItem('Synthetic answer');
+    transitionWorkItem(ctx.db, ctx.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'SPEC',
+      reason: 'triage done',
+    });
+    const question = createQuestion(ctx.db, {
+      workItemId: item.id,
+      runId: null,
+      agentId: null,
+      question: 'Which region?',
+    });
+    transitionWorkItem(ctx.db, ctx.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toCheckpoint: 'QUESTION',
+      reason: 'awaiting an answer',
+    });
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/answer`,
+      headers: { cookie },
+      payload: { answer: 'eu-west-1' },
+    });
+    expect(response.statusCode).toBe(403);
+    const row = ctx.sqlite
+      .prepare('select status, answer from questions where id=?')
+      .get(question.id) as { status: string; answer: string | null };
+    expect(row.status).toBe('PENDING');
+    expect(row.answer).toBeNull();
+  });
+
+  it('reports no gate capabilities to a seeded user in live mode', async () => {
+    const item = makeItem('Live capabilities');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${item.uid}`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().capabilities).toEqual({
+      approveSpec: false,
+      merge: false,
+      answer: false,
+      cancel: false,
+    });
+  });
+
+  it('allows a real human to approve a spec in live mode', async () => {
+    const item = itemAwaitingSpecApproval();
+    const cookie = await loginAsRealHuman(ctx);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/approve-spec`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(workItemRow(item.id).stage).toBe('IMPLEMENT');
+  });
+});
+
+describe('demo mode does not weaken gates when live execution is enabled', () => {
+  beforeEach(async () => {
+    await closeApp(ctx);
+    ctx = await makeApp({ demoMode: true, liveMode: true });
+  });
+
+  it('rejects a seeded user approving a spec and reports no capabilities', async () => {
+    const item = itemAwaitingSpecApproval();
+    const before = workItemRow(item.id);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+
+    const detail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${item.uid}`,
+      headers: { cookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().capabilities).toEqual({
+      approveSpec: false,
+      merge: false,
+      answer: false,
+      cancel: false,
+    });
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/approve-spec`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(403);
+    const after = workItemRow(item.id);
+    expect(after.stage).toBe(before.stage);
+    expect(after.checkpoint).toBe(before.checkpoint);
+  });
+
+  it('rejects a seeded user cancelling a work item', async () => {
+    const item = makeItem('Demo plus live cancel');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(workItemRow(item.id).stage).toBe('TRIAGE');
+  });
+});
+
 describe('agent prohibition covers every human gate', () => {
   it('rejects an agent key answering a gate question', async () => {
     const item = makeItem('Needs an answer');
@@ -190,7 +462,7 @@ describe('gate routes refuse before mutating', () => {
       title: 'already running',
       prompt: 'p',
     });
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/approve-spec`,
@@ -234,7 +506,7 @@ function repoId(): string {
 describe('spec approval gate', () => {
   it('approves the spec, clears the checkpoint, and advances to IMPLEMENT', async () => {
     const item = itemAwaitingSpecApproval();
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/approve-spec`,
@@ -253,7 +525,7 @@ describe('spec approval gate', () => {
 
   it('requesting changes returns the item to SPEC and re-queues a spec run', async () => {
     const item = itemAwaitingSpecApproval();
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/request-spec-changes`,
@@ -272,7 +544,7 @@ describe('spec approval gate', () => {
 
   it('forbids a viewer from approving a spec', async () => {
     const item = itemAwaitingSpecApproval();
-    const cookie = await loginAs(ctx.app, 'vic@acme.dev');
+    const cookie = await loginAsRealHuman(ctx, { role: 'VIEWER' });
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/approve-spec`,
@@ -304,7 +576,7 @@ describe('question gate', () => {
       toCheckpoint: 'QUESTION',
       reason: 'awaiting an answer',
     });
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/answer`,
@@ -364,7 +636,7 @@ describe('merge gate', () => {
       baseBranch: 'main',
       authorType: 'AGENT',
     });
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/merge`,
@@ -415,7 +687,7 @@ describe('merge gate', () => {
       authorType: 'AGENT',
     });
     updatePrStatus(ctx.db, ctx.events, pr.id, 'OPEN');
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     // A merge commit needs a message. `GIT_MERGE_AUTOEDIT=yes` is a common
     // global setting, and with it git opens an editor unless told not to. A
     // server has no editor, so the merge must not depend on one.
@@ -489,7 +761,7 @@ describe('merge gate', () => {
       authorType: 'AGENT',
     });
     updatePrStatus(ctx.db, ctx.events, pr.id, 'OPEN');
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/merge`,
@@ -537,7 +809,7 @@ describe('merge gate', () => {
     // that is an environment problem, and calling it a conflict would tell the
     // reviewer to resolve a conflict that does not exist.
     rmSync(repoDir, { recursive: true, force: true });
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/merge`,
@@ -585,7 +857,7 @@ describe('merge gate', () => {
     });
     updatePrStatus(ctx.db, ctx.events, pr.id, 'OPEN');
 
-    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const cookie = await loginAsRealHuman(ctx);
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/merge`,
@@ -602,7 +874,7 @@ describe('merge gate', () => {
 
   it('forbids a viewer from merging', async () => {
     const item = makeItem('Viewer merge');
-    const cookie = await loginAs(ctx.app, 'vic@acme.dev');
+    const cookie = await loginAsRealHuman(ctx, { role: 'VIEWER' });
     const response = await ctx.app.inject({
       method: 'POST',
       url: `/api/app/work-items/${item.uid}/merge`,

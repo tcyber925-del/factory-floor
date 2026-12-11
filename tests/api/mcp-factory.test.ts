@@ -84,6 +84,7 @@ function insertSoloFactory(ctx: TestContext): string {
       email: 'solo@example.com',
       passwordHash: 'unused',
       avatarColor: '#000000',
+      isSynthetic: true,
       createdAt: now,
     })
     .run();

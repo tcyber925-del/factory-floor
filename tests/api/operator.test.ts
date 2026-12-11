@@ -1,0 +1,271 @@
+import { eq } from 'drizzle-orm';
+import { afterEach, describe, expect, it } from 'vitest';
+import { provisionOperator } from '../../src/cli/operator';
+import { resolveFactoryAccess } from '../../src/core/access';
+import { demoTeamId, seed } from '../../src/core/seed';
+import { createWorkItem } from '../../src/core/work-items';
+import { auditLog, factories, teamMemberships, teams, users, workItems } from '../../src/db/schema';
+import { closeApp, loginAs, makeApp, type TestContext } from './helpers';
+
+const apps: TestContext[] = [];
+
+afterEach(async () => {
+  while (apps.length) {
+    const ctx = apps.pop();
+    if (ctx) await closeApp(ctx);
+  }
+});
+
+describe('operator provisioning', () => {
+  it('creates a real operator that passes a live-mode human gate', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true });
+    apps.push(ctx);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'Operator@Example.com',
+      name: 'Live Operator',
+      role: 'ADMIN',
+      teamSlug: 'acme',
+      password: 'correct horse battery staple',
+    });
+
+    const user = ctx.db.select().from(users).where(eq(users.id, result.userId)).get();
+    expect(user?.email).toBe('operator@example.com');
+    expect(user?.isSynthetic).toBe(false);
+    expect(user?.isAgent).toBe(false);
+    const membership = ctx.db
+      .select()
+      .from(teamMemberships)
+      .where(eq(teamMemberships.userId, result.userId))
+      .get();
+    expect(membership?.role).toBe('ADMIN');
+    const actions = ctx.db.select().from(auditLog).all().map((row) => row.action);
+    expect(actions).toContain('operator.user.created');
+    const membershipAudit = ctx.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'operator.team_membership.created'))
+      .get();
+    expect(membershipAudit?.subjectId).toBe(`${demoTeamId}:${result.userId}`);
+    expect(JSON.parse(membershipAudit?.detail ?? '{}')).toMatchObject({
+      teamId: demoTeamId,
+      teamSlug: 'acme',
+      userId: result.userId,
+      role: 'ADMIN',
+    });
+
+    const cookie = await loginAs(
+      ctx.app,
+      'operator@example.com',
+      'correct horse battery staple',
+    );
+    const item = createWorkItem(ctx.db, {
+      factoryId: 'fac_demo_payments',
+      requesterUserId: 'usr_sam',
+      title: 'Operator cancels',
+      prompt: 'Cancel this item to prove the live human gate.',
+    });
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const after = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get();
+    expect(after?.stage).toBe('CANCELLED');
+  });
+
+  it('joins the demo team when --team is omitted so the operator sees demo factories', async () => {
+    const ctx = await makeApp();
+    apps.push(ctx);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'default-team@example.com',
+      name: 'Default Team',
+      role: 'ADMIN',
+      password: 'correct horse battery staple',
+    });
+
+    expect(result.teamSlug).toBe('acme');
+    expect(result.teamId).toBe(demoTeamId);
+    expect(result.teamCreated).toBe(false);
+    const membership = ctx.db
+      .select()
+      .from(teamMemberships)
+      .where(eq(teamMemberships.userId, result.userId))
+      .get();
+    expect(membership?.teamId).toBe(demoTeamId);
+
+    const cookie = await loginAs(
+      ctx.app,
+      'default-team@example.com',
+      'correct horse battery staple',
+    );
+    const factories = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/app/factories',
+      headers: { cookie },
+    });
+    expect(factories.statusCode).toBe(200);
+    const visible = factories.json().factories as Array<{ uid: string }>;
+    expect(visible.map((factory) => factory.uid)).toContain('demo-payments');
+  });
+
+  it('bootstraps a genuinely fresh live database with a default team', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    expect(ctx.db.select().from(teams).all()).toHaveLength(0);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'fresh@example.com',
+      name: 'Fresh Operator',
+      role: 'ADMIN',
+      password: 'correct horse battery staple',
+    });
+    expect(result.teamSlug).toBe('default');
+    expect(result.teamCreated).toBe(true);
+
+    const cookie = await loginAs(ctx.app, 'fresh@example.com', 'correct horse battery staple');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories',
+      headers: { cookie },
+      payload: { name: 'Fresh Factory' },
+    });
+    expect(created.statusCode).toBe(201);
+    const factory = created.json().factory as { uid: string };
+    expect(resolveFactoryAccess(ctx.db, result.userId, factory.uid)?.role).toBe('ADMIN');
+  });
+
+  it('runs a live gate on a no-seed database with a manually created factory', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'gate@example.com',
+      name: 'Gate Operator',
+      role: 'ADMIN',
+      password: 'correct horse battery staple',
+    });
+    const cookie = await loginAs(ctx.app, 'gate@example.com', 'correct horse battery staple');
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories',
+      headers: { cookie },
+      payload: { name: 'No Seed Factory' },
+    });
+    expect(created.statusCode).toBe(201);
+    const factoryUid = (created.json().factory as { uid: string }).uid;
+    const factory = ctx.db.select().from(factories).where(eq(factories.uid, factoryUid)).get();
+    expect(factory).toBeTruthy();
+
+    const item = createWorkItem(ctx.db, {
+      factoryId: factory!.id,
+      requesterUserId: result.userId,
+      title: 'No-seed cancel',
+      prompt: 'Cancel this item to prove the live gate on a fresh database.',
+    });
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const after = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get();
+    expect(after?.stage).toBe('CANCELLED');
+  });
+
+  it('keeps a real operator on a demo email real across the demo seed', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'ada@acme.dev',
+      name: 'Real Ada',
+      role: 'ADMIN',
+      password: 'correct horse battery staple',
+    });
+    seed(ctx.db, { secretKey: Buffer.alloc(32, 7), dataDir: ctx.dataDir });
+
+    const operator = ctx.db.select().from(users).where(eq(users.id, result.userId)).get();
+    expect(operator?.isSynthetic).toBe(false);
+
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev', 'correct horse battery staple');
+    const item = createWorkItem(ctx.db, {
+      factoryId: 'fac_demo_payments',
+      requesterUserId: result.userId,
+      title: 'Real Ada cancels',
+      prompt: 'Cancel this item to prove the live human gate survives the demo seed.',
+    });
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const after = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get();
+    expect(after?.stage).toBe('CANCELLED');
+  });
+
+  it('marks a non-ULID demo fixture as synthetic on the next demo seed', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+
+    ctx.db
+      .insert(users)
+      .values({
+        id: 'usr_legacy_lin',
+        name: 'Legacy Lin',
+        email: 'lin@acme.dev',
+        passwordHash: 'legacy-hash',
+        avatarColor: '#000000',
+        isAgent: false,
+        isSynthetic: false,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+    seed(ctx.db, { secretKey: Buffer.alloc(32, 7), dataDir: ctx.dataDir });
+
+    const legacy = ctx.db.select().from(users).where(eq(users.id, 'usr_legacy_lin')).get();
+    expect(legacy?.isSynthetic).toBe(true);
+    const marked = ctx.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'seed.user.marked_synthetic'))
+      .all();
+    expect(marked.some((row) => row.subjectId === 'usr_legacy_lin')).toBe(true);
+  });
+
+  it('creates the requested team when it does not exist yet', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true });
+    apps.push(ctx);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'ops@example.com',
+      name: 'Ops',
+      role: 'FACTORY_USER',
+      teamSlug: 'live-ops',
+      password: 'correct horse battery staple',
+    });
+
+    expect(result.teamCreated).toBe(true);
+    const team = ctx.db.select().from(teams).where(eq(teams.id, result.teamId)).get();
+    expect(team?.slug).toBe('live-ops');
+    const membership = ctx.db
+      .select()
+      .from(teamMemberships)
+      .where(eq(teamMemberships.userId, result.userId))
+      .get();
+    expect(membership?.role).toBe('FACTORY_USER');
+    expect(() =>
+      provisionOperator(ctx.db, {
+        email: 'ops@example.com',
+        name: 'Duplicate',
+        role: 'ADMIN',
+        teamSlug: 'live-ops',
+        password: 'correct horse battery staple',
+      }),
+    ).toThrow(/already exists/);
+  });
+});

@@ -3,8 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Button from './ui/Button';
 import QuestionForm from './QuestionForm';
 import { useToast } from './ui/Toast';
-import { ApiError, api } from '../lib/api';
-import { atLeast } from '../lib/permissions';
+import { ApiError, api, type GateCapabilities } from '../lib/api';
 import { qk } from '../lib/queries';
 import type { PullRequest, WorkItem } from '../lib/types';
 
@@ -12,15 +11,29 @@ interface Props {
   workItem: WorkItem;
   pullRequests: PullRequest[];
   question: string | null;
-  role: string;
+  capabilities?: GateCapabilities;
 }
+
+const NO_GATE_CAPABILITIES: GateCapabilities = {
+  approveSpec: false,
+  merge: false,
+  answer: false,
+  cancel: false,
+};
 
 /**
  * The human gates for one work item. Every control is shown only when the
- * checkpoint calls for it and the role permits it; the server re-checks both,
- * so hiding a button is a courtesy, not the enforcement.
+ * checkpoint calls for it and the server-computed capability permits it. The
+ * server re-checks the same decision, so hiding a button is a courtesy, not
+ * the enforcement; keeping the computation server-side means demo mode and
+ * live mode cannot disagree with the UI.
  */
-export default function WorkItemActions({ workItem, pullRequests, question, role }: Props) {
+export default function WorkItemActions({
+  workItem,
+  pullRequests,
+  question,
+  capabilities,
+}: Props) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -49,13 +62,15 @@ export default function WorkItemActions({ workItem, pullRequests, question, role
   const [changesOpen, setChangesOpen] = useState(false);
   const [comment, setComment] = useState('');
 
-  const canAct = atLeast(role, 'FACTORY_USER');
+  const caps = capabilities ?? NO_GATE_CAPABILITIES;
+  const canApprove = caps.approveSpec;
+  const canCancel = caps.cancel;
   const openPr = pullRequests.find((pr) => pr.status === 'OPEN');
   const run = (path: string, body?: unknown) => gate.mutate({ path, body });
 
   const buttons = [];
 
-  if (canAct && workItem.checkpoint === 'SPEC_APPROVAL') {
+  if (canApprove && workItem.checkpoint === 'SPEC_APPROVAL') {
     buttons.push(
       <Button key="approve" variant="primary" disabled={gate.isPending} onClick={() => run('approve-spec')}>
         Approve spec
@@ -70,7 +85,7 @@ export default function WorkItemActions({ workItem, pullRequests, question, role
     );
   }
 
-  if (canAct && workItem.checkpoint === 'PR_REVIEW' && openPr) {
+  if (caps.merge && workItem.checkpoint === 'PR_REVIEW' && openPr) {
     buttons.push(
       <Button key="merge" variant="primary" disabled={gate.isPending} onClick={() => run('merge')}>
         Merge pull request
@@ -78,7 +93,7 @@ export default function WorkItemActions({ workItem, pullRequests, question, role
     );
   }
 
-  if (canAct && workItem.status !== 'COMPLETE' && workItem.status !== 'CANCELLED') {
+  if (canCancel && workItem.status !== 'COMPLETE' && workItem.status !== 'CANCELLED') {
     buttons.push(
       <Button key="cancel" variant="danger" disabled={gate.isPending} onClick={() => run('cancel')}>
         Cancel work item
@@ -86,7 +101,7 @@ export default function WorkItemActions({ workItem, pullRequests, question, role
     );
   }
 
-  const answering = canAct && workItem.checkpoint === 'QUESTION';
+  const answering = caps.answer && workItem.checkpoint === 'QUESTION';
 
   if (buttons.length === 0 && !answering) return null;
 
@@ -102,7 +117,7 @@ export default function WorkItemActions({ workItem, pullRequests, question, role
         <QuestionForm workItemUid={workItem.uid} question={question} />
       )}
       {buttons.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{buttons}</div>}
-      {canAct && workItem.checkpoint === 'SPEC_APPROVAL' && changesOpen && (
+      {canApprove && workItem.checkpoint === 'SPEC_APPROVAL' && changesOpen && (
         <form
           className="mt-3 space-y-2"
           onSubmit={(event) => {

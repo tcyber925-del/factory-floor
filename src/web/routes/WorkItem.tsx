@@ -13,7 +13,14 @@ import { inputClass } from '../components/ui/Field';
 import Skeleton from '../components/ui/Skeleton';
 import StatusPill from '../components/ui/StatusPill';
 import { useToast } from '../components/ui/Toast';
-import { ApiError, api, isUnauthorized, roleLabel, type Factory } from '../lib/api';
+import {
+  ApiError,
+  api,
+  isUnauthorized,
+  roleLabel,
+  type Factory,
+  type GateCapabilities,
+} from '../lib/api';
 import { useFactoryEvents } from '../lib/events';
 import { formatDateTime, titleCase } from '../lib/format';
 import { atLeast } from '../lib/permissions';
@@ -146,6 +153,7 @@ export default function WorkItemPage() {
         workItem: WorkItem;
         factory: Factory;
         role: string;
+        capabilities?: GateCapabilities;
         runs: Run[];
         pullRequests: PullRequest[];
         question: { question: string } | null;
@@ -334,7 +342,7 @@ export default function WorkItemPage() {
               workItem={item.data.workItem}
               pullRequests={item.data.pullRequests}
               question={item.data.question?.question ?? null}
-              role={role}
+              capabilities={item.data.capabilities}
             />
 
             <section className="mt-8">

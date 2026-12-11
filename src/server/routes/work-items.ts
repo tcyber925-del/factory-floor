@@ -23,7 +23,13 @@ import {
   listRunsForWorkItem,
   requestRunCancel,
 } from '../../core/runs';
-import { assertCanApproveSpec, assertCanMerge, assertHumanActor } from '../../core/rbac';
+import {
+  allowsSyntheticActors,
+  assertCanApproveSpec,
+  assertCanMerge,
+  assertHumanActor,
+  gateCapabilities,
+} from '../../core/rbac';
 import { searchFactoryData } from '../../core/search';
 import { repoPathFor } from '../../core/workspaces';
 import {
@@ -177,7 +183,7 @@ export function createWorkItemRoutes(deps: {
       '/api/app/work-items/:uid',
       { preHandler: app.authenticate },
       async (request) => {
-        const { workItem, factory, role } = loadVisible(request, request.params.uid);
+        const { user, workItem, factory, role } = loadVisible(request, request.params.uid);
         // The item page renders the run link, the action bar, and the gate
         // state from one call, so the runs, PRs, and pending question travel
         // with the item.
@@ -185,6 +191,7 @@ export function createWorkItemRoutes(deps: {
           workItem,
           factory: toFactorySummary(factory),
           role,
+          capabilities: gateCapabilities({ ...actorOf(user), role }),
           runs: listRunsForWorkItem(db, workItem.id),
           pullRequests: listPrsForWorkItem(db, workItem.id),
           question: pendingQuestion(db, workItem.id),
@@ -292,12 +299,16 @@ export function createWorkItemRoutes(deps: {
     // ── Human gates ────────────────────────────────────────────────────────
     // Every gate is a FACTORY_USER action that an agent key can never take:
     // `assertCanApproveSpec`/`assertCanMerge` reject agent identities, and the
-    // role check rejects viewers. Each gate writes its transition and audit row
-    // through the same core call the worker uses, so there is one writer.
+    // role check rejects viewers. Live mode also rejects synthetic identities;
+    // the non-live demo exception comes from `allowsSyntheticActors(config)`.
+    // Each gate writes its transition and audit row through the same core call
+    // the worker uses, so there is one writer.
 
     const actorOf = (user: AuthUser) => ({
       isAgent: user.isAgent,
       actorType: user.actorType,
+      isSynthetic: user.isSynthetic,
+      allowSynthetic: allowsSyntheticActors(config),
       roles: user.roles,
     });
 

@@ -1,15 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allowsSyntheticActors,
   assertCanApproveSpec,
   assertCanMerge,
+  assertHumanActor,
   canApproveSpec,
   canMerge,
+  gateCapabilities,
   resolveRole,
 } from '../../src/core/rbac';
 import { AppError } from '../../src/shared/errors';
 import type { Role } from '../../src/shared/types';
 
-const human = { isAgent: false, actorType: 'USER' as const, roles: [] as Role[] };
+const human = {
+  isAgent: false,
+  actorType: 'USER' as const,
+  isSynthetic: false,
+  allowSynthetic: false,
+  roles: [] as Role[],
+};
+const synthetic = { ...human, isSynthetic: true };
+const demoSynthetic = { ...synthetic, allowSynthetic: true };
 
 describe('rbac', () => {
   it('prefers a factory role over a team role', () => {
@@ -23,11 +34,64 @@ describe('rbac', () => {
   });
 
   it('never allows agents to merge or approve specs', () => {
-    const agent = { isAgent: true, actorType: 'AGENT' as const, roles: ['ADMIN' as const] };
+    const agent = {
+      isAgent: true,
+      actorType: 'AGENT' as const,
+      isSynthetic: false,
+      allowSynthetic: false,
+      roles: ['ADMIN' as const],
+    };
     expect(canMerge(agent)).toBe(false);
     expect(canApproveSpec(agent)).toBe(false);
     expect(() => assertCanMerge(agent, 'ADMIN')).toThrow(AppError);
     expect(() => assertCanApproveSpec(agent, 'ADMIN')).toThrow(AppError);
+    // Demo mode never weakens the agent prohibition.
+    const agentInDemo = { ...agent, allowSynthetic: true };
+    expect(canMerge(agentInDemo)).toBe(false);
+    expect(canApproveSpec(agentInDemo)).toBe(false);
+    expect(() => assertHumanActor(agentInDemo, 'cancel a work item')).toThrow(AppError);
+  });
+
+  it('never allows a synthetic identity to satisfy a human-only gate in live mode', () => {
+    expect(canMerge({ ...synthetic, role: 'ADMIN' })).toBe(false);
+    expect(canApproveSpec({ ...synthetic, role: 'ADMIN' })).toBe(false);
+    expect(() => assertCanMerge(synthetic, 'ADMIN')).toThrow(AppError);
+    expect(() => assertCanApproveSpec(synthetic, 'ADMIN')).toThrow(AppError);
+    expect(() => assertHumanActor(synthetic, 'cancel a work item')).toThrow(AppError);
+  });
+
+  it('allows a synthetic identity only in non-live demo mode', () => {
+    expect(canMerge({ ...demoSynthetic, role: 'ADMIN' })).toBe(true);
+    expect(canApproveSpec({ ...demoSynthetic, role: 'FACTORY_USER' })).toBe(true);
+    expect(() => assertHumanActor(demoSynthetic, 'cancel a work item')).not.toThrow();
+    expect(gateCapabilities({ ...demoSynthetic, role: 'ADMIN' })).toEqual({
+      approveSpec: true,
+      merge: true,
+      answer: true,
+      cancel: true,
+    });
+  });
+
+  it('keys the synthetic exception off both demo mode and live mode', () => {
+    expect(allowsSyntheticActors({ demoMode: true, liveMode: false })).toBe(true);
+    expect(allowsSyntheticActors({ demoMode: true, liveMode: true })).toBe(false);
+    expect(allowsSyntheticActors({ demoMode: false, liveMode: false })).toBe(false);
+    expect(allowsSyntheticActors({ demoMode: false, liveMode: true })).toBe(false);
+  });
+
+  it('computes no gate capabilities for a viewer or a live-mode synthetic user', () => {
+    const none = { approveSpec: false, merge: false, answer: false, cancel: false };
+    expect(gateCapabilities({ ...human, role: 'VIEWER' })).toEqual(none);
+    expect(gateCapabilities({ ...synthetic, role: 'ADMIN' })).toEqual(none);
+    expect(gateCapabilities({ ...demoSynthetic, role: 'VIEWER' })).toEqual(none);
+  });
+
+  it('allows a real human with the required role through every human-only gate', () => {
+    expect(canMerge({ ...human, role: 'ADMIN' })).toBe(true);
+    expect(canApproveSpec({ ...human, role: 'ADMIN' })).toBe(true);
+    expect(() => assertCanMerge(human, 'ADMIN')).not.toThrow();
+    expect(() => assertCanApproveSpec(human, 'ADMIN')).not.toThrow();
+    expect(() => assertHumanActor(human, 'cancel a work item')).not.toThrow();
   });
 
   it('requires at least Factory user for merge and spec approval', () => {

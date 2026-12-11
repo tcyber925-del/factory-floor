@@ -18,11 +18,17 @@ import {
   updateBenchmark,
   type BenchmarkConfiguration,
 } from '../../core/benchmarks';
-import { assertHumanActor, type Actor } from '../../core/rbac';
+import {
+  allowsSyntheticActors,
+  assertHumanActor,
+  gateCapabilities,
+  type Actor,
+} from '../../core/rbac';
 import type { ProbeConfig } from '../../core/live/probe';
 import type { EventPublisher } from '../../core/work-items';
 import type { Db } from '../../db/client';
 import { AppError } from '../../shared/errors';
+import type { AuthUser } from '../../shared/types';
 
 const ConfigurationBody = z.object({
   harness: z.string().trim().min(1).max(120),
@@ -58,11 +64,11 @@ const LaunchBody = z.object({
   concurrency: z.number().int().min(1).max(8).optional(),
 });
 
-function actorOf(request: { auth: Actor | null }): Actor {
+function actorOf(request: { auth: AuthUser | null }, allowSynthetic: boolean): Actor {
   if (!request.auth) {
     throw new AppError('authentication_required', 'Sign in to continue', 401);
   }
-  return request.auth;
+  return { ...request.auth, allowSynthetic };
 }
 
 function toConfigurations(
@@ -76,7 +82,11 @@ function toConfigurations(
   }));
 }
 
-export function createBenchmarkRoutes(deps: { db: Db; events: EventPublisher; config: ProbeConfig }) {
+export function createBenchmarkRoutes(deps: {
+  db: Db;
+  events: EventPublisher;
+  config: ProbeConfig & { demoMode: boolean };
+}) {
   const { db, events, config } = deps;
 
   return async function benchmarkRoutes(app: FastifyInstance): Promise<void> {
@@ -121,12 +131,22 @@ export function createBenchmarkRoutes(deps: { db: Db; events: EventPublisher; co
       '/api/app/factories/:uid/benchmarks/:suiteUid',
       { preHandler: app.authenticate },
       async (request) => {
-        const { factory } = await app.authorizeFactory(request, request.params.uid, 'VIEWER');
+        const { factory, role } = await app.authorizeFactory(
+          request,
+          request.params.uid,
+          'VIEWER',
+        );
         const benchmark = suiteOr404(factory.id, request.params.suiteUid);
         return {
           benchmark,
           tasks: listBenchmarkTasks(db, benchmark.id),
           runs: listBenchmarkRuns(db, benchmark.id),
+          capabilities: {
+            cancelRun: gateCapabilities({
+              ...actorOf(request, allowsSyntheticActors(config)),
+              role,
+            }).cancel,
+          },
         };
       },
     );
@@ -264,7 +284,7 @@ export function createBenchmarkRoutes(deps: { db: Db; events: EventPublisher; co
       async (request) => {
         const { factory } = await app.authorizeFactory(request, request.params.uid, 'FACTORY_USER');
         // Stopping work is a human decision, the same as cancelling a work item.
-        assertHumanActor(actorOf(request), 'cancel a benchmark run');
+        assertHumanActor(actorOf(request, allowsSyntheticActors(config)), 'cancel a benchmark run');
         const benchmark = suiteOr404(factory.id, request.params.suiteUid);
         const run = runOr404(benchmark.id, request.params.runUid);
         const cancelled = cancelBenchmarkRun(db, run.id, request.auth?.id ?? null);

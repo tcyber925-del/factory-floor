@@ -30,6 +30,11 @@ const hasColumn = (sqlite: { prepare: (sql: string) => { get: () => unknown } })
     .prepare("select count(*) c from pragma_table_info('webhook_endpoints') where name='source'")
     .get() as { c: number }).c > 0;
 
+const hasUserSynthetic = (sqlite: { prepare: (sql: string) => { get: () => unknown } }): boolean =>
+  (sqlite
+    .prepare("select count(*) c from pragma_table_info('users') where name='is_synthetic'")
+    .get() as { c: number }).c > 0;
+
 describe('migrate: upgrading an existing database', () => {
   let dir: string | undefined;
 
@@ -56,6 +61,51 @@ describe('migrate: upgrading an existing database', () => {
     // column would still be missing here.
     migrate(sqlite, migrationsDir);
     expect(hasColumn(sqlite)).toBe(true);
+  });
+
+  it('backfills canonical, audited, and legacy demo rows but not real operator ULIDs', () => {
+    const { sqlite } = createDb(':memory:');
+    dir = coreMigrationsUpTo('0011_v1_inbox_user_created_idx.sql');
+    migrate(sqlite, dir);
+    expect(hasUserSynthetic(sqlite)).toBe(false);
+
+    // A pre-audit database: canonical ids and legacy non-ULID demo fixtures
+    // are marked. A demo-email row with a 30-character `usr_` ULID is a real
+    // operator and stays real. The audit-backed row covers a demo user seeded
+    // under another identifier.
+    sqlite.exec(`
+      insert into users (id,name,email,password_hash,avatar_color,is_agent,created_at)
+      values ('usr_ada','Ada','ada@acme.dev','h','#fff',0,'t'),
+             ('usr_legacy_sam','Sam','sam@acme.dev','h','#fff',0,'t'),
+             ('usr_01ARZ3NDEKTSV4RRFFQ69G5FAV','Real Lin','lin@acme.dev','h','#fff',0,'t'),
+             ('usr_seeded','Seeded','seeded@acme.dev','h','#fff',0,'t'),
+             ('usr_other','Other','other@example.com','h','#fff',0,'t');
+      insert into audit_log (id,actor_user_id,action,subject_type,subject_id,detail,created_at)
+      values ('aud_1',null,'seed.user.created','user','usr_seeded','{}','t');
+    `);
+
+    migrate(sqlite, migrationsDir);
+    expect(hasUserSynthetic(sqlite)).toBe(true);
+    const rows = sqlite
+      .prepare('select id, is_synthetic from users order by id')
+      .all() as Array<{ id: string; is_synthetic: number }>;
+    expect(rows).toEqual([
+      { id: 'usr_01ARZ3NDEKTSV4RRFFQ69G5FAV', is_synthetic: 0 },
+      { id: 'usr_ada', is_synthetic: 1 },
+      { id: 'usr_legacy_sam', is_synthetic: 1 },
+      { id: 'usr_other', is_synthetic: 0 },
+      { id: 'usr_seeded', is_synthetic: 1 },
+    ]);
+    const audited = sqlite
+      .prepare(
+        "select subject_id from audit_log where action='migration.0012.user.synthetic' order by subject_id",
+      )
+      .all() as Array<{ subject_id: string }>;
+    expect(audited.map((row) => row.subject_id)).toEqual([
+      'usr_ada',
+      'usr_legacy_sam',
+      'usr_seeded',
+    ]);
   });
 
   it('defaults an existing endpoint to UI so operator-owned rows survive', () => {

@@ -33,6 +33,7 @@ is read at boot (a missing file is tolerated). There is no `dotenv` dependency a
 | `npm run screenshots` | Playwright capture of the eight delivery screenshots in `docs/evidence/screenshots/`; starts both servers against the E2E database and never reuses a running one |
 | `npm run setup:browsers` | `playwright install chromium` |
 | `npm run db:migrate` | Apply SQL migrations |
+| `npm run operator:create -- --email … --name … --role …` | Create a real (`is_synthetic=0`) human operator with a team membership; password from `OPERATOR_PASSWORD` or stdin. See below |
 | `npm run schemas:fetch` | Refresh vendored JSON Schemas |
 | `npm run cli -- <verb>` | Run the Factory CLI from source (see below) |
 
@@ -61,6 +62,42 @@ than validation), `2` validation failure, `3` the API is unreachable or the requ
 (the client gives up after 30 seconds). `--verbose` adds a stack trace; no other path prints one.
 Server-supplied text (titles, validation messages) is stripped of C0/C1 control characters before
 it reaches the terminal.
+
+## Provision a real operator
+
+Live mode rejects every synthetic identity at a human-only gate, so a live deployment needs a
+real user. A fresh live database has no users, and an upgraded demo database has only synthetic
+ones. Create the operator directly against the database:
+
+```bash
+npm run operator:create -- \
+  --email operator@example.com \
+  --name "Live Operator" \
+  --role ADMIN
+```
+
+`--role` is one of `ADMIN`, `EDITOR`, `FACTORY_USER`, or `VIEWER`. `--team <slug>` selects a team
+and creates it when missing. When `--team` is omitted, the command joins `acme` if that team
+exists, otherwise the only existing team, otherwise it creates `default`. On an upgraded demo
+database this joins `acme`, so the operator sees the demo factories; a fresh live database gets
+`default`. Pass `--team` to choose when several teams exist.
+
+The command runs migrations first, inserts the user with `is_synthetic=0`, adds one team
+membership, and writes `operator.user.created` (plus `operator.team.created` when it makes the
+team) inside one transaction. It adds exactly one membership; adding an existing operator to a
+second team is not supported by this command.
+
+The password is read from `OPERATOR_PASSWORD` by default, or from stdin when that variable is
+empty:
+
+```bash
+printf '%s\n' "$OPERATOR_PASSWORD" | npm run operator:create -- --email … --name … --role ADMIN
+```
+
+`--password-env <name>` selects a different variable. There is no interactive prompt: when stdin
+is a terminal and the variable is empty, the command exits instead of echoing a typed password.
+Do not put a password on the command line; it would land in shell history and process listings.
+The command never prints the password.
 
 ## Python SDK
 
