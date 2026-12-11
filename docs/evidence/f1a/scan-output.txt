@@ -1,5 +1,5 @@
 scanned_tables=44
-scanned_files=1
+scanned_files=3
 OPENHANDS_API_KEY=0
 GITHUB_TOKEN=0
 OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB=0
