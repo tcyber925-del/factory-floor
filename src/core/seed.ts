@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +84,13 @@ const demoUsers: Array<{
   { id: 'usr_sam', name: 'Sam Rivera', email: 'sam@acme.dev', role: 'FACTORY_USER', color: '#DB2777' },
   { id: 'usr_vic', name: 'Vic Owen', email: 'vic@acme.dev', role: 'VIEWER', color: '#059669' },
 ];
+
+/** Canonical demo identities; recovery must never promote these to real. */
+const demoUserIds: readonly string[] = demoUsers.map((user) => user.id);
+
+export function isDemoUserId(id: string): boolean {
+  return demoUserIds.includes(id);
+}
 
 const demoFactories = [
   {
@@ -484,7 +491,28 @@ function ensureUser(tx: SeedTx, user: (typeof demoUsers)[number], timestamp: str
         .get(),
     );
     const legacyFixture = !isPrefixedUlid(byEmail.id, 'usr_');
-    if (!byEmail.isSynthetic && (canonical || audited || legacyFixture)) {
+    // `operator:mark-real` records a deliberate human recovery, and
+    // `operator.user.protected_real` records that an already-real legacy row was
+    // deliberately protected. Honour either marker for the legacy-id heuristic
+    // so the next demo seed does not demote the row again; a canonical id or a
+    // `seed.user.created` row is still a demo fixture.
+    const markedReal = Boolean(
+      tx
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            inArray(auditLog.action, [
+              'operator.user.marked_real',
+              'operator.user.protected_real',
+            ]),
+            eq(auditLog.subjectType, 'user'),
+            eq(auditLog.subjectId, byEmail.id),
+          ),
+        )
+        .get(),
+    );
+    if (!byEmail.isSynthetic && (canonical || audited || (legacyFixture && !markedReal))) {
       tx.update(users).set({ isSynthetic: true }).where(eq(users.id, byEmail.id)).run();
       writeAudit(tx, {
         actorUserId: null,

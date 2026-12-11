@@ -1,17 +1,18 @@
 #!/usr/bin/env tsx
 import { Command } from 'commander';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { hashUserPassword } from '../core/auth';
 import { writeAudit } from '../core/audit';
-import { newId } from '../core/ids';
+import { isPrefixedUlid, newId } from '../core/ids';
 import { parseRole } from '../core/rbac';
+import { isDemoUserId } from '../core/seed';
 import { createDb, type Db } from '../db/client';
 import { migrate } from '../db/migrate';
-import { teamMemberships, teams, users } from '../db/schema';
+import { auditLog, teamMemberships, teams, users } from '../db/schema';
 import { loadConfig } from '../shared/config';
 import type { Role } from '../shared/types';
 
@@ -131,6 +132,77 @@ export function provisionOperator(db: Db, input: OperatorInput): OperatorResult 
   });
 }
 
+export interface MarkRealResult {
+  userId: string;
+  email: string;
+  wasSynthetic: boolean;
+}
+
+/**
+ * Recovery path for a real human that the demo-email fallback classified as
+ * synthetic. It only covers the legacy case: a synthetic row whose id is not a
+ * prefixed ULID and that the seed does not own. It changes provenance only: the
+ * password, roles, and memberships are left exactly as they are, and an agent
+ * row is refused outright.
+ */
+export function markUserReal(db: Db, emailInput: string): MarkRealResult {
+  const email = emailInput.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error(`Invalid email: ${emailInput}`);
+  }
+
+  return db.transaction((tx) => {
+    const user = tx.select().from(users).where(eq(users.email, email)).get();
+    if (!user) throw new Error(`No user with email ${email}`);
+    if (user.isAgent) throw new Error(`Refusing to mark an agent row real: ${email}`);
+    // Only a legacy row is eligible. Check this before the already-real branch so
+    // an already-real canonical, seed-owned, or ULID row is refused, not
+    // reported as a successful no-op.
+    if (isDemoUserId(user.id)) {
+      throw new Error(`Refusing to mark a canonical demo identity real: ${email}`);
+    }
+    if (isPrefixedUlid(user.id, 'usr_')) {
+      throw new Error(`Refusing to mark a non-legacy account real: ${email}`);
+    }
+    const seedOwned = tx
+      .select()
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.action, 'seed.user.created'),
+          eq(auditLog.subjectType, 'user'),
+          eq(auditLog.subjectId, user.id),
+        ),
+      )
+      .get();
+    if (seedOwned) throw new Error(`Refusing to mark a seed-owned user real: ${email}`);
+
+    if (!user.isSynthetic) {
+      // Already real and eligible: record a protection marker so a later demo
+      // seed's legacy-id heuristic does not demote it. The account itself is
+      // unchanged.
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'operator.user.protected_real',
+        subjectType: 'user',
+        subjectId: user.id,
+        detail: { email, name: user.name, wasSynthetic: false },
+      });
+      return { userId: user.id, email, wasSynthetic: false };
+    }
+
+    tx.update(users).set({ isSynthetic: false }).where(eq(users.id, user.id)).run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'operator.user.marked_real',
+      subjectType: 'user',
+      subjectId: user.id,
+      detail: { email, name: user.name, wasSynthetic: true },
+    });
+    return { userId: user.id, email, wasSynthetic: true };
+  });
+}
+
 function readLine(): Promise<string> {
   return new Promise((resolve, reject) => {
     const rl = createInterface({ input: process.stdin });
@@ -147,9 +219,11 @@ function readLine(): Promise<string> {
   });
 }
 
-async function readPassword(envName: string): Promise<string> {
+export async function readPassword(envName: string): Promise<string> {
   const fromEnv = process.env[envName];
-  if (fromEnv) return fromEnv;
+  // Trim both sources: a trailing newline from a pipe or a stray space in the
+  // environment variable must not become part of the stored password.
+  if (fromEnv) return fromEnv.trim();
   if (process.stdin.isTTY) {
     throw new Error(
       `No password. Set ${envName} or pipe one on stdin; the interactive prompt is disabled so the password is not echoed.`,
