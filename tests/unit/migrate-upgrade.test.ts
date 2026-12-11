@@ -63,15 +63,17 @@ describe('migrate: upgrading an existing database', () => {
     expect(hasColumn(sqlite)).toBe(true);
   });
 
-  it('adds users.is_synthetic and backfills demo users without seed audit rows', () => {
+  it('adds users.is_synthetic and backfills canonical ids and audited demo users', () => {
     const { sqlite } = createDb(':memory:');
     dir = coreMigrationsUpTo('0011_v1_inbox_user_created_idx.sql');
     migrate(sqlite, dir);
     expect(hasUserSynthetic(sqlite)).toBe(false);
 
-    // A pre-audit database: the known demo id and the known demo email must be
-    // marked even though no `seed.user.created` row exists. The audit-backed
-    // row covers a demo user seeded under another identifier.
+    // A pre-audit database: only the canonical demo id is inferred. An email
+    // match alone must not mark a row, because a real account could use it.
+    // The audit-backed row covers a demo user seeded under another identifier;
+    // a non-canonical pre-audit row is upgraded by `ensureUser` on the next
+    // demo seed.
     sqlite.exec(`
       insert into users (id,name,email,password_hash,avatar_color,is_agent,created_at)
       values ('usr_ada','Ada','ada@acme.dev','h','#fff',0,'t'),
@@ -89,7 +91,7 @@ describe('migrate: upgrading an existing database', () => {
       .all() as Array<{ id: string; is_synthetic: number }>;
     expect(rows).toEqual([
       { id: 'usr_ada', is_synthetic: 1 },
-      { id: 'usr_legacy_sam', is_synthetic: 1 },
+      { id: 'usr_legacy_sam', is_synthetic: 0 },
       { id: 'usr_other', is_synthetic: 0 },
       { id: 'usr_seeded', is_synthetic: 1 },
     ]);
@@ -98,11 +100,7 @@ describe('migrate: upgrading an existing database', () => {
         "select subject_id from audit_log where action='migration.0012.user.synthetic' order by subject_id",
       )
       .all() as Array<{ subject_id: string }>;
-    expect(audited.map((row) => row.subject_id)).toEqual([
-      'usr_ada',
-      'usr_legacy_sam',
-      'usr_seeded',
-    ]);
+    expect(audited.map((row) => row.subject_id)).toEqual(['usr_ada', 'usr_seeded']);
   });
 
   it('defaults an existing endpoint to UI so operator-owned rows survive', () => {

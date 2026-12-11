@@ -60,6 +60,7 @@ export async function makeApp(
     definitionsDir?: string;
     demoMode?: boolean;
     liveMode?: boolean;
+    seed?: boolean;
     env?: Record<string, string>;
   } = {},
 ): Promise<TestContext> {
@@ -74,7 +75,9 @@ export async function makeApp(
     liveMode: options.liveMode,
     env: options.env,
   });
-  seed(db, { secretKey: deriveKey(config.secretKey), dataDir });
+  if (options.seed !== false) {
+    seed(db, { secretKey: deriveKey(config.secretKey), dataDir });
+  }
   const events = new EventBus();
   const app = await buildApp({
     db,

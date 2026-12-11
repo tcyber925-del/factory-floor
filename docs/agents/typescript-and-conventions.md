@@ -39,6 +39,11 @@ assertions covered factories but not agents. All three insert sites (`src/core/d
 
 Keep the rule absolute: every `uid` column is UUID v4.
 
+Primary keys are prefixed ULIDs, with one deliberate exception: the `0012` backfill writes
+`aud_mig0012_<user-id>` audit IDs because SQL cannot generate a ULID. The deterministic value
+keeps a migration replay traceable. `docs/agents/domain-invariants.md` records the same exception
+beside the audit rule.
+
 ## Data shapes
 
 - Timestamps are ISO 8601 UTC **strings**, not `Date` objects.

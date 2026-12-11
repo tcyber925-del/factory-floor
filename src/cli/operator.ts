@@ -70,7 +70,10 @@ export function provisionOperator(db: Db, input: OperatorInput): OperatorResult 
       : tx.select().from(teams).where(eq(teams.slug, 'acme')).get();
     if (!team && !requestedTeam) {
       const existing = tx.select().from(teams).all();
-      if (existing.length === 1) team = existing[0];
+      if (existing.length === 1) {
+        const only = existing[0];
+        if (only) team = only;
+      }
     }
 
     let teamCreated = false;

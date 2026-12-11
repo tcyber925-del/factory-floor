@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { provisionOperator } from '../../src/cli/operator';
+import { resolveFactoryAccess } from '../../src/core/access';
 import { demoTeamId } from '../../src/core/seed';
 import { createWorkItem } from '../../src/core/work-items';
 import { auditLog, teamMemberships, teams, users, workItems } from '../../src/db/schema';
@@ -96,6 +97,32 @@ describe('operator provisioning', () => {
     expect(factories.statusCode).toBe(200);
     const visible = factories.json().factories as Array<{ uid: string }>;
     expect(visible.map((factory) => factory.uid)).toContain('demo-payments');
+  });
+
+  it('bootstraps a genuinely fresh live database with a default team', async () => {
+    const ctx = await makeApp({ demoMode: false, liveMode: true, seed: false });
+    apps.push(ctx);
+    expect(ctx.db.select().from(teams).all()).toHaveLength(0);
+
+    const result = provisionOperator(ctx.db, {
+      email: 'fresh@example.com',
+      name: 'Fresh Operator',
+      role: 'ADMIN',
+      password: 'correct horse battery staple',
+    });
+    expect(result.teamSlug).toBe('default');
+    expect(result.teamCreated).toBe(true);
+
+    const cookie = await loginAs(ctx.app, 'fresh@example.com', 'correct horse battery staple');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories',
+      headers: { cookie },
+      payload: { name: 'Fresh Factory' },
+    });
+    expect(created.statusCode).toBe(201);
+    const factory = created.json().factory as { uid: string };
+    expect(resolveFactoryAccess(ctx.db, result.userId, factory.uid)?.role).toBe('ADMIN');
   });
 
   it('creates the requested team when it does not exist yet', async () => {

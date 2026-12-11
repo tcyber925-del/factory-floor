@@ -1,14 +1,14 @@
 -- Actor provenance: seeded, demo, and test identities are not real people.
 ALTER TABLE users ADD COLUMN is_synthetic integer NOT NULL DEFAULT 0;
 
--- Backfill by the known demo IDs and emails first. Some databases were seeded
--- before the seed wrote `seed.user.created` audit rows, and a seed row that
--- predates audit logging must still be marked synthetic on upgrade. The audit
--- lookup covers a demo user whose row was seeded under a different identifier.
+-- Backfill the canonical demo IDs and users the seed itself audited. Some
+-- databases were seeded before the seed wrote `seed.user.created` audit rows,
+-- and those rows must still be marked synthetic on upgrade. Do not infer from
+-- an email: a real account may legitimately use a demo address. A non-canonical
+-- pre-audit demo row is upgraded by `ensureUser` on the next demo seed.
 UPDATE users
 SET is_synthetic = 1
 WHERE id IN ('usr_ada', 'usr_lin', 'usr_sam', 'usr_vic')
-   OR email IN ('ada@acme.dev', 'lin@acme.dev', 'sam@acme.dev', 'vic@acme.dev')
    OR id IN (
      SELECT subject_id
      FROM audit_log
@@ -19,7 +19,7 @@ WHERE id IN ('usr_ada', 'usr_lin', 'usr_sam', 'usr_vic')
 -- are written in this migration's transaction; only backfilled users are 1 at
 -- this point because the column was just added. The IDs are deterministic, not
 -- ULIDs, because SQL cannot generate a ULID; docs/agents/domain-invariants.md
--- records that exception and the exact-email upgrade carve-out above.
+-- and docs/agents/typescript-and-conventions.md record that exception.
 INSERT INTO audit_log (id, actor_user_id, action, subject_type, subject_id, detail, created_at)
 SELECT
   'aud_mig0012_' || id,

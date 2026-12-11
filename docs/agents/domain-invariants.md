@@ -67,17 +67,18 @@ Migration backfills that change authorization state are not exempt: they write t
 `migration.0012.user.synthetic` row per user it marks synthetic, and the seed records
 `seed.user.marked_synthetic` when it upgrades an existing demo row.
 
-Two deliberate carve-outs in `0012` keep the general rule intact:
+`0012` marks the canonical demo IDs (`usr_ada`, `usr_lin`, `usr_sam`, `usr_vic`) and the users
+named by `seed.user.created` audit rows. It does not infer provenance from an email: a real
+account may legitimately use a demo address. A demo row with a non-canonical id and no seed audit
+row is upgraded by `ensureUser` on the next demo seed, which writes `seed.user.marked_synthetic`.
 
-- **Exact-email upgrade signal.** The migration marks the exact known demo IDs
-  (`usr_ada`, `usr_lin`, `usr_sam`, `usr_vic`) and exact known emails (`@acme.dev`) because a
-  database seeded before seed audit rows existed has no other provenance. This is a one-time
-  upgrade carve-out, not a runtime inference: no request path may derive provenance from an
-  email or name.
+One deliberate carve-out in `0012` keeps the general audit rule intact:
+
 - **Deterministic migration audit IDs.** The backfill writes
   `aud_mig0012_<user-id>` rather than a prefixed ULID because SQL cannot generate a ULID. The
   stable ID names the migration and makes a replay traceable; it is the documented exception to
-  the `newId.audit()` format.
+  the `newId.audit()` format. `docs/agents/typescript-and-conventions.md` also records it beside
+  the ULID rule.
 
 ### Derived projections are exempt (decided: ENG-135)
 
