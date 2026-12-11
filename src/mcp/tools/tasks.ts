@@ -338,6 +338,7 @@ export function registerTaskTools(server: McpServer, deps: ToolDeps): void {
             isAgent: auth.isAgent,
             actorType: auth.actorType,
             isSynthetic: auth.isSynthetic,
+            allowSynthetic: deps.demoMode,
             roles: auth.roles,
           },
           'complete a task',

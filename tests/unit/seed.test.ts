@@ -192,10 +192,19 @@ describe('seed', () => {
     expect(db.select().from(teamMemberships).all()).toHaveLength(4);
     expect(db.select().from(factoryMembers).all()).toHaveLength(12);
 
-    // The pre-existing user row is kept, not overwritten.
+    // The pre-existing user row is kept, not overwritten, but the seed owns
+    // this fixture and records its provenance.
     const ada = db.select().from(users).where(eq(users.email, 'ada@acme.dev')).get();
     expect(ada?.id).toBe('usr_existing');
     expect(ada?.passwordHash).toBe('existing-hash');
+    expect(ada?.isSynthetic).toBe(true);
+    expect(
+      db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, 'seed.user.marked_synthetic'))
+        .all(),
+    ).toHaveLength(1);
 
     // Memberships point at the rows that actually exist.
     const teamId = db.select().from(teams).all()[0]?.id;

@@ -72,6 +72,7 @@ export function createV1TaskRoutes(deps: { db: Db; events: EventBus; config: Run
       isAgent: user.isAgent,
       actorType: user.actorType,
       isSynthetic: user.isSynthetic,
+      allowSynthetic: config.demoMode,
       roles: user.roles,
     });
 

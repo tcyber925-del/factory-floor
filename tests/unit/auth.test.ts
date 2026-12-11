@@ -16,6 +16,7 @@ function setup() {
       passwordHash: 'scrypt$salt$hash',
       avatarColor: '#ffffff',
       isAgent: false,
+      isSynthetic: true,
       createdAt: new Date().toISOString(),
     })
     .run();

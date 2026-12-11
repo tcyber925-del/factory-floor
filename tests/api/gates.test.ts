@@ -129,7 +129,126 @@ describe('agent prohibition on human gates', () => {
   });
 });
 
-describe('synthetic identity prohibition on human gates', () => {
+describe('demo mode lets seeded identities use the human gates', () => {
+  it('reports working capabilities to a seeded demo user', async () => {
+    const item = makeItem('Demo capabilities');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${item.uid}`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().capabilities).toEqual({
+      approveSpec: true,
+      merge: true,
+      answer: true,
+      cancel: true,
+    });
+  });
+
+  it('approves a spec as a seeded demo user', async () => {
+    const item = itemAwaitingSpecApproval();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/approve-spec`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(workItemRow(item.id).stage).toBe('IMPLEMENT');
+  });
+
+  it('merges a pull request as a seeded demo user', async () => {
+    const item = makeItem('Demo merge');
+    for (const stage of ['SPEC', 'IMPLEMENT', 'REVIEW'] as const) {
+      transitionWorkItem(ctx.db, ctx.events, {
+        workItemId: item.id,
+        actorUserId: null,
+        toStage: stage,
+        reason: stage,
+      });
+    }
+    const repoDir = repoDirOf();
+    const branch = 'factory/demo-merge';
+    execFileSync('git', ['checkout', '-b', branch], { cwd: repoDir });
+    execFileSync('sh', ['-c', 'echo change >> README.md'], { cwd: repoDir });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-am', 'change'], {
+      cwd: repoDir,
+    });
+    execFileSync('git', ['checkout', 'main'], { cwd: repoDir });
+
+    const pr = openLocalPr(ctx.db, ctx.events, {
+      factoryId: PAYMENTS,
+      workItemId: item.id,
+      runId: null,
+      repositoryId: repoId(),
+      title: 'Demo merge',
+      branch,
+      baseBranch: 'main',
+      authorType: 'AGENT',
+    });
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/merge`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(ctx.db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()?.status).toBe(
+      'MERGED',
+    );
+  });
+
+  it('answers a gate question as a seeded demo user', async () => {
+    const item = makeItem('Demo answer');
+    transitionWorkItem(ctx.db, ctx.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toStage: 'SPEC',
+      reason: 'triage done',
+    });
+    createQuestion(ctx.db, {
+      workItemId: item.id,
+      runId: null,
+      agentId: null,
+      question: 'Which region?',
+    });
+    transitionWorkItem(ctx.db, ctx.events, {
+      workItemId: item.id,
+      actorUserId: null,
+      toCheckpoint: 'QUESTION',
+      reason: 'awaiting an answer',
+    });
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/answer`,
+      headers: { cookie },
+      payload: { answer: 'eu-west-1' },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it('cancels a work item as a seeded demo user', async () => {
+    const item = makeItem('Demo cancel');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/cancel`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(workItemRow(item.id).stage).toBe('CANCELLED');
+  });
+});
+
+describe('synthetic identity prohibition on human gates in live mode', () => {
+  beforeEach(async () => {
+    await closeApp(ctx);
+    ctx = await makeApp({ demoMode: false });
+  });
+
   it('rejects a seeded user approving a spec, and mutates nothing', async () => {
     const item = itemAwaitingSpecApproval();
     const before = workItemRow(item.id);
@@ -202,6 +321,35 @@ describe('synthetic identity prohibition on human gates', () => {
       .get(question.id) as { status: string; answer: string | null };
     expect(row.status).toBe('PENDING');
     expect(row.answer).toBeNull();
+  });
+
+  it('reports no gate capabilities to a seeded user in live mode', async () => {
+    const item = makeItem('Live capabilities');
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${item.uid}`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().capabilities).toEqual({
+      approveSpec: false,
+      merge: false,
+      answer: false,
+      cancel: false,
+    });
+  });
+
+  it('allows a real human to approve a spec in live mode', async () => {
+    const item = itemAwaitingSpecApproval();
+    const cookie = await loginAsRealHuman(ctx);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/work-items/${item.uid}/approve-spec`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(workItemRow(item.id).stage).toBe('IMPLEMENT');
   });
 });
 

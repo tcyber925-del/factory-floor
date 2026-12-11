@@ -88,6 +88,7 @@ describe('factories API', () => {
         passwordHash: hashUserPassword('factory'),
         avatarColor: '#374151',
         isAgent: false,
+        isSynthetic: true,
         createdAt: now,
       })
       .run();

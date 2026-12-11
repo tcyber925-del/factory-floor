@@ -30,11 +30,14 @@ inherits its owner's roles, so a role check alone would let an agent act for a h
 type check is what actually enforces the rule. Answering gate questions and cancelling items are
 likewise human decisions.
 
-A **synthetic** identity — a seeded, demo, or test user — must not satisfy a human-only gate
-either. Provenance lives in `users.is_synthetic`, mapped to `AuthUser.isSynthetic`, and
-`src/core/rbac.ts` rejects it in `canMerge`, `canApproveSpec`, and `assertHumanActor`. The seed
-marks every demo user synthetic. Never infer provenance from a display name, an email pattern,
-or a role.
+A **synthetic** identity — a seeded, demo, or test user — is not a real person. Provenance
+lives in `users.is_synthetic`, mapped to `AuthUser.isSynthetic`. In live mode
+(`DEMO_MODE=false`), `src/core/rbac.ts` rejects it in `canMerge`, `canApproveSpec`, and
+`assertHumanActor`, so it cannot satisfy a human-only gate. Demo mode (`DEMO_MODE=true`) is an
+explicit, server-side, non-production mode: the server passes `allowSynthetic:
+config.demoMode` into the actor, which lets the documented demo approve/merge/answer/cancel
+flows work. Agent identities are rejected in every mode. Never infer the mode or the
+provenance from a display name, an email pattern, or a role.
 
 ## Audit log
 
@@ -52,6 +55,11 @@ Known exceptions, all deliberate and all verified in source:
 
 The pattern: a low-level primitive may skip auditing when its caller audits. If you add a new
 mutating primitive, either audit it or document which audited caller owns the row.
+
+Migration backfills that change authorization state are not exempt: they write their own
+`audit_log` rows inside the migration transaction. `0012_v1_users_is_synthetic.sql` records one
+`migration.0012.user.synthetic` row per user it marks synthetic, and the seed records
+`seed.user.marked_synthetic` when it upgrades an existing demo row.
 
 ### Derived projections are exempt (decided: ENG-135)
 

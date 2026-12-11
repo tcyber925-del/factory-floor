@@ -29,10 +29,38 @@ describe('auth API', () => {
       isAgent: false,
     });
     expect(me.json().user.roles).toContain('ADMIN');
+    expect(me.json().user.isSynthetic).toBe(true);
+    // Demo mode is explicit, so the seeded user can exercise the gates.
+    expect(me.json().capabilities).toEqual({
+      approveSpec: true,
+      merge: true,
+      answer: true,
+      cancel: true,
+    });
 
     const actions = ctx.db.select().from(auditLog).all().map((row) => row.action);
     expect(actions).toContain('auth.login');
     expect(ctx.db.select().from(sessions).all()).toHaveLength(1);
+  });
+
+  it('reports no gate capabilities to a synthetic user in live mode', async () => {
+    const ctx = await makeApp({ demoMode: false });
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const me = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/app/me',
+      headers: { cookie },
+    });
+    expect(me.statusCode).toBe(200);
+    expect(me.json().user.isSynthetic).toBe(true);
+    expect(me.json().capabilities).toEqual({
+      approveSpec: false,
+      merge: false,
+      answer: false,
+      cancel: false,
+    });
   });
 
   it('rejects invalid credentials and missing sessions', async () => {

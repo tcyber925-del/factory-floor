@@ -16,8 +16,9 @@ Phases 1–7 are merged to `main` and CI-green.
 
 Phase 4's migrations are `0004_intake.sql` and `0005_webhook_source.sql`; Phase 5 adds
 `0006_measurement.sql` and `0007_self_improvement_open_proposal.sql`; Phase 6 adds
-`0008`–`0011`, which create indexes and no tables. `src/db/migrations/` runs `0001`–`0011`.
-Phase 7 adds no migration.
+`0008`–`0011`, which create indexes and no tables. Migration `0012` adds
+`users.is_synthetic` and backfills the known demo identities, including databases seeded before
+seed audit rows existed. `src/db/migrations/` runs `0001`–`0012`. Phase 7 adds no migration.
 
 ## Phase 5 is built
 

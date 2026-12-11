@@ -62,7 +62,15 @@ export interface User {
   email: string;
   isAgent: boolean;
   actorType: 'USER' | 'AGENT';
+  isSynthetic: boolean;
   roles: string[];
+}
+
+export interface GateCapabilities {
+  approveSpec: boolean;
+  merge: boolean;
+  answer: boolean;
+  cancel: boolean;
 }
 
 export interface Factory {

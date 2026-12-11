@@ -63,18 +63,21 @@ describe('migrate: upgrading an existing database', () => {
     expect(hasColumn(sqlite)).toBe(true);
   });
 
-  it('adds users.is_synthetic and backfills users the seed created', () => {
+  it('adds users.is_synthetic and backfills demo users without seed audit rows', () => {
     const { sqlite } = createDb(':memory:');
     dir = coreMigrationsUpTo('0011_v1_inbox_user_created_idx.sql');
     migrate(sqlite, dir);
     expect(hasUserSynthetic(sqlite)).toBe(false);
 
-    // Stage 1 holds a seeded demo user (with its seed audit row) and a user
-    // created another way. Only the seeded one is synthetic.
+    // A pre-audit database: the known demo id and the known demo email must be
+    // marked even though no `seed.user.created` row exists. The audit-backed
+    // row covers a demo user seeded under another identifier.
     sqlite.exec(`
       insert into users (id,name,email,password_hash,avatar_color,is_agent,created_at)
-      values ('usr_seeded','Seeded','seeded@acme.dev','h','#fff',0,'t'),
-             ('usr_other','Other','other@acme.dev','h','#fff',0,'t');
+      values ('usr_ada','Ada','ada@acme.dev','h','#fff',0,'t'),
+             ('usr_legacy_sam','Sam','sam@acme.dev','h','#fff',0,'t'),
+             ('usr_seeded','Seeded','seeded@acme.dev','h','#fff',0,'t'),
+             ('usr_other','Other','other@example.com','h','#fff',0,'t');
       insert into audit_log (id,actor_user_id,action,subject_type,subject_id,detail,created_at)
       values ('aud_1',null,'seed.user.created','user','usr_seeded','{}','t');
     `);
@@ -85,8 +88,20 @@ describe('migrate: upgrading an existing database', () => {
       .prepare('select id, is_synthetic from users order by id')
       .all() as Array<{ id: string; is_synthetic: number }>;
     expect(rows).toEqual([
+      { id: 'usr_ada', is_synthetic: 1 },
+      { id: 'usr_legacy_sam', is_synthetic: 1 },
       { id: 'usr_other', is_synthetic: 0 },
       { id: 'usr_seeded', is_synthetic: 1 },
+    ]);
+    const audited = sqlite
+      .prepare(
+        "select subject_id from audit_log where action='migration.0012.user.synthetic' order by subject_id",
+      )
+      .all() as Array<{ subject_id: string }>;
+    expect(audited.map((row) => row.subject_id)).toEqual([
+      'usr_ada',
+      'usr_legacy_sam',
+      'usr_seeded',
     ]);
   });
 

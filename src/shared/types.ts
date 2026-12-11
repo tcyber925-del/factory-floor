@@ -11,10 +11,22 @@ export interface AuthUser {
   actorType: ActorType;
   /**
    * True for seeded, demo, or test identities. Synthetic identities hold roles
-   * but are not real people, so they cannot satisfy a human-only gate.
+   * but are not real people, so in live mode they cannot satisfy a human-only
+   * gate. Demo mode allows them explicitly through the server's actor flag.
    */
   isSynthetic: boolean;
   roles: Role[];
+}
+
+/**
+ * Server-computed gate permissions. The web client renders controls from these
+ * flags instead of re-deriving RBAC (or demo-mode policy) on its own.
+ */
+export interface GateCapabilities {
+  approveSpec: boolean;
+  merge: boolean;
+  answer: boolean;
+  cancel: boolean;
 }
 
 export interface AuthResult {

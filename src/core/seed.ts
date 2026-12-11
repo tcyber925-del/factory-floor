@@ -462,7 +462,22 @@ function ensureTeam(tx: SeedTx, timestamp: string): string {
  */
 function ensureUser(tx: SeedTx, user: (typeof demoUsers)[number], timestamp: string): string {
   const byEmail = tx.select().from(users).where(eq(users.email, user.email)).get();
-  if (byEmail) return byEmail.id;
+  if (byEmail) {
+    // A row seeded before migration 0012 may still look real. The seed owns
+    // these fixtures, so it records the provenance rather than leaving the
+    // upgraded database with a gate bypass.
+    if (!byEmail.isSynthetic) {
+      tx.update(users).set({ isSynthetic: true }).where(eq(users.id, byEmail.id)).run();
+      writeAudit(tx, {
+        actorUserId: null,
+        action: 'seed.user.marked_synthetic',
+        subjectType: 'user',
+        subjectId: byEmail.id,
+        detail: { name: byEmail.name, email: byEmail.email },
+      });
+    }
+    return byEmail.id;
+  }
 
   const byId = tx.select().from(users).where(eq(users.id, user.id)).get();
   if (byId) {

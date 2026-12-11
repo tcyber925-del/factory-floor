@@ -128,6 +128,7 @@ function insertSoloFactory(ctx: TestContext): { key: string; taskUid: string; fa
       email: 'solo@example.com',
       passwordHash: 'unused',
       avatarColor: '#000000',
+      isSynthetic: true,
       createdAt: now,
     })
     .run();
