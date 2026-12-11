@@ -20,6 +20,7 @@ import { enqueueRun } from '../../src/core/runs';
 import {
   abortRun,
   dispatchNextRun,
+  getWorkerStatus,
   runOnce,
   startWorker,
   stopWorker,
@@ -131,6 +132,7 @@ describe('orchestrator worker', () => {
     f = fixture();
   });
   afterEach(() => {
+    stopWorker();
     f.sqlite.close();
     rmSync(f.dataDir, { recursive: true, force: true });
   });
@@ -420,6 +422,32 @@ describe('orchestrator worker', () => {
     commitAll(setup, 'change without a test');
     removeWorktree(f.repoDir, setup);
   }
+
+  it('reports stopped, idle, and running worker states', async () => {
+    expect(getWorkerStatus()).toBe('stopped');
+
+    startWorker(f.deps, 60_000);
+    expect(getWorkerStatus()).toBe('idle');
+    stopWorker();
+    expect(getWorkerStatus()).toBe('stopped');
+
+    const item = makeItem();
+    const run = enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    startWorker({ ...f.deps, demoSpeed: 40 }, 10);
+    await waitFor(() => runRow(run.id).status === 'INPROGRESS');
+    expect(getWorkerStatus()).toBe('running');
+
+    stopWorker();
+    expect(getWorkerStatus()).toBe('stopped');
+    await waitFor(() => runRow(run.id).status === 'INTERRUPTED');
+  });
 
   it('D1: stopWorker aborts an in-flight run as INTERRUPTED and cleans up its worktree', async () => {
     const item = makeItem();

@@ -816,6 +816,15 @@ export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): Ru
 
 let interval: NodeJS.Timeout | null = null;
 let running = false;
+
+export type WorkerStatus = 'stopped' | 'idle' | 'running';
+
+/** The loop is stopped when no interval exists, idle between ticks, running during a tick. */
+export function getWorkerStatus(): WorkerStatus {
+  if (!interval) return 'stopped';
+  return running ? 'running' : 'idle';
+}
+
 /**
  * Controllers of the runs executing right now, keyed by run id. A run is
  * interruptible only while its harness is in flight, so this is the handle the
@@ -863,6 +872,7 @@ export function stopWorker(): void {
     clearInterval(interval);
     interval = null;
   }
+  running = false;
   for (const controller of activeControllers.values()) controller.abort();
   activeControllers.clear();
 }

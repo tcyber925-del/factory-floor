@@ -10,6 +10,8 @@ import { migrate } from '../../src/db/migrate';
 import { teamMemberships, users } from '../../src/db/schema';
 import { buildApp } from '../../src/server/app';
 import { EventBus } from '../../src/server/events';
+import type { WorkerStatus } from '../../src/core/orchestrator/worker';
+import type { SchedulerStatus } from '../../src/core/scheduler';
 import { deriveKey } from '../../src/core/crypto';
 import { loadConfig, type RuntimeConfig } from '../../src/shared/config';
 import type { Role } from '../../src/shared/types';
@@ -63,6 +65,8 @@ export async function makeApp(
     liveMode?: boolean;
     seed?: boolean;
     env?: Record<string, string>;
+    workerStatus?: () => WorkerStatus;
+    schedulerStatus?: () => SchedulerStatus;
   } = {},
 ): Promise<TestContext> {
   const { sqlite, db } = createDb(':memory:');
@@ -87,6 +91,8 @@ export async function makeApp(
     webRoot: options.webRoot,
     definitionsDir: options.definitionsDir,
     events,
+    workerStatus: options.workerStatus,
+    schedulerStatus: options.schedulerStatus,
   });
   return { app, db, sqlite, events, dataDir };
 }

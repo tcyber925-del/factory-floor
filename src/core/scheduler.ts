@@ -269,20 +269,37 @@ export interface SchedulerHandle {
 
 const TICK_INTERVAL_MS = 15_000;
 
+export type SchedulerStatus = 'stopped' | 'idle' | 'running';
+
+let schedulerStatus: SchedulerStatus = 'stopped';
+
+/** Stopped when no ticker runs, idle between ticks, running while a tick executes. */
+export function getSchedulerStatus(): SchedulerStatus {
+  return schedulerStatus;
+}
+
 /** The 15-second ticker. Returns a handle so shutdown (and tests) can stop it. */
 export function startScheduler(db: Db, options: TickOptions): SchedulerHandle {
+  let stopped = false;
+  schedulerStatus = 'idle';
   const timer = setInterval(() => {
+    if (stopped) return;
+    schedulerStatus = 'running';
     try {
       tick(db, options);
     } catch (error) {
       // A single bad schedule must not kill the ticker; the next tick retries.
       options.logger?.error({ err: error }, 'scheduler tick failed');
+    } finally {
+      if (!stopped) schedulerStatus = 'idle';
     }
   }, TICK_INTERVAL_MS);
   timer.unref();
   return {
     stop: () => {
+      stopped = true;
       clearInterval(timer);
+      schedulerStatus = 'stopped';
     },
   };
 }

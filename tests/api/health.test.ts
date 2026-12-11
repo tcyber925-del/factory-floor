@@ -27,10 +27,28 @@ describe('health and security', () => {
     expect(response.json()).toMatchObject({
       status: 'ok',
       db: 'ok',
-      worker: 'idle',
-      scheduler: 'idle',
+      worker: 'stopped',
+      scheduler: 'stopped',
       demoMode: true,
     });
+  });
+
+  it('reports the live worker and scheduler states from the injected readers', async () => {
+    let worker: 'stopped' | 'idle' | 'running' = 'idle';
+    let scheduler: 'stopped' | 'idle' | 'running' = 'stopped';
+    const ctx = await makeApp({
+      workerStatus: () => worker,
+      schedulerStatus: () => scheduler,
+    });
+    apps.push(ctx);
+
+    const idle = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    expect(idle.json()).toMatchObject({ worker: 'idle', scheduler: 'stopped' });
+
+    worker = 'running';
+    scheduler = 'running';
+    const running = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+    expect(running.json()).toMatchObject({ worker: 'running', scheduler: 'running' });
   });
 
   it('reports why a live harness is unavailable, without an unknown status', async () => {

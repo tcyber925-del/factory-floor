@@ -1,8 +1,13 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDb } from '../../src/db/client';
 import { eq } from 'drizzle-orm';
 import { migrate } from '../../src/db/migrate';
-import { parseCron, tick } from '../../src/core/scheduler';
+import {
+  getSchedulerStatus,
+  parseCron,
+  startScheduler,
+  tick,
+} from '../../src/core/scheduler';
 import { runs, workItems } from '../../src/db/schema';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -335,5 +340,36 @@ describe('tick: due schedules', () => {
     tick(ctx.db, { now: () => NOW, dataDir: ctx.dataDir });
 
     expect(ctx.db.select().from(workItems).all()).toHaveLength(2);
+  });
+});
+
+describe('scheduler status', () => {
+  it('reports stopped, idle, and running scheduler states', () => {
+    const ctx = fixture();
+    vi.useFakeTimers();
+    try {
+      expect(getSchedulerStatus()).toBe('stopped');
+      const seen: string[] = [];
+      const handle = startScheduler(ctx.db, {
+        now: () => {
+          seen.push(getSchedulerStatus());
+          return NOW;
+        },
+        dataDir: ctx.dataDir,
+      });
+      try {
+        expect(getSchedulerStatus()).toBe('idle');
+
+        vi.advanceTimersByTime(15_000);
+        expect(seen).toContain('running');
+        expect(getSchedulerStatus()).toBe('idle');
+      } finally {
+        handle.stop();
+      }
+      expect(getSchedulerStatus()).toBe('stopped');
+    } finally {
+      vi.useRealTimers();
+      ctx.sqlite.close();
+    }
   });
 });
