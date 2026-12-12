@@ -25,6 +25,8 @@
     "setup:browsers": "playwright install chromium",
     "schemas:fetch": "node scripts/fetch-schemas.mjs",
     "db:migrate": "tsx src/db/migrate-cli.ts",
+    "db:backup": "tsx src/cli/db-backup.ts backup",
+    "db:restore": "tsx src/cli/db-backup.ts restore",
     "operator:create": "tsx src/cli/operator.ts",
     "operator:mark-real": "tsx src/cli/operator-mark-real.ts",
     "mcp": "tsx src/mcp/stdio.ts",
