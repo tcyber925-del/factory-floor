@@ -1,0 +1,210 @@
+# Operator runbook (host-agnostic draft)
+
+**Status: draft. No host exercise has been run.** No deployment host and no service supervisor
+have been selected for this repository. Every command below exists in this repository. Every value
+the repository does not define is a `<placeholder>` for the operator to fill in from the approved
+host. Do not record an exercise as done until it has been run on that host and the observations in
+[Evidence to record](#evidence-to-record) are captured.
+
+**PR-10 remains Partial.** This runbook is the codeable prerequisite. PR-10 moves to Verified only
+after restart, upgrade, and rollback are exercised on the approved host, the evidence below is
+recorded, and a named reviewer checks it. No restart, upgrade, or rollback has been performed.
+
+## Scope
+
+This runbook covers installing, starting, stopping, restarting, upgrading, and rolling back one
+Factory Floor deployment with the repository's own npm scripts. It does not select a host, a
+service supervisor, a reverse proxy, or a network exposure. It does not change firewall rules and
+it does not perform a deployment. Those decisions stay with the Founder and the operator.
+
+Access, bind address, and public reachability belong to the private-network criterion (PR-08) and
+are not established here. The repository default is `HOST=127.0.0.1`, and `npm start` does not set
+a public bind by itself.
+
+## Prerequisites
+
+- Node.js `>=24`, as declared by `package.json` `engines`, and the npm version that produced the
+  committed `package-lock.json`.
+- A checkout of this repository on the host, at a commit SHA that is recorded before any exercise.
+- `npm ci` for a lockfile-exact install. Use it for upgrades and rollbacks; do not substitute
+  `npm install`, which can change the lockfile.
+- The `better-sqlite3` native build toolchain (Python, make, and g++) when the host has no
+  prebuilt binary.
+- A selected service supervisor and service name. Neither is recorded in this repository; the
+  placeholders below are `<service-manager>` and `<service-name>`. The process the supervisor owns
+  is `npm start`.
+- Access to the deployment's secret store for `SESSION_SECRET` and `FACTORY_SECRET_KEY`. Read the
+  values from that store; never print them, paste them into a shell history, or commit them.
+- Write access to the configured data directory (`data/` by default) and to the database named by
+  `DATABASE_URL`.
+
+## Repository commands
+
+| Command | What it does |
+|---|---|
+| `npm ci` | Install dependencies exactly from `package-lock.json` |
+| `npm run build` | Build the SPA and run `tsc --noEmit` |
+| `npm run db:migrate` | Apply pending SQL migrations to the configured database |
+| `npm start` | Start the production server (`NODE_ENV=production tsx src/server/index.ts`); serves `dist/web` and the API |
+| `curl -fsS http://127.0.0.1:3000/api/health` | Health check against the production default bind and port |
+| `npm run db:backup -- --source ./data/factory.db --out <backup-dir>` | Copy the SQLite database with a manifest and integrity check |
+| `npm run db:restore -- --backup <backup-dir> --target ./data/factory.db` | Verify and replace the SQLite database; stop the server first |
+
+The server also applies pending migrations at boot, but run `npm run db:migrate` explicitly so a
+migration failure is visible before the service starts.
+
+## Required environment variables
+
+`src/shared/config.ts` parses the environment, and `.env.example` lists the full set. The values
+below are the ones that change behaviour; set them in the service definition or the deployment's
+environment, not in a committed file.
+
+| Variable | Rule |
+|---|---|
+| `NODE_ENV` | `production` for a deployment. `npm start` sets it to `production` for the server process. |
+| `DATABASE_URL` | SQLite file URL; defaults to `file:./data/factory.db`. Back up and restore this file. |
+| `PORT` / `HOST` | Listener. Defaults: `3000` in production, `127.0.0.1`. Do not widen `HOST` as part of this runbook. |
+| `APP_URL` | Origin used in generated links and cookies. It must match the origin the operator serves. |
+| `DEMO_MODE` | `true` by default. A real deployment sets `false`. |
+| `SESSION_SECRET` | Required when `DEMO_MODE=false`; at least 16 characters. |
+| `FACTORY_SECRET_KEY` | Required when `DEMO_MODE=false`; must decode to exactly 32 bytes, as 64 hex characters or base64. Used to encrypt stored agent secrets. |
+| `LIVE_MODE` | Off by default. Leave it off unless the release scope includes live harnesses, the live judge, and outbound sends. |
+
+**Secret rule.** With `DEMO_MODE=false`, the process refuses to start unless `SESSION_SECRET` and
+`FACTORY_SECRET_KEY` are set. Treat both as secrets: inject them from the secret store, keep them
+out of logs and shell history, and never print them while running this runbook. A database backup
+without `FACTORY_SECRET_KEY` cannot decrypt stored agent secrets. Demo mode generates
+`data/demo-session-secret` and `data/demo-factory-secret` on first boot; never copy those into a
+real deployment and never commit them.
+
+## Start
+
+1. Record the commit SHA: `git rev-parse HEAD`.
+2. Install: `npm ci`.
+3. Build: `npm run build`. This must exit `0`; without a build `npm start` serves no SPA.
+4. Migrate: `npm run db:migrate`. It prints `migrations applied to <path>` and exits `0`.
+5. Start under the supervisor: `<service-manager> start <service-name>`.
+6. Check health: `curl -fsS http://127.0.0.1:3000/api/health`. If the operator bound another
+   address or port, use that address instead and record it.
+7. Record the result in [Evidence to record](#evidence-to-record).
+
+`npm start` runs in the foreground. Let the supervisor own the process; do not also start a second
+copy by hand against the same database.
+
+## Stop
+
+1. Stop through the supervisor: `<service-manager> stop <service-name>`.
+2. Confirm the process exited and the health endpoint no longer answers.
+3. Record the stop time and the exit status.
+
+Do not replace the stop step with a broad process-kill command. The supervisor is the only
+supported stop path, and it is not yet selected.
+
+## Restart checklist
+
+| Step | Command | Observation to record |
+|---|---|---|
+| 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
+| 2 | `<service-manager> start <service-name>` | Start timestamp and exit status |
+| 3 | `curl -fsS http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
+| 4 | Read the body | `status` is `ok`, `db` is `ok`, `worker` is `idle` or `running`, `scheduler` is `idle` or `running`, `schedulerLastTickAt` is recorded (it may be `null` immediately after start) |
+
+A `503` or `"status":"degraded"` is a failed restart: record the body and the error, and do not
+report the exercise as passed. `worker` values are `stopped`, `stopping`, `idle`, or `running`;
+`scheduler` values are `stopped`, `idle`, or `running`. `stopped` is a failure for a running
+service.
+
+## Upgrade checklist
+
+| Step | Command | Observation to record |
+|---|---|---|
+| 1 | `git rev-parse HEAD` | Current (before) SHA |
+| 2 | `npm run db:backup -- --source ./data/factory.db --out <backup-dir>` | Backup directory, `manifest.json` `sha256` and `bytes`, command exit status. `<backup-dir>` must be new; inside the data tree it must be under `data/backups/` |
+| 3 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
+| 4 | `git fetch origin && git checkout <target-sha>` | Target (after) SHA; use the full 40-character SHA |
+| 5 | `npm ci` | Exit status |
+| 6 | `npm run build` | Exit status |
+| 7 | `npm run db:migrate` | Printed path and exit status |
+| 8 | `<service-manager> start <service-name>` | Start timestamp and exit status |
+| 9 | `curl -fsS http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
+| 10 | Check the health fields | Same expectations as the restart checklist |
+
+If any step fails, stop and use the rollback checklist. Record the failing step and the exact
+error. Do not skip the backup: migrations are apply-only in this repository and there is no
+`down` command, so the database backup is the schema rollback path.
+
+## Rollback checklist
+
+| Step | Command | Observation to record |
+|---|---|---|
+| 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
+| 2 | `npm run db:restore -- --backup <backup-dir> --target ./data/factory.db --force` (only if the schema changed during the upgrade) | Restore exit status; `manifest.json` `sha256` used |
+| 3 | `git checkout <previous-sha>` | Restored (before) SHA |
+| 4 | `npm ci` | Exit status |
+| 5 | `npm run build` | Exit status |
+| 6 | `<service-manager> start <service-name>` | Start timestamp and exit status |
+| 7 | `curl -fsS http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
+| 8 | Check the health fields | Same expectations as the restart checklist |
+
+Restore the database only when the upgrade applied a schema change. A code-only rollback keeps the
+current database. If a restore is needed, stop the server first: the restore tool cannot detect a
+running server. Record whether the restore was needed and why.
+
+## Evidence to record
+
+Record one row or block per exercise. Do not include secret values, tokens, or the contents of
+`.env`. The health body is safe to record as returned by `/api/health`.
+
+| Field | Value to record |
+|---|---|
+| Exercise | Start, restart, upgrade, or rollback |
+| Host | The operator-supplied host identifier for the approved host |
+| Operator | The person who ran the commands |
+| Start and end timestamps | ISO-8601 with timezone |
+| Before SHA | `git rev-parse HEAD` before the exercise |
+| After SHA | `git rev-parse HEAD` after the exercise |
+| Commands | The exact commands run, with `<placeholder>` values replaced |
+| Health output | The full `/api/health` JSON body and HTTP status |
+| Backup and restore | Backup directory, manifest `sha256`, and restore result when used |
+| Result | Pass or fail |
+| Errors | The exact error text for any failed step, with secrets removed |
+| Reviewer | The person who checked the record; unassigned until then |
+
+A missing observation is not a pass. Record it as not observed.
+
+## Backup and restore
+
+Database backup and restore are documented in
+[docs/OPERATOR_BACKUP_RESTORE.md](OPERATOR_BACKUP_RESTORE.md). Read it before running either
+command. Its limit applies here:
+
+- It covers the single SQLite database only.
+- It does not cover `data/repos/`, `data/workspaces/`, `data/artifacts/`, `data/definitions/`, the
+  demo secret files, `FACTORY_SECRET_KEY`, `SESSION_SECRET`, or any provider credential.
+- A database backup without `FACTORY_SECRET_KEY` cannot decrypt stored agent secrets. Back the key
+  up through the deployment's secret store.
+- A backup on the same disk is not disaster recovery. Copy it off the host and protect it; it
+  contains every row the database holds.
+- No host restore and no off-host copy has been recorded, so PR-09 stays Unverified.
+
+## Logs and access
+
+The server logs through Fastify/Pino to its standard output. The repository defines no log file,
+rotation, or aggregation; the service supervisor or the host's log collection owns capture and
+retention. Record where the supervisor sends stdout when the host is selected.
+
+The repository default bind is `127.0.0.1`. Widening `HOST`, adding a reverse proxy, or changing
+firewall rules is a separate private-network decision (PR-08) and is not part of this runbook.
+
+## Known limitations
+
+- No deployment host and no service supervisor are selected. `<service-manager>` and
+  `<service-name>` cannot be replaced until the Founder approves both.
+- No restart, upgrade, or rollback has been run on a host. PR-10 remains Partial.
+- Migrations are apply-only. There is no `down` command; roll back the schema by restoring the
+  database backup taken before the upgrade.
+- `/api/health` reports the database probe and the worker and scheduler loop states. A host has not
+  been observed running it, so the values are expected, not measured.
+- The rollback trigger and the recovery owner are not assigned. Escalate a failed upgrade or
+  rollback to the release owner and record the decision; do not mark PR-10 Verified without the
+  host exercise and a named reviewer.

@@ -221,7 +221,8 @@ PORT=3000 APP_URL=http://localhost:3000 npm start
 ```
 
 `npm start` serves `dist/web`; without a prior build the SPA 404s. `/api/health` reports
-`db`, `worker`, `scheduler`, and `schedulerLastTickAt` state.
+`db`, `worker`, `scheduler`, and `schedulerLastTickAt` state. Start, stop, restart, upgrade, and
+rollback procedures are in [docs/OPERATOR_RUNBOOK.md](../OPERATOR_RUNBOOK.md).
 
 ## Playwright without a bundled browser
 
