@@ -55,18 +55,25 @@ a public bind by itself.
 | `npm run build` | Build the SPA and run `tsc --noEmit` |
 | `npm run db:migrate` | Apply pending SQL migrations to the configured database. It calls `loadConfig()` first, so a non-demo deployment must set `DEMO_MODE=false` explicitly and provide `SESSION_SECRET` and `FACTORY_SECRET_KEY` |
 | `npm start` | Start the production server (`NODE_ENV=production tsx src/server/index.ts`); serves `dist/web` and the API |
-| `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Health check against the production default bind and port; prints the body and the HTTP status. Substitute the bound address when `HOST`/`PORT` differ |
+| `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Health check against the production default bind and port; prints the body and the HTTP status. It retries for about 20 seconds so a supervisor that returns before `app.listen` does not cause a false failure. Substitute the bound address when `HOST`/`PORT` differ |
 | `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Copy the SQLite database with a manifest and integrity check. Pass `--source` unless `DATABASE_URL` is set to the configured path; backup needs no secrets |
 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` | Verify and replace the SQLite database; stop the server first. It reads `DATABASE_URL` for its protected-tree check: a target inside the protected data tree must equal the configured database path. `--force` is required when the target exists, which is always true for a live database. No default target |
+
+`--fail-with-body` needs curl 7.76 or newer, and `--retry-all-errors` needs 7.71. On older curl,
+run `curl -sS -w '\nHTTP %{http_code}\n' <health-url>` without those flags and check the printed
+status yourself; do not treat a missing body as success.
 
 The server also applies pending migrations at boot, but run `npm run db:migrate` explicitly so a
 migration failure is visible before the service starts. `npm run db:migrate` calls `loadConfig()`.
 With `DEMO_MODE=false` it throws unless `SESSION_SECRET` and `FACTORY_SECRET_KEY` are present, but
 a bare shell is not a safe fallback: it defaults `DEMO_MODE=true` and
 `DATABASE_URL=file:./data/factory.db`, so the command succeeds against the demo/default database.
-Run it with the deployment environment. If you cannot load that environment, skip the explicit step
-and let `npm start` migrate at boot; record that boot-time migration was used. If the printed path
-is not the configured database path, stop.
+Run it with the deployment environment. If you cannot load that environment, run it as a one-off
+command through the service environment (see
+[One-off commands with the service environment](#one-off-commands-with-the-service-environment)),
+or let `npm start` migrate at boot. Boot-time migration is acceptable only if `operator:create` can
+still run with the deployment environment; record which path you used. If the printed path is not
+the configured database path, stop.
 
 `npm run db:backup` reads only `DATABASE_URL`; it needs no secret and accepts
 `--source <configured-db-path>` instead. `npm run db:restore` also reads only `DATABASE_URL`, but it
@@ -113,27 +120,57 @@ enough because the default is `true`.
    `DATABASE_URL`, `DEMO_MODE`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY` the service uses), for
    example through the service definition. A bare shell is not a safe fallback: it defaults
    `DEMO_MODE=true` and `DATABASE_URL=file:./data/factory.db`, so the command can succeed against
-   the wrong database. If the operator shell cannot load that environment, skip this step and let
-   step 6 migrate at boot; record that boot-time migration was used. On success it prints
-   `migrations applied to <path>` and exits `0`; if `<path>` is not `<configured-db-path>`, stop.
+   the wrong database. If the operator shell cannot load that environment, run this as a one-off
+   command through the service environment (see below), or skip it and let step 6 migrate at boot.
+   Boot-time migration is acceptable only if step 5 can still run with the environment; record
+   which path you used. On success it prints `migrations applied to <path>` and exits `0`; if
+   `<path>` is not `<configured-db-path>`, stop.
 5. Create the first operator if the database has no human user. A fresh non-demo database has none,
    so `200 ok` with `demoMode:false` still leaves nobody able to sign in. With the deployment
    environment loaded, run
    `npm run operator:create -- --email <operator-email> --name '<operator-name>' --role ADMIN`.
-   The password comes from `OPERATOR_PASSWORD` or stdin, never from an argument. The command runs
-   migrations first and prints the new user ID. Skip this step only when an operator already
-   exists. See [Provision a real operator](agents/commands.md#provision-a-real-operator).
+   The password comes from `OPERATOR_PASSWORD` exported into the command environment or piped on
+   stdin, never from an argument. There is no interactive prompt: with `OPERATOR_PASSWORD` unset on
+   a TTY, the command exits. If the shell cannot load the environment, run this as a one-off command
+   the same way. The command runs migrations first and prints the new user ID. Skip this step only
+   when an operator already exists. See
+   [Provision a real operator](agents/commands.md#provision-a-real-operator).
 6. Start under the supervisor: `<service-manager> start <service-name>`.
 7. Check health:
-   `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health`. If the
+   `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health`. If the
    operator bound another address or port, use that address instead and record it. The body is
    printed before the status line, so a `503` body is captured; `--fail-with-body` then exits `22`.
-   Confirm the body reports `demoMode: false`; a `200 ok` in demo mode is not a valid deployment.
+   The command retries for about 20 seconds, so record the wait. Confirm the body reports
+   `demoMode: false`; a `200 ok` in demo mode is not a valid deployment.
    On a fresh non-demo database, also confirm the operator from step 5 can sign in.
 8. Record the result in [Evidence to record](#evidence-to-record).
 
 `npm start` runs in the foreground. Let the supervisor own the process; do not also start a second
 copy by hand against the same database.
+
+### One-off commands with the service environment
+
+`npm run db:migrate` and `npm run operator:create` both call `loadConfig()`, so they need the same
+environment as the service. When the operator shell cannot load it, run each through the service
+manager's one-off mechanism, or a one-shot unit that loads the same environment file and working
+directory as the service. A systemd-style unit example (an example only; this runbook does not
+select a supervisor):
+
+```ini
+[Service]
+Type=oneshot
+EnvironmentFile=<service-env-file>
+WorkingDirectory=<app-dir>
+ExecStart=<npm-path> run db:migrate
+```
+
+Use a second one-shot unit with `ExecStart=<npm-path> run operator:create -- --email
+<operator-email> --name '<operator-name>' --role ADMIN`. Provide `OPERATOR_PASSWORD` in that unit's
+environment or on stdin; do not put it in `ExecStart`.
+
+Boot-time migration from `npm start` is acceptable only if `operator:create` can still run with the
+deployment environment before or after start. Otherwise a fresh non-demo database has no human user
+and nobody can sign in.
 
 ## Stop
 
@@ -150,7 +187,7 @@ supported stop path, and it is not yet selected.
 |---|---|---|
 | 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
 | 2 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 3 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
+| 3 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) before the first success |
 | 4 | Read the body | `status` is `ok`, `db` is `ok`, `worker` is `idle` or `running`, `scheduler` is `idle` or `running`, `schedulerLastTickAt` is recorded (it may be `null` immediately after start), and `demoMode` is `false` |
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
@@ -173,7 +210,7 @@ service.
 | 6 | `npm run build` | Exit status |
 | 7 | `npm run db:migrate` with the deployment environment loaded (or skip and let step 8 migrate at boot) | Printed path and exit status; the path must equal `<configured-db-path>`, otherwise stop. Record boot-time migration if used |
 | 8 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 9 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
+| 9 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) before the first success |
 | 10 | Check the health fields | Same expectations as the restart checklist, including `demoMode: false` |
 
 The backup is taken after the stop so it includes every write. If you also keep a pre-stop backup,
@@ -190,22 +227,24 @@ error. Do not skip the backup: migrations are apply-only in this repository and 
 
 | Step | Command | Observation to record |
 |---|---|---|
-| 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
-| 2 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` (only if the schema changed during the upgrade) | Restore exit status; `manifest.json` `sha256` used. Run with `DATABASE_URL` set to `<configured-db-path>`; a target inside the protected data tree must equal it. `--force` replaces the existing database |
-| 3 | `git checkout <previous-sha>` | Restored (before) SHA |
-| 4 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
-| 5 | `npm run build` | Exit status |
-| 6 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 7 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
-| 8 | Check the health fields | Same expectations as the restart checklist, including `demoMode: false` |
+| 1 | `git diff --name-only <before-sha> <target-sha> -- src/db/migrations/` | Output; empty means code-only rollback, non-empty means the schema changed and a restore is needed |
+| 2 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
+| 3 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` (only if step 1 printed a migration path) | Restore exit status; `manifest.json` `sha256` used. Run with `DATABASE_URL` set to `<configured-db-path>`; a target inside the protected data tree must equal it. `--force` replaces the existing database |
+| 4 | `git checkout <previous-sha>` | Restored (before) SHA |
+| 5 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
+| 6 | `npm run build` | Exit status |
+| 7 | `<service-manager> start <service-name>` | Start timestamp and exit status |
+| 8 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) before the first success |
+| 9 | Check the health fields | Same expectations as the restart checklist, including `demoMode: false` |
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
 substitute the bound address and record it.
 
-Restore the database only when the upgrade applied a schema change. A code-only rollback keeps the
-current database. If a restore is needed, stop the server first: restore checkpoints and refuses a
-busy writer, but it can miss a running-but-idle server. Record whether the restore was needed and
-why.
+Use step 1 to decide whether a restore is needed. `manifest.json` `userVersion` stays `0` because
+migrations are tracked in `_migrations`, not `PRAGMA user_version`, so it is not a schema signal.
+A code-only rollback keeps the current database. If a restore is needed, stop the server first:
+restore checkpoints and refuses a busy writer, but it can miss a running-but-idle server. Record
+whether the restore was needed and why.
 
 ## Evidence to record
 
