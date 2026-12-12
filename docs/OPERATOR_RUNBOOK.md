@@ -26,6 +26,14 @@ a public bind by itself.
 - Node.js `>=24`, as declared by `package.json` `engines`, and the npm version that produced the
   committed `package-lock.json`.
 - A checkout of this repository on the host, at a commit SHA that is recorded before any exercise.
+- `<app-dir>` is the absolute path of that checkout: the directory that holds `package.json`,
+  `dist/web`, and `data/`. The supervisor must start `npm start` with its working directory set to
+  `<app-dir>` (for example `WorkingDirectory=<app-dir>` in a systemd unit). `npm start` resolves
+  `dist/web`, a relative `DATABASE_URL`, and `.env` from `process.cwd()`, so a supervisor that
+  starts elsewhere can pass health while serving no SPA and using the wrong database. If the
+  supervisor cannot set the working directory, set `DATABASE_URL` to an absolute path, provide the
+  deployment variables through the supervisor environment instead of `.env`, and verify the SPA and
+  database explicitly.
 - `npm ci --include=dev` for a lockfile-exact install that includes the build tooling. Use it for
   upgrades and rollbacks; do not substitute `npm install`, which can change the lockfile. Do not
   export `NODE_ENV=production` into the install/build shell: npm then omits devDependencies, and
@@ -69,12 +77,17 @@ then check the printed status yourself. On curl older than 7.71, use a shell ret
 same 10 attempts and 2-second delay:
 
 ```bash
+ok=0
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
   body=$(curl -sS -w '\nHTTP %{http_code}' <health-url>)
   printf '%s\n' "$body"
-  case "$body" in *"HTTP 200") break ;; esac
+  case "$body" in *"HTTP 200") ok=1; break ;; esac
   sleep 2
 done
+if [ "$ok" -ne 1 ]; then
+  echo "health check did not return HTTP 200" >&2
+  exit 1
+fi
 ```
 
 Do not remove the readiness retry.
@@ -132,6 +145,12 @@ enough because the default is `true`.
 
 ## Start
 
+Set the supervisor's working directory to `<app-dir>` before starting. `npm start` resolves
+`dist/web`, a relative `DATABASE_URL`, and `.env` from `process.cwd()`, so a different working
+directory can pass health while serving no SPA and using the wrong database. If the supervisor
+cannot set it, set `DATABASE_URL` absolutely, provide the deployment variables through the
+supervisor environment, and verify the SPA and database explicitly.
+
 1. Record the commit SHA: `git rev-parse HEAD`.
 2. Install: `npm ci --include=dev`. Do not export `NODE_ENV=production` into this shell; npm
    would omit the devDependencies that the build needs. `npm start` sets it for the server process.
@@ -157,7 +176,7 @@ enough because the default is `true`.
    cannot load the environment, run this as a one-off command the same way. The command runs
    migrations first and prints the new user ID. Skip this step only when an operator already
    exists. See [Provision a real operator](agents/commands.md#provision-a-real-operator).
-6. Start under the supervisor: `<service-manager> start <service-name>`.
+6. Start under the supervisor from `<app-dir>`: `<service-manager> start <service-name>`.
 7. Check health:
    `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health`. If the
    operator bound another address or port, use that address instead and record it. The body is
@@ -234,11 +253,11 @@ service.
 | Step | Command | Observation to record |
 |---|---|---|
 | 1 | `git rev-parse HEAD` | Current (before) SHA |
-| 2 | `git fetch origin && git checkout <target-sha>` | Target (after) SHA; use the full 40-character SHA |
-| 3 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
-| 4 | `npm run build` | Exit status |
-| 5 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
-| 6 | `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Backup directory, `manifest.json` `sha256` and `bytes`, command exit status. Record that this is the post-stop backup. Run from `<app-dir>` or use absolute paths. `<backup-dir>` must be new, and inside the data tree it must be under `<dataTree>/backups/`, where `<dataTree>` holds the source database |
+| 2 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
+| 3 | `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Backup directory, `manifest.json` `sha256` and `bytes`, command exit status. Record that this is the post-stop backup. Run from `<app-dir>` or use absolute paths. `<backup-dir>` must be new, and inside the data tree it must be under `<dataTree>/backups/`, where `<dataTree>` holds the source database |
+| 4 | `git fetch origin && git checkout <target-sha>` | Target (after) SHA; use the full 40-character SHA |
+| 5 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
+| 6 | `npm run build` | Exit status |
 | 7 | `npm run db:migrate` with the deployment environment loaded (or skip and let step 8 migrate at boot) | Printed path and exit status; the path must equal `<configured-db-path>`, otherwise stop. Record boot-time migration if used |
 | 8 | `<service-manager> start <service-name>` | Start timestamp and exit status |
 | 9 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) and the budget used before the first success |
@@ -248,8 +267,9 @@ The backup is taken after the stop so it includes every write made before the st
 keep a pre-stop backup, take this final post-stop backup and record which one is the rollback
 source.
 
-Checkout, install, and build (steps 2–4) run while the old process serves; only the backup and
-migration (steps 6–7) require the service down. Record the shorter downtime this produces.
+The service stays stopped through checkout, install, and build: `npm ci` deletes `node_modules`
+and `vite build` empties `dist/web` in place, so neither may run under a live process. Record the
+total downtime.
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
 substitute the bound address and record it. If boot-time migrations can exceed 20 seconds, wait for
@@ -294,6 +314,7 @@ Record one row or block per exercise. Do not include secret values, tokens, or t
 |---|---|
 | Exercise | Start, restart, upgrade, or rollback |
 | Host | The operator-supplied host identifier for the approved host |
+| Working directory | `<app-dir>` used by the service and the database commands |
 | Operator | The person who ran the commands |
 | Start and end timestamps | ISO-8601 with timezone |
 | Before SHA | `git rev-parse HEAD` before the exercise |
