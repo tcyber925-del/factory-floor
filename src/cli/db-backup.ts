@@ -51,6 +51,10 @@ export interface RestoreOptions {
   backup: string;
   target: string;
   force?: boolean;
+  /** Directories a restore must not write into, such as the live data tree. */
+  protectedPaths?: string[];
+  /** The one path inside a protected tree that a restore may replace. */
+  allowedTarget?: string;
 }
 
 export interface BackupResult {
@@ -170,13 +174,18 @@ function assertSafeBackupDestination(
         `refusing to use the live data directory or one of its ancestors as a backup destination: ${out}`,
       );
     }
-    if (containsPath(dataTree, outPath)) {
+  }
+  const insideTrees = dataTrees.filter((dataTree) => containsPath(dataTree, outPath));
+  if (insideTrees.length > 0) {
+    const allowed = insideTrees.some((dataTree) => {
       const backupsDir = join(dataTree, 'backups');
-      if (outPath === backupsDir || !containsPath(backupsDir, outPath)) {
-        throw new Error(
-          `refusing to use a directory inside the live data tree unless it is under ${backupsDir}: ${out}`,
-        );
-      }
+      return outPath !== backupsDir && containsPath(backupsDir, outPath);
+    });
+    if (!allowed) {
+      const backupsDirs = insideTrees.map((dataTree) => join(dataTree, 'backups')).join(' or ');
+      throw new Error(
+        `refusing to use a directory inside the live data tree unless it is under ${backupsDirs}: ${out}`,
+      );
     }
   }
 }
@@ -186,6 +195,24 @@ function assertSafeBackupDestination(
  * intact backup this tool can restore, so a typo cannot recursively delete an
  * unrelated directory.
  */
+function assertSafeRestoreTarget(
+  target: string,
+  protectedPaths: string[],
+  allowedTarget?: string,
+): void {
+  if (protectedPaths.length === 0) return;
+  const targetPath = canonicalPath(target);
+  const allowedPath = allowedTarget ? canonicalPath(allowedTarget) : undefined;
+  for (const protectedPath of protectedPaths) {
+    const tree = canonicalPath(protectedPath);
+    if (containsPath(tree, targetPath) && targetPath !== allowedPath) {
+      throw new Error(
+        `refusing to restore inside the protected data tree except ${allowedTarget ?? 'the configured database'}: ${target}`,
+      );
+    }
+  }
+}
+
 function assertReplaceableBackup(out: string): void {
   const refuse = (reason: string): never => {
     throw new Error(`refusing to replace ${out}: not a backup produced by this tool (${reason})`);
@@ -262,9 +289,7 @@ function assertIntegrity(path: string): number {
 
 const ManifestSchema = z.object({
   toolVersion: z.string(),
-  backupFile: z.string().min(1).refine((value) => basename(value) === value, {
-    message: 'must be a plain file name',
-  }),
+  backupFile: z.literal(BACKUP_FILE),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   bytes: z.number().int().nonnegative(),
   userVersion: z.number().int(),
@@ -403,9 +428,6 @@ function checkpointForReplace(path: string): void {
         `cannot checkpoint ${path}: database is busy; stop the server before restoring`,
       );
     }
-  } catch (error) {
-    if ((error as { code?: string }).code === 'SQLITE_NOTADB') return;
-    throw error;
   } finally {
     sqlite?.close();
   }
@@ -432,16 +454,31 @@ function removeOrphanedSidecars(path: string): void {
 }
 
 function assertExistingDatabase(path: string): void {
-  const header = Buffer.alloc(16);
-  const fd = openSync(path, 'r');
-  let read: number;
   try {
-    read = readSync(fd, header, 0, header.length, 0);
-  } finally {
-    closeSync(fd);
+    const sqlite = new Database(path, { readonly: true, fileMustExist: true });
+    try {
+      sqlite.pragma('schema_version', { simple: true });
+    } finally {
+      sqlite.close();
+    }
+    return;
+  } catch (error) {
+    if ((error as { code?: string }).code === 'SQLITE_NOTADB') {
+      throw new Error(`restore target is not a SQLite database: ${path}`);
+    }
   }
-  if (read !== header.length || header.toString('utf8') !== 'SQLite format 3\u0000') {
-    throw new Error(`restore target is not a SQLite database: ${path}`);
+
+  // A crash-left WAL needs recovery, which a read-only connection cannot do.
+  const sqlite = new Database(path);
+  try {
+    sqlite.pragma('schema_version', { simple: true });
+  } catch (error) {
+    if ((error as { code?: string }).code === 'SQLITE_NOTADB') {
+      throw new Error(`restore target is not a SQLite database: ${path}`);
+    }
+    throw error;
+  } finally {
+    sqlite.close();
   }
 }
 
@@ -475,24 +512,15 @@ function retireSidecars(path: string): RetiredSidecar[] {
 export function restoreDatabase(options: RestoreOptions): RestoreResult {
   if (options.target === ':memory:') throw new Error('cannot restore to an in-memory database');
   const target = resolve(options.target);
+  assertSafeRestoreTarget(target, options.protectedPaths ?? [], options.allowedTarget);
   const backupDir = resolve(options.backup);
   const manifestPath = join(backupDir, 'manifest.json');
   if (!existsSync(manifestPath)) throw new Error(`no manifest.json in backup: ${backupDir}`);
   const manifest = parseManifest(readFileSync(manifestPath, 'utf8'));
 
   const backupPath = join(backupDir, manifest.backupFile);
-  if (!existsSync(backupPath)) throw new Error(`backup file missing: ${backupPath}`);
-  const size = statSync(backupPath).size;
-  if (size !== manifest.bytes) {
-    throw new Error(
-      `backup size ${size} does not match manifest ${manifest.bytes}; refusing to restore`,
-    );
-  }
-  const digest = sha256File(backupPath);
-  if (digest !== manifest.sha256) {
-    throw new Error(
-      `backup SHA-256 ${digest} does not match manifest ${manifest.sha256}; refusing to restore`,
-    );
+  if (!existsSync(backupPath) || !statSync(backupPath).isFile()) {
+    throw new Error(`backup file missing: ${backupPath}`);
   }
 
   if (existsSync(target) && statSync(target).isDirectory()) {
@@ -518,6 +546,18 @@ export function restoreDatabase(options: RestoreOptions): RestoreResult {
   try {
     copyFileSync(backupPath, temp);
     chmodSync(temp, 0o600);
+    const size = statSync(temp).size;
+    if (size !== manifest.bytes) {
+      throw new Error(
+        `backup size ${size} does not match manifest ${manifest.bytes}; refusing to restore`,
+      );
+    }
+    const digest = sha256File(temp);
+    if (digest !== manifest.sha256) {
+      throw new Error(
+        `backup SHA-256 ${digest} does not match manifest ${manifest.sha256}; refusing to restore`,
+      );
+    }
     const userVersion = assertIntegrity(temp);
     if (userVersion !== manifest.userVersion) {
       throw new Error(
@@ -587,7 +627,12 @@ export async function main(argv: string[]): Promise<number> {
     .requiredOption('--target <path>', 'SQLite database to replace')
     .option('--force', 'replace a non-empty target')
     .action(async (options: { backup: string; target: string; force?: boolean }) => {
-      const result = await restoreDatabase(options);
+      const configuredDb = defaultDatabasePath();
+      const result = await restoreDatabase({
+        ...options,
+        protectedPaths: [resolveDataDir(configuredDb)],
+        allowedTarget: configuredDb,
+      });
       console.log(`Restored ${result.manifest.backupFile} to ${result.target}`);
       printNextStep();
     });

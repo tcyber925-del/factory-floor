@@ -526,6 +526,21 @@ describe('db backup and restore', () => {
     expect(readFileSync(target, 'utf8')).toBe('{"keep":true}');
   });
 
+  it('refuses a target with only a SQLite header', async () => {
+    const dir = tempDir();
+    const source = makeSource(dir);
+    const backupDir = join(dir, 'backups', 'one');
+    await backupDatabase({ source, out: backupDir });
+
+    const target = join(dir, 'truncated.db');
+    writeFileSync(target, Buffer.concat([Buffer.from('SQLite format 3\u0000'), Buffer.alloc(64)]));
+
+    expect(() => restoreDatabase({ backup: backupDir, target, force: true })).toThrow(
+      /not a SQLite database/,
+    );
+    expect(readFileSync(target).subarray(0, 16).toString('utf8')).toBe('SQLite format 3\u0000');
+  });
+
   it('resolves a symlinked data tree for a new destination', async () => {
     const base = tempDir();
     const real = join(base, 'real-data');
@@ -540,6 +555,84 @@ describe('db backup and restore', () => {
 
     const backup = await backupDatabase({ source, out: join(link, 'backups', 'one') });
     expect(existsSync(backup.backupPath)).toBe(true);
+  });
+
+  it('allows a backup under a nested source tree', async () => {
+    const root = tempDir();
+    const dataDir = join(root, 'data');
+    const sourceTree = join(dataDir, 'sub');
+    mkdirSync(sourceTree, { recursive: true });
+    const source = makeSource(sourceTree);
+
+    await expect(
+      backupDatabase({
+        source,
+        out: join(sourceTree, 'repos'),
+        force: true,
+        protectedPaths: [dataDir],
+      }),
+    ).rejects.toThrow(/inside the live data tree/);
+
+    const backup = await backupDatabase({
+      source,
+      out: join(sourceTree, 'backups', 'one'),
+      protectedPaths: [dataDir],
+    });
+    expect(existsSync(backup.backupPath)).toBe(true);
+  });
+
+  it('refuses a restore target inside the protected data tree', async () => {
+    const dir = tempDir();
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    const source = makeSource(dataDir);
+    const backupDir = join(dataDir, 'backups', 'one');
+    await backupDatabase({ source, out: backupDir });
+    const allowedTarget = join(dataDir, 'factory.db');
+
+    const otherTarget = join(dataDir, 'repos', 'other.db');
+    mkdirSync(dirname(otherTarget), { recursive: true });
+    const { sqlite } = createDb(otherTarget);
+    sqlite.exec('create table notes (id integer primary key, body text not null)');
+    sqlite.prepare('insert into notes (body) values (?)').run('old row');
+    sqlite.close();
+
+    expect(() =>
+      restoreDatabase({
+        backup: backupDir,
+        target: otherTarget,
+        force: true,
+        protectedPaths: [dataDir],
+        allowedTarget,
+      }),
+    ).toThrow(/protected data tree/);
+    expect(readBody(otherTarget)).toBe('old row');
+
+    restoreDatabase({
+      backup: backupDir,
+      target: allowedTarget,
+      force: true,
+      protectedPaths: [dataDir],
+      allowedTarget,
+    });
+    expect(readBody(allowedTarget)).toBe('kept row');
+  });
+
+  it('rejects a manifest that names a file other than factory.db', async () => {
+    const dir = tempDir();
+    const source = makeSource(dir);
+    const backupDir = join(dir, 'backups', 'one');
+    await backupDatabase({ source, out: backupDir });
+
+    const manifest = readManifest(backupDir);
+    writeFileSync(
+      join(backupDir, 'manifest.json'),
+      JSON.stringify({ ...manifest, backupFile: '../factory.db' }),
+    );
+
+    expect(() =>
+      restoreDatabase({ backup: backupDir, target: join(dir, 'restored.db') }),
+    ).toThrow(/manifest\.json is invalid: backupFile/);
   });
 
   it('reports the invalid manifest field', async () => {
