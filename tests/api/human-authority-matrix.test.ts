@@ -1,8 +1,19 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId, uuid } from '../../src/core/ids';
-import { createWorkItem } from '../../src/core/work-items';
-import { benchmarkRuns, benchmarks, workItems } from '../../src/db/schema';
+import { createQuestion, createSpecReview } from '../../src/core/orchestrator/gates';
+import { openLocalPr } from '../../src/core/pull-requests';
+import { enqueueRun, finishRun } from '../../src/core/runs';
+import { createWorkItem, transitionWorkItem } from '../../src/core/work-items';
+import {
+  benchmarkRuns,
+  benchmarks,
+  pullRequests,
+  questions,
+  repositories,
+  specReviews,
+  workItems,
+} from '../../src/db/schema';
 import { closeApp, loginAs, loginAsRealHuman, makeApp, type TestContext } from './helpers';
 
 /**
@@ -55,11 +66,134 @@ function makeItem(ctx: TestContext, title: string) {
   });
 }
 
-function workItemSnapshot(ctx: TestContext, id: string) {
+function agentId(ctx: TestContext, agentType: string): string {
+  const row = ctx.sqlite
+    .prepare('select id from agents where factory_id=? and agent_type=? limit 1')
+    .get(PAYMENTS, agentType) as { id: string } | undefined;
+  if (!row) throw new Error(`no ${agentType} agent seeded`);
+  return row.id;
+}
+
+function repoId(ctx: TestContext): string {
+  const row = ctx.db
+    .select()
+    .from(repositories)
+    .all()
+    .find((repository) => repository.factoryId === PAYMENTS);
+  if (!row) throw new Error('no repository seeded');
+  return row.id;
+}
+
+/**
+ * Every row a human gate can write: the work item, its spec reviews, its
+ * questions, and its pull requests. Rejection tests compare the whole snapshot,
+ * so a guard that runs after one of those writes is caught.
+ */
+function gateRowSnapshot(ctx: TestContext, workItemId: string) {
   return () => {
-    const row = ctx.db.select().from(workItems).where(eq(workItems.id, id)).get();
-    return row ? { stage: row.stage, status: row.status, checkpoint: row.checkpoint } : null;
+    const item = ctx.db.select().from(workItems).where(eq(workItems.id, workItemId)).get();
+    return {
+      workItem: item ? { stage: item.stage, status: item.status, checkpoint: item.checkpoint } : null,
+      reviews: ctx.db
+        .select()
+        .from(specReviews)
+        .where(eq(specReviews.workItemId, workItemId))
+        .all()
+        .map((review) => ({ id: review.id, status: review.status, comment: review.comment })),
+      questions: ctx.db
+        .select()
+        .from(questions)
+        .where(eq(questions.workItemId, workItemId))
+        .all()
+        .map((question) => ({ id: question.id, status: question.status, answer: question.answer })),
+      pullRequests: ctx.db
+        .select()
+        .from(pullRequests)
+        .where(eq(pullRequests.workItemId, workItemId))
+        .all()
+        .map((pr) => ({ id: pr.id, status: pr.status })),
+    };
   };
+}
+
+/** Puts a work item at SPEC/WAITING_ON_HUMAN/SPEC_APPROVAL with a pending review. */
+function itemAwaitingSpecApproval(ctx: TestContext, title: string) {
+  const item = makeItem(ctx, title);
+  transitionWorkItem(ctx.db, ctx.events, {
+    workItemId: item.id,
+    actorUserId: null,
+    toStage: 'SPEC',
+    reason: 'triage done',
+  });
+  const run = enqueueRun(ctx.db, ctx.events, {
+    factoryId: PAYMENTS,
+    workItemId: item.id,
+    agentId: agentId(ctx, 'SPEC'),
+    stage: 'SPEC',
+    title: 'Spec',
+    prompt: item.prompt,
+  });
+  createSpecReview(ctx.db, {
+    workItemId: item.id,
+    runId: run.id,
+    status: 'PENDING',
+    requestedBy: 'usr_sam',
+  });
+  finishRun(ctx.db, ctx.events, run.id, {
+    status: 'SUCCEEDED',
+    advanceTo: 'SPEC',
+    advanceToCheckpoint: 'SPEC_APPROVAL',
+  });
+  return item;
+}
+
+/** Puts a work item at SPEC/WAITING_ON_HUMAN/QUESTION with a pending question. */
+function itemAwaitingAnswer(ctx: TestContext, title: string) {
+  const item = makeItem(ctx, title);
+  transitionWorkItem(ctx.db, ctx.events, {
+    workItemId: item.id,
+    actorUserId: null,
+    toStage: 'SPEC',
+    reason: 'triage done',
+  });
+  createQuestion(ctx.db, {
+    workItemId: item.id,
+    runId: null,
+    agentId: null,
+    question: 'Which region?',
+  });
+  transitionWorkItem(ctx.db, ctx.events, {
+    workItemId: item.id,
+    actorUserId: null,
+    toCheckpoint: 'QUESTION',
+    reason: 'awaiting an answer',
+  });
+  return item;
+}
+
+/** Gives a work item an open draft pull request, optionally after moving it on. */
+function itemWithPullRequest(ctx: TestContext, title: string, stage?: 'IMPLEMENT') {
+  const item = makeItem(ctx, title);
+  if (stage === 'IMPLEMENT') {
+    for (const toStage of ['SPEC', 'IMPLEMENT'] as const) {
+      transitionWorkItem(ctx.db, ctx.events, {
+        workItemId: item.id,
+        actorUserId: null,
+        toStage,
+        reason: toStage,
+      });
+    }
+  }
+  openLocalPr(ctx.db, ctx.events, {
+    factoryId: PAYMENTS,
+    workItemId: item.id,
+    runId: null,
+    repositoryId: repoId(ctx),
+    title,
+    branch: `factory/matrix-${item.uid}`,
+    baseBranch: 'main',
+  });
+  return item;
 }
 
 function mcpCompleteTask(itemUid: string): string {
@@ -77,11 +211,11 @@ const GATES: GateCase[] = [
     guard: 'assertCanApproveSpec',
     transport: 'rest',
     prepare: (ctx) => {
-      const item = makeItem(ctx, 'Matrix approve spec');
+      const item = itemAwaitingSpecApproval(ctx, 'Matrix approve spec');
       return {
         url: `/api/app/work-items/${item.uid}/approve-spec`,
-        snapshot: workItemSnapshot(ctx, item.id),
-        human: { status: 409, code: 'conflict' },
+        snapshot: gateRowSnapshot(ctx, item.id),
+        human: { status: 200, code: null },
       };
     },
   },
@@ -90,12 +224,12 @@ const GATES: GateCase[] = [
     guard: 'assertCanApproveSpec',
     transport: 'rest',
     prepare: (ctx) => {
-      const item = makeItem(ctx, 'Matrix request changes');
+      const item = itemAwaitingSpecApproval(ctx, 'Matrix request changes');
       return {
         url: `/api/app/work-items/${item.uid}/request-spec-changes`,
         payload: { comment: 'Tighten the scope' },
-        snapshot: workItemSnapshot(ctx, item.id),
-        human: { status: 409, code: 'conflict' },
+        snapshot: gateRowSnapshot(ctx, item.id),
+        human: { status: 200, code: null },
       };
     },
   },
@@ -104,12 +238,12 @@ const GATES: GateCase[] = [
     guard: 'assertHumanActor',
     transport: 'rest',
     prepare: (ctx) => {
-      const item = makeItem(ctx, 'Matrix answer');
+      const item = itemAwaitingAnswer(ctx, 'Matrix answer');
       return {
         url: `/api/app/work-items/${item.uid}/answer`,
         payload: { answer: 'eu-west-1' },
-        snapshot: workItemSnapshot(ctx, item.id),
-        human: { status: 409, code: 'conflict' },
+        snapshot: gateRowSnapshot(ctx, item.id),
+        human: { status: 200, code: null },
       };
     },
   },
@@ -121,7 +255,7 @@ const GATES: GateCase[] = [
       const item = makeItem(ctx, 'Matrix cancel');
       return {
         url: `/api/app/work-items/${item.uid}/cancel`,
-        snapshot: workItemSnapshot(ctx, item.id),
+        snapshot: gateRowSnapshot(ctx, item.id),
         human: { status: 200, code: null },
       };
     },
@@ -131,10 +265,10 @@ const GATES: GateCase[] = [
     guard: 'assertCanMerge',
     transport: 'rest',
     prepare: (ctx) => {
-      const item = makeItem(ctx, 'Matrix merge');
+      const item = itemWithPullRequest(ctx, 'Matrix merge', 'IMPLEMENT');
       return {
         url: `/api/app/work-items/${item.uid}/merge`,
-        snapshot: workItemSnapshot(ctx, item.id),
+        snapshot: gateRowSnapshot(ctx, item.id),
         human: { status: 409, code: 'conflict' },
       };
     },
@@ -147,7 +281,7 @@ const GATES: GateCase[] = [
       const item = makeItem(ctx, 'Matrix v1 cancel');
       return {
         url: `/api/v1/factory/${FACTORY_UID}/tasks/${item.uid}/cancel`,
-        snapshot: workItemSnapshot(ctx, item.id),
+        snapshot: gateRowSnapshot(ctx, item.id),
         human: { status: 200, code: null },
       };
     },
@@ -194,11 +328,11 @@ const GATES: GateCase[] = [
     guard: 'assertHumanActor',
     transport: 'mcp',
     prepare: (ctx) => {
-      const item = makeItem(ctx, 'Matrix MCP complete');
+      const item = itemWithPullRequest(ctx, 'Matrix MCP complete');
       return {
         url: MCP_URL,
         payload: mcpCompleteTask(item.uid),
-        snapshot: workItemSnapshot(ctx, item.id),
+        snapshot: gateRowSnapshot(ctx, item.id),
         human: { status: 200, code: 'conflict' },
       };
     },
@@ -346,9 +480,11 @@ describe('human-authority matrix: unauthenticated requests', () => {
   for (const gate of GATES) {
     it(`${gate.name} requires authentication`, async () => {
       const prepared = gate.prepare(demo);
+      const before = prepared.snapshot();
       const response = await injectGate(demo, gate, prepared);
       expect(response.statusCode).toBe(401);
       expect(restError(response).code).toBe('authentication_required');
+      expect(prepared.snapshot()).toEqual(before);
     });
   }
 });

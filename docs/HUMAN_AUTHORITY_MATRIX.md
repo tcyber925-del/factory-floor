@@ -29,16 +29,18 @@ mutation. No authorization semantics were changed.
 
 Every case below is in `tests/api/human-authority-matrix.test.ts`. The four table-driven suites
 cover agent API keys, live-mode synthetic identities, unauthenticated requests, and a real human at
-the minimum role. Each rejection also asserts that the guarded row did not change and that the
-error message came from the human guard, not from the factory-role check.
+the minimum role. Each agent and synthetic rejection asserts that every row the gate can write
+(the work item, its spec reviews, its questions, and its pull requests) did not change, and that
+the error message came from the human guard rather than the factory-role check. The unauthenticated
+suite also asserts those rows are unchanged.
 
 | Route | Guard | Minimum role | Agent key / synthetic identity | Unauthenticated | Real human at minimum role |
 |---|---|---|---|---|---|
-| `POST /api/app/work-items/:uid/approve-spec` | `assertCanApproveSpec` | `FACTORY_USER` | `403 not_authorized` | `401` | `409 conflict` — no pending spec review |
-| `POST /api/app/work-items/:uid/request-spec-changes` | `assertCanApproveSpec` | `FACTORY_USER` | `403 not_authorized` | `401` | `409 conflict` — no pending spec review |
-| `POST /api/app/work-items/:uid/answer` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `409 conflict` — no pending question |
+| `POST /api/app/work-items/:uid/approve-spec` | `assertCanApproveSpec` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — review approved, item advances to `IMPLEMENT` |
+| `POST /api/app/work-items/:uid/request-spec-changes` | `assertCanApproveSpec` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — review marked `CHANGES_REQUESTED` |
+| `POST /api/app/work-items/:uid/answer` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — question answered |
 | `POST /api/app/work-items/:uid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — item moves to `CANCELLED` |
-| `POST /api/app/work-items/:uid/merge` | `assertCanMerge` | `FACTORY_USER` | `403 not_authorized` | `401` | `409 conflict` — no open pull request |
+| `POST /api/app/work-items/:uid/merge` | `assertCanMerge` | `FACTORY_USER` | `403 not_authorized` | `401` | `409 conflict` — item is at `IMPLEMENT`, so the transition to `COMPLETE` is refused |
 | `POST /api/v1/factory/:uid/tasks/:taskUid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — task moves to `CANCELLED` |
 | `POST /api/app/factories/:uid/benchmarks/:suiteUid/runs/:runUid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — benchmark run moves to `CANCELLED` |
 | `POST /api/v1/mcp/factory` (tool `complete_task`) | `assertHumanActor` | `FACTORY_USER` | tool error `not_authorized` | `401` | tool error `conflict` — no merged pull request |
