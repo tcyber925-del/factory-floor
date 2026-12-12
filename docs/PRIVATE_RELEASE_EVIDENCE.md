@@ -50,7 +50,7 @@ F0 step 2: reconcile the front-door and design documents against current code an
 
 | Document | Claim checked | Finding | F0 action |
 |---|---|---|---|
-| `README.md` | Quickstart, build/start, ports, live-mode gating, verification, worktree layout | Matches `package.json`, `src/shared/config.ts`, `src/core/harness/demo/index.ts`, and `docs/agents/commands.md`. One wording limit: “every mutation writes an audit row” omits the documented derived-projection carve-out. | Recorded as a low-severity wording gap. No code change. |
+| `README.md` | Quickstart, build/start, ports, live-mode gating, verification, worktree layout | Matches `package.json`, `src/shared/config.ts`, `src/core/harness/demo/index.ts`, and `docs/agents/commands.md`. At F0, “every mutation writes an audit row” omitted the documented derived-projection carve-out. F4 now states the primary rule and the narrow carve-out and links `docs/agents/domain-invariants.md`; `tests/unit/docs-consistency.test.ts` guards the sentence. | Recorded as a low-severity wording gap in F0; closed in F4 (G-10). No code change. |
 | `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md` | §10.3 tool limits and environment, §17 human authority and secrets, §21 failure cases, §24 install checklist | Implemented seams are present: 40-step/15-minute loop and 10-minute command cap in `src/core/harness/live/tools.ts`; agent merge/approve rejection in `src/core/rbac.ts`; timeout, cancellation, stale-run, and duplicate handling in `src/core/orchestrator` and `src/core/runs.ts`; health route and production start script. No contradiction found that requires code change. | Used as the reference for the criteria below. |
 | `docs/FEATURE_MATRIX.md` | Implemented/Partial/Simulated/Out-of-scope rows | Status definitions are explicit, every `Where` path exists, and the Partial/Simulated rows state their limits. “PR checks” cites `src/core/live/forge.ts` for the provider read; the refresh orchestration lives in `src/core/pull-requests.ts` and the route in `src/server/routes/work-items.ts`. The row is not false, but it does not name the on-demand entrypoint. | Recorded. The matrix is not a substitute for PR-02, PR-08, PR-09, or PR-10 proof. |
 | `docs/superpowers/specs/2026-12-05-live-mode-design.md` | D1–D8: opt-in switch, no demo fallback, bounded tools, scrubbed environment, redaction, mandatory artifacts, no network in a write transaction | Matches the current implementation. `LIVE_MODE` gates `getHarness`, the judge, forge PRs, and outbound sends; the tool loop enforces the spec limits; the child environment is an allowlist. | Used as the reference for live-mode claims. |
@@ -243,9 +243,12 @@ spec's hard-blocker list names PR-04, PR-06, and PR-08.
   `docs/superpowers/specs/2026-12-10-private-release-readiness.md`;
   `docs/superpowers/plans/2026-12-10-private-release-readiness.md`; issue #152 and PR #153.
 - **Conflicts:** The live acceptance record's PR #16 state was reconciled with the 2026-12-10 merge;
-  no open conflict remains for it. The README audit sentence is imprecise about the
-  derived-projection carve-out. No conflict was found that requires an application-code change.
-- **Affected:** This matrix, and a dated reconciliation note in `docs/LIVE_MODE_ACCEPTANCE.md`. No
-  application code, host, network, secret, or production configuration was changed.
+  no open conflict remains for it. The README audit sentence's derived-projection omission was
+  corrected in F4 and is guarded by `tests/unit/docs-consistency.test.ts`. No conflict was found
+  that requires an application-code change.
+- **Affected:** This matrix, `docs/HUMAN_AUTHORITY_MATRIX.md`, `README.md`,
+  `tests/unit/docs-consistency.test.ts` (F4 wording correction), and a dated reconciliation note in
+  `docs/LIVE_MODE_ACCEPTANCE.md`. No application code, host, network, secret, or production
+  configuration was changed.
 - **Not checked:** Candidate-host resources and exposure, backup/restore, `bwrap` and Chromium on a
   host, real provider delivery, and a fresh live run on `eae5535`.

@@ -60,7 +60,7 @@ Every case below is in `tests/api/human-authority-matrix.test.ts`. The table-dri
 
 Each agent and synthetic rejection compares a before/after snapshot of the rows that route can
 write, and asserts that the error message came from the human guard rather than the factory-role
-check. For the seven REST work-item and task routes and the MCP `complete_task` tool, the snapshot
+check. For the six REST work-item and task routes and the MCP `complete_task` tool, the snapshot
 covers the work item's `stage`, `status`, and `checkpoint`, its spec reviews (`id`, `status`,
 `comment`), its questions (`id`, `status`, `answer`), and its pull requests (`id`, `status`). The
 benchmark-cancel route snapshots only the benchmark run's `status`. Audit rows and run events are
