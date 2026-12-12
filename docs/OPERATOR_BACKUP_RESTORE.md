@@ -54,10 +54,11 @@ npm run db:restore -- --backup ./data/backups/2026-12-12 --target ./data/factory
 ```
 
 `--target` is required: restore is destructive and never defaults to the configured database.
-The command verifies the manifest size and SHA-256, integrity-checks the backup, and only then
-writes. It refuses a non-empty target unless `--force` is passed. The verified bytes are written
-beside the target and renamed into place, so a failed check leaves the previous database intact;
-a successful replace also removes stale `-wal` and `-shm` files from the old database.
+The command verifies the manifest size and SHA-256, integrity-checks the backup bytes, and only
+then replaces the target. It refuses a non-empty target unless `--force` is passed. The verified
+bytes are written beside the target and renamed into place, so a failed check leaves the previous
+database intact, and a successful replace removes stale `-wal` and `-shm` files from the old
+database.
 
 Then do the next step yourself:
 
