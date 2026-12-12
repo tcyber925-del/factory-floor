@@ -447,8 +447,10 @@ describe('orchestrator worker', () => {
     expect(getWorkerStatus()).toBe('running');
 
     stopWorker();
-    expect(getWorkerStatus()).toBe('stopped');
+    expect(getWorkerStatus()).toBe('stopping');
     await waitFor(() => runRow(run.id).status === 'INTERRUPTED');
+    await whenWorkerIdle();
+    expect(getWorkerStatus()).toBe('stopped');
   });
 
   it('keeps the run guard while an aborted run unwinds, so a restart cannot overlap', async () => {

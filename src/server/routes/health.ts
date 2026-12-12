@@ -25,7 +25,15 @@ export function createHealthRoutes(deps: {
       } catch {
         dbStatus = 'error';
       }
-      if (dbStatus === 'error') reply.status(503);
+      const worker = deps.workerStatus();
+      const scheduler = deps.schedulerStatus();
+      const status =
+        dbStatus === 'ok' &&
+        (worker === 'idle' || worker === 'running') &&
+        (scheduler === 'idle' || scheduler === 'running')
+          ? 'ok'
+          : 'degraded';
+      if (status === 'degraded') reply.status(503);
 
       const liveIds = ['openai', 'anthropic', 'openhands', 'claude-code', 'codex'] as const;
       const probes = await Promise.all(liveIds.map((id) => probeHarness(id, probeDeps)));
@@ -40,10 +48,10 @@ export function createHealthRoutes(deps: {
       }
 
       return {
-        status: dbStatus === 'ok' ? 'ok' : 'degraded',
+        status,
         db: dbStatus,
-        worker: deps.workerStatus(),
-        scheduler: deps.schedulerStatus(),
+        worker,
+        scheduler,
         schedulerLastTickAt: deps.schedulerLastTickAt(),
         demoMode: deps.config.demoMode,
         harnesses,

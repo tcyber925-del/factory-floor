@@ -818,11 +818,15 @@ let interval: NodeJS.Timeout | null = null;
 let running = false;
 const idleWaiters: Array<() => void> = [];
 
-export type WorkerStatus = 'stopped' | 'idle' | 'running';
+export type WorkerStatus = 'stopped' | 'stopping' | 'idle' | 'running';
 
-/** The loop is stopped when no interval exists; `running` covers the whole runOnce call. */
+/**
+ * The loop is stopped when no interval exists; `running` covers the whole
+ * runOnce call. After `stopWorker` clears the interval, an in-flight run may
+ * still be unwinding: report `stopping` until its guard clears.
+ */
 export function getWorkerStatus(): WorkerStatus {
-  if (!interval) return 'stopped';
+  if (!interval) return running ? 'stopping' : 'stopped';
   return running ? 'running' : 'idle';
 }
 
