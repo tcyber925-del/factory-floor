@@ -33,8 +33,15 @@ command refuses an existing directory unless `--force` is passed.
 
 `--force` replaces the output directory, so the command refuses an output that contains the
 source database (including the source directory or any ancestor) and refuses the live data
-directory or any ancestor of it. A mistyped `--out ./data --force` fails before any rename or
-delete.
+directory or any ancestor of it. The protected data tree is the directory that holds the source
+database, so an explicit `--source` protects its own tree, not just the default `data/` tree.
+
+Inside a data tree, `--out` must be under that tree's `backups` directory, for example
+`<dataTree>/backups/2026-12-12`. The `backups` directory itself and every other path inside the
+tree, such as `--out ./data/repos --force`, are refused. An existing `--out` outside the data
+tree is only replaced with `--force` when it holds a valid `manifest.json` and matching
+`factory.db` from this tool; an unrelated directory is refused before anything is renamed or
+deleted.
 
 The command:
 
@@ -42,12 +49,14 @@ The command:
    consistently — this is not a raw file copy;
 2. writes the copy to a temporary directory, runs `PRAGMA integrity_check`, and only then
    renames the directory into place;
-3. writes `manifest.json` with `backupFile`, `sha256`, `bytes`, `userVersion`, `createdAt`,
+3. writes the database as `factory.db`, regardless of the source file name, and writes
+   `manifest.json` with `backupFile`, `sha256`, `bytes`, `userVersion`, `createdAt`,
    `sourcePath`, and `toolVersion`. The manifest contains no database rows and no secrets;
-4. gives the backup file the same mode as the source database, so the copy is never more
-   permissive.
+4. caps the backup file mode at `0600` and never makes it more permissive than the source;
+5. fsyncs the database, the manifest, and the directory before the rename, and fsyncs the
+   parent directory after it.
 
-The backup directory holds exactly the database file and `manifest.json`.
+The backup directory holds exactly `factory.db` and `manifest.json`.
 
 A backup on the same disk as the database is not disaster recovery. Copy the backup directory to
 a separate host or volume, and protect it: it contains every row the database holds.
@@ -64,10 +73,13 @@ npm run db:restore -- --backup ./data/backups/2026-12-12 --target ./data/factory
 `--target` is required: restore is destructive and never defaults to the configured database.
 The command verifies the manifest size and SHA-256, integrity-checks the backup bytes, and only
 then replaces the target. It refuses a non-empty target unless `--force` is passed. The verified
-bytes are written beside the target with the backup file's mode and renamed into place, so a
-failed check leaves the previous database intact. Before the swap, the old database is
-checkpointed and its `-wal` and `-shm` files are moved aside; a crash cannot leave a stale WAL
-beside the restored file. The retired sidecars are deleted after a successful swap.
+bytes are written beside the target with a mode capped at `0600` and fsynced, then renamed into
+place, so a failed check leaves the previous database intact. Before the swap, the old database
+is checkpointed and its `-wal` and `-shm` files are moved aside. If the checkpoint reports busy,
+the restore fails and leaves the old database in place; stop the server and retry. A crash cannot
+leave a stale WAL beside the restored file. Orphaned `*.old-*` sidecars from an earlier crash are
+removed at the start of the next restore, and the retired sidecars are deleted after a successful
+swap.
 
 Then do the next step yourself:
 
@@ -86,15 +98,20 @@ npx vitest run tests/unit/db-backup.test.ts
 ```
 
 The suite uses temporary directories only and covers the round trip, a live WAL database with an
-open writer, a SHA-256 mismatch, an integrity-check failure, the `--force` refusals (including
-the source and live-data guards), `:memory:` refusal, mode preservation, stale WAL sidecars, and
-a manifest with no database contents or environment values.
+open writer, a SHA-256 mismatch, an integrity-check failure, the `--force` refusals (source and
+data-tree guards, unrelated directories, and intact backups), an explicit `--source` in another
+tree, a busy checkpoint, `:memory:` refusal in the target working directory, mode capping, stale
+and orphaned WAL sidecars, the fixed `factory.db` name, the commander actions, and a manifest
+with no database contents or environment values.
 
 ## Limits
 
 - Database only. Repositories, worktrees, artifacts, definitions, and secret files are not
   backed up or restored.
 - `:memory:` is refused for both source and target; this tool backs up files.
+- A backup written inside a data tree must be under that tree's `backups` directory. Backups
+  elsewhere are allowed, but an existing destination must be a valid backup from this tool
+  before `--force` replaces it.
 - No host restore, no `/api/health` smoke test, and no off-host copy has been performed. PR-09
   remains Unverified until the approved host exercise is recorded.
 - No automatic restore, no automatic server start, and no scheduling. Run the commands by hand.

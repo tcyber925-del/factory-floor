@@ -4,10 +4,14 @@ import { Command } from 'commander';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -18,6 +22,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+
+const BACKUP_FILE = 'factory.db';
 
 export interface BackupManifest {
   toolVersion: string;
@@ -112,15 +118,27 @@ function containsPath(parent: string, child: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
+function dataTreesFor(source: string, protectedPaths: string[]): string[] {
+  const trees = [dirname(canonicalPath(source))];
+  for (const protectedPath of protectedPaths) trees.push(canonicalPath(protectedPath));
+  return [...new Set(trees)];
+}
+
+function isInsideDataTree(out: string, dataTrees: string[]): boolean {
+  const outPath = canonicalPath(out);
+  return dataTrees.some((dataTree) => containsPath(dataTree, outPath));
+}
+
 /**
  * `--force` replaces the output directory, so a mistyped path must fail before
  * anything is renamed or deleted. The output may not contain the source
- * database, and it may not be the live data tree or one of its ancestors.
+ * database, may not be a data tree or its ancestor, and may only sit inside a
+ * data tree under that tree's dedicated `backups` directory.
  */
 function assertSafeBackupDestination(
   source: string,
   out: string,
-  protectedPaths: string[],
+  dataTrees: string[],
 ): void {
   const sourcePath = canonicalPath(source);
   const outPath = canonicalPath(out);
@@ -129,12 +147,72 @@ function assertSafeBackupDestination(
       `refusing to use a backup directory that contains the source database: ${out}`,
     );
   }
-  for (const protectedPath of protectedPaths) {
-    if (containsPath(outPath, canonicalPath(protectedPath))) {
+  for (const dataTree of dataTrees) {
+    if (containsPath(outPath, dataTree)) {
       throw new Error(
         `refusing to use the live data directory or one of its ancestors as a backup destination: ${out}`,
       );
     }
+    if (containsPath(dataTree, outPath)) {
+      const backupsDir = join(dataTree, 'backups');
+      if (outPath === backupsDir || !containsPath(backupsDir, outPath)) {
+        throw new Error(
+          `refusing to use a directory inside the live data tree unless it is under ${backupsDir}: ${out}`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Replacing a directory outside the data tree is only allowed when it is an
+ * intact backup this tool can restore, so a typo cannot recursively delete an
+ * unrelated directory.
+ */
+function assertReplaceableBackup(out: string): void {
+  const refuse = (reason: string): never => {
+    throw new Error(`refusing to replace ${out}: not a backup produced by this tool (${reason})`);
+  };
+  const manifestPath = join(out, 'manifest.json');
+  if (!existsSync(manifestPath)) refuse('manifest.json is missing');
+  const manifest = (() => {
+    try {
+      return parseManifest(readFileSync(manifestPath, 'utf8'));
+    } catch (error) {
+      return refuse((error as Error).message);
+    }
+  })();
+  if (manifest.backupFile !== BACKUP_FILE) refuse(`manifest does not name ${BACKUP_FILE}`);
+  const backupPath = join(out, manifest.backupFile);
+  if (!existsSync(backupPath) || !statSync(backupPath).isFile()) {
+    refuse(`${manifest.backupFile} is missing`);
+  }
+  const bytes = readFileSync(backupPath);
+  if (bytes.byteLength !== manifest.bytes) refuse('backup size does not match its manifest');
+  if (sha256(bytes) !== manifest.sha256) refuse('backup SHA-256 does not match its manifest');
+}
+
+function syncFile(path: string): void {
+  const fd = openSync(path, 'r');
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function syncDirectory(path: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    fsyncSync(fd);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EINVAL' && code !== 'ENOTSUP' && code !== 'EISDIR' && code !== 'EPERM') {
+      throw error;
+    }
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -198,18 +276,26 @@ export async function backupDatabase(options: BackupOptions): Promise<BackupResu
 
   if (!existsSync(source)) throw new Error(`source database not found: ${source}`);
   if (!statSync(source).isFile()) throw new Error(`source database is not a file: ${source}`);
-  assertSafeBackupDestination(source, out, options.protectedPaths ?? []);
-  if (existsSync(out) && !options.force) {
+  const dataTrees = dataTreesFor(source, options.protectedPaths ?? []);
+  assertSafeBackupDestination(source, out, dataTrees);
+
+  const outExists = existsSync(out);
+  if (outExists && !options.force) {
     throw new Error(`backup directory already exists: ${out} (pass --force to replace it)`);
   }
+  if (outExists) {
+    if (!statSync(out).isDirectory()) {
+      throw new Error(`backup destination is not a directory: ${out}`);
+    }
+    if (!isInsideDataTree(out, dataTrees)) assertReplaceableBackup(out);
+  }
 
-  const sourceMode = statSync(source).mode & 0o777;
+  const sourceMode = statSync(source).mode & 0o600;
 
   const parent = dirname(out);
   mkdirSync(parent, { recursive: true });
   const tempDir = mkdtempSync(join(parent, `.${basename(out)}.tmp-`));
-  const backupFile = basename(source);
-  const tempBackup = join(tempDir, backupFile);
+  const tempBackup = join(tempDir, BACKUP_FILE);
 
   try {
     const sourceDb = new Database(source, { readonly: true, fileMustExist: true });
@@ -225,16 +311,20 @@ export async function backupDatabase(options: BackupOptions): Promise<BackupResu
     const bytes = readFileSync(tempBackup);
     const manifest: BackupManifest = {
       toolVersion: toolVersion(),
-      backupFile,
+      backupFile: BACKUP_FILE,
       sha256: sha256(bytes),
       bytes: bytes.byteLength,
       userVersion,
       createdAt: (options.now ?? new Date()).toISOString(),
       sourcePath: source,
     };
-    writeFileSync(join(tempDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    const tempManifest = join(tempDir, 'manifest.json');
+    writeFileSync(tempManifest, `${JSON.stringify(manifest, null, 2)}\n`);
+    syncFile(tempBackup);
+    syncFile(tempManifest);
+    syncDirectory(tempDir);
 
-    if (existsSync(out)) {
+    if (outExists) {
       const previous = `${out}.old-${process.pid}-${Date.now()}`;
       renameSync(out, previous);
       try {
@@ -243,12 +333,15 @@ export async function backupDatabase(options: BackupOptions): Promise<BackupResu
         renameSync(previous, out);
         throw error;
       }
+      syncDirectory(parent);
       rmSync(previous, { recursive: true, force: true });
+      syncDirectory(parent);
     } else {
       renameSync(tempDir, out);
+      syncDirectory(parent);
     }
 
-    return { backupDir: out, backupPath: join(out, backupFile), manifest };
+    return { backupDir: out, backupPath: join(out, BACKUP_FILE), manifest };
   } catch (error) {
     rmSync(tempDir, { recursive: true, force: true });
     throw error;
@@ -268,19 +361,45 @@ function restoreRetiredSidecars(retired: RetiredSidecar[]): void {
 
 /**
  * Checkpoints the database being replaced so its main file is complete before
- * its sidecars are moved away. A target that is not a readable database has no
- * recoverable WAL, so its sidecars can be discarded.
+ * its sidecars are moved away. A target that is not a database has no
+ * recoverable WAL, so its sidecars can be discarded. A busy checkpoint fails
+ * the restore: a live writer would otherwise lose committed transactions.
  */
 function checkpointForReplace(path: string): void {
   if (!hasBytes(path)) return;
   let sqlite: Database.Database | undefined;
   try {
-    sqlite = new Database(path);
-    sqlite.pragma('wal_checkpoint(TRUNCATE)');
-  } catch {
-    // Not a database; there is no WAL state worth keeping.
+    sqlite = new Database(path, { timeout: 1000 });
+    const result = sqlite.pragma('wal_checkpoint(TRUNCATE)') as
+      | Array<{ busy?: number }>
+      | { busy?: number };
+    const busy = Array.isArray(result) ? Number(result[0]?.busy ?? 0) : Number(result.busy ?? 0);
+    if (busy > 0) {
+      throw new Error(
+        `cannot checkpoint ${path}: database is busy; stop the server before restoring`,
+      );
+    }
+  } catch (error) {
+    if ((error as { code?: string }).code === 'SQLITE_NOTADB') return;
+    throw error;
   } finally {
     sqlite?.close();
+  }
+}
+
+function removeOrphanedSidecars(path: string): void {
+  const dir = dirname(path);
+  const prefix = `${basename(path)}-`;
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.startsWith(`${prefix}wal.old-`) || entry.startsWith(`${prefix}shm.old-`)) {
+      rmSync(join(dir, entry), { force: true });
+    }
   }
 }
 
@@ -334,7 +453,7 @@ export function restoreDatabase(options: RestoreOptions): RestoreResult {
     );
   }
 
-  const backupMode = statSync(backupPath).mode & 0o777;
+  const backupMode = statSync(backupPath).mode & 0o600;
   if (existsSync(target) && statSync(target).isDirectory()) {
     throw new Error(`restore target is a directory: ${target}`);
   }
@@ -357,6 +476,9 @@ export function restoreDatabase(options: RestoreOptions): RestoreResult {
         `backup user_version ${userVersion} does not match manifest ${manifest.userVersion}`,
       );
     }
+    syncFile(temp);
+    syncDirectory(parent);
+    removeOrphanedSidecars(target);
     checkpointForReplace(target);
     const retired = retireSidecars(target);
     try {
@@ -365,7 +487,9 @@ export function restoreDatabase(options: RestoreOptions): RestoreResult {
       restoreRetiredSidecars(retired);
       throw error;
     }
+    syncDirectory(parent);
     for (const entry of retired) rmSync(entry.retired, { force: true });
+    syncDirectory(parent);
   } finally {
     rmSync(temp, { force: true });
     removeSidecars(temp);
@@ -380,7 +504,7 @@ function printNextStep(): void {
   );
 }
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[]): Promise<number> {
   const program = new Command();
   program
     .name('db-backup')

@@ -14,10 +14,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   backupDatabase,
   defaultDatabasePath,
+  main,
   restoreDatabase,
   type BackupManifest,
 } from '../../src/cli/db-backup';
@@ -35,8 +36,7 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function makeSource(dir: string, body = 'kept row'): string {
-  const path = join(dir, 'source.db');
+function writeSource(path: string, body = 'kept row'): string {
   const { sqlite } = createDb(path);
   try {
     sqlite.exec('create table notes (id integer primary key, body text not null)');
@@ -46,6 +46,10 @@ function makeSource(dir: string, body = 'kept row'): string {
     sqlite.close();
   }
   return path;
+}
+
+function makeSource(dir: string, body = 'kept row'): string {
+  return writeSource(join(dir, 'source.db'), body);
 }
 
 function readBody(path: string): string {
@@ -66,7 +70,7 @@ describe('db backup and restore', () => {
   it('round-trips a database with a row into a fresh directory', async () => {
     const dir = tempDir();
     const source = makeSource(dir);
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
 
     const backup = await backupDatabase({
       source,
@@ -74,13 +78,13 @@ describe('db backup and restore', () => {
       now: new Date('2026-12-12T00:00:00.000Z'),
     });
 
-    expect(backup.manifest.backupFile).toBe('source.db');
+    expect(backup.manifest.backupFile).toBe('factory.db');
     expect(backup.manifest.sourcePath).toBe(source);
     expect(backup.manifest.createdAt).toBe('2026-12-12T00:00:00.000Z');
     expect(backup.manifest.userVersion).toBe(7);
     expect(backup.manifest.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(backup.manifest.bytes).toBe(statSync(backup.backupPath).size);
-    expect(readdirSync(backupDir).sort()).toEqual(['manifest.json', 'source.db']);
+    expect(readdirSync(backupDir).sort()).toEqual(['factory.db', 'manifest.json']);
     expect(readManifest(backupDir)).toEqual(backup.manifest);
 
     const target = join(dir, 'restored', 'factory.db');
@@ -94,7 +98,7 @@ describe('db backup and restore', () => {
   it('rejects a backup whose bytes no longer match the manifest SHA-256', async () => {
     const dir = tempDir();
     const source = makeSource(dir);
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
     const backup = await backupDatabase({ source, out: backupDir });
 
     const bytes = readFileSync(backup.backupPath);
@@ -109,7 +113,7 @@ describe('db backup and restore', () => {
   it('rejects a backup that fails PRAGMA integrity_check even when the hash matches', async () => {
     const dir = tempDir();
     const source = makeSource(dir);
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
     const backup = await backupDatabase({ source, out: backupDir });
 
     truncateSync(backup.backupPath, 100);
@@ -136,7 +140,7 @@ describe('db backup and restore', () => {
   it('refuses to overwrite an existing backup directory without --force', async () => {
     const dir = tempDir();
     const source = makeSource(dir);
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
     await backupDatabase({ source, out: backupDir });
 
     await expect(backupDatabase({ source, out: backupDir })).rejects.toThrow(/already exists/);
@@ -148,7 +152,7 @@ describe('db backup and restore', () => {
   it('refuses a non-empty restore target without --force', async () => {
     const dir = tempDir();
     const source = makeSource(dir);
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
     await backupDatabase({ source, out: backupDir });
 
     const target = join(dir, 'live', 'factory.db');
@@ -167,7 +171,7 @@ describe('db backup and restore', () => {
     const rowSecret = 'row-secret-9f83';
     const envSecret = 'env-secret-7c21';
     const source = makeSource(dir, rowSecret);
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
 
     const previous = process.env.FACTORY_SECRET_KEY;
     process.env.FACTORY_SECRET_KEY = envSecret;
@@ -197,7 +201,7 @@ describe('db backup and restore', () => {
   it('backs up a live WAL database while a writer holds it open', async () => {
     const dir = tempDir();
     const source = join(dir, 'live.db');
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
     const { sqlite } = createDb(source);
     sqlite.exec('create table notes (id integer primary key, body text not null)');
     sqlite.prepare('insert into notes (body) values (?)').run('live wal row');
@@ -216,7 +220,7 @@ describe('db backup and restore', () => {
 
   it('refuses :memory: for backup and restore without creating a literal file', async () => {
     const dir = tempDir();
-    const out = join(dir, 'backup');
+    const out = join(dir, 'backups', 'one');
 
     await expect(backupDatabase({ source: ':memory:', out })).rejects.toThrow(/in-memory/);
     expect(existsSync(out)).toBe(false);
@@ -269,20 +273,20 @@ describe('db backup and restore', () => {
     const dir = tempDir();
     const source = makeSource(dir);
     chmodSync(source, 0o640);
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
 
     const backup = await backupDatabase({ source, out: backupDir });
-    expect(statSync(backup.backupPath).mode & 0o777).toBe(0o640);
+    expect(statSync(backup.backupPath).mode & 0o777).toBe(0o600);
 
     const target = join(dir, 'restored.db');
     restoreDatabase({ backup: backupDir, target });
-    expect(statSync(target).mode & 0o777).toBe(0o640);
+    expect(statSync(target).mode & 0o777).toBe(0o600);
   });
 
   it('moves stale WAL sidecars away before replacing the database', async () => {
     const dir = tempDir();
     const source = makeSource(dir, 'restored row');
-    const backupDir = join(dir, 'backup');
+    const backupDir = join(dir, 'backups', 'one');
     await backupDatabase({ source, out: backupDir });
 
     const target = join(dir, 'live', 'factory.db');
@@ -291,10 +295,16 @@ describe('db backup and restore', () => {
     sqlite.exec('create table old_data (id integer primary key)');
     sqlite.prepare('insert into old_data (id) values (1)').run();
     expect(existsSync(`${target}-wal`)).toBe(true);
+    const orphanWal = `${target}-wal.old-999-dead`;
+    const orphanShm = `${target}-shm.old-999-dead`;
+    writeFileSync(orphanWal, 'old');
+    writeFileSync(orphanShm, 'old');
 
     restoreDatabase({ backup: backupDir, target, force: true });
     expect(existsSync(`${target}-wal`)).toBe(false);
     expect(existsSync(`${target}-shm`)).toBe(false);
+    expect(existsSync(orphanWal)).toBe(false);
+    expect(existsSync(orphanShm)).toBe(false);
     sqlite.close();
     expect(existsSync(`${target}-wal`)).toBe(false);
     expect(existsSync(`${target}-shm`)).toBe(false);
@@ -319,5 +329,152 @@ describe('db backup and restore', () => {
       '/tmp/custom.db',
     );
     expect(defaultDatabasePath({ DATABASE_URL: 'file:' })).toBe('./data/factory.db');
+  });
+
+  it('refuses --out inside the data tree outside backups', async () => {
+    const dir = tempDir();
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    const source = makeSource(dataDir);
+    const repos = join(dataDir, 'repos');
+    mkdirSync(repos);
+    writeFileSync(join(repos, 'keep.txt'), 'keep');
+
+    await expect(backupDatabase({ source, out: repos, force: true })).rejects.toThrow(
+      /inside the live data tree/,
+    );
+    expect(readFileSync(join(repos, 'keep.txt'), 'utf8')).toBe('keep');
+    expect(existsSync(source)).toBe(true);
+
+    await expect(
+      backupDatabase({ source, out: join(dataDir, 'backups'), force: true }),
+    ).rejects.toThrow(/inside the live data tree/);
+  });
+
+  it('refuses --force over an unrelated existing directory', async () => {
+    const dir = tempDir();
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    const source = makeSource(dataDir);
+    const unrelated = join(dir, 'unrelated');
+    mkdirSync(unrelated);
+    writeFileSync(join(unrelated, 'keep.txt'), 'keep');
+
+    await expect(backupDatabase({ source, out: unrelated, force: true })).rejects.toThrow(
+      /not a backup produced by this tool/,
+    );
+    expect(readFileSync(join(unrelated, 'keep.txt'), 'utf8')).toBe('keep');
+    expect(existsSync(source)).toBe(true);
+  });
+
+  it('replaces an intact backup outside the data tree with --force', async () => {
+    const source = makeSource(tempDir());
+    const out = join(tempDir(), 'one');
+
+    const first = await backupDatabase({ source, out });
+    const second = await backupDatabase({ source, out, force: true });
+    expect(second.manifest.sha256).toBe(first.manifest.sha256);
+    expect(readManifest(out).sha256).toBe(second.manifest.sha256);
+  });
+
+  it('derives the protected data tree from an explicit source', async () => {
+    const sourceTree = tempDir();
+    const source = makeSource(sourceTree);
+    const repos = join(sourceTree, 'repos');
+    mkdirSync(repos);
+    writeFileSync(join(repos, 'keep.txt'), 'keep');
+    const configuredData = join(tempDir(), 'data');
+    mkdirSync(configuredData);
+
+    await expect(
+      backupDatabase({
+        source,
+        out: repos,
+        force: true,
+        protectedPaths: [configuredData],
+      }),
+    ).rejects.toThrow(/inside the live data tree/);
+    expect(readFileSync(join(repos, 'keep.txt'), 'utf8')).toBe('keep');
+
+    const out = join(sourceTree, 'backups', 'one');
+    const backup = await backupDatabase({ source, out, protectedPaths: [configuredData] });
+    expect(existsSync(backup.backupPath)).toBe(true);
+  });
+
+  it('uses factory.db when the source is named manifest.json', async () => {
+    const dir = tempDir();
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    const source = writeSource(join(dataDir, 'manifest.json'), 'named row');
+    const backupDir = join(dataDir, 'backups', 'one');
+
+    const backup = await backupDatabase({ source, out: backupDir });
+    expect(backup.manifest.backupFile).toBe('factory.db');
+    expect(readdirSync(backupDir).sort()).toEqual(['factory.db', 'manifest.json']);
+
+    const target = join(dir, 'restored.db');
+    restoreDatabase({ backup: backupDir, target });
+    expect(readBody(target)).toBe('named row');
+  });
+
+  it('fails the restore when the old database checkpoint is busy', async () => {
+    const dir = tempDir();
+    const source = makeSource(dir, 'restored row');
+    const backupDir = join(dir, 'backups', 'one');
+    await backupDatabase({ source, out: backupDir });
+
+    const target = join(dir, 'live', 'factory.db');
+    mkdirSync(dirname(target), { recursive: true });
+    const { sqlite } = createDb(target);
+    sqlite.exec('create table notes (id integer primary key, body text not null)');
+    sqlite.prepare('insert into notes (body) values (?)').run('old row');
+    const reader = new Database(target);
+    reader.exec('BEGIN');
+    reader.prepare('select * from notes').all();
+
+    try {
+      expect(() => restoreDatabase({ backup: backupDir, target, force: true })).toThrow(/busy/);
+      expect(readBody(target)).toBe('old row');
+    } finally {
+      reader.exec('ROLLBACK');
+      reader.close();
+      sqlite.close();
+    }
+  });
+
+  it('runs the commander backup and restore actions', async () => {
+    const dir = tempDir();
+    const source = makeSource(dir);
+    const backupDir = join(dir, 'backups', 'cli');
+    const target = join(dir, 'restored', 'factory.db');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    try {
+      await expect(main(['backup', '--source', source, '--out', backupDir])).resolves.toBe(0);
+      expect(existsSync(join(backupDir, 'factory.db'))).toBe(true);
+      await expect(main(['restore', '--backup', backupDir, '--target', target])).resolves.toBe(0);
+    } finally {
+      log.mockRestore();
+    }
+    expect(readBody(target)).toBe('kept row');
+  });
+
+  it('refuses :memory: in the target working directory', async () => {
+    const dir = tempDir();
+    const previous = process.cwd();
+    process.chdir(dir);
+    try {
+      await expect(
+        backupDatabase({ source: ':memory:', out: join(dir, 'backups', 'one') }),
+      ).rejects.toThrow(/in-memory/);
+      expect(existsSync(join(dir, ':memory:'))).toBe(false);
+
+      expect(() =>
+        restoreDatabase({ backup: join(dir, 'missing'), target: ':memory:' }),
+      ).toThrow(/in-memory/);
+      expect(existsSync(join(dir, ':memory:'))).toBe(false);
+    } finally {
+      process.chdir(previous);
+    }
   });
 });
