@@ -52,7 +52,7 @@ a public bind by itself.
 |---|---|
 | `npm ci --include=dev` | Install dependencies exactly from `package-lock.json`, including the devDependencies that `npm run build` needs |
 | `npm run build` | Build the SPA and run `tsc --noEmit` |
-| `npm run db:migrate` | Apply pending SQL migrations to the configured database. It calls `loadConfig()` first, so a non-demo deployment needs `DEMO_MODE`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY` present in the environment |
+| `npm run db:migrate` | Apply pending SQL migrations to the configured database. It calls `loadConfig()` first, so a non-demo deployment must set `DEMO_MODE=false` explicitly and provide `SESSION_SECRET` and `FACTORY_SECRET_KEY` |
 | `npm start` | Start the production server (`NODE_ENV=production tsx src/server/index.ts`); serves `dist/web` and the API |
 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Health check against the production default bind and port; prints the body and the HTTP status. Substitute the bound address when `HOST`/`PORT` differ |
 | `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Copy the SQLite database with a manifest and integrity check. Pass `--source` unless `DATABASE_URL` is set to the configured path; backup needs no secrets |
@@ -86,7 +86,7 @@ deployment's environment, not in a committed file.
 | `DATABASE_URL` | SQLite file URL; defaults to `file:./data/factory.db`. Back up and restore this file. The commands below write it as `<configured-db-path>` |
 | `PORT` / `HOST` | Listener. Defaults: `3000` in production, `127.0.0.1`. Do not widen `HOST` as part of this runbook. |
 | `APP_URL` | Origin used in generated links and cookies. It must match the origin the operator serves. |
-| `DEMO_MODE` | `true` by default. A real deployment sets `false`. |
+| `DEMO_MODE` | `true` by default, so an unset value runs demo mode. A real deployment must set it explicitly to `false`. |
 | `SESSION_SECRET` | Required when `DEMO_MODE=false`; at least 16 characters. |
 | `FACTORY_SECRET_KEY` | Required when `DEMO_MODE=false`; must decode to exactly 32 bytes, as 64 hex characters or base64. Used to encrypt stored agent secrets. |
 | `LIVE_MODE` | Off by default. Leave it off unless the release scope includes live harnesses, the live judge, and outbound sends. |
@@ -97,6 +97,10 @@ out of logs and shell history, and never print them while running this runbook. 
 without `FACTORY_SECRET_KEY` cannot decrypt stored agent secrets. Demo mode generates
 `data/demo-session-secret` and `data/demo-factory-secret` on first boot; never copy those into a
 real deployment and never commit them.
+
+**Do not copy `.env.example` onto a production host.** It sets `DEMO_MODE=true`, and the server
+seeds demo data in that mode. `DEMO_MODE` must be set explicitly to `false`; an unset value is not
+enough because the default is `true`.
 
 ## Start
 
@@ -116,6 +120,7 @@ real deployment and never commit them.
    `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health`. If the
    operator bound another address or port, use that address instead and record it. The body is
    printed before the status line, so a `503` body is captured; `--fail-with-body` then exits `22`.
+   Confirm the body reports `demoMode: false`; a `200 ok` in demo mode is not a valid deployment.
 7. Record the result in [Evidence to record](#evidence-to-record).
 
 `npm start` runs in the foreground. Let the supervisor own the process; do not also start a second
@@ -137,7 +142,7 @@ supported stop path, and it is not yet selected.
 | 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
 | 2 | `<service-manager> start <service-name>` | Start timestamp and exit status |
 | 3 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
-| 4 | Read the body | `status` is `ok`, `db` is `ok`, `worker` is `idle` or `running`, `scheduler` is `idle` or `running`, `schedulerLastTickAt` is recorded (it may be `null` immediately after start) |
+| 4 | Read the body | `status` is `ok`, `db` is `ok`, `worker` is `idle` or `running`, `scheduler` is `idle` or `running`, `schedulerLastTickAt` is recorded (it may be `null` immediately after start), and `demoMode` is `false` |
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
 substitute the bound address and record it.
@@ -160,7 +165,7 @@ service.
 | 7 | `npm run db:migrate` with the deployment environment loaded (or skip and let step 8 migrate at boot) | Printed path and exit status; the path must equal `<configured-db-path>`, otherwise stop. Record boot-time migration if used |
 | 8 | `<service-manager> start <service-name>` | Start timestamp and exit status |
 | 9 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
-| 10 | Check the health fields | Same expectations as the restart checklist |
+| 10 | Check the health fields | Same expectations as the restart checklist, including `demoMode: false` |
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
 substitute the bound address and record it.
@@ -180,14 +185,15 @@ error. Do not skip the backup: migrations are apply-only in this repository and 
 | 5 | `npm run build` | Exit status |
 | 6 | `<service-manager> start <service-name>` | Start timestamp and exit status |
 | 7 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
-| 8 | Check the health fields | Same expectations as the restart checklist |
+| 8 | Check the health fields | Same expectations as the restart checklist, including `demoMode: false` |
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
 substitute the bound address and record it.
 
 Restore the database only when the upgrade applied a schema change. A code-only rollback keeps the
-current database. If a restore is needed, stop the server first: the restore tool cannot detect a
-running server. Record whether the restore was needed and why.
+current database. If a restore is needed, stop the server first: restore checkpoints and refuses a
+busy writer, but it can miss a running-but-idle server. Record whether the restore was needed and
+why.
 
 ## Evidence to record
 
