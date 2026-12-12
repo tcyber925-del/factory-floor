@@ -59,9 +59,22 @@ a public bind by itself.
 | `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Copy the SQLite database with a manifest and integrity check. Pass `--source` unless `DATABASE_URL` is set to the configured path; backup needs no secrets |
 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` | Verify and replace the SQLite database; stop the server first. It reads `DATABASE_URL` for its protected-tree check: a target inside the protected data tree must equal the configured database path. `--force` is required when the target exists, which is always true for a live database. No default target |
 
-`--fail-with-body` needs curl 7.76 or newer, and `--retry-all-errors` needs 7.71. On older curl,
-run `curl -sS -w '\nHTTP %{http_code}\n' <health-url>` without those flags and check the printed
-status yourself; do not treat a missing body as success.
+`--fail-with-body` needs curl 7.76 or newer, and `--retry-all-errors` needs 7.71. On curl 7.71
+through 7.75, keep the retry flags and drop only `--fail-with-body`:
+`curl --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' <health-url>`,
+then check the printed status yourself. On curl older than 7.71, use a shell retry loop with the
+same 10 attempts and 2-second delay:
+
+```bash
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  body=$(curl -sS -w '\nHTTP %{http_code}' <health-url>)
+  printf '%s\n' "$body"
+  case "$body" in *"HTTP 200") break ;; esac
+  sleep 2
+done
+```
+
+Do not remove the readiness retry.
 
 The server also applies pending migrations at boot, but run `npm run db:migrate` explicitly so a
 migration failure is visible before the service starts. `npm run db:migrate` calls `loadConfig()`.
@@ -131,10 +144,12 @@ enough because the default is `true`.
    `npm run operator:create -- --email <operator-email> --name '<operator-name>' --role ADMIN`.
    The password comes from `OPERATOR_PASSWORD` exported into the command environment or piped on
    stdin, never from an argument. There is no interactive prompt: with `OPERATOR_PASSWORD` unset on
-   a TTY, the command exits. If the shell cannot load the environment, run this as a one-off command
-   the same way. The command runs migrations first and prints the new user ID. Skip this step only
-   when an operator already exists. See
-   [Provision a real operator](agents/commands.md#provision-a-real-operator).
+   a TTY, the command exits. Run it with the deployment environment; a bare shell is not a safe
+   fallback because it defaults `DEMO_MODE=true` and `DATABASE_URL=file:./data/factory.db`, so a
+   missed environment silently provisions the wrong database instead of failing. If the shell
+   cannot load the environment, run this as a one-off command the same way. The command runs
+   migrations first and prints the new user ID. Skip this step only when an operator already
+   exists. See [Provision a real operator](agents/commands.md#provision-a-real-operator).
 6. Start under the supervisor: `<service-manager> start <service-name>`.
 7. Check health:
    `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health`. If the
@@ -164,9 +179,16 @@ WorkingDirectory=<app-dir>
 ExecStart=<npm-path> run db:migrate
 ```
 
+`<service-env-file>` holds deployment secrets, so it must be mode 0600 and readable only by the
+service user; do not inline secrets with `Environment=`.
+
 Use a second one-shot unit with `ExecStart=<npm-path> run operator:create -- --email
-<operator-email> --name '<operator-name>' --role ADMIN`. Provide `OPERATOR_PASSWORD` in that unit's
-environment or on stdin; do not put it in `ExecStart`.
+<operator-email> --name '<operator-name>' --role ADMIN`. A oneshot's stdin is `/dev/null` by
+default, so pass the password either with `StandardInput=file:<operator-password-file>` (a 0600
+file holding the password and a newline) or with a second
+`EnvironmentFile=<operator-secret-env-file>` at mode 0600 that contains `OPERATOR_PASSWORD`. Only a
+protected env file or password file is acceptable; do not use `Environment=OPERATOR_PASSWORD=...`,
+because unit properties are visible.
 
 Boot-time migration from `npm start` is acceptable only if `operator:create` can still run with the
 deployment environment before or after start. Otherwise a fresh non-demo database has no human user
@@ -213,8 +235,9 @@ service.
 | 9 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) before the first success |
 | 10 | Check the health fields | Same expectations as the restart checklist, including `demoMode: false` |
 
-The backup is taken after the stop so it includes every write. If you also keep a pre-stop backup,
-take this final post-stop backup and record which one is the rollback source.
+The backup is taken after the stop so it includes every write made before the stop. If you also
+keep a pre-stop backup, take this final post-stop backup and record which one is the rollback
+source.
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
 substitute the bound address and record it.
@@ -243,7 +266,9 @@ substitute the bound address and record it.
 Use step 1 to decide whether a restore is needed. `manifest.json` `userVersion` stays `0` because
 migrations are tracked in `_migrations`, not `PRAGMA user_version`, so it is not a schema signal.
 A code-only rollback keeps the current database. If a restore is needed, stop the server first:
-restore checkpoints and refuses a busy writer, but it can miss a running-but-idle server. Record
+restore checkpoints and refuses a busy writer, but it can miss a running-but-idle server. Restoring
+the pre-upgrade backup discards every row written by the upgraded version after that backup was
+taken; the post-stop backup includes every write up to the stop, not writes made after it. Record
 whether the restore was needed and why.
 
 ## Evidence to record
