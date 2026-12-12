@@ -52,8 +52,9 @@ The command:
 3. writes the database as `factory.db`, regardless of the source file name, and writes
    `manifest.json` with `backupFile`, `sha256`, `bytes`, `userVersion`, `createdAt`,
    `sourcePath`, and `toolVersion`. The manifest contains no database rows and no secrets;
-4. caps the backup file mode at `0600` and never makes it more permissive than the source;
-5. fsyncs the database, the manifest, and the directory before the rename, and fsyncs the
+4. hashes the backup as a stream, so it does not load the whole database into memory;
+5. caps the backup file mode at `0600` and never makes it more permissive than the source;
+6. fsyncs the database, the manifest, and the directory before the rename, and fsyncs the
    parent directory after it.
 
 The backup directory holds exactly `factory.db` and `manifest.json`.
@@ -72,14 +73,17 @@ npm run db:restore -- --backup ./data/backups/2026-12-12 --target ./data/factory
 
 `--target` is required: restore is destructive and never defaults to the configured database.
 The command verifies the manifest size and SHA-256, integrity-checks the backup bytes, and only
-then replaces the target. It refuses a non-empty target unless `--force` is passed. The verified
-bytes are written beside the target with a mode capped at `0600` and fsynced, then renamed into
-place, so a failed check leaves the previous database intact. Before the swap, the old database
-is checkpointed and its `-wal` and `-shm` files are moved aside. If the checkpoint reports busy,
-the restore fails and leaves the old database in place; stop the server and retry. A crash cannot
-leave a stale WAL beside the restored file. Orphaned `*.old-*` sidecars from an earlier crash are
-removed at the start of the next restore, and the retired sidecars are deleted after a successful
-swap.
+then replaces the target. It refuses a non-empty target unless `--force` is passed. Even with
+`--force`, a target whose bytes are not a SQLite database is refused, so a typo cannot overwrite a
+JSON, repository, or artifact file. The verified bytes are copied beside the target, the file is
+forced to `0600` so the server can write it, and it is fsynced before the rename. A failed check
+leaves the previous database intact.
+
+Before the swap, the old database is checkpointed and its `-wal`, `-shm`, and `-journal` files are
+moved aside. If the checkpoint reports busy, the restore fails and leaves the old database in
+place; stop the server and retry. A crash cannot leave a stale sidecar beside the restored file.
+Orphaned `*.old-*` sidecars from an earlier crash are removed at the start of the next restore,
+and the retired sidecars are deleted after a successful swap.
 
 Then do the next step yourself:
 
@@ -99,10 +103,11 @@ npx vitest run tests/unit/db-backup.test.ts
 
 The suite uses temporary directories only and covers the round trip, a live WAL database with an
 open writer, a SHA-256 mismatch, an integrity-check failure, the `--force` refusals (source and
-data-tree guards, unrelated directories, and intact backups), an explicit `--source` in another
-tree, a busy checkpoint, `:memory:` refusal in the target working directory, mode capping, stale
-and orphaned WAL sidecars, the fixed `factory.db` name, the commander actions, and a manifest
-with no database contents or environment values.
+data-tree guards, unrelated directories, intact backups, and non-database targets), an explicit
+`--source` in another tree, a symlinked data tree, a busy checkpoint, `:memory:` refusal in the
+target working directory, mode capping and forced owner write, stale and orphaned `-wal`/`-shm`/
+`-journal` sidecars, the fixed `factory.db` name, the commander actions, manifest diagnostics,
+and a manifest with no database contents or environment values.
 
 ## Limits
 
@@ -112,6 +117,8 @@ with no database contents or environment values.
 - A backup written inside a data tree must be under that tree's `backups` directory. Backups
   elsewhere are allowed, but an existing destination must be a valid backup from this tool
   before `--force` replaces it.
+- A restore target must be absent, empty, or an existing SQLite database. Non-database files are
+  refused even with `--force`.
 - No host restore, no `/api/health` smoke test, and no off-host copy has been performed. PR-09
   remains Unverified until the approved host exercise is recorded.
 - No automatic restore, no automatic server start, and no scheduling. Run the commands by hand.

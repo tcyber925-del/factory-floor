@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +10,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs';
@@ -157,10 +159,12 @@ describe('db backup and restore', () => {
 
     const target = join(dir, 'live', 'factory.db');
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, 'previous database bytes');
+    const { sqlite } = createDb(target);
+    sqlite.exec('create table old_data (id integer primary key)');
+    sqlite.prepare('insert into old_data (id) values (1)').run();
+    sqlite.close();
 
     expect(() => restoreDatabase({ backup: backupDir, target })).toThrow(/not empty/);
-    expect(readFileSync(target, 'utf8')).toBe('previous database bytes');
 
     restoreDatabase({ backup: backupDir, target, force: true });
     expect(readBody(target)).toBe('kept row');
@@ -269,7 +273,7 @@ describe('db backup and restore', () => {
     expect(existsSync(source)).toBe(true);
   });
 
-  it('preserves the source mode on the backup and the restored database', async () => {
+  it('caps the backup and restored database modes at 0600', async () => {
     const dir = tempDir();
     const source = makeSource(dir);
     chmodSync(source, 0o640);
@@ -283,7 +287,21 @@ describe('db backup and restore', () => {
     expect(statSync(target).mode & 0o777).toBe(0o600);
   });
 
-  it('moves stale WAL sidecars away before replacing the database', async () => {
+  it('forces owner write on a restored database even when the backup is read-only', async () => {
+    const dir = tempDir();
+    const source = makeSource(dir);
+    chmodSync(source, 0o400);
+    const backupDir = join(dir, 'backups', 'one');
+
+    const backup = await backupDatabase({ source, out: backupDir });
+    expect(statSync(backup.backupPath).mode & 0o777).toBe(0o400);
+
+    const target = join(dir, 'restored.db');
+    restoreDatabase({ backup: backupDir, target });
+    expect(statSync(target).mode & 0o777).toBe(0o600);
+  });
+
+  it('moves stale sidecars away before replacing the database', async () => {
     const dir = tempDir();
     const source = makeSource(dir, 'restored row');
     const backupDir = join(dir, 'backups', 'one');
@@ -295,19 +313,33 @@ describe('db backup and restore', () => {
     sqlite.exec('create table old_data (id integer primary key)');
     sqlite.prepare('insert into old_data (id) values (1)').run();
     expect(existsSync(`${target}-wal`)).toBe(true);
+
+    // Stage the live files, close the writer, then put them back: a crash-left
+    // WAL with no open connection, as the runbook requires before a restore.
+    const staged = join(dir, 'staged');
+    mkdirSync(staged);
+    for (const suffix of ['', '-wal', '-shm']) {
+      copyFileSync(`${target}${suffix}`, join(staged, `factory.db${suffix}`));
+    }
+    sqlite.close();
+    for (const suffix of ['', '-wal', '-shm']) {
+      copyFileSync(join(staged, `factory.db${suffix}`), `${target}${suffix}`);
+    }
+    writeFileSync(`${target}-journal`, 'old');
     const orphanWal = `${target}-wal.old-999-dead`;
     const orphanShm = `${target}-shm.old-999-dead`;
+    const orphanJournal = `${target}-journal.old-999-dead`;
     writeFileSync(orphanWal, 'old');
     writeFileSync(orphanShm, 'old');
+    writeFileSync(orphanJournal, 'old');
 
     restoreDatabase({ backup: backupDir, target, force: true });
     expect(existsSync(`${target}-wal`)).toBe(false);
     expect(existsSync(`${target}-shm`)).toBe(false);
+    expect(existsSync(`${target}-journal`)).toBe(false);
     expect(existsSync(orphanWal)).toBe(false);
     expect(existsSync(orphanShm)).toBe(false);
-    sqlite.close();
-    expect(existsSync(`${target}-wal`)).toBe(false);
-    expect(existsSync(`${target}-shm`)).toBe(false);
+    expect(existsSync(orphanJournal)).toBe(false);
 
     expect(readBody(target)).toBe('restored row');
     const check = new Database(target, { readonly: true });
@@ -476,5 +508,51 @@ describe('db backup and restore', () => {
     } finally {
       process.chdir(previous);
     }
+  });
+
+  it('refuses --force over a non-database target', async () => {
+    const dir = tempDir();
+    const source = makeSource(dir);
+    const backupDir = join(dir, 'backups', 'one');
+    await backupDatabase({ source, out: backupDir });
+
+    const target = join(dir, 'definitions', 'keep.json');
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, '{"keep":true}');
+
+    expect(() => restoreDatabase({ backup: backupDir, target, force: true })).toThrow(
+      /not a SQLite database/,
+    );
+    expect(readFileSync(target, 'utf8')).toBe('{"keep":true}');
+  });
+
+  it('resolves a symlinked data tree for a new destination', async () => {
+    const base = tempDir();
+    const real = join(base, 'real-data');
+    mkdirSync(real);
+    const link = join(base, 'data');
+    symlinkSync(real, link, 'dir');
+    const source = makeSource(real);
+
+    await expect(
+      backupDatabase({ source, out: join(link, 'newdir', 'backup'), force: true }),
+    ).rejects.toThrow(/inside the live data tree/);
+
+    const backup = await backupDatabase({ source, out: join(link, 'backups', 'one') });
+    expect(existsSync(backup.backupPath)).toBe(true);
+  });
+
+  it('reports the invalid manifest field', async () => {
+    const dir = tempDir();
+    const source = makeSource(dir);
+    const backupDir = join(dir, 'backups', 'one');
+    await backupDatabase({ source, out: backupDir });
+
+    const manifest = readManifest(backupDir);
+    writeFileSync(join(backupDir, 'manifest.json'), JSON.stringify({ ...manifest, sha256: 'nope' }));
+
+    expect(() =>
+      restoreDatabase({ backup: backupDir, target: join(dir, 'restored.db') }),
+    ).toThrow(/manifest\.json is invalid: sha256/);
   });
 });

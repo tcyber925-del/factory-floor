@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
+  copyFileSync,
   existsSync,
   fsyncSync,
   mkdirSync,
@@ -12,6 +13,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -69,13 +71,25 @@ function toolVersion(): string {
   return typeof packageJson.version === 'string' ? packageJson.version : 'unknown';
 }
 
-function sha256(bytes: Buffer): string {
-  return createHash('sha256').update(bytes).digest('hex');
+function sha256File(path: string): string {
+  const hash = createHash('sha256');
+  const fd = openSync(path, 'r');
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  try {
+    let bytesRead: number;
+    while ((bytesRead = readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest('hex');
 }
 
 function removeSidecars(path: string): void {
   rmSync(`${path}-wal`, { force: true });
   rmSync(`${path}-shm`, { force: true });
+  rmSync(`${path}-journal`, { force: true });
 }
 
 function hasBytes(path: string): boolean {
@@ -101,15 +115,18 @@ function resolveDataDir(dbPath: string): string {
 
 function canonicalPath(path: string): string {
   const resolved = resolve(path);
+  const suffix: string[] = [];
+  let current = resolved;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    suffix.unshift(basename(current));
+    current = parent;
+  }
   try {
-    return realpathSync(resolved);
+    return join(realpathSync(current), ...suffix);
   } catch {
-    const parent = dirname(resolved);
-    try {
-      return join(realpathSync(parent), basename(resolved));
-    } catch {
-      return resolved;
-    }
+    return resolved;
   }
 }
 
@@ -187,9 +204,12 @@ function assertReplaceableBackup(out: string): void {
   if (!existsSync(backupPath) || !statSync(backupPath).isFile()) {
     refuse(`${manifest.backupFile} is missing`);
   }
-  const bytes = readFileSync(backupPath);
-  if (bytes.byteLength !== manifest.bytes) refuse('backup size does not match its manifest');
-  if (sha256(bytes) !== manifest.sha256) refuse('backup SHA-256 does not match its manifest');
+  if (statSync(backupPath).size !== manifest.bytes) {
+    refuse('backup size does not match its manifest');
+  }
+  if (sha256File(backupPath) !== manifest.sha256) {
+    refuse('backup SHA-256 does not match its manifest');
+  }
 }
 
 function syncFile(path: string): void {
@@ -260,7 +280,12 @@ function parseManifest(text: string): BackupManifest {
     throw new Error('manifest.json is not valid JSON');
   }
   const parsed = ManifestSchema.safeParse(raw);
-  if (!parsed.success) throw new Error('manifest.json is missing required fields');
+  if (!parsed.success) {
+    const detail = parsed.error.issues
+      .map((issue) => `${issue.path.join('.') || 'manifest'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`manifest.json is invalid: ${detail}`);
+  }
   return parsed.data;
 }
 
@@ -308,12 +333,11 @@ export async function backupDatabase(options: BackupOptions): Promise<BackupResu
     chmodSync(tempBackup, sourceMode);
 
     const userVersion = assertIntegrity(tempBackup);
-    const bytes = readFileSync(tempBackup);
     const manifest: BackupManifest = {
       toolVersion: toolVersion(),
       backupFile: BACKUP_FILE,
-      sha256: sha256(bytes),
-      bytes: bytes.byteLength,
+      sha256: sha256File(tempBackup),
+      bytes: statSync(tempBackup).size,
       userVersion,
       createdAt: (options.now ?? new Date()).toISOString(),
       sourcePath: source,
@@ -397,9 +421,27 @@ function removeOrphanedSidecars(path: string): void {
     return;
   }
   for (const entry of entries) {
-    if (entry.startsWith(`${prefix}wal.old-`) || entry.startsWith(`${prefix}shm.old-`)) {
+    if (
+      entry.startsWith(`${prefix}wal.old-`) ||
+      entry.startsWith(`${prefix}shm.old-`) ||
+      entry.startsWith(`${prefix}journal.old-`)
+    ) {
       rmSync(join(dir, entry), { force: true });
     }
+  }
+}
+
+function assertExistingDatabase(path: string): void {
+  const header = Buffer.alloc(16);
+  const fd = openSync(path, 'r');
+  let read: number;
+  try {
+    read = readSync(fd, header, 0, header.length, 0);
+  } finally {
+    closeSync(fd);
+  }
+  if (read !== header.length || header.toString('utf8') !== 'SQLite format 3\u0000') {
+    throw new Error(`restore target is not a SQLite database: ${path}`);
   }
 }
 
@@ -411,7 +453,7 @@ function removeOrphanedSidecars(path: string): void {
 function retireSidecars(path: string): RetiredSidecar[] {
   const retired: RetiredSidecar[] = [];
   try {
-    for (const suffix of ['-wal', '-shm']) {
+    for (const suffix of ['-wal', '-shm', '-journal']) {
       const original = `${path}${suffix}`;
       if (!existsSync(original)) continue;
       const moved = `${original}.old-${process.pid}-${randomBytes(4).toString('hex')}`;
@@ -440,36 +482,42 @@ export function restoreDatabase(options: RestoreOptions): RestoreResult {
 
   const backupPath = join(backupDir, manifest.backupFile);
   if (!existsSync(backupPath)) throw new Error(`backup file missing: ${backupPath}`);
-  const bytes = readFileSync(backupPath);
-  if (bytes.byteLength !== manifest.bytes) {
+  const size = statSync(backupPath).size;
+  if (size !== manifest.bytes) {
     throw new Error(
-      `backup size ${bytes.byteLength} does not match manifest ${manifest.bytes}; refusing to restore`,
+      `backup size ${size} does not match manifest ${manifest.bytes}; refusing to restore`,
     );
   }
-  const digest = sha256(bytes);
+  const digest = sha256File(backupPath);
   if (digest !== manifest.sha256) {
     throw new Error(
       `backup SHA-256 ${digest} does not match manifest ${manifest.sha256}; refusing to restore`,
     );
   }
 
-  const backupMode = statSync(backupPath).mode & 0o600;
   if (existsSync(target) && statSync(target).isDirectory()) {
     throw new Error(`restore target is a directory: ${target}`);
   }
   const occupied =
-    hasBytes(target) || hasBytes(`${target}-wal`) || hasBytes(`${target}-shm`);
+    hasBytes(target) ||
+    hasBytes(`${target}-wal`) ||
+    hasBytes(`${target}-shm`) ||
+    hasBytes(`${target}-journal`);
   if (occupied && !options.force) {
     throw new Error(`restore target is not empty: ${target} (pass --force to replace it)`);
   }
+  if (occupied && hasBytes(target)) assertExistingDatabase(target);
 
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true });
-  const temp = join(parent, `.${basename(target)}.restore-${process.pid}-${randomBytes(4).toString('hex')}`);
+  const temp = join(
+    parent,
+    `.${basename(target)}.restore-${process.pid}-${randomBytes(4).toString('hex')}`,
+  );
 
   try {
-    writeFileSync(temp, bytes, { mode: backupMode });
-    chmodSync(temp, backupMode);
+    copyFileSync(backupPath, temp);
+    chmodSync(temp, 0o600);
     const userVersion = assertIntegrity(temp);
     if (userVersion !== manifest.userVersion) {
       throw new Error(
