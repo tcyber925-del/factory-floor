@@ -44,14 +44,18 @@ a public bind by itself.
 |---|---|
 | `npm ci` | Install dependencies exactly from `package-lock.json` |
 | `npm run build` | Build the SPA and run `tsc --noEmit` |
-| `npm run db:migrate` | Apply pending SQL migrations to the configured database |
+| `npm run db:migrate` | Apply pending SQL migrations to the configured database. It calls `loadConfig()` first, so a non-demo deployment needs `DEMO_MODE`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY` present in the environment |
 | `npm start` | Start the production server (`NODE_ENV=production tsx src/server/index.ts`); serves `dist/web` and the API |
-| `curl -fsS http://127.0.0.1:3000/api/health` | Health check against the production default bind and port |
-| `npm run db:backup -- --source ./data/factory.db --out <backup-dir>` | Copy the SQLite database with a manifest and integrity check |
-| `npm run db:restore -- --backup <backup-dir> --target ./data/factory.db` | Verify and replace the SQLite database; stop the server first |
+| `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Health check against the production default bind and port; prints the body and the HTTP status |
+| `npm run db:backup -- --out <backup-dir>` | Copy the SQLite database with a manifest and integrity check. `--source` defaults to `DATABASE_URL` |
+| `npm run db:restore -- --backup <backup-dir> --target <configured-db-path>` | Verify and replace the SQLite database; stop the server first. Restore has no default target |
 
 The server also applies pending migrations at boot, but run `npm run db:migrate` explicitly so a
-migration failure is visible before the service starts.
+migration failure is visible before the service starts. `npm run db:migrate` calls `loadConfig()`,
+so with `DEMO_MODE=false` it throws unless `SESSION_SECRET` and `FACTORY_SECRET_KEY` are present.
+Run it with the deployment environment loaded, for example through the service definition that
+carries the secrets. If the operator shell cannot load that environment, skip the explicit step and
+let `npm start` migrate at boot; record that boot-time migration was used.
 
 ## Required environment variables
 
@@ -62,7 +66,7 @@ environment, not in a committed file.
 | Variable | Rule |
 |---|---|
 | `NODE_ENV` | `production` for a deployment. `npm start` sets it to `production` for the server process. |
-| `DATABASE_URL` | SQLite file URL; defaults to `file:./data/factory.db`. Back up and restore this file. |
+| `DATABASE_URL` | SQLite file URL; defaults to `file:./data/factory.db`. Back up and restore this file. The commands below write it as `<configured-db-path>` |
 | `PORT` / `HOST` | Listener. Defaults: `3000` in production, `127.0.0.1`. Do not widen `HOST` as part of this runbook. |
 | `APP_URL` | Origin used in generated links and cookies. It must match the origin the operator serves. |
 | `DEMO_MODE` | `true` by default. A real deployment sets `false`. |
@@ -82,10 +86,17 @@ real deployment and never commit them.
 1. Record the commit SHA: `git rev-parse HEAD`.
 2. Install: `npm ci`.
 3. Build: `npm run build`. This must exit `0`; without a build `npm start` serves no SPA.
-4. Migrate: `npm run db:migrate`. It prints `migrations applied to <path>` and exits `0`.
+4. Migrate: run `npm run db:migrate` with the deployment environment loaded (the same
+   `DATABASE_URL`, `DEMO_MODE`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY` the service uses), for
+   example through the service definition. With `DEMO_MODE=false` the command throws without those
+   secrets. If the operator shell cannot load that environment, skip this step and let step 5
+   migrate at boot; record that boot-time migration was used. On success it prints
+   `migrations applied to <path>` and exits `0`.
 5. Start under the supervisor: `<service-manager> start <service-name>`.
-6. Check health: `curl -fsS http://127.0.0.1:3000/api/health`. If the operator bound another
-   address or port, use that address instead and record it.
+6. Check health:
+   `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health`. If the
+   operator bound another address or port, use that address instead and record it. The body is
+   printed before the status line, so a `503` body is captured; `--fail-with-body` then exits `22`.
 7. Record the result in [Evidence to record](#evidence-to-record).
 
 `npm start` runs in the foreground. Let the supervisor own the process; do not also start a second
@@ -106,7 +117,7 @@ supported stop path, and it is not yet selected.
 |---|---|---|
 | 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
 | 2 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 3 | `curl -fsS http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
+| 3 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
 | 4 | Read the body | `status` is `ok`, `db` is `ok`, `worker` is `idle` or `running`, `scheduler` is `idle` or `running`, `schedulerLastTickAt` is recorded (it may be `null` immediately after start) |
 
 A `503` or `"status":"degraded"` is a failed restart: record the body and the error, and do not
@@ -119,14 +130,14 @@ service.
 | Step | Command | Observation to record |
 |---|---|---|
 | 1 | `git rev-parse HEAD` | Current (before) SHA |
-| 2 | `npm run db:backup -- --source ./data/factory.db --out <backup-dir>` | Backup directory, `manifest.json` `sha256` and `bytes`, command exit status. `<backup-dir>` must be new; inside the data tree it must be under `data/backups/` |
+| 2 | `npm run db:backup -- --out <backup-dir>` | Backup directory, `manifest.json` `sha256` and `bytes`, command exit status. `--source` defaults to `DATABASE_URL`; `<backup-dir>` must be new, and inside the data tree it must be under `data/backups/` |
 | 3 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
 | 4 | `git fetch origin && git checkout <target-sha>` | Target (after) SHA; use the full 40-character SHA |
 | 5 | `npm ci` | Exit status |
 | 6 | `npm run build` | Exit status |
-| 7 | `npm run db:migrate` | Printed path and exit status |
+| 7 | `npm run db:migrate` with the deployment environment loaded (or skip and let step 8 migrate at boot) | Printed path and exit status, or record that boot-time migration was used |
 | 8 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 9 | `curl -fsS http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
+| 9 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
 | 10 | Check the health fields | Same expectations as the restart checklist |
 
 If any step fails, stop and use the rollback checklist. Record the failing step and the exact
@@ -138,12 +149,12 @@ error. Do not skip the backup: migrations are apply-only in this repository and 
 | Step | Command | Observation to record |
 |---|---|---|
 | 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
-| 2 | `npm run db:restore -- --backup <backup-dir> --target ./data/factory.db --force` (only if the schema changed during the upgrade) | Restore exit status; `manifest.json` `sha256` used |
+| 2 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` (only if the schema changed during the upgrade) | Restore exit status; `manifest.json` `sha256` used |
 | 3 | `git checkout <previous-sha>` | Restored (before) SHA |
 | 4 | `npm ci` | Exit status |
 | 5 | `npm run build` | Exit status |
 | 6 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 7 | `curl -fsS http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
+| 7 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
 | 8 | Check the health fields | Same expectations as the restart checklist |
 
 Restore the database only when the upgrade applied a schema change. A code-only rollback keeps the
@@ -176,7 +187,9 @@ A missing observation is not a pass. Record it as not observed.
 
 Database backup and restore are documented in
 [docs/OPERATOR_BACKUP_RESTORE.md](OPERATOR_BACKUP_RESTORE.md). Read it before running either
-command. Its limit applies here:
+command. `npm run db:backup` reads the configured `DATABASE_URL` unless `--source` is passed.
+`npm run db:restore` has no default target, so pass `--target <configured-db-path>`. Its limit
+applies here:
 
 - It covers the single SQLite database only.
 - It does not cover `data/repos/`, `data/workspaces/`, `data/artifacts/`, `data/definitions/`, the
