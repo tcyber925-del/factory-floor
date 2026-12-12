@@ -1,4 +1,6 @@
 import { eq } from 'drizzle-orm';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId, uuid } from '../../src/core/ids';
 import { createQuestion, createSpecReview } from '../../src/core/orchestrator/gates';
@@ -47,7 +49,7 @@ interface PreparedGate {
   payload?: Record<string, unknown> | string;
   snapshot: () => unknown;
   /** Result once a real human at the minimum role is past the guard. */
-  human: { status: number; code: string | null };
+  human: { status: number; code: string | null; message?: RegExp };
 }
 
 interface GateCase {
@@ -269,7 +271,7 @@ const GATES: GateCase[] = [
       return {
         url: `/api/app/work-items/${item.uid}/merge`,
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 409, code: 'conflict' },
+        human: { status: 409, code: 'conflict', message: /Illegal stage transition/ },
       };
     },
   },
@@ -333,7 +335,7 @@ const GATES: GateCase[] = [
         url: MCP_URL,
         payload: mcpCompleteTask(item.uid),
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 200, code: 'conflict' },
+        human: { status: 200, code: 'conflict', message: /no merged pull request/ },
       };
     },
   },
@@ -433,6 +435,7 @@ function expectHumanPastGuard(
   const error = errorOf(gate, response);
   expect(error.code).toBe(prepared.human.code);
   expect(error.code).not.toBe('not_authorized');
+  if (prepared.human.message) expect(error.message).toMatch(prepared.human.message);
 }
 
 let demo: TestContext;
@@ -448,19 +451,24 @@ afterAll(async () => {
   await closeApp(live);
 });
 
-describe('human-authority matrix: agent API keys', () => {
-  for (const gate of GATES) {
-    it(`${gate.name} rejects an agent key and mutates nothing`, async () => {
-      const prepared = gate.prepare(demo);
-      const before = prepared.snapshot();
-      const response = await injectGate(demo, gate, prepared, {
-        bearer: await agentKey(demo),
+for (const [mode, ctx] of [
+  ['demo', () => demo],
+  ['live', () => live],
+] as const) {
+  describe(`human-authority matrix: agent API keys (${mode} mode)`, () => {
+    for (const gate of GATES) {
+      it(`${gate.name} rejects an agent key and mutates nothing`, async () => {
+        const prepared = gate.prepare(ctx());
+        const before = prepared.snapshot();
+        const response = await injectGate(ctx(), gate, prepared, {
+          bearer: await agentKey(ctx()),
+        });
+        expectRejected(gate, response, 'agent');
+        expect(prepared.snapshot()).toEqual(before);
       });
-      expectRejected(gate, response, 'agent');
-      expect(prepared.snapshot()).toEqual(before);
-    });
-  }
-});
+    }
+  });
+}
 
 describe('human-authority matrix: live-mode synthetic identities', () => {
   for (const gate of GATES) {
@@ -499,4 +507,65 @@ describe('human-authority matrix: a real human at the minimum role', () => {
       expectHumanPastGuard(gate, prepared, response);
     });
   }
+});
+
+describe('human-authority matrix: a real human below the minimum role', () => {
+  for (const gate of GATES) {
+    it(`${gate.name} rejects a VIEWER at the factory-role check`, async () => {
+      const prepared = gate.prepare(live);
+      const before = prepared.snapshot();
+      const response = await injectGate(live, gate, prepared, {
+        cookie: await loginAsRealHuman(live, { role: 'VIEWER' }),
+      });
+      if (gate.transport === 'mcp') {
+        expect(response.statusCode).toBe(200);
+        expect(mcpResult(response)?.isError).toBe(true);
+      } else {
+        expect(response.statusCode).toBe(403);
+      }
+      const error = errorOf(gate, response);
+      expect(error.code).toBe('not_authorized');
+      expect(error.message).toMatch(/You do not have access to this factory/);
+      expect(prepared.snapshot()).toEqual(before);
+    });
+  }
+});
+
+const GUARD_CALL_SITES: Record<string, Partial<Record<Guard, number>>> = {
+  'src/mcp/tools/tasks.ts': { assertHumanActor: 1 },
+  'src/server/routes/benchmarks.ts': { assertHumanActor: 1 },
+  'src/server/routes/v1/tasks.ts': { assertHumanActor: 1 },
+  'src/server/routes/work-items.ts': {
+    assertCanApproveSpec: 2,
+    assertCanMerge: 1,
+    assertHumanActor: 2,
+  },
+};
+
+function guardCallSites(): Record<string, Partial<Record<Guard, number>>> {
+  const found: Record<string, Partial<Record<Guard, number>>> = {};
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(path);
+        continue;
+      }
+      const normalized = path.split(sep).join('/');
+      if (!entry.name.endsWith('.ts') || normalized.endsWith('core/rbac.ts')) continue;
+      const source = readFileSync(path, 'utf8');
+      for (const guard of ['assertCanApproveSpec', 'assertCanMerge', 'assertHumanActor'] as const) {
+        const count = source.match(new RegExp(`\\b${guard}\\(`, 'g'))?.length ?? 0;
+        if (count > 0) found[normalized] = { ...found[normalized], [guard]: count };
+      }
+    }
+  };
+  walk('src');
+  return found;
+}
+
+describe('human-authority matrix: the guard call-site inventory', () => {
+  it('matches the routes in this table', () => {
+    expect(guardCallSites()).toEqual(GUARD_CALL_SITES);
+  });
 });
