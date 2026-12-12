@@ -43,6 +43,8 @@ const EXIT_TIMEOUT_MS = 20_000;
 interface ServerHandle {
   child: ChildProcess;
   logs: () => string;
+  /** Non-null when the process could not be spawned; surfaced by the wait helpers. */
+  spawnError: () => Error | null;
 }
 
 let tempDir = '';
@@ -113,8 +115,9 @@ function prepareDatabase(): void {
   try {
     migrate(sqlite);
     const createdAt = '2026-01-01T00:00:00.000Z';
-    // Two hours back: stale under both the demo (15 min) and live (60 min) run
-    // timeout, so the test does not depend on which mode it drives.
+    // Two hours back: stale under both run timeouts (`runTimeoutMs` is 15 min
+    // with DEMO_MODE=true and 60 min with DEMO_MODE=false), so the test does not
+    // depend on that setting.
     const startedAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 
     db.insert(teams).values({ id: TEAM_ID, name: 'Restart Recovery', slug: 'restart-recovery', createdAt }).run();
@@ -214,11 +217,28 @@ async function startServer(): Promise<{ handle: ServerHandle; baseUrl: string }>
       HOST: '127.0.0.1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
+    // Its own process group, so cleanup can signal descendants as well.
+    detached: true,
   });
   const capture = (chunk: Buffer | string) => chunks.push(chunk.toString());
   child.stdout?.on('data', capture);
   child.stderr?.on('data', capture);
-  const handle: ServerHandle = { child, logs: () => chunks.join('') };
+  // Without this listener a spawn failure is an uncaught event and takes the
+  // Vitest worker down; keep it and surface it through the wait helpers.
+  let spawnFailure: Error | null = null;
+  let spawned = false;
+  child.on('spawn', () => {
+    spawned = true;
+  });
+  child.on('error', (error) => {
+    if (!spawned) spawnFailure = error;
+    chunks.push(`[child error] ${error.message}\n`);
+  });
+  const handle: ServerHandle = {
+    child,
+    logs: () => chunks.join(''),
+    spawnError: () => spawnFailure,
+  };
   server = handle;
   return { handle, baseUrl: `http://127.0.0.1:${port}` };
 }
@@ -227,6 +247,10 @@ async function waitForHealth(handle: ServerHandle, baseUrl: string): Promise<voi
   const deadline = Date.now() + HEALTH_TIMEOUT_MS;
   let lastError = 'no response yet';
   while (Date.now() < deadline) {
+    const spawnFailure = handle.spawnError();
+    if (spawnFailure) {
+      throw new Error(`failed to spawn the server process: ${spawnFailure.message}\n${handle.logs()}`);
+    }
     if (handle.child.exitCode !== null || handle.child.signalCode !== null) {
       throw new Error(
         `server exited before becoming healthy (code=${handle.child.exitCode}, signal=${handle.child.signalCode})\n${handle.logs()}`,
@@ -250,29 +274,70 @@ async function waitForHealth(handle: ServerHandle, baseUrl: string): Promise<voi
 }
 
 function waitForExit(handle: ServerHandle): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  const spawnFailure = handle.spawnError();
+  if (spawnFailure) {
+    return Promise.reject(
+      new Error(`failed to spawn the server process: ${spawnFailure.message}\n${handle.logs()}`),
+    );
+  }
   if (handle.child.exitCode !== null || handle.child.signalCode !== null) {
     return Promise.resolve({ code: handle.child.exitCode, signal: handle.child.signalCode });
   }
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`server did not exit within ${EXIT_TIMEOUT_MS}ms\n${handle.logs()}`));
-    }, EXIT_TIMEOUT_MS);
-    handle.child.once('exit', (code, signal) => {
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       clearTimeout(timer);
       resolve({ code, signal });
-    });
+    };
+    const timer = setTimeout(() => {
+      handle.child.removeListener('exit', onExit);
+      reject(new Error(`server did not exit within ${EXIT_TIMEOUT_MS}ms\n${handle.logs()}`));
+    }, EXIT_TIMEOUT_MS);
+    handle.child.once('exit', onExit);
   });
 }
 
-async function stopServer(handle: ServerHandle): Promise<void> {
-  if (handle.child.exitCode === null && handle.child.signalCode === null) {
-    handle.child.kill('SIGTERM');
-    await waitForExit(handle).catch(() => {
-      handle.child.kill('SIGKILL');
-      return waitForExit(handle).catch(() => undefined);
-    });
+function killProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return;
+  try {
+    // Negative pid signals the whole detached process group.
+    process.kill(-child.pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+    child.kill(signal);
   }
-  if (server === handle) server = null;
+}
+
+async function shutdownServer(
+  handle: ServerHandle,
+): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  if (handle.child.exitCode !== null || handle.child.signalCode !== null) {
+    const result = { code: handle.child.exitCode, signal: handle.child.signalCode };
+    if (server === handle) server = null;
+    return result;
+  }
+  killProcessTree(handle.child, 'SIGTERM');
+  try {
+    return await waitForExit(handle);
+  } catch (error) {
+    if (handle.child.exitCode === null && handle.child.signalCode === null) {
+      killProcessTree(handle.child, 'SIGKILL');
+    }
+    await waitForExit(handle).catch(() => undefined);
+    throw new Error(
+      `server did not exit after SIGTERM within ${EXIT_TIMEOUT_MS}ms; sent SIGKILL\n${handle.logs()}`,
+      { cause: error },
+    );
+  } finally {
+    if (server === handle) server = null;
+  }
+}
+
+async function stopServer(handle: ServerHandle): Promise<void> {
+  try {
+    await shutdownServer(handle);
+  } catch {
+    // Cleanup must not mask the failure that sent us here.
+  }
 }
 
 beforeAll(() => {
@@ -301,10 +366,8 @@ describe('process restart recovery', () => {
       expect(afterFirstStart.recoveryEvents).toBe(1);
       expect(afterFirstStart.failedAttention).toBe(1);
 
-      first.handle.child.kill('SIGTERM');
-      const firstExit = await waitForExit(first.handle);
+      const firstExit = await shutdownServer(first.handle);
       expect(firstExit).toEqual({ code: 0, signal: null });
-      server = null;
 
       const second = await startServer();
       await waitForHealth(second.handle, second.baseUrl);
@@ -315,10 +378,8 @@ describe('process restart recovery', () => {
       expect(afterSecondStart.recoveryEvents).toBe(1);
       expect(afterSecondStart.failedAttention).toBe(1);
 
-      second.handle.child.kill('SIGTERM');
-      const secondExit = await waitForExit(second.handle);
+      const secondExit = await shutdownServer(second.handle);
       expect(secondExit).toEqual({ code: 0, signal: null });
-      server = null;
     },
     180_000,
   );
