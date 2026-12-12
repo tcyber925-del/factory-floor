@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import { Command } from 'commander';
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,11 +14,10 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { loadConfig } from '../shared/config';
 
 export interface BackupManifest {
   toolVersion: string;
@@ -35,6 +35,8 @@ export interface BackupOptions {
   force?: boolean;
   /** Injectable clock so a test can assert the recorded timestamp. */
   now?: Date;
+  /** Directories a backup must never replace, such as the live data tree. */
+  protectedPaths?: string[];
 }
 
 export interface RestoreOptions {
@@ -75,6 +77,64 @@ function hasBytes(path: string): boolean {
     return statSync(path).size > 0;
   } catch {
     return false;
+  }
+}
+
+/** The default `DATABASE_URL` path, without the full runtime-config validation. */
+export function defaultDatabasePath(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.DATABASE_URL?.trim();
+  const url = raw && raw !== '' ? raw : 'file:./data/factory.db';
+  return url.replace(/^file:/, '') || './data/factory.db';
+}
+
+function resolveDataDir(dbPath: string): string {
+  if (dbPath === ':memory:') return resolve('./data');
+  const dir = dirname(dbPath);
+  return dir === '.' ? resolve('./data') : resolve(dir);
+}
+
+function canonicalPath(path: string): string {
+  const resolved = resolve(path);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    const parent = dirname(resolved);
+    try {
+      return join(realpathSync(parent), basename(resolved));
+    } catch {
+      return resolved;
+    }
+  }
+}
+
+function containsPath(parent: string, child: string): boolean {
+  const rel = relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/**
+ * `--force` replaces the output directory, so a mistyped path must fail before
+ * anything is renamed or deleted. The output may not contain the source
+ * database, and it may not be the live data tree or one of its ancestors.
+ */
+function assertSafeBackupDestination(
+  source: string,
+  out: string,
+  protectedPaths: string[],
+): void {
+  const sourcePath = canonicalPath(source);
+  const outPath = canonicalPath(out);
+  if (containsPath(outPath, sourcePath)) {
+    throw new Error(
+      `refusing to use a backup directory that contains the source database: ${out}`,
+    );
+  }
+  for (const protectedPath of protectedPaths) {
+    if (containsPath(outPath, canonicalPath(protectedPath))) {
+      throw new Error(
+        `refusing to use the live data directory or one of its ancestors as a backup destination: ${out}`,
+      );
+    }
   }
 }
 
@@ -132,15 +192,18 @@ function parseManifest(text: string): BackupManifest {
  * integrity-checked before the backup directory is moved into place.
  */
 export async function backupDatabase(options: BackupOptions): Promise<BackupResult> {
+  if (options.source === ':memory:') throw new Error('cannot back up an in-memory database');
   const source = resolve(options.source);
   const out = resolve(options.out);
 
-  if (source === ':memory:') throw new Error('cannot back up an in-memory database');
   if (!existsSync(source)) throw new Error(`source database not found: ${source}`);
   if (!statSync(source).isFile()) throw new Error(`source database is not a file: ${source}`);
+  assertSafeBackupDestination(source, out, options.protectedPaths ?? []);
   if (existsSync(out) && !options.force) {
     throw new Error(`backup directory already exists: ${out} (pass --force to replace it)`);
   }
+
+  const sourceMode = statSync(source).mode & 0o777;
 
   const parent = dirname(out);
   mkdirSync(parent, { recursive: true });
@@ -156,6 +219,7 @@ export async function backupDatabase(options: BackupOptions): Promise<BackupResu
       sourceDb.close();
     }
     removeSidecars(tempBackup);
+    chmodSync(tempBackup, sourceMode);
 
     const userVersion = assertIntegrity(tempBackup);
     const bytes = readFileSync(tempBackup);
@@ -191,12 +255,65 @@ export async function backupDatabase(options: BackupOptions): Promise<BackupResu
   }
 }
 
+interface RetiredSidecar {
+  retired: string;
+  original: string;
+}
+
+function restoreRetiredSidecars(retired: RetiredSidecar[]): void {
+  for (const entry of retired) {
+    if (existsSync(entry.retired)) renameSync(entry.retired, entry.original);
+  }
+}
+
+/**
+ * Checkpoints the database being replaced so its main file is complete before
+ * its sidecars are moved away. A target that is not a readable database has no
+ * recoverable WAL, so its sidecars can be discarded.
+ */
+function checkpointForReplace(path: string): void {
+  if (!hasBytes(path)) return;
+  let sqlite: Database.Database | undefined;
+  try {
+    sqlite = new Database(path);
+    sqlite.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // Not a database; there is no WAL state worth keeping.
+  } finally {
+    sqlite?.close();
+  }
+}
+
+/**
+ * Moves old `-wal`/`-shm` files aside before the new database is renamed into
+ * place, so a crash between the two cannot leave a stale WAL beside the new
+ * database for the next open to replay.
+ */
+function retireSidecars(path: string): RetiredSidecar[] {
+  const retired: RetiredSidecar[] = [];
+  try {
+    for (const suffix of ['-wal', '-shm']) {
+      const original = `${path}${suffix}`;
+      if (!existsSync(original)) continue;
+      const moved = `${original}.old-${process.pid}-${randomBytes(4).toString('hex')}`;
+      renameSync(original, moved);
+      retired.push({ retired: moved, original });
+    }
+  } catch (error) {
+    restoreRetiredSidecars(retired);
+    throw error;
+  }
+  return retired;
+}
+
 /**
  * Verifies the manifest SHA-256 and integrity-checks the backup before it
  * touches the target. The verified bytes are written beside the target and
  * renamed into place, so a failed restore leaves the previous database intact.
  */
 export function restoreDatabase(options: RestoreOptions): RestoreResult {
+  if (options.target === ':memory:') throw new Error('cannot restore to an in-memory database');
+  const target = resolve(options.target);
   const backupDir = resolve(options.backup);
   const manifestPath = join(backupDir, 'manifest.json');
   if (!existsSync(manifestPath)) throw new Error(`no manifest.json in backup: ${backupDir}`);
@@ -217,8 +334,7 @@ export function restoreDatabase(options: RestoreOptions): RestoreResult {
     );
   }
 
-  const target = resolve(options.target);
-  if (target === ':memory:') throw new Error('cannot restore to an in-memory database');
+  const backupMode = statSync(backupPath).mode & 0o777;
   if (existsSync(target) && statSync(target).isDirectory()) {
     throw new Error(`restore target is a directory: ${target}`);
   }
@@ -233,17 +349,23 @@ export function restoreDatabase(options: RestoreOptions): RestoreResult {
   const temp = join(parent, `.${basename(target)}.restore-${process.pid}-${randomBytes(4).toString('hex')}`);
 
   try {
-    writeFileSync(temp, bytes);
+    writeFileSync(temp, bytes, { mode: backupMode });
+    chmodSync(temp, backupMode);
     const userVersion = assertIntegrity(temp);
     if (userVersion !== manifest.userVersion) {
       throw new Error(
         `backup user_version ${userVersion} does not match manifest ${manifest.userVersion}`,
       );
     }
-    renameSync(temp, target);
-    // A stale WAL or shared-memory file from the replaced database would be
-    // replayed into the restored file on the next open.
-    removeSidecars(target);
+    checkpointForReplace(target);
+    const retired = retireSidecars(target);
+    try {
+      renameSync(temp, target);
+    } catch (error) {
+      restoreRetiredSidecars(retired);
+      throw error;
+    }
+    for (const entry of retired) rmSync(entry.retired, { force: true });
   } finally {
     rmSync(temp, { force: true });
     removeSidecars(temp);
@@ -272,8 +394,14 @@ async function main(argv: string[]): Promise<number> {
     .requiredOption('--out <dir>', 'new backup directory')
     .option('--force', 'replace an existing backup directory')
     .action(async (options: { source?: string; out: string; force?: boolean }) => {
-      const source = options.source ?? loadConfig().dbPath;
-      const result = await backupDatabase({ source, out: options.out, force: options.force });
+      const configuredDb = defaultDatabasePath();
+      const source = options.source ?? configuredDb;
+      const result = await backupDatabase({
+        source,
+        out: options.out,
+        force: options.force,
+        protectedPaths: [resolveDataDir(configuredDb)],
+      });
       console.log(`Backed up ${result.manifest.sourcePath} to ${result.backupPath}`);
       console.log(
         `SHA-256 ${result.manifest.sha256} (${result.manifest.bytes} bytes, user_version ${result.manifest.userVersion})`,
