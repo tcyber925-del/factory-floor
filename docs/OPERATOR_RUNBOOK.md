@@ -39,10 +39,12 @@ a public bind by itself.
   values from that store; never print them, paste them into a shell history, or commit them.
 - Write access to the configured data directory (`data/` by default) and to the database named by
   `DATABASE_URL`.
-- The deployment environment for the database commands. `npm run db:backup` and
-  `npm run db:restore` must run with the service's `DATABASE_URL` present, or with explicit
-  `--source <configured-db-path>` (backup) and `--target <configured-db-path>` (restore). The
-  service definition may hold the only copy of that value.
+- The configured database path for the database commands. `npm run db:backup` reads only
+  `DATABASE_URL` and needs no secrets, or accepts `--source <configured-db-path>`.
+  `npm run db:restore` also reads only `DATABASE_URL`, but it uses that path to derive its
+  protected data tree and allowed target: set `DATABASE_URL` to the deployment's configured path,
+  and pass `--target <configured-db-path>` equal to it. `npm run db:migrate` needs the deployment
+  environment, including `DEMO_MODE` and the secrets when `DEMO_MODE=false`.
 
 ## Repository commands
 
@@ -53,26 +55,30 @@ a public bind by itself.
 | `npm run db:migrate` | Apply pending SQL migrations to the configured database. It calls `loadConfig()` first, so a non-demo deployment needs `DEMO_MODE`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY` present in the environment |
 | `npm start` | Start the production server (`NODE_ENV=production tsx src/server/index.ts`); serves `dist/web` and the API |
 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Health check against the production default bind and port; prints the body and the HTTP status. Substitute the bound address when `HOST`/`PORT` differ |
-| `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Copy the SQLite database with a manifest and integrity check. Pass `--source` unless the deployment environment supplies `DATABASE_URL` |
-| `npm run db:restore -- --backup <backup-dir> --target <configured-db-path>` | Verify and replace the SQLite database; stop the server first. Restore has no default target |
+| `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Copy the SQLite database with a manifest and integrity check. Pass `--source` unless `DATABASE_URL` is set to the configured path; backup needs no secrets |
+| `npm run db:restore -- --backup <backup-dir> --target <configured-db-path>` | Verify and replace the SQLite database; stop the server first. It reads `DATABASE_URL` for its protected-tree check, so `--target` must equal the configured path. No default target |
 
 The server also applies pending migrations at boot, but run `npm run db:migrate` explicitly so a
-migration failure is visible before the service starts. `npm run db:migrate` calls `loadConfig()`,
-so with `DEMO_MODE=false` it throws unless `SESSION_SECRET` and `FACTORY_SECRET_KEY` are present.
-Run it with the deployment environment loaded, for example through the service definition that
-carries the secrets. If the operator shell cannot load that environment, skip the explicit step and
-let `npm start` migrate at boot; record that boot-time migration was used.
+migration failure is visible before the service starts. `npm run db:migrate` calls `loadConfig()`.
+With `DEMO_MODE=false` it throws unless `SESSION_SECRET` and `FACTORY_SECRET_KEY` are present, but
+a bare shell is not a safe fallback: it defaults `DEMO_MODE=true` and
+`DATABASE_URL=file:./data/factory.db`, so the command succeeds against the demo/default database.
+Run it with the deployment environment. If you cannot load that environment, skip the explicit step
+and let `npm start` migrate at boot; record that boot-time migration was used. If the printed path
+is not the configured database path, stop.
 
-`npm run db:backup` and `npm run db:restore` have the same environment constraint: run them with
-the deployment environment loaded, or pass the database path explicitly. Backup defaults to
-`DATABASE_URL` only when it is present in the environment; restore always needs
-`--target <configured-db-path>`.
+`npm run db:backup` reads only `DATABASE_URL`; it needs no secret and accepts
+`--source <configured-db-path>` instead. `npm run db:restore` also reads only `DATABASE_URL`, but it
+derives its protected data tree and allowed target from that path: set `DATABASE_URL` to the
+deployment's configured path, and pass `--target <configured-db-path>` equal to it. `--target`
+alone is not a substitute, because the guard would otherwise use the default `./data/factory.db`.
+Do not source the full secret environment for either command.
 
 ## Required environment variables
 
-`src/shared/config.ts` parses the environment, and `.env.example` lists the full set. The values
-below are the ones that change behaviour; set them in the service definition or the deployment's
-environment, not in a committed file.
+`src/shared/config.ts` parses the environment, and `.env.example` documents the common variables.
+The values below are the ones that change behaviour; set them in the service definition or the
+deployment's environment, not in a committed file.
 
 | Variable | Rule |
 |---|---|
@@ -100,10 +106,11 @@ real deployment and never commit them.
 3. Build: `npm run build`. This must exit `0`; without a build `npm start` serves no SPA.
 4. Migrate: run `npm run db:migrate` with the deployment environment loaded (the same
    `DATABASE_URL`, `DEMO_MODE`, `SESSION_SECRET`, and `FACTORY_SECRET_KEY` the service uses), for
-   example through the service definition. With `DEMO_MODE=false` the command throws without those
-   secrets. If the operator shell cannot load that environment, skip this step and let step 5
-   migrate at boot; record that boot-time migration was used. On success it prints
-   `migrations applied to <path>` and exits `0`.
+   example through the service definition. A bare shell is not a safe fallback: it defaults
+   `DEMO_MODE=true` and `DATABASE_URL=file:./data/factory.db`, so the command can succeed against
+   the wrong database. If the operator shell cannot load that environment, skip this step and let
+   step 5 migrate at boot; record that boot-time migration was used. On success it prints
+   `migrations applied to <path>` and exits `0`; if `<path>` is not `<configured-db-path>`, stop.
 5. Start under the supervisor: `<service-manager> start <service-name>`.
 6. Check health:
    `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health`. If the
@@ -150,7 +157,7 @@ service.
 | 4 | `git fetch origin && git checkout <target-sha>` | Target (after) SHA; use the full 40-character SHA |
 | 5 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
 | 6 | `npm run build` | Exit status |
-| 7 | `npm run db:migrate` with the deployment environment loaded (or skip and let step 8 migrate at boot) | Printed path and exit status, or record that boot-time migration was used |
+| 7 | `npm run db:migrate` with the deployment environment loaded (or skip and let step 8 migrate at boot) | Printed path and exit status; the path must equal `<configured-db-path>`, otherwise stop. Record boot-time migration if used |
 | 8 | `<service-manager> start <service-name>` | Start timestamp and exit status |
 | 9 | `curl --fail-with-body -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status |
 | 10 | Check the health fields | Same expectations as the restart checklist |
@@ -167,7 +174,7 @@ error. Do not skip the backup: migrations are apply-only in this repository and 
 | Step | Command | Observation to record |
 |---|---|---|
 | 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
-| 2 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` (only if the schema changed during the upgrade) | Restore exit status; `manifest.json` `sha256` used |
+| 2 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` (only if the schema changed during the upgrade) | Restore exit status; `manifest.json` `sha256` used. Run with `DATABASE_URL` set to `<configured-db-path>`; `--target` must equal it |
 | 3 | `git checkout <previous-sha>` | Restored (before) SHA |
 | 4 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
 | 5 | `npm run build` | Exit status |
@@ -208,11 +215,12 @@ A missing observation is not a pass. Record it as not observed.
 
 Database backup and restore are documented in
 [docs/OPERATOR_BACKUP_RESTORE.md](OPERATOR_BACKUP_RESTORE.md). Read it before running either
-command. Both commands must run with the deployment environment loaded, or with explicit paths:
-`--source <configured-db-path>` for backup (it defaults to `DATABASE_URL` only when that is present
-in the environment) and `--target <configured-db-path>` for restore (no default). A backup written
-inside the data tree must be under `<dataTree>/backups/`, where `<dataTree>` holds the source
-database. Its limit applies here:
+command. `npm run db:backup` reads only `DATABASE_URL` and needs no secrets; pass
+`--source <configured-db-path>` when that variable is not set. `npm run db:restore` also reads only
+`DATABASE_URL`, but it derives its protected data tree and allowed target from that path: set
+`DATABASE_URL` to `<configured-db-path>` and pass `--target <configured-db-path>` equal to it;
+`--target` alone is not a substitute. A backup written inside the data tree must be under
+`<dataTree>/backups/`, where `<dataTree>` holds the source database. Its limit applies here:
 
 - It covers the single SQLite database only.
 - It does not cover `data/repos/`, `data/workspaces/`, `data/artifacts/`, `data/definitions/`, the
