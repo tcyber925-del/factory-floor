@@ -25,6 +25,26 @@ const MATRIX_TOTALS = [
   '76 rows',
 ];
 
+function normalize(markdown: string): string {
+  return markdown.replace(/\s+/g, ' ').trim();
+}
+
+/** Blank-line-separated blocks, whitespace-normalized so a benign reflow keeps one paragraph. */
+function paragraphs(markdown: string): string[] {
+  return markdown
+    .split(/\n{2,}/)
+    .map(normalize)
+    .filter((paragraph) => paragraph !== '');
+}
+
+function headingSlug(heading: string): string {
+  return heading
+    .trim()
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, '')
+    .replace(/\s+/g, '-');
+}
+
 /** Relative link targets in markdown, excluding external URLs and anchors. */
 function relativeLinks(markdown: string): string[] {
   return [...markdown.matchAll(/\]\(([^)]+)\)/g)]
@@ -44,6 +64,27 @@ describe('README', () => {
     for (const target of [...relativeLinks(readme), ...relativeLinks(handoff)]) {
       expect(existsSync(target), target).toBe(true);
     }
+  });
+
+  it('states the audit rule with its derived-projection carve-out', () => {
+    const ruleParagraphs = paragraphs(readme).filter((paragraph) =>
+      paragraph.includes('every mutation writes an audit row in the same transaction'),
+    );
+    expect(ruleParagraphs).toHaveLength(1);
+    const paragraph = ruleParagraphs[0] ?? '';
+    expect(paragraph).toMatch(/derived-projection carve-out/i);
+
+    const link = paragraph.match(/\]\((docs\/agents\/domain-invariants\.md#[^)\s]+)\)/);
+    expect(link, 'the audit paragraph must link the invariant doc').not.toBeNull();
+    const [file = '', fragment = ''] = (link?.[1] ?? '').split('#');
+    expect(fragment).not.toBe('');
+    expect(existsSync(file), file).toBe(true);
+
+    const anchors = read(file)
+      .split('\n')
+      .filter((line) => /^#{1,6}\s/.test(line))
+      .map((line) => headingSlug(line.replace(/^#{1,6}\s+/, '')));
+    expect(anchors).toContain(fragment);
   });
 
   it('does not duplicate the feature matrix totals', () => {
