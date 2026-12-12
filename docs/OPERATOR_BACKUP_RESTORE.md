@@ -39,9 +39,10 @@ database, so an explicit `--source` protects its own tree, not just the default 
 Inside a data tree, `--out` must be under that tree's `backups` directory, for example
 `<dataTree>/backups/2026-12-12`. The `backups` directory itself and every other path inside the
 tree, such as `--out ./data/repos --force`, are refused. A source tree nested inside another
-protected tree may use its own `backups` directory. An existing `--out` outside the data tree is
-only replaced with `--force` when it holds a valid `manifest.json` and matching `factory.db` from
-this tool; an unrelated directory is refused before anything is renamed or deleted.
+protected tree may use its own `backups` directory. An existing `--out`, inside or outside the
+tree, is only replaced with `--force` when it holds a valid `manifest.json` and matching
+`factory.db` from this tool; an unrelated directory is refused before anything is renamed or
+deleted.
 
 The command:
 
@@ -75,10 +76,11 @@ npm run db:restore -- --backup ./data/backups/2026-12-12 --target ./data/factory
 The command verifies the manifest size and SHA-256, integrity-checks the backup bytes, and only
 then replaces the target. It refuses a non-empty target unless `--force` is passed. Even with
 `--force`, an existing target must open as a SQLite database; a JSON file, a header-only file, or
-a truncated copy is refused. The CLI also refuses a target inside the configured data directory
-except the configured database path, so `data/repos/...` cannot be replaced. The backup is copied
-beside the target and verified there, the file is forced to `0600` so the server can write it, and
-it is fsynced before the rename. A failed check leaves the previous database intact.
+a truncated copy is refused. A symlinked target is refused, and the CLI also refuses a target
+inside the configured data directory except the configured database path, so `data/repos/...`
+cannot be replaced. The backup is copied beside the target and verified there, the file is forced
+to `0600` so the server can write it, and it is fsynced before the rename. A failed check leaves
+the previous database intact.
 
 Before the swap, the old database is checkpointed and its `-wal`, `-shm`, and `-journal` files are
 moved aside. If the checkpoint reports busy, the restore fails and leaves the old database in
@@ -104,9 +106,10 @@ npx vitest run tests/unit/db-backup.test.ts
 
 The suite uses temporary directories only and covers the round trip, a live WAL database with an
 open writer, a SHA-256 mismatch, an integrity-check failure, the `--force` refusals (source and
-data-tree guards, unrelated directories, intact backups, non-database and header-only targets),
-an explicit `--source` in another tree, nested and symlinked data trees, a restore target inside
-the protected tree, a busy checkpoint, `:memory:` refusal in the target working directory, mode
+data-tree guards, unrelated directories, intact backups, non-database and header-only targets,
+in-tree non-backup directories, `..name` components), an explicit `--source` in another tree,
+nested and symlinked data trees, a symlinked restore target, a restore target inside the
+protected tree, a busy checkpoint, `:memory:` refusal in the target working directory, mode
 capping and forced owner write, stale and orphaned `-wal`/`-shm`/`-journal` sidecars, the fixed
 `factory.db` name, the commander actions, manifest diagnostics, and a manifest with no database
 contents or environment values.
@@ -119,9 +122,12 @@ contents or environment values.
 - A backup written inside a data tree must be under that tree's `backups` directory. Backups
   elsewhere are allowed, but an existing destination must be a valid backup from this tool
   before `--force` replaces it.
-- A restore target must be absent, empty, or an existing SQLite database. Non-database files are
-  refused even with `--force`. Inside the configured data directory, only the configured database
-  path may be replaced.
+- A restore target must be absent, empty, or an existing SQLite database. Non-database files and
+  symlinks are refused even with `--force`. Inside the configured data directory, only the
+  configured database path may be replaced. Outside that tree, `--force` can replace any SQLite
+  database, so check the target path before running it.
+- A crash during backup or restore can leave a `.tmp-*` directory or `.restore-*` file beside the
+  destination. It is inert; remove it by hand after checking the path.
 - No host restore, no `/api/health` smoke test, and no off-host copy has been performed. PR-09
   remains Unverified until the approved host exercise is recorded.
 - No automatic restore, no automatic server start, and no scheduling. Run the commands by hand.

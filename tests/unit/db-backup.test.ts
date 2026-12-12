@@ -618,6 +618,52 @@ describe('db backup and restore', () => {
     expect(readBody(allowedTarget)).toBe('kept row');
   });
 
+  it('refuses a symlinked restore target', async () => {
+    const dir = tempDir();
+    const source = makeSource(dir);
+    const backupDir = join(dir, 'backups', 'one');
+    await backupDatabase({ source, out: backupDir });
+
+    const realTarget = join(dir, 'real.db');
+    const { sqlite } = createDb(realTarget);
+    sqlite.exec('create table notes (id integer primary key, body text not null)');
+    sqlite.prepare('insert into notes (body) values (?)').run('old row');
+    sqlite.close();
+    const link = join(dir, 'link.db');
+    symlinkSync(realTarget, link);
+
+    expect(() => restoreDatabase({ backup: backupDir, target: link, force: true })).toThrow(
+      /must not be a symlink/,
+    );
+    expect(readBody(realTarget)).toBe('old row');
+  });
+
+  it('refuses to replace an in-tree directory that is not a backup', async () => {
+    const dir = tempDir();
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    const source = makeSource(dataDir);
+    const out = join(dataDir, 'backups', 'unrelated');
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, 'keep'), 'keep');
+
+    await expect(backupDatabase({ source, out, force: true })).rejects.toThrow(
+      /not a backup produced by this tool/,
+    );
+    expect(readFileSync(join(out, 'keep'), 'utf8')).toBe('keep');
+  });
+
+  it('treats a ..name component as inside the tree', async () => {
+    const dir = tempDir();
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    const source = makeSource(dataDir);
+    const out = join(dataDir, '..backup');
+
+    await expect(backupDatabase({ source, out })).rejects.toThrow(/inside the live data tree/);
+    expect(existsSync(out)).toBe(false);
+  });
+
   it('rejects a manifest that names a file other than factory.db', async () => {
     const dir = tempDir();
     const source = makeSource(dir);

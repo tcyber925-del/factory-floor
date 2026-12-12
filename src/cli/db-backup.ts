@@ -8,6 +8,7 @@ import {
   copyFileSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -20,7 +21,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -136,18 +137,13 @@ function canonicalPath(path: string): string {
 
 function containsPath(parent: string, child: string): boolean {
   const rel = relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function dataTreesFor(source: string, protectedPaths: string[]): string[] {
   const trees = [dirname(canonicalPath(source))];
   for (const protectedPath of protectedPaths) trees.push(canonicalPath(protectedPath));
   return [...new Set(trees)];
-}
-
-function isInsideDataTree(out: string, dataTrees: string[]): boolean {
-  const outPath = canonicalPath(out);
-  return dataTrees.some((dataTree) => containsPath(dataTree, outPath));
 }
 
 /**
@@ -242,7 +238,14 @@ function assertReplaceableBackup(out: string): void {
 function syncFile(path: string): void {
   const fd = openSync(path, 'r');
   try {
-    fsyncSync(fd);
+    try {
+      fsyncSync(fd);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EINVAL' && code !== 'ENOTSUP' && code !== 'EISDIR' && code !== 'EPERM') {
+        throw error;
+      }
+    }
   } finally {
     closeSync(fd);
   }
@@ -337,7 +340,7 @@ export async function backupDatabase(options: BackupOptions): Promise<BackupResu
     if (!statSync(out).isDirectory()) {
       throw new Error(`backup destination is not a directory: ${out}`);
     }
-    if (!isInsideDataTree(out, dataTrees)) assertReplaceableBackup(out);
+    assertReplaceableBackup(out);
   }
 
   const sourceMode = statSync(source).mode & 0o600;
@@ -511,7 +514,17 @@ function retireSidecars(path: string): RetiredSidecar[] {
  */
 export function restoreDatabase(options: RestoreOptions): RestoreResult {
   if (options.target === ':memory:') throw new Error('cannot restore to an in-memory database');
-  const target = resolve(options.target);
+  const targetStat = (() => {
+    try {
+      return lstatSync(options.target);
+    } catch {
+      return undefined;
+    }
+  })();
+  if (targetStat?.isSymbolicLink()) {
+    throw new Error(`restore target must not be a symlink: ${options.target}`);
+  }
+  const target = canonicalPath(options.target);
   assertSafeRestoreTarget(target, options.protectedPaths ?? [], options.allowedTarget);
   const backupDir = resolve(options.backup);
   const manifestPath = join(backupDir, 'manifest.json');
