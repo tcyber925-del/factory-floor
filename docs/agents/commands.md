@@ -33,6 +33,8 @@ is read at boot (a missing file is tolerated). There is no `dotenv` dependency a
 | `npm run screenshots` | Playwright capture of the eight delivery screenshots in `docs/evidence/screenshots/`; starts both servers against the E2E database and never reuses a running one |
 | `npm run setup:browsers` | `playwright install chromium` |
 | `npm run db:migrate` | Apply SQL migrations |
+| `npm run db:backup -- --out <dir> [--source <path>] [--force]` | Copy the SQLite database with `db.backup()`, integrity-check it, and write `manifest.json`. See [docs/OPERATOR_BACKUP_RESTORE.md](../OPERATOR_BACKUP_RESTORE.md) |
+| `npm run db:restore -- --backup <dir> --target <path> [--force]` | Verify a backup's SHA-256 and integrity, then atomically replace the target database. Stop the server first |
 | `npm run operator:create -- --email … --name … --role …` | Create a real (`is_synthetic=0`) human operator with a team membership; password from `OPERATOR_PASSWORD` or stdin. See below |
 | `npm run operator:mark-real -- --email …` | Flip an existing human account back to real (`is_synthetic=0`) after the demo-email fallback misclassified it. See below |
 | `npm run schemas:fetch` | Refresh vendored JSON Schemas |
