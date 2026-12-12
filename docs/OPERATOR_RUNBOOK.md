@@ -46,6 +46,9 @@ a public bind by itself.
   target outside it is allowed. Set `DATABASE_URL` to the deployment's configured path, pass
   `--target <configured-db-path>`, and pass `--force` when the target exists. `npm run db:migrate`
   needs the deployment environment, including `DEMO_MODE` and the secrets when `DEMO_MODE=false`.
+- Run database commands from `<app-dir>` or use absolute paths. `db:backup` and `db:restore`
+  resolve relative `DATABASE_URL`, `--source`, `--out`, and `--target` against the shell's current
+  directory, so running them elsewhere can weaken the protected-tree guard.
 
 ## Repository commands
 
@@ -75,6 +78,10 @@ done
 ```
 
 Do not remove the readiness retry.
+
+The ~20-second budget may be too short when `npm start` runs boot-time migrations on a large
+database. Wait for the server's listen log line before the health check, or raise the budget (for
+example `--retry 30 --retry-delay 2`, about 60 seconds) and record the budget used.
 
 The server also applies pending migrations at boot, but run `npm run db:migrate` explicitly so a
 migration failure is visible before the service starts. `npm run db:migrate` calls `loadConfig()`.
@@ -155,8 +162,9 @@ enough because the default is `true`.
    `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health`. If the
    operator bound another address or port, use that address instead and record it. The body is
    printed before the status line, so a `503` body is captured; `--fail-with-body` then exits `22`.
-   The command retries for about 20 seconds, so record the wait. Confirm the body reports
-   `demoMode: false`; a `200 ok` in demo mode is not a valid deployment.
+   The command retries for about 20 seconds, so record the wait. If boot-time migrations can take
+   longer, wait for the listen log line first or use a longer recorded budget. Confirm the body
+   reports `demoMode: false`; a `200 ok` in demo mode is not a valid deployment.
    On a fresh non-demo database, also confirm the operator from step 5 can sign in.
 8. Record the result in [Evidence to record](#evidence-to-record).
 
@@ -209,11 +217,12 @@ supported stop path, and it is not yet selected.
 |---|---|---|
 | 1 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
 | 2 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 3 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) before the first success |
+| 3 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) and the budget used before the first success |
 | 4 | Read the body | `status` is `ok`, `db` is `ok`, `worker` is `idle` or `running`, `scheduler` is `idle` or `running`, `schedulerLastTickAt` is recorded (it may be `null` immediately after start), and `demoMode` is `false` |
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
-substitute the bound address and record it.
+substitute the bound address and record it. If boot-time migrations can exceed 20 seconds, wait for
+the listen log line or use a longer recorded budget.
 
 A `503` or `"status":"degraded"` is a failed restart: record the body and the error, and do not
 report the exercise as passed. `worker` values are `stopped`, `stopping`, `idle`, or `running`;
@@ -225,22 +234,26 @@ service.
 | Step | Command | Observation to record |
 |---|---|---|
 | 1 | `git rev-parse HEAD` | Current (before) SHA |
-| 2 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
-| 3 | `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Backup directory, `manifest.json` `sha256` and `bytes`, command exit status. Record that this is the post-stop backup. `<backup-dir>` must be new, and inside the data tree it must be under `<dataTree>/backups/`, where `<dataTree>` holds the source database |
-| 4 | `git fetch origin && git checkout <target-sha>` | Target (after) SHA; use the full 40-character SHA |
-| 5 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
-| 6 | `npm run build` | Exit status |
+| 2 | `git fetch origin && git checkout <target-sha>` | Target (after) SHA; use the full 40-character SHA |
+| 3 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
+| 4 | `npm run build` | Exit status |
+| 5 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
+| 6 | `npm run db:backup -- --source <configured-db-path> --out <backup-dir>` | Backup directory, `manifest.json` `sha256` and `bytes`, command exit status. Record that this is the post-stop backup. Run from `<app-dir>` or use absolute paths. `<backup-dir>` must be new, and inside the data tree it must be under `<dataTree>/backups/`, where `<dataTree>` holds the source database |
 | 7 | `npm run db:migrate` with the deployment environment loaded (or skip and let step 8 migrate at boot) | Printed path and exit status; the path must equal `<configured-db-path>`, otherwise stop. Record boot-time migration if used |
 | 8 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 9 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) before the first success |
+| 9 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) and the budget used before the first success |
 | 10 | Check the health fields | Same expectations as the restart checklist, including `demoMode: false` |
 
 The backup is taken after the stop so it includes every write made before the stop. If you also
 keep a pre-stop backup, take this final post-stop backup and record which one is the rollback
 source.
 
+Checkout, install, and build (steps 2–4) run while the old process serves; only the backup and
+migration (steps 6–7) require the service down. Record the shorter downtime this produces.
+
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
-substitute the bound address and record it.
+substitute the bound address and record it. If boot-time migrations can exceed 20 seconds, wait for
+the listen log line or use a longer recorded budget.
 
 If any step fails, stop and use the rollback checklist. Record the failing step and the exact
 error. Do not skip the backup: migrations are apply-only in this repository and there is no
@@ -252,16 +265,17 @@ error. Do not skip the backup: migrations are apply-only in this repository and 
 |---|---|---|
 | 1 | `git diff --name-only <before-sha> <target-sha> -- src/db/migrations/` | Output; empty means code-only rollback, non-empty means the schema changed and a restore is needed |
 | 2 | `<service-manager> stop <service-name>` | Stop timestamp and exit status |
-| 3 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` (only if step 1 printed a migration path) | Restore exit status; `manifest.json` `sha256` used. Run with `DATABASE_URL` set to `<configured-db-path>`; a target inside the protected data tree must equal it. `--force` replaces the existing database |
+| 3 | `npm run db:restore -- --backup <backup-dir> --target <configured-db-path> --force` (only if step 1 printed a migration path) | Restore exit status; `manifest.json` `sha256` used. Run from `<app-dir>` or use absolute paths. Run with `DATABASE_URL` set to `<configured-db-path>`; a target inside the protected data tree must equal it. `--force` replaces the existing database |
 | 4 | `git checkout <previous-sha>` | Restored (before) SHA |
 | 5 | `npm ci --include=dev` | Exit status. Do not export `NODE_ENV=production` into this shell |
 | 6 | `npm run build` | Exit status |
 | 7 | `<service-manager> start <service-name>` | Start timestamp and exit status |
-| 8 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) before the first success |
+| 8 | `curl --fail-with-body --retry 10 --retry-delay 2 --retry-all-errors -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:3000/api/health` | Full JSON body and HTTP status; record the wait (retries or elapsed time) and the budget used before the first success |
 | 9 | Check the health fields | Same expectations as the restart checklist, including `demoMode: false` |
 
 The health command uses the production default `127.0.0.1:3000`. When `HOST` or `PORT` differ,
-substitute the bound address and record it.
+substitute the bound address and record it. If boot-time migrations can exceed 20 seconds, wait for
+the listen log line or use a longer recorded budget.
 
 Use step 1 to decide whether a restore is needed. `manifest.json` `userVersion` stays `0` because
 migrations are tracked in `_migrations`, not `PRAGMA user_version`, so it is not a schema signal.
@@ -285,7 +299,7 @@ Record one row or block per exercise. Do not include secret values, tokens, or t
 | Before SHA | `git rev-parse HEAD` before the exercise |
 | After SHA | `git rev-parse HEAD` after the exercise |
 | Commands | The exact commands run, with `<placeholder>` values replaced |
-| Health output | The full `/api/health` JSON body and HTTP status |
+| Health output | The full `/api/health` JSON body, HTTP status, readiness wait, and the retry budget used |
 | Backup and restore | Backup directory, manifest `sha256`, and restore result when used |
 | Result | Pass or fail |
 | Errors | The exact error text for any failed step, with secrets removed |
@@ -302,7 +316,9 @@ command. `npm run db:backup` reads only `DATABASE_URL` and needs no secrets; pas
 `DATABASE_URL`, but it derives its protected data tree from that path: a `--target` inside the tree
 must equal the configured database path, while a target outside the tree is allowed. Set
 `DATABASE_URL` to `<configured-db-path>`, pass `--target <configured-db-path>`, and pass `--force`
-when the target exists. A backup written inside the data tree must be under `<dataTree>/backups/`,
+when the target exists. Run both commands from `<app-dir>` or use absolute paths: relative
+`DATABASE_URL`, `--source`, `--out`, and `--target` values resolve against the shell's current
+directory. A backup written inside the data tree must be under `<dataTree>/backups/`,
 where `<dataTree>` holds the source database. Its limit applies here:
 
 - It covers the single SQLite database only.
