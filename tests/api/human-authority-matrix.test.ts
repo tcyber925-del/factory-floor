@@ -1,10 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId, uuid } from '../../src/core/ids';
 import { createQuestion, createSpecReview } from '../../src/core/orchestrator/gates';
-import { openLocalPr } from '../../src/core/pull-requests';
+import { openLocalPr, updatePrStatus } from '../../src/core/pull-requests';
 import { enqueueRun, finishRun } from '../../src/core/runs';
 import { createWorkItem, transitionWorkItem } from '../../src/core/work-items';
 import {
@@ -23,9 +24,10 @@ import { closeApp, loginAs, loginAsRealHuman, makeApp, type TestContext } from '
  * reject an agent key and a live-mode synthetic identity with the same
  * `not_authorized` answer, and must not mutate the row it guards.
  *
- * The route list is derived from the source, not from a hand-written list:
- *
- *   grep -rn "assertCanApproveSpec\|assertCanMerge\|assertHumanActor" src
+ * `GATES` is the exercised list. The inventory test scans `src` for guard
+ * calls and asserts that the table's call-site set equals the scan, so
+ * deleting a row or adding a call site fails the test. The scan is anchored
+ * to this file and strips comments before counting.
  *
  * The benchmark route's real path includes `/factories/:uid`; the MCP tool
  * `complete_task` is not a REST route but is the same guard over the
@@ -49,11 +51,19 @@ interface PreparedGate {
   payload?: Record<string, unknown> | string;
   snapshot: () => unknown;
   /** Result once a real human at the minimum role is past the guard. */
-  human: { status: number; code: string | null; message?: RegExp };
+  human: {
+    status: number;
+    code: string | null;
+    message?: RegExp;
+    /** Asserts the rows the route wrote, or kept unchanged, after the call. */
+    effect?: () => void;
+  };
 }
 
 interface GateCase {
   name: string;
+  /** Source file that calls the guard; the inventory test compares this set. */
+  source: string;
   guard: Guard;
   transport: Transport;
   prepare: (ctx: TestContext) => PreparedGate;
@@ -173,10 +183,18 @@ function itemAwaitingAnswer(ctx: TestContext, title: string) {
   return item;
 }
 
-/** Gives a work item an open draft pull request, optionally after moving it on. */
-function itemWithPullRequest(ctx: TestContext, title: string, stage?: 'IMPLEMENT') {
+/**
+ * Gives a work item a pull request, optionally after moving it on and
+ * optionally merged. A merged PR lets the MCP human case prove the row exists
+ * by completing the task instead of hitting the "no merged PR" conflict.
+ */
+function itemWithPullRequest(
+  ctx: TestContext,
+  title: string,
+  options: { stage?: 'IMPLEMENT'; merged?: boolean } = {},
+) {
   const item = makeItem(ctx, title);
-  if (stage === 'IMPLEMENT') {
+  if (options.stage === 'IMPLEMENT') {
     for (const toStage of ['SPEC', 'IMPLEMENT'] as const) {
       transitionWorkItem(ctx.db, ctx.events, {
         workItemId: item.id,
@@ -186,7 +204,7 @@ function itemWithPullRequest(ctx: TestContext, title: string, stage?: 'IMPLEMENT
       });
     }
   }
-  openLocalPr(ctx.db, ctx.events, {
+  const pr = openLocalPr(ctx.db, ctx.events, {
     factoryId: PAYMENTS,
     workItemId: item.id,
     runId: null,
@@ -195,6 +213,7 @@ function itemWithPullRequest(ctx: TestContext, title: string, stage?: 'IMPLEMENT
     branch: `factory/matrix-${item.uid}`,
     baseBranch: 'main',
   });
+  if (options.merged) updatePrStatus(ctx.db, ctx.events, pr.id, 'MERGED');
   return item;
 }
 
@@ -210,6 +229,7 @@ function mcpCompleteTask(itemUid: string): string {
 const GATES: GateCase[] = [
   {
     name: 'POST /api/app/work-items/:uid/approve-spec',
+    source: 'src/server/routes/work-items.ts',
     guard: 'assertCanApproveSpec',
     transport: 'rest',
     prepare: (ctx) => {
@@ -217,12 +237,27 @@ const GATES: GateCase[] = [
       return {
         url: `/api/app/work-items/${item.uid}/approve-spec`,
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 200, code: null },
+        human: {
+          status: 200,
+          code: null,
+          effect: () => {
+            const review = ctx.db
+              .select()
+              .from(specReviews)
+              .where(eq(specReviews.workItemId, item.id))
+              .get();
+            expect(review?.status).toBe('APPROVED');
+            expect(
+              ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get()?.stage,
+            ).toBe('IMPLEMENT');
+          },
+        },
       };
     },
   },
   {
     name: 'POST /api/app/work-items/:uid/request-spec-changes',
+    source: 'src/server/routes/work-items.ts',
     guard: 'assertCanApproveSpec',
     transport: 'rest',
     prepare: (ctx) => {
@@ -231,12 +266,27 @@ const GATES: GateCase[] = [
         url: `/api/app/work-items/${item.uid}/request-spec-changes`,
         payload: { comment: 'Tighten the scope' },
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 200, code: null },
+        human: {
+          status: 200,
+          code: null,
+          effect: () => {
+            const review = ctx.db
+              .select()
+              .from(specReviews)
+              .where(eq(specReviews.workItemId, item.id))
+              .get();
+            expect(review?.status).toBe('CHANGES_REQUESTED');
+            expect(
+              ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get()?.stage,
+            ).toBe('SPEC');
+          },
+        },
       };
     },
   },
   {
     name: 'POST /api/app/work-items/:uid/answer',
+    source: 'src/server/routes/work-items.ts',
     guard: 'assertHumanActor',
     transport: 'rest',
     prepare: (ctx) => {
@@ -245,12 +295,28 @@ const GATES: GateCase[] = [
         url: `/api/app/work-items/${item.uid}/answer`,
         payload: { answer: 'eu-west-1' },
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 200, code: null },
+        human: {
+          status: 200,
+          code: null,
+          effect: () => {
+            const question = ctx.db
+              .select()
+              .from(questions)
+              .where(eq(questions.workItemId, item.id))
+              .get();
+            expect(question?.status).toBe('ANSWERED');
+            expect(question?.answer).toBe('eu-west-1');
+            expect(
+              ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get()?.checkpoint,
+            ).toBe('NONE');
+          },
+        },
       };
     },
   },
   {
     name: 'POST /api/app/work-items/:uid/cancel',
+    source: 'src/server/routes/work-items.ts',
     guard: 'assertHumanActor',
     transport: 'rest',
     prepare: (ctx) => {
@@ -258,25 +324,50 @@ const GATES: GateCase[] = [
       return {
         url: `/api/app/work-items/${item.uid}/cancel`,
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 200, code: null },
+        human: {
+          status: 200,
+          code: null,
+          effect: () => {
+            const row = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get();
+            expect(row?.stage).toBe('CANCELLED');
+            expect(row?.status).toBe('CANCELLED');
+          },
+        },
       };
     },
   },
   {
     name: 'POST /api/app/work-items/:uid/merge',
+    source: 'src/server/routes/work-items.ts',
     guard: 'assertCanMerge',
     transport: 'rest',
     prepare: (ctx) => {
-      const item = itemWithPullRequest(ctx, 'Matrix merge', 'IMPLEMENT');
+      const item = itemWithPullRequest(ctx, 'Matrix merge', { stage: 'IMPLEMENT' });
       return {
         url: `/api/app/work-items/${item.uid}/merge`,
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 409, code: 'conflict', message: /Illegal stage transition/ },
+        human: {
+          status: 409,
+          code: 'conflict',
+          message: /Illegal stage transition/,
+          effect: () => {
+            const pr = ctx.db
+              .select()
+              .from(pullRequests)
+              .where(eq(pullRequests.workItemId, item.id))
+              .get();
+            expect(pr?.status).toBe('DRAFT');
+            expect(
+              ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get()?.stage,
+            ).toBe('IMPLEMENT');
+          },
+        },
       };
     },
   },
   {
     name: 'POST /api/v1/factory/:uid/tasks/:taskUid/cancel',
+    source: 'src/server/routes/v1/tasks.ts',
     guard: 'assertHumanActor',
     transport: 'rest',
     prepare: (ctx) => {
@@ -284,12 +375,21 @@ const GATES: GateCase[] = [
       return {
         url: `/api/v1/factory/${FACTORY_UID}/tasks/${item.uid}/cancel`,
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 200, code: null },
+        human: {
+          status: 200,
+          code: null,
+          effect: () => {
+            const row = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get();
+            expect(row?.stage).toBe('CANCELLED');
+            expect(row?.status).toBe('CANCELLED');
+          },
+        },
       };
     },
   },
   {
     name: 'POST /api/app/factories/:uid/benchmarks/:suiteUid/runs/:runUid/cancel',
+    source: 'src/server/routes/benchmarks.ts',
     guard: 'assertHumanActor',
     transport: 'rest',
     prepare: (ctx) => {
@@ -321,21 +421,38 @@ const GATES: GateCase[] = [
         snapshot: () =>
           ctx.db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, runId)).get()?.status ??
           null,
-        human: { status: 200, code: null },
+        human: {
+          status: 200,
+          code: null,
+          effect: () => {
+            expect(
+              ctx.db.select().from(benchmarkRuns).where(eq(benchmarkRuns.id, runId)).get()?.status,
+            ).toBe('CANCELLED');
+          },
+        },
       };
     },
   },
   {
     name: 'MCP complete_task over POST /api/v1/mcp/factory',
+    source: 'src/mcp/tools/tasks.ts',
     guard: 'assertHumanActor',
     transport: 'mcp',
     prepare: (ctx) => {
-      const item = itemWithPullRequest(ctx, 'Matrix MCP complete');
+      const item = itemWithPullRequest(ctx, 'Matrix MCP complete', { merged: true });
       return {
         url: MCP_URL,
         payload: mcpCompleteTask(item.uid),
         snapshot: gateRowSnapshot(ctx, item.id),
-        human: { status: 200, code: 'conflict', message: /no merged pull request/ },
+        human: {
+          status: 200,
+          code: null,
+          effect: () => {
+            const row = ctx.db.select().from(workItems).where(eq(workItems.id, item.id)).get();
+            expect(row?.stage).toBe('COMPLETE');
+            expect(row?.status).toBe('COMPLETE');
+          },
+        },
       };
     },
   },
@@ -432,10 +549,16 @@ function expectHumanPastGuard(
   response: InjectionResponse,
 ): void {
   expect(response.statusCode).toBe(prepared.human.status);
+  if (prepared.human.code === null) {
+    if (gate.transport === 'mcp') expect(mcpResult(response)?.isError).toBeFalsy();
+    prepared.human.effect?.();
+    return;
+  }
   const error = errorOf(gate, response);
   expect(error.code).toBe(prepared.human.code);
   expect(error.code).not.toBe('not_authorized');
   if (prepared.human.message) expect(error.message).toMatch(prepared.human.message);
+  prepared.human.effect?.();
 }
 
 let demo: TestContext;
@@ -499,7 +622,7 @@ describe('human-authority matrix: unauthenticated requests', () => {
 
 describe('human-authority matrix: a real human at the minimum role', () => {
   for (const gate of GATES) {
-    it(`${gate.name} passes the guard to the route's own validation`, async () => {
+    it(`${gate.name} passes the guard and runs the route`, async () => {
       const prepared = gate.prepare(live);
       const response = await injectGate(live, gate, prepared, {
         cookie: await loginAsRealHuman(live, { role: 'FACTORY_USER' }),
@@ -531,16 +654,19 @@ describe('human-authority matrix: a real human below the minimum role', () => {
   }
 });
 
-const GUARD_CALL_SITES: Record<string, Partial<Record<Guard, number>>> = {
-  'src/mcp/tools/tasks.ts': { assertHumanActor: 1 },
-  'src/server/routes/benchmarks.ts': { assertHumanActor: 1 },
-  'src/server/routes/v1/tasks.ts': { assertHumanActor: 1 },
-  'src/server/routes/work-items.ts': {
-    assertCanApproveSpec: 2,
-    assertCanMerge: 1,
-    assertHumanActor: 2,
-  },
-};
+const GUARDS: Guard[] = ['assertCanApproveSpec', 'assertCanMerge', 'assertHumanActor'];
+const SRC_DIR = fileURLToPath(new URL('../../src', import.meta.url));
+
+/**
+ * A lexical approximation: removes block and line comments so a commented-out
+ * guard call cannot inflate the count. It does not parse strings, which is
+ * acceptable because no string in `src` contains a guard call.
+ */
+function stripComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
 
 function guardCallSites(): Record<string, Partial<Record<Guard, number>>> {
   const found: Record<string, Partial<Record<Guard, number>>> = {};
@@ -551,21 +677,30 @@ function guardCallSites(): Record<string, Partial<Record<Guard, number>>> {
         walk(path);
         continue;
       }
-      const normalized = path.split(sep).join('/');
-      if (!entry.name.endsWith('.ts') || normalized.endsWith('core/rbac.ts')) continue;
-      const source = readFileSync(path, 'utf8');
-      for (const guard of ['assertCanApproveSpec', 'assertCanMerge', 'assertHumanActor'] as const) {
+      const rel = `src/${relative(SRC_DIR, path).split(sep).join('/')}`;
+      if (!entry.name.endsWith('.ts') || rel.endsWith('core/rbac.ts')) continue;
+      const source = stripComments(readFileSync(path, 'utf8'));
+      for (const guard of GUARDS) {
         const count = source.match(new RegExp(`\\b${guard}\\(`, 'g'))?.length ?? 0;
-        if (count > 0) found[normalized] = { ...found[normalized], [guard]: count };
+        if (count > 0) found[rel] = { ...found[rel], [guard]: count };
       }
     }
   };
-  walk('src');
+  walk(SRC_DIR);
   return found;
 }
 
-describe('human-authority matrix: the guard call-site inventory', () => {
-  it('matches the routes in this table', () => {
-    expect(guardCallSites()).toEqual(GUARD_CALL_SITES);
+function exercisedGateCallSites(): Record<string, Partial<Record<Guard, number>>> {
+  const found: Record<string, Partial<Record<Guard, number>>> = {};
+  for (const gate of GATES) {
+    const current = found[gate.source] ?? {};
+    found[gate.source] = { ...current, [gate.guard]: (current[gate.guard] ?? 0) + 1 };
+  }
+  return found;
+}
+
+describe('human-authority matrix: the exercised gate table', () => {
+  it('matches the guard call sites in src', () => {
+    expect(exercisedGateCallSites()).toEqual(guardCallSites());
   });
 });

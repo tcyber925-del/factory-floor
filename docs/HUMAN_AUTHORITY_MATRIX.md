@@ -7,16 +7,20 @@ the success path. It does **not** satisfy PR-04's independent-reviewer requireme
 
 ## How the list was derived
 
-The initial list came from a one-time grep of the source, not from a hand-maintained list:
+`GATES` in `tests/api/human-authority-matrix.test.ts` is the exercised list: one row per route,
+with the source file that calls the guard. The initial list came from a one-time grep of the
+source:
 
 ```bash
 grep -rn "assertCanApproveSpec\|assertCanMerge\|assertHumanActor" src --include=*.ts
 ```
 
-A drift test re-runs that scan. `human-authority matrix: the guard call-site inventory matches the
-routes in this table` reads `src` and fails when a guard call is added, removed, or moved to a
-different file. It cannot detect a route that should call a guard but does not; that still needs
-review. The grep is a one-time derivation, not an invariant.
+The inventory test, `human-authority matrix: the exercised gate table`, makes that a checked
+invariant instead of a separate hand-written map. It scans `src` from the test file, strips block
+and line comments, counts each guard call per file, and asserts that the scan equals the call-site
+set derived from `GATES`. Deleting a `GATES` row fails the test, and so does adding a guard call
+without a row. It cannot detect a route that should call a guard but does not; that still needs
+review.
 
 Two corrections to the list in issue #172:
 
@@ -46,22 +50,26 @@ Every case below is in `tests/api/human-authority-matrix.test.ts`. The table-dri
 Each agent and synthetic rejection asserts that every row the gate can write (the work item, its
 spec reviews, its questions, and its pull requests) did not change, and that the error message came
 from the human guard rather than the factory-role check. The unauthenticated and `VIEWER` cases
-also assert those rows are unchanged. The merge and MCP human cases pin the conflict message, so
-the test can tell the route's own validation from a missing pull request.
+also assert those rows are unchanged. The `FACTORY_USER` case asserts the rows the route writes,
+and the merge and MCP human cases pin the conflict message or the completion effect, so the test
+cannot pass on a missing pull request.
 
 | Route | Guard | Minimum role | Agent key / synthetic identity | Unauthenticated | Real human at minimum role |
 |---|---|---|---|---|---|
-| `POST /api/app/work-items/:uid/approve-spec` | `assertCanApproveSpec` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — review approved, item advances to `IMPLEMENT` |
-| `POST /api/app/work-items/:uid/request-spec-changes` | `assertCanApproveSpec` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — review marked `CHANGES_REQUESTED` |
-| `POST /api/app/work-items/:uid/answer` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — question answered |
-| `POST /api/app/work-items/:uid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — item moves to `CANCELLED` |
-| `POST /api/app/work-items/:uid/merge` | `assertCanMerge` | `FACTORY_USER` | `403 not_authorized` | `401` | `409 conflict` — `Illegal stage transition` from `IMPLEMENT` to `COMPLETE` |
-| `POST /api/v1/factory/:uid/tasks/:taskUid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — task moves to `CANCELLED` |
-| `POST /api/app/factories/:uid/benchmarks/:suiteUid/runs/:runUid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — benchmark run moves to `CANCELLED` |
-| `POST /api/v1/mcp/factory` (tool `complete_task`) | `assertHumanActor` | `FACTORY_USER` | tool error `not_authorized` | `401` | tool error `conflict` — `This work item has no merged pull request` |
+| `POST /api/app/work-items/:uid/approve-spec` | `assertCanApproveSpec` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — review `APPROVED`, item advances to `IMPLEMENT` |
+| `POST /api/app/work-items/:uid/request-spec-changes` | `assertCanApproveSpec` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — review `CHANGES_REQUESTED`, item stays at `SPEC` |
+| `POST /api/app/work-items/:uid/answer` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — question `ANSWERED` with `eu-west-1`, checkpoint `NONE` |
+| `POST /api/app/work-items/:uid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — item `CANCELLED` |
+| `POST /api/app/work-items/:uid/merge` | `assertCanMerge` | `FACTORY_USER` | `403 not_authorized` | `401` | `409 conflict` — `Illegal stage transition` from `IMPLEMENT` to `COMPLETE`; PR stays `DRAFT` |
+| `POST /api/v1/factory/:uid/tasks/:taskUid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — task `CANCELLED` |
+| `POST /api/app/factories/:uid/benchmarks/:suiteUid/runs/:runUid/cancel` | `assertHumanActor` | `FACTORY_USER` | `403 not_authorized` | `401` | `200` — benchmark run `CANCELLED` |
+| `POST /api/v1/mcp/factory` (tool `complete_task`) | `assertHumanActor` | `FACTORY_USER` | tool error `not_authorized` | `401` | `200` — task `COMPLETE` from a merged PR |
 
-The MCP transport is JSON-RPC: it answers HTTP `200` and carries the guard's `not_authorized` code
-in `result.structuredContent.error.code`, which is the tool-level equivalent of the REST `403`.
+The MCP transport is JSON-RPC: it answers HTTP `200` and carries a guard rejection in
+`result.structuredContent.error.code`, which is the tool-level equivalent of the REST `403`. A
+successful MCP call has no error object. The MCP fixture uses a merged pull request so the human
+case fails if the PR row is missing; a draft PR would produce the same "no merged pull request"
+conflict whether or not `prepare` created a row.
 
 ## Test names
 
@@ -70,11 +78,11 @@ Each row is proved by up to six tests whose names start with the route:
 - `... rejects an agent key and mutates nothing` (demo and live mode)
 - `... rejects a synthetic identity and mutates nothing`
 - `... requires authentication`
-- `... passes the guard to the route's own validation`
+- `... passes the guard and runs the route`
 - `... rejects a VIEWER at the factory-role check`
 
-One inventory test covers the whole table: `the guard call-site inventory matches the routes in
-this table`. The file has 49 tests.
+One inventory test covers the whole table: `the exercised gate table matches the guard call sites
+in src`. The file has 49 tests.
 
 Run them with:
 
@@ -88,5 +96,5 @@ npx vitest run tests/api/human-authority-matrix.test.ts
 - They prove the route-level contract only. They do not replace the named independent reviewer
   that PR-04 needs before its status can move from **Partial** to Verified.
 - They do not re-test the guard unit behaviour; `tests/unit/rbac.test.ts` owns that.
-- The inventory test catches a changed guard call site, not a route that should have a guard and
-  does not. That case still needs human review.
+- The inventory test catches a `GATES` row that no longer matches a guard call site. It cannot
+  detect a route that should have a guard and does not; that case still needs human review.
