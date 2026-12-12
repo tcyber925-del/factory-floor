@@ -25,6 +25,10 @@ const MATRIX_TOTALS = [
   '76 rows',
 ];
 
+function paragraphContaining(markdown: string, needle: string): string {
+  return markdown.split(/\n{2,}/).find((paragraph) => paragraph.includes(needle)) ?? '';
+}
+
 /** Relative link targets in markdown, excluding external URLs and anchors. */
 function relativeLinks(markdown: string): string[] {
   return [...markdown.matchAll(/\]\(([^)]+)\)/g)]
@@ -44,6 +48,14 @@ describe('README', () => {
     for (const target of [...relativeLinks(readme), ...relativeLinks(handoff)]) {
       expect(existsSync(target), target).toBe(true);
     }
+  });
+
+  it('states the audit rule with its derived-projection carve-out', () => {
+    const paragraph = paragraphContaining(readme, 'audit row in the same transaction');
+    expect(paragraph).not.toBe('');
+    expect(paragraph).toContain('every mutation writes an audit row in the same transaction');
+    expect(paragraph).toMatch(/derived-projection carve-out/i);
+    expect(paragraph).toContain('](docs/agents/domain-invariants.md');
   });
 
   it('does not duplicate the feature matrix totals', () => {

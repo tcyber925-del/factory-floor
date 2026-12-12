@@ -97,8 +97,12 @@ TRIAGE → SPEC → [spec approval] → IMPLEMENT → REVIEW → [PR review] →
 
 `TRIAGE` and `SPEC` run unattended. `SPEC_APPROVAL`, `PR_REVIEW`, and `MERGE` are human gates:
 the item waits at `WAITING_ON_HUMAN` until a person acts. Every stage transition goes through one
-writer, and every mutation writes an audit row in the same transaction. The queue runs at most
-three runs globally and two per factory, with at most one stage-advancing run per work item. Stale
+writer, and every mutation writes an audit row in the same transaction, except for the narrow
+derived-projection carve-out documented in
+[`docs/agents/domain-invariants.md`](docs/agents/domain-invariants.md#derived-projections-are-exempt-decided-eng-135):
+only the `metrics_daily` cache rebuild and automatic `scorer_results` sampling skip their per-write
+rows, and every user-initiated write is still audited. The queue runs at most three runs globally
+and two per factory, with at most one stage-advancing run per work item. Stale
 `INPROGRESS` runs are recovered on startup with a run event and an attention item.
 
 `demo` is the default harness. It is deterministic, needs no credentials, and produces a real

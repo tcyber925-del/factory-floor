@@ -1,14 +1,15 @@
 # Human-authority route matrix
 
-This record closes the PR-04 route-enumeration gap. It lists every server route that calls a
-human-gate guard, the guard it calls, the minimum role, and the tests that prove the rejection and
-the success path. It does **not** satisfy PR-04's independent-reviewer requirement, so PR-04 stays
+This record closes the PR-04 route-enumeration gap. It lists each server route that currently
+calls a human-gate guard (the exercised `GATES` list), the guard it calls, the minimum role, and
+the tests that prove the rejection and the success path. It also states what those tests do not
+prove. It does **not** satisfy PR-04's independent-reviewer requirement, so PR-04 stays
 **Partial**.
 
 ## How the list was derived
 
-`GATES` in `tests/api/human-authority-matrix.test.ts` is the exercised list: one row per route,
-with the source file that calls the guard. The initial list came from a one-time grep of the
+`GATES` in `tests/api/human-authority-matrix.test.ts` is the exercised list: one row per call
+site, with the source file that calls the guard. The initial list came from a one-time grep of the
 source:
 
 ```bash
@@ -16,11 +17,20 @@ grep -rn "assertCanApproveSpec\|assertCanMerge\|assertHumanActor" src --include=
 ```
 
 The inventory test, `human-authority matrix: the exercised gate table`, makes that a checked
-invariant instead of a separate hand-written map. It scans `src` from the test file, strips block
-and line comments, counts each guard call per file, and asserts that the scan equals the call-site
-set derived from `GATES`. Deleting a `GATES` row fails the test, and so does adding a guard call
-without a row. It cannot detect a route that should call a guard but does not; that still needs
-review.
+invariant instead of a separate hand-written map. It walks `src` from the test file, strips block
+and line comments, counts each guard call per file, and asserts that the count map equals the
+call-site map derived from `GATES`. Deleting a `GATES` row fails the test, and so does adding a
+guard call without a row.
+
+The scan proves only that the exercised table matches the guard calls it can see:
+
+- It is count-based per file, not a parse. It matches the text `guard(`, so a call hidden in a
+  string or built from a dynamic name would not be counted correctly (no such call exists in
+  `src` today).
+- It excludes `src/core/rbac.ts`, where the three guards are defined; counting the definitions
+  would otherwise inflate the call-site map.
+- It sees only guards that are already called. It cannot detect a route that should call a guard
+  but does not, so a new unguarded route still needs review.
 
 Two corrections to the list in issue #172:
 
@@ -39,7 +49,8 @@ mutation. No authorization semantics were changed.
 Every case below is in `tests/api/human-authority-matrix.test.ts`. The table-driven suites cover:
 
 - agent API keys in demo mode and live mode (agent rejection is mode-independent, so both are
-  exercised);
+  exercised). The key is created from the seeded `ADMIN` (`ada@acme.dev`); no `FACTORY_USER`-owned
+  agent key is exercised, so the case proves an `ADMIN`-owned agent key cannot pass;
 - live-mode synthetic identities (demo mode intentionally allows synthetic operators, so a
   synthetic identity is not a rejection case there);
 - unauthenticated requests;
@@ -47,12 +58,16 @@ Every case below is in `tests/api/human-authority-matrix.test.ts`. The table-dri
 - a real human at `VIEWER`, which must fail the factory-role check, proving `FACTORY_USER` is a
   lower bound.
 
-Each agent and synthetic rejection asserts that every row the gate can write (the work item, its
-spec reviews, its questions, and its pull requests) did not change, and that the error message came
-from the human guard rather than the factory-role check. The unauthenticated and `VIEWER` cases
-also assert those rows are unchanged. The `FACTORY_USER` case asserts the rows the route writes,
-and the merge and MCP human cases pin the conflict message or the completion effect, so the test
-cannot pass on a missing pull request.
+Each agent and synthetic rejection compares a before/after snapshot of the rows that route can
+write, and asserts that the error message came from the human guard rather than the factory-role
+check. For the seven REST work-item and task routes and the MCP `complete_task` tool, the snapshot
+covers the work item's `stage`, `status`, and `checkpoint`, its spec reviews (`id`, `status`,
+`comment`), its questions (`id`, `status`, `answer`), and its pull requests (`id`, `status`). The
+benchmark-cancel route snapshots only the benchmark run's `status`. Audit rows and run events are
+not in any snapshot, so a rejection that wrote only one of those rows would not be caught. The
+unauthenticated and `VIEWER` cases assert the same snapshots are unchanged. The `FACTORY_USER` case
+asserts the rows the route writes, and the merge and MCP human cases pin the conflict message or
+the completion effect, so the test cannot pass on a missing pull request.
 
 | Route | Guard | Minimum role | Agent key / synthetic identity | Unauthenticated | Real human at minimum role |
 |---|---|---|---|---|---|
@@ -69,7 +84,9 @@ The MCP transport is JSON-RPC: it answers HTTP `200` and carries a guard rejecti
 `result.structuredContent.error.code`, which is the tool-level equivalent of the REST `403`. A
 successful MCP call has no error object. The MCP fixture uses a merged pull request so the human
 case fails if the PR row is missing; a draft PR would produce the same "no merged pull request"
-conflict whether or not `prepare` created a row.
+conflict whether or not `prepare` created a row. The human case completes a work item that is
+still at `TRIAGE` and already has a merged pull request. It proves authorization on the tool path,
+not the normal delivery path (`IMPLEMENT` → `REVIEW` → merge → `COMPLETE`).
 
 ## Test names
 
@@ -98,3 +115,5 @@ npx vitest run tests/api/human-authority-matrix.test.ts
 - They do not re-test the guard unit behaviour; `tests/unit/rbac.test.ts` owns that.
 - The inventory test catches a `GATES` row that no longer matches a guard call site. It cannot
   detect a route that should have a guard and does not; that case still needs human review.
+- The rejection snapshots cover the columns listed above only. They do not cover audit rows or run
+  events, and the benchmark route snapshot covers the run status only.
