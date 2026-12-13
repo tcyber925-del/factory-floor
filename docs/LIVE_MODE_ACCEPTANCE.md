@@ -180,9 +180,11 @@ still open.
 - TRIAGE: run `8bec15b3-aba5-4954-8468-fde523384b00`, harness `demo`, `SUCCEEDED`. The factory
   setting `specApproval` was `never`, so the foreman routed straight to IMPLEMENT and the product
   recorded spec review `srev_01M9QTG3N0HCK7SH7N9T8AEWNM` as `APPROVED` with the reason "Spec
-  skipped by foreman decision". The committed `audit-rows.json` attributes the row to operator user
-  `usr_01M9QTDD09CXR8M09HDNRT8QJW` and records the `APPROVED` decision but not the reason text; the
-  reason above is from the live response, not the committed audit detail. This was a foreman
+  skipped by foreman decision". The committed `spec-review.json` row records `status: APPROVED`,
+  `requested_by` operator user `usr_01M9QTDD09CXR8M09HDNRT8QJW`, `resolved_by: null`, and
+  `comment: "Spec skipped by foreman decision (§8.5)."` The `audit-rows.json` detail omits that
+  reason. The row is attributed to the operator user, but `resolved_by` is null and the comment
+  records a foreman decision, so the evidence alone is not a human spec approval. This was a foreman
   decision, not a human approval.
 - IMPLEMENT: run UUID `1f64430a-20d8-47f5-bd4e-eb3e314246e7` (ULID
   `run_01M9QTG3NDRMEAJAJQMM6SXF4W`, recorded in [runs.json](evidence/live-186/runs.json) and
@@ -191,10 +193,16 @@ still open.
   `a9fe7733c88e2d0599950f9110845f6a2ea2a2ed`.
 - Conversation: `52a95a30c02d4ef783f415437f5618eb`; sandbox: `3nryPNRcCuQWZJ8NBhSHDk`.
 - Branch: `factory/c6686517-add-a-list-json-empty-store-unit-test`.
-- REVIEW: run `da515b28-38b6-4be0-90d9-c247b2ba8069`, harness `demo`, `SUCCEEDED`. The work item
-  then moved to `WAITING_ON_HUMAN` at checkpoint `PR_REVIEW`, and attention item
-  `att_01M9QTKBH7R6M8CDJ6KV6Z8F7G` was created. That is the human review gate; no human merged
-  the pull request.
+- REVIEW: run `da515b28-38b6-4be0-90d9-c247b2ba8069`, harness `demo`, `SUCCEEDED`. The committed
+  REVIEW artifacts report `Changed files: 2` and `Findings: None`; `review-tests.txt` says `No test
+  command configured.` The REVIEW DIFF is identical to the IMPLEMENT diff (sha256
+  `80abbeb4972617db63503a5b9ec2f4f01e6c3f3c7be7acfab9d5b468401f9440`). The REVIEW run therefore did
+  not independently test the added behavior. REVIEW still marked the work item `SUCCEEDED` because
+  the demo review harness reported no findings and had no test command configured; it did not
+  compare the diff against the prompt or run tests. That is a limitation of the run, not a pass for
+  instruction adherence. The work item then moved to
+  `WAITING_ON_HUMAN` at checkpoint `PR_REVIEW`, and attention item `att_01M9QTKBH7R6M8CDJ6KV6Z8F7G`
+  was created. That is the human review gate; no human merged the pull request.
 - Pull request: #21, `OPEN`, `isDraft: false`, `merged: false`, `mergeable: true`, head
   `a9fe7733c88e2d0599950f9110845f6a2ea2a2ed`, base
   `0d409f3894b29cabab9ba09e6758748f79b20d13`
@@ -213,7 +221,12 @@ still open.
   [run-events.json](evidence/live-186/run-events.json),
   [audit-rows.json](evidence/live-186/audit-rows.json),
   [runs.json](evidence/live-186/runs.json),
+  [spec-review.json](evidence/live-186/spec-review.json),
   [implement-artifacts.json](evidence/live-186/implement-artifacts.json),
+  [review-artifacts.json](evidence/live-186/review-artifacts.json),
+  [review.md](evidence/live-186/review.md),
+  [review-tests.txt](evidence/live-186/review-tests.txt),
+  [review-diff.patch](evidence/live-186/review-diff.patch),
   [pr.json](evidence/live-186/pr.json),
   [target-pr-checks.json](evidence/live-186/target-pr-checks.json),
   [target-base-cli-excerpt.txt](evidence/live-186/target-base-cli-excerpt.txt),
@@ -233,8 +246,9 @@ still open.
 - Audit rows: `work_item.created`, `run.created`/`run.claimed`/`run.started`/`run.finished` for
   TRIAGE, IMPLEMENT, and REVIEW; `spec_review.created` and `spec_review.resolved`; nine
   `artifact.created` rows (`implement-artifacts.json` lists the four IMPLEMENT artifacts;
-  `audit-rows.json` is the full inventory of all nine rows: two TRIAGE, four IMPLEMENT, and three
-  REVIEW);
+  `review-artifacts.json` lists the three REVIEW artifacts, also committed as `review.md`,
+  `review-tests.txt`, and `review-diff.patch`; `audit-rows.json` is the full inventory of all nine
+  rows: two TRIAGE, four IMPLEMENT, and three REVIEW);
   `work_item.transitioned` from TRIAGE to IMPLEMENT, from IMPLEMENT to
   REVIEW, and from REVIEW to REVIEW (the last sets the `PR_REVIEW` checkpoint); `pull_request.opened`
   creates the local draft row (`number: 1`, `url: null`, status `DRAFT`), then
@@ -255,7 +269,7 @@ still open.
   pre-change failure is a post-run reproduction, not a run artifact; the run's own pre-change log
   is not committed, so the claim that the diff contains no other production change is supported by
   the diff, not by a run-captured before/after.
-- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1494 tests
+- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1495 tests
   in 101 files), `npm run build`, and `CI=1 npm run test:e2e` (41 tests) all passed.
 - Secret check: no value of `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
   `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, `FACTORY_SECRET_KEY`, or the

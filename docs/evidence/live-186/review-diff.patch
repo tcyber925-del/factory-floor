@@ -1,0 +1,46 @@
+diff --git a/src/pm_pilot_todo/cli.py b/src/pm_pilot_todo/cli.py
+index 9063c82..cf1ff3d 100644
+--- a/src/pm_pilot_todo/cli.py
++++ b/src/pm_pilot_todo/cli.py
+@@ -93,6 +93,9 @@ def _build_parser() -> argparse.ArgumentParser:
+     # stats
+     stats_parser = subparsers.add_parser("stats", help="Show task counts")
+     stats_parser.add_argument(
++        "--json", action="store_true", help="Output as JSON"
++    )
++
+     # clear
+     clear_parser = subparsers.add_parser("clear", help="Remove all tasks")
+     clear_parser.add_argument(
+@@ -172,6 +175,9 @@ def _handle_stats(args: argparse.Namespace, store_path: Path) -> int:
+     else:
+         for key in ("open", "done", "total"):
+             print(f"{key}: {counts[key]}")
++    return 0
++
++
+ def _handle_clear(args: argparse.Namespace, store_path: Path) -> int:
+     """Run the clear subcommand."""
+     removed = store_clear(store_path)
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 13e1cb6..53feebc 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -185,6 +185,17 @@ def test_list_json_output(
+     assert out["tasks"][0]["title"] == "Only"
+ 
+ 
++def test_list_json_empty_store(
++    tmp_store: Path, capsys: pytest.CaptureFixture
++) -> None:
++    """list --json on an empty store prints {'tasks': []}."""
++    _seed_store(tmp_store, [])
++    exit_code = run(["list", "--json"], store_path=tmp_store)
++    assert exit_code == 0
++    captured = capsys.readouterr()
++    assert json.loads(captured.out) == {"tasks": []}
++
++
+ def test_list_missing_store_returns_empty(
+     tmp_store: Path, capsys: pytest.CaptureFixture
+ ) -> None:

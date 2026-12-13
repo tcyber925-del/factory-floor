@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -187,8 +188,99 @@ describe('private release evidence', () => {
     expect(acceptance).toContain('foreman decision, not a human approval');
     expect(acceptance).toContain('usr_01M9QTDD09CXR8M09HDNRT8QJW');
     expect(acceptance).toContain('runs.json');
+    expect(acceptance).toContain('spec-review.json');
+    expect(acceptance).toContain('review-artifacts.json');
+    expect(acceptance).toContain('review-tests.txt');
+    expect(acceptance).toContain('No test command configured.');
+    expect(acceptance).toContain('demo review harness reported no findings');
     expect(acceptance).toContain('run_01M9QTG3NDRMEAJAJQMM6SXF4W');
     expect(acceptance).not.toContain('The 2026-12-09 OpenHands run did open a pull request');
     expect(acceptance).not.toContain('The `openhands` row is recorded (2026-12-09);');
+  });
+
+  it('keeps the evidence manifest and run/artifact ids consistent', () => {
+    const dir = 'docs/evidence/live-186';
+    const manifest = JSON.parse(read(`${dir}/review-evidence-manifest.json`)) as {
+      files: { path: string; sha256: string; bytes: number }[];
+    };
+    for (const file of manifest.files) {
+      const bytes = readFileSync(`${dir}/${file.path}`);
+      expect(bytes.length, `${file.path} byte length`).toBe(file.bytes);
+      expect(
+        createHash('sha256').update(bytes).digest('hex'),
+        `${file.path} sha256`,
+      ).toBe(file.sha256);
+    }
+
+    const runs = JSON.parse(read(`${dir}/runs.json`)) as {
+      id: string;
+      uid: string;
+      stage: string;
+    }[];
+    const implement = runs.find((run) => run.stage === 'IMPLEMENT');
+    const review = runs.find((run) => run.stage === 'REVIEW');
+    expect(implement?.id).toBe('run_01M9QTG3NDRMEAJAJQMM6SXF4W');
+    expect(implement?.uid).toBe('1f64430a-20d8-47f5-bd4e-eb3e314246e7');
+    expect(review?.id).toBe('run_01M9QTKAWSTWDE2DMRWPM58J8V');
+
+    const audit = JSON.parse(read(`${dir}/audit-rows.json`)) as {
+      action: string;
+      subject_id: string;
+      detail: string;
+    }[];
+    const auditRows = (action: string) => audit.filter((row) => row.action === action);
+    for (const run of runs) {
+      const created = auditRows('run.created').find((row) => row.subject_id === run.id);
+      expect(created, `run.created for ${run.id}`).toBeTruthy();
+      expect(JSON.parse(created!.detail)).toMatchObject({
+        uid: run.uid,
+        stage: run.stage,
+      });
+    }
+
+    const events = JSON.parse(read(`${dir}/run-events.json`)) as { runId: string }[];
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events) {
+      expect(event.runId).toBe(implement!.id);
+    }
+
+    const implementArtifacts = JSON.parse(
+      read(`${dir}/implement-artifacts.json`),
+    ) as { id: string }[];
+    type ReviewArtifact = {
+      id: string;
+      name: string;
+      sha256: string;
+      content_length: number;
+    };
+    const reviewArtifacts = JSON.parse(
+      read(`${dir}/review-artifacts.json`),
+    ) as ReviewArtifact[];
+    const artifactGroups: { runId: string; artifacts: { id: string }[] }[] = [
+      { runId: implement!.id, artifacts: implementArtifacts },
+      { runId: review!.id, artifacts: reviewArtifacts },
+    ];
+    for (const group of artifactGroups) {
+      for (const artifact of group.artifacts) {
+        const row = auditRows('artifact.created').find(
+          (candidate) => candidate.subject_id === artifact.id,
+        );
+        expect(row, `artifact.created for ${artifact.id}`).toBeTruthy();
+        expect(JSON.parse(row!.detail).runId).toBe(group.runId);
+      }
+    }
+
+    const reviewFiles: Record<string, string> = {
+      'review.md': 'review.md',
+      'review-tests.txt': 'review-tests.txt',
+      'diff.patch': 'review-diff.patch',
+    };
+    for (const artifact of reviewArtifacts) {
+      const file = reviewFiles[artifact.name];
+      expect(file, `committed file for ${artifact.name}`).toBeTruthy();
+      const bytes = readFileSync(`${dir}/${file}`);
+      expect(bytes.length, `${artifact.name} byte length`).toBe(artifact.content_length);
+      expect(createHash('sha256').update(bytes).digest('hex')).toBe(artifact.sha256);
+    }
   });
 });

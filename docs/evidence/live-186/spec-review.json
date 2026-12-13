@@ -1,0 +1,12 @@
+{
+  "id": "srev_01M9QTG3N0HCK7SH7N9T8AEWNM",
+  "work_item_id": "wi_01M9QTG2X37XX9D6073M82N969",
+  "run_id": "run_01M9QTG2X7QFND39YMYSZ5V0T4",
+  "artifact_id": null,
+  "status": "APPROVED",
+  "requested_by": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+  "resolved_by": null,
+  "comment": "Spec skipped by foreman decision (\u00a78.5).",
+  "created_at": "2026-12-13T13:46:54.496Z",
+  "resolved_at": "2026-12-13T13:46:54.496Z"
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "art_01M9QTKBFYTCZ3KQTHGHTGP9FY",
+    "kind": "REVIEW",
+    "name": "review.md",
+    "mime": "text/markdown",
+    "sha256": "9f9c8748eb5f29056d5dc6bbb06627819815d0ab62e5f449e53e31d4be849c45",
+    "content_length": 91
+  },
+  {
+    "id": "art_01M9QTKBG0ES8A576S6BW0REHJ",
+    "kind": "TEST_OUTPUT",
+    "name": "review-tests.txt",
+    "mime": "text/plain",
+    "sha256": "1c230a9a81d21d9ffd64af605dd81455414bd0930cde00717b014b912777511e",
+    "content_length": 27
+  },
+  {
+    "id": "art_01M9QTKBGXTJBBD97FBDQ0E54Z",
+    "kind": "DIFF",
+    "name": "diff.patch",
+    "mime": "text/x-patch",
+    "sha256": "80abbeb4972617db63503a5b9ec2f4f01e6c3f3c7be7acfab9d5b468401f9440",
+    "content_length": 1605
+  }
+]

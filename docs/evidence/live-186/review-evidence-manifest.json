@@ -2,12 +2,12 @@
   "repository": "tcyber925-del/pm-pilot-todo",
   "base_sha": "0d409f3894b29cabab9ba09e6758748f79b20d13",
   "observed_at": "2026-12-13T15:08:25Z",
-  "note": "Review evidence. Each entry states its origin. The base excerpts are post-run reproductions; runs.json is a copy of rows from the live database. None is an independently produced verification.",
+  "note": "Review evidence. Each entry states its origin. Base excerpts and the separate local transcript are post-run reproductions; the JSON rows and run artifacts are copies from the live database; PR metadata and check surface are API captures. None is an independently produced verification.",
   "files": [
     {
       "path": "target-base-cli-excerpt.txt",
-      "sha256": "08ea8b0f2f6aa7d31f4ffa294b14fea6ed25d9439eb983bdb8e2a4e390568223",
-      "bytes": 1890,
+      "sha256": "dfa4b9637ef121d254df8b3d8eea3d4687b6231a6abb934ec2dab6e12abe2a80",
+      "bytes": 2102,
       "origin": "post-run reproduction, not a Factory Floor run artifact"
     },
     {
@@ -21,6 +21,84 @@
       "sha256": "d08f0fad544b5a25c96db2dd5eb79723771120e849de4c4107984013d881d14b",
       "bytes": 1519,
       "origin": "row copied from the live database after the run"
+    },
+    {
+      "path": "review.md",
+      "sha256": "9f9c8748eb5f29056d5dc6bbb06627819815d0ab62e5f449e53e31d4be849c45",
+      "bytes": 91,
+      "origin": "run artifact copied from the live database after the run"
+    },
+    {
+      "path": "review-tests.txt",
+      "sha256": "1c230a9a81d21d9ffd64af605dd81455414bd0930cde00717b014b912777511e",
+      "bytes": 27,
+      "origin": "run artifact copied from the live database after the run"
+    },
+    {
+      "path": "review-diff.patch",
+      "sha256": "80abbeb4972617db63503a5b9ec2f4f01e6c3f3c7be7acfab9d5b468401f9440",
+      "bytes": 1605,
+      "origin": "run artifact copied from the live database after the run"
+    },
+    {
+      "path": "review-artifacts.json",
+      "sha256": "9ebfa042e9e6d644efb2bfded4b5bec1166455d273fbaedb51b393da0b5f449a",
+      "bytes": 720,
+      "origin": "artifact metadata copied from the live database after the run"
+    },
+    {
+      "path": "spec-review.json",
+      "sha256": "96ee14b50250706b37a3c2f91147a7750b9e93017ab89a5d5e77bc1f0fad1d17",
+      "bytes": 416,
+      "origin": "row copied from the live database after the run"
+    },
+    {
+      "path": "audit-rows.json",
+      "sha256": "8d5846cdbdd91f9bc46ed6b8d54ccb2eaae19344ecc8a5f220dc8efef8a29ec8",
+      "bytes": 11325,
+      "origin": "rows copied from the live database after the run"
+    },
+    {
+      "path": "harness-test-output.txt",
+      "sha256": "5939fea605a62ea1edd0d0c8670db6285febfd3f96d236870c794a8cd45783bd",
+      "bytes": 377,
+      "origin": "run artifact copied from the live database after the run, with one trailing newline added"
+    },
+    {
+      "path": "implement-artifacts.json",
+      "sha256": "a270a49131d770a5153c9749530db704d96e899c46f1a12a53c913778042ce46",
+      "bytes": 1268,
+      "origin": "artifact metadata copied from the live database after the run"
+    },
+    {
+      "path": "implement-diff.patch",
+      "sha256": "80abbeb4972617db63503a5b9ec2f4f01e6c3f3c7be7acfab9d5b468401f9440",
+      "bytes": 1605,
+      "origin": "run artifact copied from the live database after the run"
+    },
+    {
+      "path": "pr.json",
+      "sha256": "5316d7e78b447265d98c601a38bf577ee7a6a67ff48ea0817532c5173cb6a9c7",
+      "bytes": 498,
+      "origin": "live API response captured after the run"
+    },
+    {
+      "path": "run-events.json",
+      "sha256": "68a36845d365856c7708f0440043c2b5b34cee54ff868471765c0773348ce73a",
+      "bytes": 2384,
+      "origin": "rows copied from the live database after the run"
+    },
+    {
+      "path": "separate-local-pytest.txt",
+      "sha256": "03afc405607de1d9d6365726b137834047de5a6546313532ff5be26e2f1be2af",
+      "bytes": 588,
+      "origin": "post-run reproduction by the same worker, not independent verification"
+    },
+    {
+      "path": "target-pr-checks.json",
+      "sha256": "41d549c7c23000e4d467e7181fa1ebc51ffe4d10ca65b0aaf44d5f78b2b69f63",
+      "bytes": 842,
+      "origin": "live API response captured after the run"
     }
   ]
 }
