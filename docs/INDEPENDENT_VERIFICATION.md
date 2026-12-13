@@ -279,7 +279,7 @@ $ npx playwright test tests/e2e/gates.spec.ts --reporter=list
 `npm run build` runs `vite build && tsc --noEmit`. All five checks exited 0.
 
 Issue #184 re-ran the gate on `issue/184-external-verification-artifact` with the workflow and its
-guard test added: `npm run typecheck` exit 0, `npm run lint` exit 0, `npm test` **1489 tests in 101
+guard test added: `npm run typecheck` exit 0, `npm run lint` exit 0, `npm test` **1490 tests in 101
 files** all passed, `npm run build` exit 0, and `npx playwright test tests/e2e/gates.spec.ts
 --reporter=list` **3 passed**. The added files are a workflow, its guard test, and documentation; no
 product code changed on this branch.
