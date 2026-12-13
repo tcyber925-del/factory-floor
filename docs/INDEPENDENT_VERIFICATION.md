@@ -124,15 +124,15 @@ The log is still the target's own output: a malicious target can alter it, so th
 tamper-evident. The workflow reduces credential exposure and retains an independent record; it is
 not a hostile-repository sandbox.
 
-The workflow was dispatched from the pull-request branch at `5958e81`, so the default-branch
+The workflow was dispatched from the pull-request branch at `5f8c45b`, so the default-branch
 restriction did not block it. The run is retained:
 
 | Item | Observed value |
 |---|---|
-| Run | [External verification run 49089511923](https://github.com/tcyber925-del/factory-floor/actions/runs/49089511923) |
-| Event / branch / workflow commit | `workflow_dispatch` / `issue/184-external-verification-artifact` / `5958e81eee4b325bdf63308dcbd99ae164b5a4fa` |
+| Run | [External verification run 49091466403](https://github.com/tcyber925-del/factory-floor/actions/runs/49091466403) |
+| Event / branch / workflow commit | `workflow_dispatch` / `issue/184-external-verification-artifact` / `5f8c45bc941a167d457313f3c93edc3822148037` |
 | Conclusion | `failure` at `Clone the target and verify the pinned SHA`; the install and test steps were skipped, and the summary and upload steps ran so the log was retained |
-| Artifact | `external-verification-log` (id `16666345588`, 559 bytes), created 2026-12-13T08:53:12Z, expires 2027-03-13T08:53:07Z (90 days) |
+| Artifact | `external-verification-log` (id `16666541511`, 559 bytes), created 2026-12-13T09:14:16Z, expires 2027-03-13T09:14:10Z (90 days) |
 
 The retained log records the exact blocker:
 
@@ -257,7 +257,7 @@ The separate-conversation re-run and the negative cases are recorded evidence on
   event rather than appearing successful;
 - the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec;
 - an external-verification workflow run is retained as
-  [run 49089511923](https://github.com/tcyber925-del/factory-floor/actions/runs/49089511923) with
+  [run 49091466403](https://github.com/tcyber925-del/factory-floor/actions/runs/49091466403) with
   the `external-verification-log` artifact, but it failed at the anonymous clone because the target
   repository is private, so it records the blocker rather than a passing re-run.
 
