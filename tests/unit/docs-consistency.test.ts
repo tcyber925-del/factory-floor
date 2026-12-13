@@ -9,6 +9,8 @@ const readme = read('README.md');
 const handoff = read('HANDOFF.md');
 const releaseMatrix = read('docs/PRIVATE_RELEASE_EVIDENCE.md');
 const independentVerification = read('docs/INDEPENDENT_VERIFICATION.md');
+const statusDoc = read('docs/agents/status.md');
+const liveModeAcceptance = read('docs/LIVE_MODE_ACCEPTANCE.md');
 
 /**
  * Totals the README must not duplicate from docs/FEATURE_MATRIX.md or status.md.
@@ -116,13 +118,18 @@ describe('HANDOFF', () => {
 describe('private release evidence', () => {
   const matrix = normalize(releaseMatrix);
   const independent = normalize(independentVerification);
+  const status = normalize(statusDoc);
+  const acceptance = normalize(liveModeAcceptance);
 
   it('finds a Verified PR-02 row and states the PR-02 exception', () => {
     const pr02Row = matrix.match(
-      /PR-02 End-to-end OpenHands run\s*\|\s*\*\*(Verified|Partial)\*\*/,
+      /PR-02 End-to-end OpenHands run\s*\|\s*\*\*([^*]+)\*\*/,
     );
     expect(pr02Row, 'PR-02 row must exist').not.toBeNull();
-    expect(pr02Row?.[1], 'PR-02 must be Verified').toBe('Verified');
+    expect(
+      pr02Row?.[1],
+      `PR-02 row must be Verified, found ${pr02Row?.[1] ?? 'no row'}`,
+    ).toBe('Verified');
     expect(matrix).toContain('No criterion was Verified at F0.');
     expect(matrix).toContain('PR-02 is the first Verified criterion');
     expect(matrix).toContain('PR-02 is the one explicit exception');
@@ -152,5 +159,22 @@ describe('private release evidence', () => {
     expect(independent).toContain(
       '`openhands` live runtime is now recorded under PR-02; the other four harnesses and the judge remain unproven.',
     );
+  });
+
+  it('keeps the current-status doc in step with the recorded PR-02 run', () => {
+    expect(status).not.toContain('has one recorded live run');
+    expect(status).not.toContain('one recorded live run (2026-12-09)');
+    expect(status).toContain('OpenHands harness runs recorded 2026-12-09 and 2026-12-13');
+    expect(status).toContain('two recorded live runs');
+    expect(status).toContain('2026-12-13');
+    expect(status).toContain('PR-02 is Verified');
+    expect(status).toContain('other four harnesses and the model-backed judge remain unrecorded');
+  });
+
+  it('records the 2026-12-13 run in the live-mode acceptance doc', () => {
+    expect(acceptance).toContain('OpenHands release-candidate run (2026-12-13, F1 PR-02)');
+    expect(acceptance).toContain('recorded runs on 2026-12-09 and 2026-12-13');
+    expect(acceptance).toContain('produced pull request #21');
+    expect(acceptance).toContain('PR-02 evidence');
   });
 });

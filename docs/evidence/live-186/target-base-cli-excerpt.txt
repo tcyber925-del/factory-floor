@@ -2,6 +2,13 @@ Repository: https://github.com/tcyber925-del/pm-pilot-todo
 Base SHA: 0d409f3894b29cabab9ba09e6758748f79b20d13
 File: src/pm_pilot_todo/cli.py
 Working directory: /tmp/pm-pilot-todo-base-186
+Git verify:
+  $ git rev-parse HEAD
+  0d409f3894b29cabab9ba09e6758748f79b20d13
+  $ git status --short
+  (empty)
+  $ git show -s --format='%H %s' HEAD
+  0d409f3894b29cabab9ba09e6758748f79b20d13 Merge pull request #16 from tcyber925-del/factory/6ff57103-add-a-stats-subcommand-to-the-cli
 Origin: Post-run reproduction prepared during review; not a Factory Floor run artifact.
 Excerpt (line numbers from the base file):
 

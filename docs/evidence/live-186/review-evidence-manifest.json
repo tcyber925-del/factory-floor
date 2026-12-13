@@ -6,14 +6,14 @@
   "files": [
     {
       "path": "target-base-cli-excerpt.txt",
-      "sha256": "20e735c68297dac9de7c0dac2c0f29f3ce45ba3e2a07ddfa26d81bcc2c6ddc53",
-      "bytes": 1605,
+      "sha256": "08ea8b0f2f6aa7d31f4ffa294b14fea6ed25d9439eb983bdb8e2a4e390568223",
+      "bytes": 1890,
       "origin": "post-run reproduction, not a Factory Floor run artifact"
     },
     {
       "path": "target-base-syntax-error.txt",
-      "sha256": "ecde02b45c2c7ece9e4c71ff87c22207f64ba61738d75aa3fc2993890d9d12f7",
-      "bytes": 738,
+      "sha256": "852bd2cdeb7fd6836b58392e27a738296b41c0cfed6132a6a737b56fb5000221",
+      "bytes": 1023,
       "origin": "post-run reproduction, not a Factory Floor run artifact"
     }
   ]

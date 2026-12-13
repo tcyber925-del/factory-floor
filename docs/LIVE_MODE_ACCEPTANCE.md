@@ -207,7 +207,7 @@ still open.
   [harness-test-output.txt](evidence/live-186/harness-test-output.txt),
   [run-events.json](evidence/live-186/run-events.json),
   [audit-rows.json](evidence/live-186/audit-rows.json),
-  [artifacts.json](evidence/live-186/artifacts.json),
+  [implement-artifacts.json](evidence/live-186/implement-artifacts.json),
   [pr.json](evidence/live-186/pr.json),
   [target-pr-checks.json](evidence/live-186/target-pr-checks.json),
   [target-base-cli-excerpt.txt](evidence/live-186/target-base-cli-excerpt.txt),
@@ -226,22 +226,28 @@ still open.
   ([run-events.json](evidence/live-186/run-events.json)).
 - Audit rows: `work_item.created`, `run.created`/`run.claimed`/`run.started`/`run.finished` for
   TRIAGE, IMPLEMENT, and REVIEW; `spec_review.created` and `spec_review.resolved`; nine
-  `artifact.created` rows; `work_item.transitioned` from TRIAGE to IMPLEMENT, from IMPLEMENT to
+  `artifact.created` rows (`implement-artifacts.json` lists the four IMPLEMENT artifacts;
+  `audit-rows.json` is the full inventory of all nine rows: two TRIAGE, four IMPLEMENT, and three
+  REVIEW);
+  `work_item.transitioned` from TRIAGE to IMPLEMENT, from IMPLEMENT to
   REVIEW, and from REVIEW to REVIEW (the last sets the `PR_REVIEW` checkpoint); `pull_request.opened`
   creates the local draft row (`number: 1`, `url: null`, status `DRAFT`), then
   `pull_request.forge_opened` adopts the harness pull request as #21 and moves it from `DRAFT` to
   `OPEN`; and `attention.created` for `PR_REVIEW`
   ([audit-rows.json](evidence/live-186/audit-rows.json)).
-- Target defect and parser repair: the committed
+- Target defect and behavior change: the committed
   [target-base-cli-excerpt.txt](evidence/live-186/target-base-cli-excerpt.txt) and
   [target-base-syntax-error.txt](evidence/live-186/target-base-syntax-error.txt) are post-run
   reproductions, not Factory Floor run artifacts; they reproduce the base `cli.py` failure at
-  `0d409f3` (`SyntaxError: '(' was never closed`). Their SHA-256 and byte sizes are in
+  `0d409f3` (`SyntaxError: '(' was never closed`) and record `git rev-parse HEAD` plus a clean
+  `git status` at that SHA. Their SHA-256 and byte sizes are in
   [review-evidence-manifest.json](evidence/live-186/review-evidence-manifest.json). The diff
-  contains the new test plus a parser repair (the `--json` flag and the missing `return 0`). The
-  run's own pre-change log is not committed, so the claim that the diff contains no other production
-  change is supported by the diff, not by a run-captured before/after.
-- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1492 tests
+  contains the new test plus a parser repair that adds the `stats --json` flag and a `return 0`
+  exit path. That is a production behavior change, and the task prompt asked for no production
+  change. The pre-change failure is a post-run reproduction, not a run artifact; the run's own
+  pre-change log is not committed, so the claim that the diff contains no other production change
+  is supported by the diff, not by a run-captured before/after.
+- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1494 tests
   in 101 files), `npm run build`, and `CI=1 npm run test:e2e` (41 tests) all passed.
 - Secret check: no value of `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
   `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, `FACTORY_SECRET_KEY`, or the
