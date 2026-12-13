@@ -92,9 +92,10 @@ describe('external verification workflow', () => {
     expect(clone).toContain('/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT"');
     expect(clone).toContain('/usr/bin/tee -a "$LOG_PATH"');
     const timeoutIndex = clone.indexOf('/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT"');
-    const fenceIndex = clone.indexOf("echo '```' >> \"$LOG_PATH\"");
+    const fence = "echo '```' >> \"$LOG_PATH\"";
     expect(timeoutIndex).toBeGreaterThanOrEqual(0);
-    expect(fenceIndex).toBeGreaterThan(timeoutIndex);
+    expect(clone.split(fence).length - 1).toBe(2);
+    expect(clone.lastIndexOf(fence)).toBeGreaterThan(timeoutIndex);
     expect(clone).toContain('clone or ancestry check failed with exit status ${clone_status}');
     expect(clone).toContain('exit "$clone_status"');
   });

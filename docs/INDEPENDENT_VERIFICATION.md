@@ -6,9 +6,9 @@
 `issue/182-independent-verification`, conversation
 `091f833bae294772b56597f8b525b220`. This is the same OpenHands fleet as the producing agent, not a
 third party. It did not produce the 2026-12-09 OpenHands run. PR-03's technical claim is supported by
-this conversation's evidence, but it is not Verified: the evidence was not independently produced and
-retained, and no named human or third party has checked it. A named human sign-off is required for
-PR-04, whose criterion is human authority. Issue [#184](https://github.com/tcyber925-del/factory-floor/issues/184)
+this conversation's evidence, but it is not Verified: the retained artifact records a blocked clone,
+not a passing re-run, and no named human or third party has checked it. A named human sign-off is
+required for PR-04, whose criterion is human authority. Issue [#184](https://github.com/tcyber925-del/factory-floor/issues/184)
 added a manual external-verification workflow; its retained run failed at the anonymous clone because
 the target repository is private (section 3).
 
@@ -17,7 +17,7 @@ is to record the verification attempt and its evidence, not to make PR-03 Verifi
 PR-03 Partial is therefore not premature.
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
-branch was cut). The pre-F4 branch changes four documentation files (`AGENTS.md`, `README.md`,
+branch was cut). The pre-F4 branch changed four documentation files (`AGENTS.md`, `README.md`,
 `docs/INDEPENDENT_VERIFICATION.md`, and `docs/PRIVATE_RELEASE_EVIDENCE.md`) and no code, so the code
 exercised below is `22f3f61`. Issue #184 adds a workflow, its guard test, and documentation on
 `issue/184-external-verification-artifact`; it does not change product code.
@@ -140,8 +140,8 @@ and test steps, clone/install/test timeouts and log closure, the job budget, and
 
 The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
 actually installed, so the run is auditable but not fully reproducible. The workflow pins Python
-3.12; the recorded re-run used 3.13.15. The log records the actual version, so the difference is
-auditable.
+3.12; the recorded re-run used 3.13.15, so a future passing run would not be an exact environment
+match. The log records the actual version, so the difference is auditable.
 
 The workflow was dispatched from the pull-request branch nine times: at `5f8c45b` (run
 `49091466403`, the run the review questioned), at `56bd471` (run `49093607534`), at `0478e77` (run
