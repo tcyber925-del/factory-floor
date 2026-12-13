@@ -10,8 +10,9 @@ this conversation's evidence, but it is not Verified: the evidence was not indep
 retained, and no named human or third party has checked it. A named human sign-off is required for
 PR-04, whose criterion is human authority.
 
-**Scope of issue #182:** the acceptance is to record the verification attempt and its evidence, not
-to make PR-03 Verified. Closing #182 with PR-03 Partial is therefore not premature.
+**Scope of issue [#182](https://github.com/tcyber925-del/factory-floor/issues/182):** the acceptance
+is to record the verification attempt and its evidence, not to make PR-03 Verified. Closing #182 with
+PR-03 Partial is therefore not premature.
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
 branch was cut). The branch changes four documentation files (`AGENTS.md`, `README.md`,
@@ -91,8 +92,9 @@ $ .venv/bin/python -m pytest -q
 ```
 
 **Observed counts:** 39 passed, 0 failed, 0 errors. This reproduces the producing conversation's
-reported `39 passed in 0.23s` exactly. The producing agent's report is no longer the only record;
-the suite was executed by a separate worker on the exact tested commit.
+reported `39 passed in 0.23s` exactly. The suite was re-run by a separate conversation in the same
+OpenHands fleet on the exact tested commit. This is an additional record, not third-party
+corroboration, and it does not close the PR-03 gap.
 
 ## 3. Factory Floor negative verification case
 
@@ -148,7 +150,13 @@ passing by accident.
 
 ## 4. Full repository gate on the candidate
 
+The gate was run in the working clone at `/workspace/project/factory-floor`; the commands below are
+self-contained from a fresh clone at the code SHA.
+
 ```console
+$ git clone --quiet https://github.com/tcyber925-del/factory-floor /tmp/factory-floor-verify
+$ cd /tmp/factory-floor-verify
+$ git checkout --quiet 22f3f61123122409214173fd6654d8a0453ef576
 $ npm ci
 $ npm run typecheck
 $ echo $?
