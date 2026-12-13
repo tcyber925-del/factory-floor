@@ -39,7 +39,8 @@ Read the file that matches your task. Do not guess at an invariant from a neighb
   work, wave by wave.
 - **[docs/INDEPENDENT_VERIFICATION.md](docs/INDEPENDENT_VERIFICATION.md)** — the separate-conversation
   PR-03 verification record: the recorded target diff re-run, the demo verifier and
-  unavailable-harness negative cases, and the gate results.
+  unavailable-harness negative cases, the gate results, and the external-verification CI artifact
+  attempt.
 - **[docs/superpowers/specs/2026-12-05-live-mode-design.md](docs/superpowers/specs/2026-12-05-live-mode-design.md)**
   — live mode: one `LIVE_MODE` switch gates the real harnesses, the model-backed judge, forge pull
   requests, and outbound sends. Off by default, with no fallback to demo; the provider variables it
