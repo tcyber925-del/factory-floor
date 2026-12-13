@@ -180,8 +180,13 @@ still open.
 - TRIAGE: run `8bec15b3-aba5-4954-8468-fde523384b00`, harness `demo`, `SUCCEEDED`. The factory
   setting `specApproval` was `never`, so the foreman routed straight to IMPLEMENT and the product
   recorded spec review `srev_01M9QTG3N0HCK7SH7N9T8AEWNM` as `APPROVED` with the reason "Spec
-  skipped by foreman decision".
-- IMPLEMENT: run `1f64430a-20d8-47f5-bd4e-eb3e314246e7`, harness `openhands`, `SUCCEEDED`,
+  skipped by foreman decision". The committed `audit-rows.json` attributes the row to operator user
+  `usr_01M9QTDD09CXR8M09HDNRT8QJW` and records the `APPROVED` decision but not the reason text; the
+  reason above is from the live response, not the committed audit detail. This was a foreman
+  decision, not a human approval.
+- IMPLEMENT: run UUID `1f64430a-20d8-47f5-bd4e-eb3e314246e7` (ULID
+  `run_01M9QTG3NDRMEAJAJQMM6SXF4W`, recorded in [runs.json](evidence/live-186/runs.json) and
+  `run-events.json`), harness `openhands`, `SUCCEEDED`,
   2026-12-13T13:46:54.728Z to 13:48:40.200Z, commit
   `a9fe7733c88e2d0599950f9110845f6a2ea2a2ed`.
 - Conversation: `52a95a30c02d4ef783f415437f5618eb`; sandbox: `3nryPNRcCuQWZJ8NBhSHDk`.
@@ -207,6 +212,7 @@ still open.
   [harness-test-output.txt](evidence/live-186/harness-test-output.txt),
   [run-events.json](evidence/live-186/run-events.json),
   [audit-rows.json](evidence/live-186/audit-rows.json),
+  [runs.json](evidence/live-186/runs.json),
   [implement-artifacts.json](evidence/live-186/implement-artifacts.json),
   [pr.json](evidence/live-186/pr.json),
   [target-pr-checks.json](evidence/live-186/target-pr-checks.json),
@@ -244,9 +250,11 @@ still open.
   [review-evidence-manifest.json](evidence/live-186/review-evidence-manifest.json). The diff
   contains the new test plus a parser repair that adds the `stats --json` flag and a `return 0`
   exit path. That is a production behavior change, and the task prompt asked for no production
-  change. The pre-change failure is a post-run reproduction, not a run artifact; the run's own
-  pre-change log is not committed, so the claim that the diff contains no other production change
-  is supported by the diff, not by a run-captured before/after.
+  change. The only new target test covers `list --json`; the added `stats --json` flag and `return 0`
+  exit path have no new test, and the target has no CI, so the new behavior is unverified. The
+  pre-change failure is a post-run reproduction, not a run artifact; the run's own pre-change log
+  is not committed, so the claim that the diff contains no other production change is supported by
+  the diff, not by a run-captured before/after.
 - Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1494 tests
   in 101 files), `npm run build`, and `CI=1 npm run test:e2e` (41 tests) all passed.
 - Secret check: no value of `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
@@ -353,9 +361,10 @@ repository and push a branch there. The only safe target would be this repositor
 mean pushing a branch and opening an extra pull request outside this issue's scope. The local
 path remains the behaviour, which is why the feature matrix keeps the GitHub row Partial.
 
-The 2026-12-09 OpenHands run did open a pull request from the sandbox; the local row adopted its
-URL, number, and `OPEN` status. That exercises the harness's own forge tool, not `openForgePr` in
-`src/core/live/forge.ts`; the server-side push/open path remains not exercised.
+The 2026-12-09 and 2026-12-13 OpenHands runs each opened a pull request from the sandbox; the
+local row adopted its URL, number, and `OPEN` status. That exercises the harness's own forge tool,
+not `openForgePr` in `src/core/live/forge.ts`; the server-side push/open path remains not
+exercised.
 
 ## Gates
 
@@ -402,7 +411,8 @@ acceptance again with:
 - `OPENAI_API_KEY` and `OPENAI_MODEL` set, for the `openai` harness and the live judge.
 - `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` set, for the `anthropic` harness.
 - `claude` or `codex` installed on `PATH`, for the two CLI harnesses.
-- The `openhands` row is recorded (2026-12-09); no further credential is needed for that row.
+- The `openhands` row is recorded (2026-12-09 and 2026-12-13); no further credential is needed for
+  that row.
 - `SLACK_BOT_TOKEN` set, for the Slack outbound row.
 - A repository the operator owns, with an https GitHub clone URL, for the server-side forge path.
 

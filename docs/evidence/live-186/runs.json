@@ -1,0 +1,44 @@
+[
+  {
+    "id": "run_01M9QTG2X7QFND39YMYSZ5V0T4",
+    "uid": "8bec15b3-aba5-4954-8468-fde523384b00",
+    "stage": "TRIAGE",
+    "status": "SUCCEEDED",
+    "harness": "demo",
+    "created_by_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "branch": "factory/c6686517-add-a-list-json-empty-store-unit-test",
+    "base_branch": "main",
+    "commit_sha": null,
+    "pull_request_id": null,
+    "started_at": "2026-12-13T13:46:54.226Z",
+    "finished_at": "2026-12-13T13:46:54.498Z"
+  },
+  {
+    "id": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "uid": "1f64430a-20d8-47f5-bd4e-eb3e314246e7",
+    "stage": "IMPLEMENT",
+    "status": "SUCCEEDED",
+    "harness": "openhands",
+    "created_by_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "branch": "factory/c6686517-add-a-list-json-empty-store-unit-test",
+    "base_branch": "main",
+    "commit_sha": "a9fe7733c88e2d0599950f9110845f6a2ea2a2ed",
+    "pull_request_id": "pr_01M9QTK9RFVJW5Y2RC1CWKPR6Q",
+    "started_at": "2026-12-13T13:46:54.728Z",
+    "finished_at": "2026-12-13T13:48:40.200Z"
+  },
+  {
+    "id": "run_01M9QTKAWSTWDE2DMRWPM58J8V",
+    "uid": "da515b28-38b6-4be0-90d9-c247b2ba8069",
+    "stage": "REVIEW",
+    "status": "SUCCEEDED",
+    "harness": "demo",
+    "created_by_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "branch": "factory/c6686517-add-a-list-json-empty-store-unit-test",
+    "base_branch": "main",
+    "commit_sha": null,
+    "pull_request_id": null,
+    "started_at": "2026-12-13T13:48:40.466Z",
+    "finished_at": "2026-12-13T13:48:40.863Z"
+  }
+]

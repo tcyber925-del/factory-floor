@@ -2,7 +2,7 @@
   "repository": "tcyber925-del/pm-pilot-todo",
   "base_sha": "0d409f3894b29cabab9ba09e6758748f79b20d13",
   "observed_at": "2026-12-13T15:08:25Z",
-  "note": "Post-run review evidence. These files are reproductions prepared during review, not Factory Floor run artifacts.",
+  "note": "Review evidence. Each entry states its origin. The base excerpts are post-run reproductions; runs.json is a copy of rows from the live database. None is an independently produced verification.",
   "files": [
     {
       "path": "target-base-cli-excerpt.txt",
@@ -15,6 +15,12 @@
       "sha256": "852bd2cdeb7fd6836b58392e27a738296b41c0cfed6132a6a737b56fb5000221",
       "bytes": 1023,
       "origin": "post-run reproduction, not a Factory Floor run artifact"
+    },
+    {
+      "path": "runs.json",
+      "sha256": "d08f0fad544b5a25c96db2dd5eb79723771120e849de4c4107984013d881d14b",
+      "bytes": 1519,
+      "origin": "row copied from the live database after the run"
     }
   ]
 }

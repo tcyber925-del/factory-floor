@@ -121,21 +121,23 @@ describe('private release evidence', () => {
   const status = normalize(statusDoc);
   const acceptance = normalize(liveModeAcceptance);
 
-  it('finds a Verified PR-02 row and states the PR-02 exception', () => {
+  it('finds a Partial PR-02 row and records the remaining independent-verification gap', () => {
     const pr02Row = matrix.match(
       /PR-02 End-to-end OpenHands run\s*\|\s*\*\*([^*]+)\*\*/,
     );
     expect(pr02Row, 'PR-02 row must exist').not.toBeNull();
     expect(
       pr02Row?.[1],
-      `PR-02 row must be Verified, found ${pr02Row?.[1] ?? 'no row'}`,
-    ).toBe('Verified');
+      `PR-02 row must be Partial, found ${pr02Row?.[1] ?? 'no row'}`,
+    ).toBe('Partial');
     expect(matrix).toContain('No criterion was Verified at F0.');
-    expect(matrix).toContain('PR-02 is the first Verified criterion');
-    expect(matrix).toContain('PR-02 is the one explicit exception');
-    expect(matrix).toContain('externally inspectable target pull request #21');
+    expect(matrix).not.toContain('PR-02 is the first Verified criterion');
+    expect(matrix).not.toContain('PR-02 is the one explicit exception');
+    expect(matrix).not.toContain('PR-02 exception');
+    expect(matrix).toContain('A named human or third-party inspection of target PR #21');
+    expect(matrix).toContain('The release-candidate run is now recorded');
+    expect(matrix).toContain('independent verification is still missing');
     expect(matrix).toContain('commit `a9fe7733`');
-    expect(matrix).toContain('This exception does not apply to PR-03');
   });
 
   it('removes the old no-criterion and PR-02-gap contradictions', () => {
@@ -162,12 +164,17 @@ describe('private release evidence', () => {
   });
 
   it('keeps the current-status doc in step with the recorded PR-02 run', () => {
-    expect(status).not.toContain('has one recorded live run');
-    expect(status).not.toContain('one recorded live run (2026-12-09)');
+    for (const doc of [status, acceptance, matrix]) {
+      expect(doc).not.toContain('has one recorded live run');
+      expect(doc).not.toContain('one recorded live run (2026-12-09)');
+      expect(doc).not.toContain('row is recorded (2026-12-09)');
+    }
     expect(status).toContain('OpenHands harness runs recorded 2026-12-09 and 2026-12-13');
     expect(status).toContain('two recorded live runs');
     expect(status).toContain('2026-12-13');
-    expect(status).toContain('PR-02 is Verified');
+    expect(status).toContain('PR-02 remains Partial');
+    expect(status).not.toContain('PR-02 is Verified');
+    expect(status).not.toContain('under its explicit exception');
     expect(status).toContain('other four harnesses and the model-backed judge remain unrecorded');
   });
 
@@ -176,5 +183,12 @@ describe('private release evidence', () => {
     expect(acceptance).toContain('recorded runs on 2026-12-09 and 2026-12-13');
     expect(acceptance).toContain('produced pull request #21');
     expect(acceptance).toContain('PR-02 evidence');
+    expect(acceptance).toContain('the new behavior is unverified');
+    expect(acceptance).toContain('foreman decision, not a human approval');
+    expect(acceptance).toContain('usr_01M9QTDD09CXR8M09HDNRT8QJW');
+    expect(acceptance).toContain('runs.json');
+    expect(acceptance).toContain('run_01M9QTG3NDRMEAJAJQMM6SXF4W');
+    expect(acceptance).not.toContain('The 2026-12-09 OpenHands run did open a pull request');
+    expect(acceptance).not.toContain('The `openhands` row is recorded (2026-12-09);');
   });
 });

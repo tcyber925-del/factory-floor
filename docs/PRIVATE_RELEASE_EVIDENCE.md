@@ -1,8 +1,9 @@
 # Private Release Readiness — Evidence Matrix
 
 **Status:** F0 baseline reconciled; pre-F4 evidence added; external CI artifact attempted but blocked
-by the private target; PR-02 Verified by the 2026-12-13 release-candidate run; other criteria remain
-Partial or Unverified; provisional, not a release verdict
+by the private target; the 2026-12-13 release-candidate run is recorded but PR-02 remains Partial
+pending independent inspection; other criteria remain Partial or Unverified; provisional, not a
+release verdict
 
 **Date prepared:** 2026-12-10 (updated 2026-12-13 for issues #184 and #186)
 
@@ -32,13 +33,11 @@ when its evidence is independently produced and retained (for example, a CI arti
 checked by a named human or third party. A self-authored shell transcript, or a log the same
 conversation saves itself, is not sufficient.
 
-PR-02 is the one explicit exception to that independent-evidence rule. Its Verified status is
-anchored by the externally inspectable target pull request #21 and commit `a9fe7733` at the recorded
-base `0d409f3`, not by the self-authored transcript alone; the Factory Floor run events and
-artifacts are corroboration. A reviewer with target-repository access can inspect that pull request
-and commit independently of this repository's evidence. This exception does not apply to PR-03:
-PR-03's only positive re-run evidence is a self-authored transcript, and its external-verification
-artifact records a blocked clone.
+The same rule applies to PR-02. The 2026-12-13 release-candidate run is recorded, but its
+evidence was produced by the same worker, so PR-02 remains Partial until a named human or third
+party inspects target PR #21 and commit `a9fe7733`. PR-03 has the same gap: its only positive re-run
+evidence is a self-authored transcript, and its external-verification artifact records a blocked
+clone.
 
 ## F0 baseline
 
@@ -72,7 +71,7 @@ F0 step 2: reconcile the front-door and design documents against current code an
 | `docs/superpowers/specs/2026-11-11-warp-software-factory-clone-design.md` | §10.3 tool limits and environment, §17 human authority and secrets, §21 failure cases, §24 install checklist | Implemented seams are present: 40-step/15-minute loop and 10-minute command cap in `src/core/harness/live/tools.ts`; agent merge/approve rejection in `src/core/rbac.ts`; timeout, cancellation, stale-run, and duplicate handling in `src/core/orchestrator` and `src/core/runs.ts`; health route and production start script. No contradiction found that requires code change. | Used as the reference for the criteria below. |
 | `docs/FEATURE_MATRIX.md` | Implemented/Partial/Simulated/Out-of-scope rows | Status definitions are explicit, every `Where` path exists, and the Partial/Simulated rows state their limits. “PR checks” cites `src/core/live/forge.ts` for the provider read; the refresh orchestration lives in `src/core/pull-requests.ts` and the route in `src/server/routes/work-items.ts`. The row is not false, but it does not name the on-demand entrypoint. | Recorded. The matrix is not a substitute for PR-02, PR-08, PR-09, or PR-10 proof. |
 | `docs/superpowers/specs/2026-12-05-live-mode-design.md` | D1–D8: opt-in switch, no demo fallback, bounded tools, scrubbed environment, redaction, mandatory artifacts, no network in a write transaction | Matches the current implementation. `LIVE_MODE` gates `getHarness`, the judge, forge PRs, and outbound sends; the tool loop enforces the spec limits; the child environment is an allowlist. | Used as the reference for live-mode claims. |
-| `docs/LIVE_MODE_ACCEPTANCE.md` | 2026-12-09 OpenHands run, other harnesses, judge, outbound, forge, gates | Run identifiers and artifacts are present and still inspectable. The record's “PR #16 is open” observation was true on 2026-12-09 but is now stale: PR #16 was merged on 2026-12-10T06:13:08Z. The record does not state which Factory Floor commit the producing instance ran. The TEST_OUTPUT artifact is explicitly not evidence. | Annotated the record with the 2026-12-10 reconciliation. See “OpenHands live run reconciliation”. |
+| `docs/LIVE_MODE_ACCEPTANCE.md` | 2026-12-09 OpenHands run, other harnesses, judge, outbound, forge, gates | Run identifiers and artifacts are present and still inspectable. The record's “PR #16 is open” observation was true on 2026-12-09 but is now stale: PR #16 was merged on 2026-12-10T06:13:08Z. For the 2026-12-09 run, the record does not state which Factory Floor commit the producing instance ran; the 2026-12-13 run records `c1716e8`. The TEST_OUTPUT artifact is explicitly not evidence. | Annotated the record with the 2026-12-10 reconciliation. See “OpenHands live run reconciliation”. |
 | `docs/superpowers/specs/2026-12-10-private-release-readiness.md` | PR-01–PR-11 and the release decision rule | Criteria and vocabulary match this matrix. PR-04, PR-06, and PR-08 are named release blockers. | No change required. |
 | `docs/PRIVATE_RELEASE_EVIDENCE.md` | Initial inventory | Replaced by this F0-reconciled inventory. | This file. |
 
@@ -86,16 +85,16 @@ F0 step 3: one canonical status per criterion. Paths are repository-relative unl
 F0 is status-only. The table records a status, the inspectable evidence, and the unproven part for
 each criterion; it does not carry the full per-criterion record (tested commit, command or procedure,
 observed result, evidence link, reviewer or independently produced and retained evidence). No
-criterion was Verified at F0. PR-02 is the first Verified criterion; it was verified by the
-2026-12-13 release-candidate run described in `docs/LIVE_MODE_ACCEPTANCE.md`, with retained evidence
-under `docs/evidence/live-186/`. F1–F4 fill those fields for a criterion before its status moves to
-Verified; the PR-03 and PR-04 records below show the required shape. The PR-03 work is pre-F4
+criterion was Verified at F0. The 2026-12-13 release-candidate run is recorded in
+`docs/LIVE_MODE_ACCEPTANCE.md` with retained evidence under `docs/evidence/live-186/`, but it is not
+independently verified, so PR-02 remains Partial. F1–F4 fill those fields for a criterion before its
+status moves to Verified; the PR-03 and PR-04 records below show the required shape. The PR-03 work is pre-F4
 evidence and does not complete F4.
 
 | Criterion | Status | Inspectable evidence | What remains unproven |
 |---|---|---|---|
 | PR-01 Capability truth | **Partial** | `README.md`; `docs/FEATURE_MATRIX.md`; `docs/agents/status.md`; `docs/LIVE_MODE_ACCEPTANCE.md`; `docs/superpowers/specs/2026-12-05-live-mode-design.md`; `tests/unit/feature-matrix.test.ts`; `tests/unit/docs-consistency.test.ts`; `tests/unit/live-mode-acceptance.test.ts` | No independent reviewer has signed off, and no host observation supports the capability claims. The F4 README audit wording gap is closed: the sentence now states the primary rule and the narrow derived-projection carve-out and links `docs/agents/domain-invariants.md`. |
-| PR-02 End-to-end OpenHands run | **Verified** | `docs/LIVE_MODE_ACCEPTANCE.md` "OpenHands release-candidate run (2026-12-13, F1 PR-02)"; Factory Floor `c1716e8`; target base `0d409f3`; run `1f64430a-20d8-47f5-bd4e-eb3e314246e7`; conversation `52a95a30c02d4ef783f415437f5618eb`; target commit [`a9fe7733`](https://github.com/tcyber925-del/pm-pilot-todo/commit/a9fe7733c88e2d0599950f9110845f6a2ea2a2ed); [PR #21](https://github.com/tcyber925-del/pm-pilot-todo/pull/21), `OPEN`, non-draft, unmerged; artifacts `art_01M9QTK9QC91EM4RRG9X4DZW8Z` (DIFF), `art_01M9QTK9QFQX2JEM2AM9N157R8` (TEST_OUTPUT), `art_01M9QTK9QGJW1FBDK73NS7HK2Z` (LOG); committed evidence `docs/evidence/live-186/` (diff, harness test output, separate local full-suite transcript, run events, audit rows, PR metadata, post-run target-base failure reproduction, target PR check surface); secret scan clean. PR-02 exception: anchored by the externally inspectable target PR #21 and commit `a9fe7733` at base `0d409f3`, not by the self-authored transcript alone; the run events and artifacts are corroboration. | The base syntax failure is a post-run reproduction, not a run artifact; it is hash-anchored in [review-evidence-manifest.json](evidence/live-186/review-evidence-manifest.json), and the run's own pre-change log is not committed. The target diff adds the `stats --json` flag and a `return 0` exit path, a production behavior change despite the no-production-change prompt. The target PR check surface is only partly readable: the commit status list is empty, the check-runs API returns 403, and the head SHA has zero workflow runs, so GitHub CI is not corroboration. The separate local full-suite run was made by the same worker and is not independent verification. The other four harnesses and the model-backed judge remain unexercised. The 2026-12-09 run remains historical, and the target PR is intentionally left open as evidence. |
+| PR-02 End-to-end OpenHands run | **Partial** | `docs/LIVE_MODE_ACCEPTANCE.md` "OpenHands release-candidate run (2026-12-13, F1 PR-02)"; Factory Floor `c1716e8`; target base `0d409f3`; run `1f64430a-20d8-47f5-bd4e-eb3e314246e7`; conversation `52a95a30c02d4ef783f415437f5618eb`; target commit [`a9fe7733`](https://github.com/tcyber925-del/pm-pilot-todo/commit/a9fe7733c88e2d0599950f9110845f6a2ea2a2ed); [PR #21](https://github.com/tcyber925-del/pm-pilot-todo/pull/21), `OPEN`, non-draft, unmerged; artifacts `art_01M9QTK9QC91EM4RRG9X4DZW8Z` (DIFF), `art_01M9QTK9QFQX2JEM2AM9N157R8` (TEST_OUTPUT), `art_01M9QTK9QGJW1FBDK73NS7HK2Z` (LOG); committed evidence `docs/evidence/live-186/` (diff, harness test output, separate local full-suite transcript, run events, audit rows, runs row, implement artifact metadata, PR metadata, post-run target-base failure reproduction, target PR check surface); secret scan clean. | A named human or third-party inspection of target PR #21 and commit `a9fe7733` is still missing; the run evidence and the separate local full-suite transcript were produced by the same worker, so the row cannot be Verified under the independent-evidence rule. The base syntax failure is a post-run reproduction, not a run artifact; it is hash-anchored in [review-evidence-manifest.json](evidence/live-186/review-evidence-manifest.json), and the run's own pre-change log is not committed. The target diff adds the `stats --json` flag and a `return 0` exit path, a production behavior change despite the no-production-change prompt. The only new target test covers `list --json`; the added flag and exit path have no new test, and the target has no CI, so the new behavior is unverified. The target PR check surface is only partly readable: the commit status list is empty, the check-runs API returns 403, and the head SHA has zero workflow runs, so GitHub CI is not corroboration. The other four harnesses and the model-backed judge remain unexercised. The 2026-12-09 run remains historical, and the target PR is intentionally left open as evidence. |
 | PR-03 Independent verification | **Partial** | [docs/INDEPENDENT_VERIFICATION.md](INDEPENDENT_VERIFICATION.md); `.github/workflows/external-verification.yml`; [External verification run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) with the `external-verification-log` artifact (90-day retention) | The retained CI artifact records a blocked run, not a passing re-run: the target `tcyber925-del/pm-pilot-todo` is private, so the workflow's anonymous, credential-free clone fails (`could not read Username`). No successful retained re-run and no named human or third-party check exist, so the row cannot be Verified under the matrix vocabulary. `openhands` live runtime is now recorded under PR-02; the other four harnesses and the judge remain unproven. |
 | PR-04 Human authority | **Partial** | `src/core/rbac.ts` `canMerge`/`canApproveSpec`/`assertHumanActor`; [docs/HUMAN_AUTHORITY_MATRIX.md](HUMAN_AUTHORITY_MATRIX.md) (each exercised human-gate call site, its guard, minimum role, and test, with the limits of the inventory and snapshot tests); `tests/api/human-authority-matrix.test.ts` (agent key, live-mode synthetic identity, unauthenticated, and real-human cases for each exercised route); `tests/unit/rbac.test.ts` “never allows agents to merge or approve specs”; `tests/api/gates.test.ts` “rejects an agent key approving a spec, and mutates nothing”, “rejects an agent key merging a pull request, and mutates nothing”, “rejects an agent key answering a gate question”, “rejects an agent key cancelling a work item”; `tests/e2e/gates.spec.ts` unauthenticated merge/approve `401` | A named human reviewer has not signed off; because PR-04 is the human-authority criterion, the row cannot be Verified without that sign-off. The route-level alternate paths are now enumerated in the matrix; only the external review remains. |
 | PR-05 Isolation and untrusted input | **Partial** | `src/core/harness/live/tools.ts` (40-step/15-minute loop, 10-minute command cap, environment allowlist, `bwrap` fail-closed); `tests/unit/live-tools.test.ts` (path traversal, absolute paths outside the workspace, `.git` internals, symlink escapes, poisoned `.git`, rewritten worktree `commondir`, sibling-secret read, command timeout, abort, `ALLOW_AGENT_COMMANDS`, bwrap argv, fail-closed without bwrap); `tests/unit/git-workspace.test.ts` | `bwrap` is not installed in the F0 environment, so no command actually ran inside the sandbox; the suite uses a fake `bwrap` binary and the test-only `none` seam. No hostile-repository end-to-end run on the target host. The limit is documented: without `bwrap`, `run_command` fails closed rather than running unsandboxed. |
@@ -247,14 +246,15 @@ conversation also reproduced the recorded diff's `39 passed`, but it is the same
 party. Issue #184 added a manual external-verification workflow and retained its run and artifact,
 but the run failed at the anonymous clone because the target is private, so the retained artifact
 records the blocker rather than a passing re-run. No successful retained re-run and no named human or
-third party check exist. PR-03 therefore stays Partial. PR-02 now has a live OpenHands run on the
-release candidate with retained diff, harness test output, run events, and audit rows
-(`docs/evidence/live-186/`). A separate local full-suite run by the same worker corroborates the
-harness test output but is not independent verification, and the target PR check surface is only
-partly readable. That evidence does not make PR-03 independent, and it does not exercise a real
-provider intake delivery, a host `bwrap` sandbox, or the other four harnesses.
-`openhands` live runtime is now recorded under PR-02; the other four harnesses and the judge remain
-unproven.
+third party check exist. PR-03 therefore stays Partial. The release-candidate run is now recorded for PR-02, with retained
+diff, harness test output, run events, and audit rows (`docs/evidence/live-186/`), but independent
+verification is still missing: the only check is the same worker's run, so PR-02 also stays Partial
+pending a named human or third-party inspection of target PR #21. A separate local full-suite run by
+the same worker corroborates the harness test output but is not independent verification, and the
+target PR check surface is only partly readable. That evidence does not make PR-03 independent, and
+it does not exercise a real provider intake delivery, a host `bwrap` sandbox, or the other four
+harnesses. `openhands` live runtime is now recorded under PR-02; the other four harnesses and the
+judge remain unproven.
 
 **Release blockers named by the spec:** PR-04 (human authority), PR-06 (secret handling), and PR-08
 (private network boundary). PR-04 is Partial until a named human reviewer signs off; its
