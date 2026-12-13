@@ -11,6 +11,7 @@ interface WorkflowStep {
   if?: string;
   run?: string;
   uses?: string;
+  'timeout-minutes'?: number;
   with?: Record<string, string | number>;
 }
 
@@ -102,6 +103,7 @@ describe('external verification workflow', () => {
       expect(scrub).toContain(`-u ${name}`);
     }
     expect(raw.match(/env -u GITHUB_TOKEN/g)?.length).toBe(1);
+    expect(scrub.startsWith('/usr/bin/env -u GITHUB_TOKEN')).toBe(true);
     const install = runOf('Install the target in an isolated venv');
     for (const command of [
       'python3 -m venv "$VENV_PATH"',
@@ -112,17 +114,22 @@ describe('external verification workflow', () => {
       expect(install).toContain(`$SCRUB_ENV ${command}`);
     }
     expect(runOf('Run the target test command without repository tokens')).toContain(
-      '$SCRUB_ENV sh -c "$TEST_COMMAND"',
+      '$SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND"',
     );
   });
 
   it('runs the target test command without repository tokens', () => {
     const test = runOf('Run the target test command without repository tokens');
-    expect(test).toContain('$SCRUB_ENV sh -c "$TEST_COMMAND"');
+    expect(test).toContain('$SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND"');
+    expect(test).toContain('/usr/bin/tee -a "$LOG_PATH"');
+    expect(test).not.toContain('export PATH="$VENV_PATH/bin:$PATH"');
+    expect(stepOf('Run the target test command without repository tokens')?.['timeout-minutes']).toBe(
+      10,
+    );
     expect(test.indexOf('set +e')).toBeGreaterThanOrEqual(0);
-    expect(test.indexOf('set +e')).toBeLessThan(test.indexOf('$SCRUB_ENV sh -c'));
+    expect(test.indexOf('set +e')).toBeLessThan(test.indexOf('$SCRUB_ENV'));
     expect(test.indexOf("echo '```' >> \"$LOG_PATH\"")).toBeGreaterThan(
-      test.indexOf('$SCRUB_ENV sh -c'),
+      test.indexOf('$SCRUB_ENV'),
     );
   });
 

@@ -116,22 +116,28 @@ values, so the inputs are a visible interface rather than a way to change the ev
 the target plus pytest into an isolated venv and runs the test command with `GITHUB_TOKEN`,
 `ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`, `GITHUB_PATH`,
 `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables removed from the
-target's direct process. That scrub is defense-in-depth, not a sandbox: the target still shares the
-runner, can enumerate `$RUNNER_TEMP`, and can rewrite the log or poison the venv before `pip freeze`.
+target's direct process. The scrub uses absolute `/usr/bin/env`, `/bin/sh`, and `/usr/bin/tee`, so
+the target cannot hijack those lookups through the venv PATH. That scrub is defense-in-depth, not a
+sandbox: the target still shares the runner, can enumerate `$RUNNER_TEMP`, and can rewrite the log or
+poison the venv before `pip freeze`.
 The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
 container or separate job with output staged outside the target's writable area would be stronger.
 This workflow does not do that: the target is private and cannot be cloned, so a container path
 could not be exercised end to end, and an untested container step would not improve the retained
-evidence. The step summary escapes the log before rendering it, so a target cannot inject links or
-HTML into the Actions UI; the artifact still contains the raw log. It writes the command, SHA,
-Python version, and test output to `external-verification.log` and the step summary, and uploads the
-log plus `pip freeze` as the `external-verification-log` artifact for 90 days.
+evidence. The step summary escapes the copy of the log it renders, which prevents accidental markdown
+or HTML in that copy. It does not prevent a target from writing to the runner's file-command files
+directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
+artifact still contains the raw log. It writes the command, SHA, Python version, and test output to
+`external-verification.log` and the step summary, and uploads the log plus `pip freeze` as the
+`external-verification-log` artifact for 90 days.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
 permissions, pinned inputs, anonymous clone, one shared scrub list applied to the install and test
 steps, clone-failure and test-failure log closure, and artifact retention.
 
 The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
-actually installed, so the run is auditable but not fully reproducible.
+actually installed, so the run is auditable but not fully reproducible. The workflow pins Python
+3.12; the recorded re-run used 3.13.15. The log records the actual version, so the difference is
+auditable.
 
 The workflow was dispatched from the pull-request branch five times: at `5f8c45b` (run
 `49091466403`, the run the review questioned), at `56bd471` (run `49093607534`), at `0478e77` (run

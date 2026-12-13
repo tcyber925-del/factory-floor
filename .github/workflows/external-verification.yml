@@ -45,7 +45,7 @@ jobs:
       # variables. This is defense-in-depth, not a sandbox; the target still
       # shares the runner and can enumerate $RUNNER_TEMP.
       SCRUB_ENV: >-
-        env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN
+        /usr/bin/env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN
         -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL
         -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE
     steps:
@@ -151,11 +151,11 @@ jobs:
       # pinned repository.
       - name: Run the target test command without repository tokens
         working-directory: ${{ runner.temp }}/external-verification-target
+        timeout-minutes: 10
         run: |
           set -uo pipefail
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
           VENV_PATH="$RUNNER_TEMP/external-verification-venv"
-          export PATH="$VENV_PATH/bin:$PATH"
           {
             echo
             echo '## Test output'
@@ -163,7 +163,7 @@ jobs:
             echo "\$ ${TEST_COMMAND}"
           } >> "$LOG_PATH"
           set +e
-          $SCRUB_ENV sh -c "$TEST_COMMAND" 2>&1 | tee -a "$LOG_PATH"
+          $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
           test_status=${PIPESTATUS[0]}
           set -e
           echo '```' >> "$LOG_PATH"
