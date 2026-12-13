@@ -140,6 +140,7 @@ describe('private release evidence', () => {
     expect(matrix).toContain('## PR-02 evidence record');
     expect(matrix).toContain('| Reviewer | `tcyber925-del`');
     expect(matrix).toContain('[PR #21]');
+    expect(matrix).toContain('2026-12-09 TEST_OUTPUT artifact is explicitly not evidence');
     expect(matrix).toContain('2026-12-13 TEST_OUTPUT is the run');
     expect(matrix).toContain('commit `a9fe7733`');
   });

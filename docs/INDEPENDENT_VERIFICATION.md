@@ -336,5 +336,6 @@ now recorded under PR-02; the other four harnesses and the judge remain unproven
 verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative cases are
 in-process and make no provider request. This is a separate OpenHands conversation's
 record; it is the same fleet, not a third party. The external-verification run and artifact are
-produced by GitHub Actions, but the run records a blocked clone, not a passing re-run. The
-named-human sign-off requirement is scoped to PR-04, which remains open.
+produced by GitHub Actions, but the run records a blocked clone, not a passing re-run. PR-02 is
+Verified by the named owner inspection of target PR #21 and commit `a9fe7733`; PR-04's named-human
+sign-off remains open.
