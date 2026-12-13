@@ -35,6 +35,9 @@ jobs:
   external-verification:
     name: Re-run pinned external commit
     runs-on: ubuntu-latest
+    # Step timeouts sum to 13 minutes inside this 15-minute budget, leaving room
+    # for setup, the summary, and the artifact upload. Each target step's inner
+    # timeout fires first and closes its log fence.
     timeout-minutes: 15
     env:
       TARGET_REPO: ${{ inputs.repo }}
@@ -57,6 +60,7 @@ jobs:
       # No token is configured for the target: the clone is anonymous, and the
       # pinned SHA is accepted only when it is an ancestor of the expected head.
       - name: Clone the target and verify the pinned SHA
+        timeout-minutes: 4
         run: |
           set -euo pipefail
           # The dispatch inputs are visible, but they must match the recorded
@@ -74,6 +78,7 @@ jobs:
           fi
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
           TARGET_PATH="$RUNNER_TEMP/external-verification-target"
+          CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"
           : > "$LOG_PATH"
           {
             echo "# External verification"
@@ -90,21 +95,23 @@ jobs:
           } >> "$LOG_PATH"
 
           rm -rf "$TARGET_PATH"
+          export TARGET_REPO TARGET_SHA EXPECTED_ANCESTOR TARGET_PATH
+          cat > "$CLONE_SCRIPT" <<'SCRIPT'
+          set -ex
+          GIT_TERMINAL_PROMPT=0 git clone --quiet \
+            "https://github.com/${TARGET_REPO}.git" "$TARGET_PATH"
+          cd "$TARGET_PATH"
+          git checkout --quiet "$TARGET_SHA"
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git merge-base --is-ancestor "$TARGET_SHA" "$EXPECTED_ANCESTOR"
+          git rev-parse HEAD
+          SCRIPT
           set +e
-          (
-            set -ex
-            GIT_TERMINAL_PROMPT=0 git clone --quiet \
-              "https://github.com/${TARGET_REPO}.git" "$TARGET_PATH"
-            cd "$TARGET_PATH"
-            git checkout --quiet "$TARGET_SHA"
-            test "$(git rev-parse HEAD)" = "$TARGET_SHA"
-            git merge-base --is-ancestor "$TARGET_SHA" "$EXPECTED_ANCESTOR"
-            git rev-parse HEAD
-          ) 2>&1 | tee -a "$LOG_PATH"
+          /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
           clone_status=${PIPESTATUS[0]}
           set -e
           if [ "$clone_status" -ne 0 ]; then
-            echo "clone or ancestry check failed with exit status ${clone_status}" | tee -a "$LOG_PATH"
+            echo "clone or ancestry check failed with exit status ${clone_status}" | /usr/bin/tee -a "$LOG_PATH"
             echo '```' >> "$LOG_PATH"
             exit "$clone_status"
           fi
@@ -112,7 +119,7 @@ jobs:
 
       - name: Install the target in an isolated venv
         working-directory: ${{ runner.temp }}/external-verification-target
-        timeout-minutes: 10
+        timeout-minutes: 5
         run: |
           set -uo pipefail
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
@@ -132,7 +139,7 @@ jobs:
           $SCRUB_ENV "$VENV_PATH/bin/python" -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
           SCRIPT
           set +e
-          /usr/bin/timeout -k 10 540 /bin/bash "$INSTALL_SCRIPT" > "$INSTALL_LOG" 2>&1
+          /usr/bin/timeout -k 10 240 /bin/bash "$INSTALL_SCRIPT" > "$INSTALL_LOG" 2>&1
           install_status=$?
           set -e
           {
@@ -155,7 +162,7 @@ jobs:
       # pinned repository.
       - name: Run the target test command without repository tokens
         working-directory: ${{ runner.temp }}/external-verification-target
-        timeout-minutes: 10
+        timeout-minutes: 4
         run: |
           set -uo pipefail
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
@@ -167,7 +174,7 @@ jobs:
             echo "\$ ${TEST_COMMAND}"
           } >> "$LOG_PATH"
           set +e
-          /usr/bin/timeout -k 10 540 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
+          /usr/bin/timeout -k 10 180 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
           test_status=${PIPESTATUS[0]}
           set -e
           echo '```' >> "$LOG_PATH"

@@ -19,6 +19,7 @@ interface WorkflowJob {
   name?: string;
   permissions?: Record<string, string>;
   env?: Record<string, string>;
+  'timeout-minutes'?: number;
   steps?: WorkflowStep[];
 }
 
@@ -75,18 +76,27 @@ describe('external verification workflow', () => {
     expect(clone).toContain('RECORDED_SHA="b54457e1df52e0d5e0261aec2c6db3c1079cae9d"');
     expect(clone).toContain('RECORDED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"');
     expect(clone).toContain('RECORDED_TEST_COMMAND="python -m pytest -q"');
-    expect(clone).toContain('if [ "$TARGET_REPO" != "$RECORDED_REPO" ] ||');
-    expect(clone).toContain('[ "$TARGET_SHA" != "$RECORDED_SHA" ] ||');
-    expect(clone).toContain('[ "$EXPECTED_ANCESTOR" != "$RECORDED_ANCESTOR" ] ||');
-    expect(clone).toContain('[ "$TEST_COMMAND" != "$RECORDED_TEST_COMMAND" ]; then');
+    expect(clone).toContain(
+      'if [ "$TARGET_REPO" != "$RECORDED_REPO" ] ||\n' +
+        '   [ "$TARGET_SHA" != "$RECORDED_SHA" ] ||\n' +
+        '   [ "$EXPECTED_ANCESTOR" != "$RECORDED_ANCESTOR" ] ||\n' +
+        '   [ "$TEST_COMMAND" != "$RECORDED_TEST_COMMAND" ]; then',
+    );
     expect(clone).not.toMatch(/x-access-token|secrets\.|Authorization/i);
   });
 
-  it('closes the log fence when the clone fails', () => {
+  it('bounds the clone step and closes the log fence on failure or timeout', () => {
     const clone = runOf('Clone the target and verify the pinned SHA');
-    const failure = clone.slice(clone.indexOf('if [ "$clone_status" -ne 0 ]'));
-    expect(failure).toContain("echo '```' >> \"$LOG_PATH\"");
-    expect(failure).toContain('exit "$clone_status"');
+    expect(stepOf('Clone the target and verify the pinned SHA')?.['timeout-minutes']).toBe(4);
+    expect(clone).toContain('CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"');
+    expect(clone).toContain('/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT"');
+    expect(clone).toContain('/usr/bin/tee -a "$LOG_PATH"');
+    const timeoutIndex = clone.indexOf('/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT"');
+    const fenceIndex = clone.indexOf("echo '```' >> \"$LOG_PATH\"");
+    expect(timeoutIndex).toBeGreaterThanOrEqual(0);
+    expect(fenceIndex).toBeGreaterThan(timeoutIndex);
+    expect(clone).toContain('clone or ancestry check failed with exit status ${clone_status}');
+    expect(clone).toContain('exit "$clone_status"');
   });
 
   it('defines one scrub list and applies it to every step that runs target code', () => {
@@ -124,12 +134,12 @@ describe('external verification workflow', () => {
   it('runs the target test command without repository tokens', () => {
     const test = runOf('Run the target test command without repository tokens');
     expect(test).toContain(
-      '/usr/bin/timeout -k 10 540 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND"',
+      '/usr/bin/timeout -k 10 180 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND"',
     );
     expect(test).toContain('/usr/bin/tee -a "$LOG_PATH"');
     expect(test).not.toContain('export PATH="$VENV_PATH/bin:$PATH"');
     expect(stepOf('Run the target test command without repository tokens')?.['timeout-minutes']).toBe(
-      10,
+      4,
     );
     expect(test.indexOf('set +e')).toBeGreaterThanOrEqual(0);
     expect(test.indexOf('set +e')).toBeLessThan(test.indexOf('$SCRUB_ENV'));
@@ -141,12 +151,28 @@ describe('external verification workflow', () => {
   it('retains install failure detail in the log', () => {
     const install = runOf('Install the target in an isolated venv');
     expect(install).toContain('INSTALL_SCRIPT="$RUNNER_TEMP/external-verification-install.sh"');
-    expect(install).toContain('/usr/bin/timeout -k 10 540 /bin/bash "$INSTALL_SCRIPT"');
-    expect(stepOf('Install the target in an isolated venv')?.['timeout-minutes']).toBe(10);
+    expect(install).toContain('/usr/bin/timeout -k 10 240 /bin/bash "$INSTALL_SCRIPT"');
+    expect(stepOf('Install the target in an isolated venv')?.['timeout-minutes']).toBe(5);
     expect(install).toContain('set +e');
     expect(install).toContain('install_status=$?');
     expect(install).toContain('echo "exit status: ${install_status}"');
     expect(install).toContain('exit "$install_status"');
+    const timeoutIndex = install.indexOf('/usr/bin/timeout -k 10 240 /bin/bash "$INSTALL_SCRIPT"');
+    const fenceIndex = install.indexOf("echo '```'");
+    expect(timeoutIndex).toBeGreaterThanOrEqual(0);
+    expect(fenceIndex).toBeGreaterThan(timeoutIndex);
+  });
+
+  it('keeps the step timeouts inside the job budget', () => {
+    const job = jobs.find((candidate) => candidate.name === 'Re-run pinned external commit');
+    expect(job?.['timeout-minutes']).toBe(15);
+    const stepTimeouts = [
+      stepOf('Clone the target and verify the pinned SHA')?.['timeout-minutes'] ?? 0,
+      stepOf('Install the target in an isolated venv')?.['timeout-minutes'] ?? 0,
+      stepOf('Run the target test command without repository tokens')?.['timeout-minutes'] ?? 0,
+    ];
+    expect(stepTimeouts.every((value) => value > 0)).toBe(true);
+    expect(stepTimeouts.reduce((sum, value) => sum + value, 0)).toBeLessThan(15);
   });
 
   it('retains the log when a clone or test step fails', () => {

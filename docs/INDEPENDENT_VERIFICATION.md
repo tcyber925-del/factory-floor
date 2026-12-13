@@ -129,12 +129,14 @@ or HTML in that copy. It does not prevent a target from writing to the runner's 
 directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
 artifact still contains the raw log. It writes the command, SHA, Python version, and test output to
 `external-verification.log` and the step summary, and uploads the log plus `pip freeze` as the
-`external-verification-log` artifact for 90 days. The install and test steps each have a 10-minute
-step timeout and a 9-minute inner `/usr/bin/timeout -k 10`, so a hung install or test is killed
-before the step timeout and the script can still close the log fence and write the exit status.
+`external-verification-log` artifact for 90 days. The clone, install, and test steps each have a step
+timeout and an inner `/usr/bin/timeout -k 10` that fires first, so a hung step is killed before the
+step timeout and the script can still close the log fence and write the exit status. Their step
+timeouts sum to 13 minutes inside the 15-minute job budget, leaving room for the summary and artifact
+upload.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
-permissions, pinned inputs, anonymous clone, one shared scrub list applied to the install and test
-steps, clone-failure and test-failure log closure, and artifact retention.
+permissions, all four pinned inputs, anonymous clone, one shared scrub list applied to the install
+and test steps, clone/install/test timeouts and log closure, the job budget, and artifact retention.
 
 The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
 actually installed, so the run is auditable but not fully reproducible. The workflow pins Python
