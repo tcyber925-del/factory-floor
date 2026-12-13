@@ -1,0 +1,212 @@
+# PR-03 verification record (separate OpenHands conversation)
+
+**Date:** 2026-12-13
+
+**Worker identity:** a separate OpenHands conversation on branch
+`issue/182-independent-verification`, conversation
+`091f833bae294772b56597f8b525b220`. This is the same OpenHands fleet as the producing agent, not a
+third party. It did not produce the 2026-12-09 OpenHands run. PR-03's technical claim is supported by
+this conversation's evidence, but it is not Verified: the evidence was not independently produced and
+retained, and no named human or third party has checked it. A named human sign-off is required for
+PR-04, whose criterion is human authority.
+
+**Scope of issue [#182](https://github.com/tcyber925-del/factory-floor/issues/182):** the acceptance
+is to record the verification attempt and its evidence, not to make PR-03 Verified. Closing #182 with
+PR-03 Partial is therefore not premature.
+
+**Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
+branch was cut). The branch changes four documentation files (`AGENTS.md`, `README.md`,
+`docs/INDEPENDENT_VERIFICATION.md`, and `docs/PRIVATE_RELEASE_EVIDENCE.md`) and no code, so the code
+exercised below is `22f3f61`.
+
+**Target repository:** `https://github.com/tcyber925-del/pm-pilot-todo`
+
+**Target commit:** `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`; merged head
+`f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a`
+
+**Environment:** Node v24.22.3, npm 12.2.2, Python 3.13.15. Playwright Chromium headless shell
+158.0.8127.18 was installed with `npm run setup:browsers`; the demo verifier used the system
+`/usr/bin/chromium` 156.0.8078.129.
+
+**Environment limits:** no host access, no deployment, no live provider credential, and no
+`LIVE_MODE` run against a provider. `bwrap` is not installed, so no command ran inside the live
+sandbox. The clone lives in `/tmp/pm-pilot-verify` and is not committed. Nothing was changed in
+`pm-pilot-todo` and no external side effect was produced.
+
+## 1. Target commit and ancestry
+
+```console
+$ git clone --quiet https://github.com/tcyber925-del/pm-pilot-todo /tmp/pm-pilot-verify
+$ cd /tmp/pm-pilot-verify
+$ git checkout --quiet b54457e1df52e0d5e0261aec2c6db3c1079cae9d
+$ git rev-parse HEAD
+b54457e1df52e0d5e0261aec2c6db3c1079cae9d
+$ git cat-file -t b54457e1df52e0d5e0261aec2c6db3c1079cae9d
+commit
+$ git merge-base --is-ancestor b54457e1df52e0d5e0261aec2c6db3c1079cae9d f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a
+$ echo $?
+0
+$ git rev-list --count b54457e1df52e0d5e0261aec2c6db3c1079cae9d..f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a
+4
+$ git show -s --format='%H %ci %s' b54457e1df52e0d5e0261aec2c6db3c1079cae9d
+b54457e1df52e0d5e0261aec2c6db3c1079cae9d 2026-12-09 18:07:46 +0000 Add stats --json test for store containing only a done task
+```
+
+The commit exists, is a commit object, and is an ancestor of the merged head, four commits behind
+it. This matches the 2026-12-09 record.
+
+The tested commit has no `AGENTS.md`. The test instructions used below come from `AGENTS.md` at
+`96e190654e0d20c57f2c66924d1050c6906efc34`, which is an ancestor of the merged head but not of the
+tested commit. That commit documents:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e . pytest
+.venv/bin/python -m pytest -q
+```
+
+The package layout and the `pyproject.toml` `[tool.pytest.ini_options] pythonpath = ["src"]`
+setting are unchanged between the tested commit and that `AGENTS.md`, so the command applies.
+
+## 2. Independent re-run of the recorded diff
+
+```console
+$ cd /tmp/pm-pilot-verify
+$ python3 -m venv .venv
+$ .venv/bin/python -m pip install --quiet --upgrade pip
+$ .venv/bin/pip install -e . pytest
+Successfully installed iniconfig-2.3.1 packaging-26.4 pluggy-1.7.0 pm-pilot-todo-0.1.0 pygments-2.21.0 pytest-9.2.0
+$ .venv/bin/python --version
+Python 3.13.15
+$ .venv/bin/python -m pytest -q
+.......................................                                  [100%]
+39 passed in 0.23s
+```
+
+A second run of the same command produced:
+
+```console
+$ .venv/bin/python -m pytest -q
+.......................................                                  [100%]
+39 passed in 0.20s
+```
+
+**Observed counts:** 39 passed, 0 failed, 0 errors. This reproduces the producing conversation's
+reported `39 passed in 0.23s` exactly. The suite was re-run by a separate conversation in the same
+OpenHands fleet on the exact tested commit. This is an additional record, not third-party
+corroboration, and it does not close the PR-03 gap.
+
+## 3. Factory Floor negative verification case
+
+The negative cases were run on the Factory Floor candidate `22f3f61`.
+
+### Demo verifier reports BLOCKED
+
+```console
+$ npx vitest run tests/unit/demo-harness.test.ts -t "verify reports BLOCKED" --reporter=verbose
+ ✓ tests/unit/demo-harness.test.ts > demo harness > verify reports BLOCKED when no start command is documented, never a pass 49ms
+ ✓ tests/unit/demo-harness.test.ts > demo harness > C2: verify reports BLOCKED when no real Playwright drive can run 584ms
+ Test Files  1 passed (1)
+      Tests  2 passed | 22 skipped (24)
+```
+
+Both cases assert `status === 'BLOCKED'` and `error === 'verification unavailable'`. The second
+case starts a process that never serves the documented URL, so the verifier cannot drive the app
+and refuses to report a pass.
+
+### Unavailable live harness fails the run
+
+```console
+$ npx vitest run tests/unit/worker.test.ts -t "unavailable live harness" --reporter=verbose
+ ✓ tests/unit/worker.test.ts > orchestrator worker > an unavailable live harness fails with an error event instead of throwing out of the worker 73ms
+ Test Files  1 passed (1)
+      Tests  1 passed | 26 skipped (27)
+```
+
+```console
+$ npx vitest run tests/unit/worker.test.ts -t "real live harness lacks its credential" --reporter=verbose
+ ✓ tests/unit/worker.test.ts > orchestrator worker > fails a run when a real live harness lacks its credential 78ms
+ Test Files  1 passed (1)
+      Tests  1 passed | 26 skipped (27)
+```
+
+The first asserts the run is `FAILED` with a `Harness unavailable` error event and a run error
+instead of an exception escaping the worker. The second sets `LIVE_MODE=true` without
+`OPENAI_API_KEY`; the real harness probe reports unavailable, the run is `FAILED`, and the error
+detail names `OPENAI_API_KEY`. No provider request is made.
+
+### Positive control
+
+```console
+$ npx vitest run tests/unit/demo-harness.test.ts -t "verify reports SUCCEEDED" --reporter=verbose
+ ✓ tests/unit/demo-harness.test.ts > demo harness > C2: verify reports SUCCEEDED only after a real Playwright drive 1039ms
+ Test Files  1 passed (1)
+      Tests  1 passed | 23 skipped (24)
+```
+
+With a real app and Chromium present, the verifier reaches `SUCCEEDED` and produces a
+`SCREENSHOT` artifact. A pass is therefore not unconditional: the BLOCKED cases above are not
+passing by accident.
+
+## 4. Full repository gate on the candidate
+
+The gate was run in the working clone at `/workspace/project/factory-floor`; the commands below are
+self-contained from a fresh clone at the code SHA.
+
+```console
+$ git clone --quiet https://github.com/tcyber925-del/factory-floor /tmp/factory-floor-verify
+$ cd /tmp/factory-floor-verify
+$ git checkout --quiet 22f3f61123122409214173fd6654d8a0453ef576
+$ npm ci
+$ npm run typecheck
+$ echo $?
+0
+$ npm run lint
+$ echo $?
+0
+$ npm test
+ Test Files  100 passed (100)
+      Tests  1477 passed (1477)
+   Duration  386.38s (tests 87%, import 12%, transform 1%)
+$ npm run build
+✓ built in 4.90s
+$ echo $?
+0
+$ npx playwright test tests/e2e/gates.spec.ts --reporter=list
+  ✓  1 [chromium] › tests/e2e/gates.spec.ts:29:1 › approving the spec advances the item and opens a pull request (4.6s)
+  ✓  2 [chromium] › tests/e2e/gates.spec.ts:47:1 › a viewer sees no gate controls (3.2s)
+  ✓  3 [chromium] › tests/e2e/gates.spec.ts:63:1 › the gate endpoints require a session, not just a request (19ms)
+  3 passed (12.3s)
+```
+
+`npm run build` runs `vite build && tsc --noEmit`. All five checks exited 0.
+
+The PR's final-head CI run is the CI record for this documentation branch; see the checks on
+[PR #183](https://github.com/tcyber925-del/factory-floor/pull/183). The product-code gate was run
+locally at `22f3f61`, and the branch changes only documentation, so the code result does not change.
+
+## Conclusion
+
+The separate-conversation re-run and the negative cases are recorded evidence on the tested versions:
+
+- the recorded target diff's suite was re-run by a separate OpenHands conversation at `b54457e1` and
+  reproduced `39 passed in 0.23s` (repeat: `39 passed in 0.20s`);
+- the demo verifier returns `BLOCKED`, never a pass, when the start command or a real browser drive
+  is unavailable;
+- a run whose live harness is unavailable or lacks its credential ends `FAILED` with an error
+  event rather than appearing successful;
+- the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec.
+
+**Status: PR-03 remains Partial.** The missing piece is independently produced and retained evidence,
+or a named human or third-party check: no CI artifact or log of the re-run was produced and retained
+independently, and no named human or third party has checked it. A self-authored shell transcript, or
+a log the same conversation saves itself, is not sufficient. To move PR-03 to Verified, have the
+evidence independently produced and retained (for example, as a CI artifact or log), **or** checked
+by a named human or third party.
+
+**Limitations:** no live-harness runtime verification was exercised, so this record does not claim
+that an `openhands` run's own verification stage ran on the release candidate; that remains PR-02's
+gap. The browser verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative
+cases are in-process and make no provider request. This is a separate OpenHands conversation's
+record; it is the same fleet, not a third party. The named-human sign-off requirement is scoped to
+PR-04, which remains open.
