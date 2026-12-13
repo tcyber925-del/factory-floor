@@ -2,8 +2,8 @@ name: External verification
 
 # Manual-only: re-runs a pinned external commit and retains the test log as an
 # artifact. It never runs on a pull request and holds no credential for the
-# target repository, so the clone is anonymous and the target code runs without
-# this repository's tokens.
+# target repository, so the clone is anonymous. The target's direct process does
+# not receive this repository's tokens; the scrub is defense-in-depth, not a sandbox.
 on:
   workflow_dispatch:
     inputs:
@@ -163,7 +163,7 @@ jobs:
             echo "\$ ${TEST_COMMAND}"
           } >> "$LOG_PATH"
           set +e
-          $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
+          /usr/bin/timeout 540 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
           test_status=${PIPESTATUS[0]}
           set -e
           echo '```' >> "$LOG_PATH"

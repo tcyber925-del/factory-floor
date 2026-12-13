@@ -75,7 +75,10 @@ describe('external verification workflow', () => {
     expect(clone).toContain('RECORDED_SHA="b54457e1df52e0d5e0261aec2c6db3c1079cae9d"');
     expect(clone).toContain('RECORDED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"');
     expect(clone).toContain('RECORDED_TEST_COMMAND="python -m pytest -q"');
-    expect(clone).toContain('if [ "$TARGET_REPO" != "$RECORDED_REPO" ]');
+    expect(clone).toContain('if [ "$TARGET_REPO" != "$RECORDED_REPO" ] ||');
+    expect(clone).toContain('[ "$TARGET_SHA" != "$RECORDED_SHA" ] ||');
+    expect(clone).toContain('[ "$EXPECTED_ANCESTOR" != "$RECORDED_ANCESTOR" ] ||');
+    expect(clone).toContain('[ "$TEST_COMMAND" != "$RECORDED_TEST_COMMAND" ]; then');
     expect(clone).not.toMatch(/x-access-token|secrets\.|Authorization/i);
   });
 
@@ -120,7 +123,9 @@ describe('external verification workflow', () => {
 
   it('runs the target test command without repository tokens', () => {
     const test = runOf('Run the target test command without repository tokens');
-    expect(test).toContain('$SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND"');
+    expect(test).toContain(
+      '/usr/bin/timeout 540 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND"',
+    );
     expect(test).toContain('/usr/bin/tee -a "$LOG_PATH"');
     expect(test).not.toContain('export PATH="$VENV_PATH/bin:$PATH"');
     expect(stepOf('Run the target test command without repository tokens')?.['timeout-minutes']).toBe(

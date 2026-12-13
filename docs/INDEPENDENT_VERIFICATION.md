@@ -116,10 +116,10 @@ values, so the inputs are a visible interface rather than a way to change the ev
 the target plus pytest into an isolated venv and runs the test command with `GITHUB_TOKEN`,
 `ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`, `GITHUB_PATH`,
 `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables removed from the
-target's direct process. The scrub uses absolute `/usr/bin/env`, `/bin/sh`, and `/usr/bin/tee`, so
-the target cannot hijack those lookups through the venv PATH. That scrub is defense-in-depth, not a
-sandbox: the target still shares the runner, can enumerate `$RUNNER_TEMP`, and can rewrite the log or
-poison the venv before `pip freeze`.
+target's direct process. The scrub uses absolute `/usr/bin/env`, `/bin/sh`, `/usr/bin/tee`, and
+`/usr/bin/timeout`, so the target cannot hijack those lookups through the venv PATH. That scrub is
+defense-in-depth, not a sandbox: the target still shares the runner, can enumerate `$RUNNER_TEMP`, and
+can rewrite the log or poison the venv before `pip freeze`.
 The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
 container or separate job with output staged outside the target's writable area would be stronger.
 This workflow does not do that: the target is private and cannot be cloned, so a container path
@@ -129,7 +129,9 @@ or HTML in that copy. It does not prevent a target from writing to the runner's 
 directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
 artifact still contains the raw log. It writes the command, SHA, Python version, and test output to
 `external-verification.log` and the step summary, and uploads the log plus `pip freeze` as the
-`external-verification-log` artifact for 90 days.
+`external-verification-log` artifact for 90 days. The test step has a 10-minute step timeout and a
+9-minute inner `/usr/bin/timeout`, so a hung test is killed before the step timeout and the script can
+still close the log fence and write the exit status.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
 permissions, pinned inputs, anonymous clone, one shared scrub list applied to the install and test
 steps, clone-failure and test-failure log closure, and artifact retention.
