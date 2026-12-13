@@ -80,8 +80,7 @@ describe('external verification workflow', () => {
 
   it('writes the command, commit, Python version, and output to the log and summary', () => {
     const clone = runOf('Clone the target and verify the pinned SHA');
-    const jobEnv = workflow.jobs?.['external-verification']?.env ?? {};
-    expect(jobEnv.LOG_PATH).toContain('external-verification.log');
+    expect(clone).toContain('$RUNNER_TEMP/external-verification.log');
     expect(clone).toContain('>> "$LOG_PATH"');
     expect(clone).toContain('${TARGET_SHA}');
     expect(clone).toContain('${TEST_COMMAND}');

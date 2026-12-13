@@ -41,9 +41,6 @@ jobs:
       TARGET_SHA: ${{ inputs.sha }}
       EXPECTED_ANCESTOR: ${{ inputs.expected_ancestor }}
       TEST_COMMAND: ${{ inputs.test_command }}
-      LOG_PATH: ${{ runner.temp }}/external-verification.log
-      VENV_PATH: ${{ runner.temp }}/external-verification-venv
-      TARGET_PATH: ${{ runner.temp }}/external-verification-target
     steps:
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -55,6 +52,8 @@ jobs:
       - name: Clone the target and verify the pinned SHA
         run: |
           set -euo pipefail
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          TARGET_PATH="$RUNNER_TEMP/external-verification-target"
           : > "$LOG_PATH"
           {
             echo "# External verification"
@@ -94,6 +93,8 @@ jobs:
         working-directory: ${{ runner.temp }}/external-verification-target
         run: |
           set -euo pipefail
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          VENV_PATH="$RUNNER_TEMP/external-verification-venv"
           env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN python3 -m venv "$VENV_PATH"
           env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN \
             "$VENV_PATH/bin/python" -m pip install --quiet --upgrade pip
@@ -117,6 +118,8 @@ jobs:
         working-directory: ${{ runner.temp }}/external-verification-target
         run: |
           set -uo pipefail
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          VENV_PATH="$RUNNER_TEMP/external-verification-venv"
           export PATH="$VENV_PATH/bin:$PATH"
           {
             echo
@@ -134,6 +137,7 @@ jobs:
       - name: Write the step summary
         if: ${{ !cancelled() }}
         run: |
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
           if [ -f "$LOG_PATH" ]; then
             cat "$LOG_PATH" >> "$GITHUB_STEP_SUMMARY"
           else
