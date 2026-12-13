@@ -129,9 +129,9 @@ or HTML in that copy. It does not prevent a target from writing to the runner's 
 directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
 artifact still contains the raw log. It writes the command, SHA, Python version, and test output to
 `external-verification.log` and the step summary, and uploads the log plus `pip freeze` as the
-`external-verification-log` artifact for 90 days. The test step has a 10-minute step timeout and a
-9-minute inner `/usr/bin/timeout`, so a hung test is killed before the step timeout and the script can
-still close the log fence and write the exit status.
+`external-verification-log` artifact for 90 days. The install and test steps each have a 10-minute
+step timeout and a 9-minute inner `/usr/bin/timeout -k 10`, so a hung install or test is killed
+before the step timeout and the script can still close the log fence and write the exit status.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
 permissions, pinned inputs, anonymous clone, one shared scrub list applied to the install and test
 steps, clone-failure and test-failure log closure, and artifact retention.
@@ -320,8 +320,9 @@ exist and are independently produced and retained, but the run failed because `p
 private and the workflow deliberately carries no target credential; a credential-free run cannot
 clone it. A self-authored shell transcript, or a log the same conversation saves itself, is not
 sufficient. To move PR-03 to Verified, make the target cloneable without this repository's tokens
-(for example, a public mirror at the same pinned SHA), **or** have a named human or third party check
-the recorded evidence.
+(for example, a public mirror at the same pinned SHA, which requires updating the workflow's recorded
+repo and SHA constants in a PR), **or** have a named human or third party check the recorded
+evidence.
 
 **Limitations:** no live-harness runtime verification was exercised, so this record does not claim
 that an `openhands` run's own verification stage ran on the release candidate; that remains PR-02's

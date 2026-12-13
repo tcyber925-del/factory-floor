@@ -124,7 +124,7 @@ describe('external verification workflow', () => {
   it('runs the target test command without repository tokens', () => {
     const test = runOf('Run the target test command without repository tokens');
     expect(test).toContain(
-      '/usr/bin/timeout 540 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND"',
+      '/usr/bin/timeout -k 10 540 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND"',
     );
     expect(test).toContain('/usr/bin/tee -a "$LOG_PATH"');
     expect(test).not.toContain('export PATH="$VENV_PATH/bin:$PATH"');
@@ -140,6 +140,9 @@ describe('external verification workflow', () => {
 
   it('retains install failure detail in the log', () => {
     const install = runOf('Install the target in an isolated venv');
+    expect(install).toContain('INSTALL_SCRIPT="$RUNNER_TEMP/external-verification-install.sh"');
+    expect(install).toContain('/usr/bin/timeout -k 10 540 /bin/bash "$INSTALL_SCRIPT"');
+    expect(stepOf('Install the target in an isolated venv')?.['timeout-minutes']).toBe(10);
     expect(install).toContain('set +e');
     expect(install).toContain('install_status=$?');
     expect(install).toContain('echo "exit status: ${install_status}"');

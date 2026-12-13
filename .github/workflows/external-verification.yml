@@ -112,23 +112,27 @@ jobs:
 
       - name: Install the target in an isolated venv
         working-directory: ${{ runner.temp }}/external-verification-target
+        timeout-minutes: 10
         run: |
           set -uo pipefail
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
           VENV_PATH="$RUNNER_TEMP/external-verification-venv"
           INSTALL_LOG="$RUNNER_TEMP/external-verification-install.log"
+          INSTALL_SCRIPT="$RUNNER_TEMP/external-verification-install.sh"
+          export VENV_PATH SCRUB_ENV
+          cat > "$INSTALL_SCRIPT" <<'SCRIPT'
+          set -e
+          echo "\$ python3 -m venv \"\$VENV_PATH\""
+          $SCRUB_ENV python3 -m venv "$VENV_PATH"
+          echo "\$ pip install --upgrade pip"
+          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install --quiet --upgrade pip
+          echo "\$ pip install -e . pytest"
+          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install -e . pytest
+          echo "\$ pip freeze"
+          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
+          SCRIPT
           set +e
-          (
-            set -e
-            echo "\$ python3 -m venv \"\$VENV_PATH\""
-            $SCRUB_ENV python3 -m venv "$VENV_PATH"
-            echo "\$ pip install --upgrade pip"
-            $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install --quiet --upgrade pip
-            echo "\$ pip install -e . pytest"
-            $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install -e . pytest
-            echo "\$ pip freeze"
-            $SCRUB_ENV "$VENV_PATH/bin/python" -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
-          ) > "$INSTALL_LOG" 2>&1
+          /usr/bin/timeout -k 10 540 /bin/bash "$INSTALL_SCRIPT" > "$INSTALL_LOG" 2>&1
           install_status=$?
           set -e
           {
@@ -163,7 +167,7 @@ jobs:
             echo "\$ ${TEST_COMMAND}"
           } >> "$LOG_PATH"
           set +e
-          /usr/bin/timeout 540 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
+          /usr/bin/timeout -k 10 540 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
           test_status=${PIPESTATUS[0]}
           set -e
           echo '```' >> "$LOG_PATH"
