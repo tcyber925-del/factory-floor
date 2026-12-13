@@ -3,7 +3,7 @@
 **Status:** F0 baseline reconciled; pre-F4 evidence added; external CI artifact attempted but blocked
 by the private target; no criterion Verified; provisional, not a release verdict
 
-**Date prepared:** 2026-12-10
+**Date prepared:** 2026-12-10 (updated 2026-12-13 for issue #184)
 
 **F0 issue:** [#156](https://github.com/tcyber925-del/factory-floor/issues/156)
 

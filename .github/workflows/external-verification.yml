@@ -59,11 +59,17 @@ jobs:
       - name: Clone the target and verify the pinned SHA
         run: |
           set -euo pipefail
-          # The ancestry check is only meaningful against the recorded head; reject
-          # a dispatch that changes the expected ancestor to match the pinned SHA.
-          RECORDED_EXPECTED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"
-          if [ "$EXPECTED_ANCESTOR" != "$RECORDED_EXPECTED_ANCESTOR" ]; then
-            echo "expected_ancestor must be the recorded value ${RECORDED_EXPECTED_ANCESTOR}" >&2
+          # The dispatch inputs are visible, but they must match the recorded
+          # target; otherwise the run is not the recorded re-run.
+          RECORDED_REPO="tcyber925-del/pm-pilot-todo"
+          RECORDED_SHA="b54457e1df52e0d5e0261aec2c6db3c1079cae9d"
+          RECORDED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"
+          RECORDED_TEST_COMMAND="python -m pytest -q"
+          if [ "$TARGET_REPO" != "$RECORDED_REPO" ] ||
+             [ "$TARGET_SHA" != "$RECORDED_SHA" ] ||
+             [ "$EXPECTED_ANCESTOR" != "$RECORDED_ANCESTOR" ] ||
+             [ "$TEST_COMMAND" != "$RECORDED_TEST_COMMAND" ]; then
+            echo "the dispatch inputs must match the recorded target" >&2
             exit 2
           fi
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
@@ -107,22 +113,36 @@ jobs:
       - name: Install the target in an isolated venv
         working-directory: ${{ runner.temp }}/external-verification-target
         run: |
-          set -euo pipefail
+          set -uo pipefail
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
           VENV_PATH="$RUNNER_TEMP/external-verification-venv"
-          $SCRUB_ENV python3 -m venv "$VENV_PATH"
-          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install --quiet --upgrade pip
-          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install -e . pytest
-          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
+          INSTALL_LOG="$RUNNER_TEMP/external-verification-install.log"
+          set +e
+          (
+            set -e
+            echo "\$ python3 -m venv \"\$VENV_PATH\""
+            $SCRUB_ENV python3 -m venv "$VENV_PATH"
+            echo "\$ pip install --upgrade pip"
+            $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install --quiet --upgrade pip
+            echo "\$ pip install -e . pytest"
+            $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install -e . pytest
+            echo "\$ pip freeze"
+            $SCRUB_ENV "$VENV_PATH/bin/python" -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
+          ) > "$INSTALL_LOG" 2>&1
+          install_status=$?
+          set -e
           {
             echo
             echo '## Environment'
             echo '```console'
-            echo "\$ $("$VENV_PATH/bin/python" --version 2>&1)"
-            echo "\$ pip freeze"
-            cat "$RUNNER_TEMP/pip-freeze.txt"
+            cat "$INSTALL_LOG"
+            if [ -f "$RUNNER_TEMP/pip-freeze.txt" ]; then
+              cat "$RUNNER_TEMP/pip-freeze.txt"
+            fi
             echo '```'
+            echo "exit status: ${install_status}"
           } >> "$LOG_PATH"
+          exit "$install_status"
 
       # The target is untrusted input from the pinned repository, not a
       # sandboxed process. Removing these variables is defense-in-depth: the

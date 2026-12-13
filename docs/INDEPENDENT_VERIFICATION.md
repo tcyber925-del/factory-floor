@@ -17,9 +17,10 @@ is to record the verification attempt and its evidence, not to make PR-03 Verifi
 PR-03 Partial is therefore not premature.
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
-branch was cut). The branch changes four documentation files (`AGENTS.md`, `README.md`,
+branch was cut). The pre-F4 branch changes four documentation files (`AGENTS.md`, `README.md`,
 `docs/INDEPENDENT_VERIFICATION.md`, and `docs/PRIVATE_RELEASE_EVIDENCE.md`) and no code, so the code
-exercised below is `22f3f61`.
+exercised below is `22f3f61`. Issue #184 adds a workflow, its guard test, and documentation on
+`issue/184-external-verification-artifact`; it does not change product code.
 
 **Target repository:** `https://github.com/tcyber925-del/pm-pilot-todo`
 
@@ -109,14 +110,14 @@ inputs default to the recorded target (`tcyber925-del/pm-pilot-todo`), commit
 (`f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a`), and test command (`python -m pytest -q`).
 
 The workflow clones `https://github.com/<repo>.git` anonymously into `$RUNNER_TEMP`, checks out the
-pinned SHA, requires `git merge-base --is-ancestor <sha> <expected_ancestor>`, and rejects a dispatch
-whose `expected_ancestor` differs from the recorded `f2ddf4cc...`, so the check cannot be made
-self-referential. It installs the target plus pytest into an isolated venv and runs the test command
-with `GITHUB_TOKEN`, `ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`,
-`GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables
-removed from the target's direct process. That scrub is defense-in-depth, not a sandbox: the target
-still shares the runner, can enumerate `$RUNNER_TEMP`, and can rewrite the log or poison the venv
-before `pip freeze`.
+pinned SHA, requires `git merge-base --is-ancestor <sha> <expected_ancestor>`, and rejects a
+dispatch whose `repo`, `sha`, `expected_ancestor`, or `test_command` differs from the recorded
+values, so the inputs are a visible interface rather than a way to change the evidence. It installs
+the target plus pytest into an isolated venv and runs the test command with `GITHUB_TOKEN`,
+`ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`, `GITHUB_PATH`,
+`GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables removed from the
+target's direct process. That scrub is defense-in-depth, not a sandbox: the target still shares the
+runner, can enumerate `$RUNNER_TEMP`, and can rewrite the log or poison the venv before `pip freeze`.
 The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
 container or separate job with output staged outside the target's writable area would be stronger.
 This workflow does not do that: the target is private and cannot be cloned, so a container path
@@ -147,7 +148,8 @@ restriction did not block any dispatch in this repository. The workflow-head run
 The PR review questioned whether a `workflow_dispatch` run can exist when the workflow file is not
 on the default branch. The retained run is the direct record; a reviewer can confirm it through the
 run and artifact links above, or with the two API calls below. The transcript is a convenience, not
-the only evidence. The API returns for run `49091466403`:
+the only evidence. The run's `event` and `head_branch` fields are server-assigned; the workflow file
+on the branch cannot set them. The API returns for run `49091466403`:
 
 ```console
 $ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \

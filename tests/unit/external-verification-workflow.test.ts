@@ -70,12 +70,11 @@ describe('external verification workflow', () => {
     expect(clone).toContain('GIT_TERMINAL_PROMPT=0');
     expect(clone).toContain('git rev-parse HEAD');
     expect(clone).toContain('git merge-base --is-ancestor "$TARGET_SHA" "$EXPECTED_ANCESTOR"');
-    expect(clone).toContain(
-      'RECORDED_EXPECTED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"',
-    );
-    expect(clone).toContain(
-      'if [ "$EXPECTED_ANCESTOR" != "$RECORDED_EXPECTED_ANCESTOR" ]',
-    );
+    expect(clone).toContain('RECORDED_REPO="tcyber925-del/pm-pilot-todo"');
+    expect(clone).toContain('RECORDED_SHA="b54457e1df52e0d5e0261aec2c6db3c1079cae9d"');
+    expect(clone).toContain('RECORDED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"');
+    expect(clone).toContain('RECORDED_TEST_COMMAND="python -m pytest -q"');
+    expect(clone).toContain('if [ "$TARGET_REPO" != "$RECORDED_REPO" ]');
     expect(clone).not.toMatch(/x-access-token|secrets\.|Authorization/i);
   });
 
@@ -103,21 +102,36 @@ describe('external verification workflow', () => {
       expect(scrub).toContain(`-u ${name}`);
     }
     expect(raw.match(/env -u GITHUB_TOKEN/g)?.length).toBe(1);
-    for (const stepName of [
-      'Install the target in an isolated venv',
-      'Run the target test command without repository tokens',
+    const install = runOf('Install the target in an isolated venv');
+    for (const command of [
+      'python3 -m venv "$VENV_PATH"',
+      '"$VENV_PATH/bin/python" -m pip install --quiet --upgrade pip',
+      '"$VENV_PATH/bin/python" -m pip install -e . pytest',
+      '"$VENV_PATH/bin/python" -m pip freeze',
     ]) {
-      expect(runOf(stepName)).toContain('$SCRUB_ENV');
+      expect(install).toContain(`$SCRUB_ENV ${command}`);
     }
+    expect(runOf('Run the target test command without repository tokens')).toContain(
+      '$SCRUB_ENV sh -c "$TEST_COMMAND"',
+    );
   });
 
   it('runs the target test command without repository tokens', () => {
     const test = runOf('Run the target test command without repository tokens');
     expect(test).toContain('$SCRUB_ENV sh -c "$TEST_COMMAND"');
+    expect(test.indexOf('set +e')).toBeGreaterThanOrEqual(0);
     expect(test.indexOf('set +e')).toBeLessThan(test.indexOf('$SCRUB_ENV sh -c'));
     expect(test.indexOf("echo '```' >> \"$LOG_PATH\"")).toBeGreaterThan(
       test.indexOf('$SCRUB_ENV sh -c'),
     );
+  });
+
+  it('retains install failure detail in the log', () => {
+    const install = runOf('Install the target in an isolated venv');
+    expect(install).toContain('set +e');
+    expect(install).toContain('install_status=$?');
+    expect(install).toContain('echo "exit status: ${install_status}"');
+    expect(install).toContain('exit "$install_status"');
   });
 
   it('retains the log when a clone or test step fails', () => {
