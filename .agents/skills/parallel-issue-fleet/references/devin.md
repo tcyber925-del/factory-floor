@@ -107,6 +107,30 @@ is `unknown`. `update` exits 6 on `failed` or `unknown`, so neither can pass as 
    session not in the ledger. Remote branches are left; delete `issue/<n>-*` branches once a PR
    is merged or abandoned.
 
+## Linear issues
+
+`brief --source linear` dispatches a Linear issue. The coordinator reads the issue with its
+Linear tool; workers never look it up, so they need no Linear access.
+
+1. Read the issue (description, and comments that change the scope) and save the text to
+   `.fleet/issue-<ID>.md`. Run `readiness --body .fleet/issue-<ID>.md`; the issue needs the same
+   ready format as a GitHub issue.
+2. Dispatch with the Linear ID:
+
+   ```bash
+   python3 scripts/devin_fleet.py brief --repo <owner/name> --issue ENG-42 --slug <slug> \
+       --base <base> --source linear --body .fleet/issue-ENG-42.md
+   ```
+
+   The brief says "Implement Linear issue ENG-42", embeds the saved text in a fence as data,
+   asks for the ID in the PR title, and keeps the untrusted-input rule. The branch is
+   `issue/eng-42-<slug>`. IDs are case-insensitive (`eng-42` and `ENG-42` are the same worker).
+3. Everything after dispatch (`record`, `update`, `diff`, `verify-isolation`, `followup`,
+   `close`) is the same, with `--issue ENG-42`. The worker's PR is still on GitHub.
+
+Updating the Linear issue (status, PR link, comments) is the coordinator's job and needs the
+human's approval like any other outbound action.
+
 ## Worker brief
 
 `brief` uses the same brief as `fleet.py` (`references/prompts.md`, "Worker prompt") and appends:

@@ -1,6 +1,6 @@
 ---
 name: parallel-issue-fleet
-description: This skill should be used when the user asks to "run multiple agents in parallel", "spin up workers for several issues", "orchestrate a coordinator and workers", "dispatch one conversation per issue", "run issues in parallel in OpenHands Cloud", "run issues in parallel in Devin", "fan out GitHub issues to agents", or wants several coding tasks worked at the same time with separate branches and sandboxes. Also use when a coordinator conversation must launch, monitor, review, or clean up worker conversations.
+description: This skill should be used when the user asks to "run multiple agents in parallel", "spin up workers for several issues", "orchestrate a coordinator and workers", "dispatch one conversation per issue", "run issues in parallel in OpenHands Cloud", "run issues in parallel in Devin", "fan out GitHub issues to agents", "fan out Linear issues to agents", or wants several coding tasks worked at the same time with separate branches and sandboxes. Also use when a coordinator conversation must launch, monitor, review, or clean up worker conversations.
 ---
 
 # Parallel Issue Fleet
@@ -16,6 +16,8 @@ dispatch, status, review, follow-up, and cleanup. Devin workers are started with
 session tools, so no API key is needed; there is no quota endpoint and no shared-sandbox fallback.
 The readiness gate, the cap of 4, the approval gate, review against acceptance criteria, and the
 no-merge rule below apply unchanged.
+On Devin, issues can also come from Linear: `brief --source linear` embeds the issue text read
+with the Linear tool (see "Linear issues" in `references/devin.md`).
 
 ## What Cloud actually provides
 
