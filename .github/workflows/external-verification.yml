@@ -195,7 +195,9 @@ jobs:
               echo '<pre>'
               if [ "$(wc -c < "$LOG_PATH")" -gt "$SUMMARY_LIMIT" ]; then
                 echo "log truncated to the last ${SUMMARY_LIMIT} bytes; the full log is in the artifact"
-                tail -c "$SUMMARY_LIMIT" "$LOG_PATH" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+                tail -c "$SUMMARY_LIMIT" "$LOG_PATH" \
+                  | python3 -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "ignore"))' \
+                  | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
               else
                 sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$LOG_PATH"
               fi

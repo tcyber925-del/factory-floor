@@ -19,7 +19,7 @@ PR-03 Partial is therefore not premature.
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
 branch was cut). The pre-F4 branch changed four documentation files (`AGENTS.md`, `README.md`,
 `docs/INDEPENDENT_VERIFICATION.md`, and `docs/PRIVATE_RELEASE_EVIDENCE.md`) and no code, so the code
-exercised below is `22f3f61`. Issue #184 adds a workflow, its guard test, and documentation on
+exercised below is `22f3f61`. This PR adds a workflow, its guard test, and documentation on
 `issue/184-external-verification-artifact`; it does not change product code.
 
 **Target repository:** `https://github.com/tcyber925-del/pm-pilot-todo`
@@ -127,14 +127,14 @@ could not be exercised end to end, and an untested container step would not impr
 evidence. The step summary escapes the copy of the log it renders, which prevents accidental markdown
 or HTML in that copy. It does not prevent a target from writing to the runner's file-command files
 directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
-artifact still contains the raw log. The step summary embeds at most the last 60 KB of the log and
-marks a truncated copy; the artifact keeps the full log. It writes the command, SHA, Python version,
-and test output to `external-verification.log` and the step summary, and uploads the log plus `pip
-freeze` as the `external-verification-log` artifact for 90 days. The clone, install, and test steps
-each have a step timeout and an inner `/usr/bin/timeout -k 10` that fires first, so a hung step is
-killed before the step timeout and the script can still close the log fence and write the exit
-status. Their step timeouts sum to 13 minutes inside the 15-minute job budget, leaving room for the
-summary and artifact upload.
+artifact still contains the raw log. The step summary embeds at most the last 60 KB of the log at a
+UTF-8 character boundary and marks a truncated copy; the artifact keeps the full log. It writes the
+command, SHA, Python version, and test output to `external-verification.log` and the step summary,
+and uploads the log plus `pip freeze` as the `external-verification-log` artifact for 90 days. The
+clone, install, and test steps each have a step timeout and an inner `/usr/bin/timeout -k 10` that
+fires first, so a hung step is killed before the step timeout and the script can still close the log
+fence and write the exit status. Their step timeouts sum to 13 minutes inside the 15-minute job
+budget, leaving room for the summary and artifact upload.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
 permissions, all four pinned inputs and their validation before the clone, anonymous clone, both
 clone fences, `set +e` ordering before the clone and install timeouts, one shared scrub list applied
@@ -152,8 +152,8 @@ The workflow was dispatched from the pull-request branch ten times: at `5f8c45b`
 (run `49098429519`), at `6e8afcd` (run `49099376194`), at `c42c6e4` (run `49100209440`), at
 `68bf453` (run `49103692874`), and at `3e037bb`, the last commit touching the workflow (run
 `49107744921`). The documented default-branch restriction did not block any dispatch in this
-repository. The branch head changes only the guard test and docs; PR #185's head CI run covers that
-head. The run at `3e037bb` is retained:
+repository. The commits after `3e037bb` change only the guard test and docs; PR #185's head CI run
+covers the final head. The run at `3e037bb` is retained:
 
 | Item | Observed value |
 |---|---|

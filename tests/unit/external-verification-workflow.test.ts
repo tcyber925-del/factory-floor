@@ -187,6 +187,7 @@ describe('external verification workflow', () => {
     const summary = runOf('Write the step summary');
     expect(summary).toContain('SUMMARY_LIMIT=60000');
     expect(summary).toContain('tail -c "$SUMMARY_LIMIT"');
+    expect(summary).toContain('decode("utf-8", "ignore")');
     expect(summary).toContain('log truncated to the last ${SUMMARY_LIMIT} bytes');
   });
 
