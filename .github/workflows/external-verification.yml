@@ -59,6 +59,13 @@ jobs:
       - name: Clone the target and verify the pinned SHA
         run: |
           set -euo pipefail
+          # The ancestry check is only meaningful against the recorded head; reject
+          # a dispatch that changes the expected ancestor to match the pinned SHA.
+          RECORDED_EXPECTED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"
+          if [ "$EXPECTED_ANCESTOR" != "$RECORDED_EXPECTED_ANCESTOR" ]; then
+            echo "expected_ancestor must be the recorded value ${RECORDED_EXPECTED_ANCESTOR}" >&2
+            exit 2
+          fi
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
           TARGET_PATH="$RUNNER_TEMP/external-verification-target"
           : > "$LOG_PATH"

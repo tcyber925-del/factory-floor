@@ -109,12 +109,14 @@ inputs default to the recorded target (`tcyber925-del/pm-pilot-todo`), commit
 (`f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a`), and test command (`python -m pytest -q`).
 
 The workflow clones `https://github.com/<repo>.git` anonymously into `$RUNNER_TEMP`, checks out the
-pinned SHA, and requires `git merge-base --is-ancestor <sha> <expected_ancestor>`. It installs the
-target plus pytest into an isolated venv and runs the test command with `GITHUB_TOKEN`,
-`ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`, `GITHUB_PATH`,
-`GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables removed from the
-target's direct process. That scrub is defense-in-depth, not a sandbox: the target still shares the
-runner, can enumerate `$RUNNER_TEMP`, and can rewrite the log or poison the venv before `pip freeze`.
+pinned SHA, requires `git merge-base --is-ancestor <sha> <expected_ancestor>`, and rejects a dispatch
+whose `expected_ancestor` differs from the recorded `f2ddf4cc...`, so the check cannot be made
+self-referential. It installs the target plus pytest into an isolated venv and runs the test command
+with `GITHUB_TOKEN`, `ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`,
+`GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables
+removed from the target's direct process. That scrub is defense-in-depth, not a sandbox: the target
+still shares the runner, can enumerate `$RUNNER_TEMP`, and can rewrite the log or poison the venv
+before `pip freeze`.
 The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
 container or separate job with output staged outside the target's writable area would be stronger.
 This workflow does not do that: the target is private and cannot be cloned, so a container path
@@ -143,7 +145,9 @@ any dispatch in this repository. The workflow-head run is retained:
 | Artifact | `external-verification-log` (id `16667907320`, 561 bytes), created 2026-12-13T09:47:18Z, expires 2027-03-13T09:47:13Z (90 days) |
 
 The PR review questioned whether a `workflow_dispatch` run can exist when the workflow file is not
-on the default branch. The run itself is the answer. The API returns for run `49091466403`:
+on the default branch. The retained run is the direct record; a reviewer can confirm it through the
+run and artifact links above, or with the two API calls below. The transcript is a convenience, not
+the only evidence. The API returns for run `49091466403`:
 
 ```console
 $ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
@@ -272,14 +276,15 @@ $ npx playwright test tests/e2e/gates.spec.ts --reporter=list
 `npm run build` runs `vite build && tsc --noEmit`. All five checks exited 0.
 
 Issue #184 re-ran the gate on `issue/184-external-verification-artifact` with the workflow and its
-guard test added: `npm run typecheck` exit 0, `npm run lint` exit 0, `npm test` **1486 tests in 101
+guard test added: `npm run typecheck` exit 0, `npm run lint` exit 0, `npm test` **1489 tests in 101
 files** all passed, `npm run build` exit 0, and `npx playwright test tests/e2e/gates.spec.ts
 --reporter=list` **3 passed**. The added files are a workflow, its guard test, and documentation; no
 product code changed on this branch.
 
-The PR's final-head CI run is the CI record for this documentation branch; see the checks on
-[PR #183](https://github.com/tcyber925-del/factory-floor/pull/183). The product-code gate was run
-locally at `22f3f61`, and the branch changes only documentation, so the code result does not change.
+The PR's final-head CI run is the CI record for this branch; see the checks on
+[PR #185](https://github.com/tcyber925-del/factory-floor/pull/185). The product-code gate was run
+locally at `22f3f61`, and this branch adds a workflow, its guard test, and documentation; no product
+code changed, so the code result does not change.
 
 ## Conclusion
 

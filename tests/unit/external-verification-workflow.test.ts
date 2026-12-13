@@ -70,6 +70,12 @@ describe('external verification workflow', () => {
     expect(clone).toContain('GIT_TERMINAL_PROMPT=0');
     expect(clone).toContain('git rev-parse HEAD');
     expect(clone).toContain('git merge-base --is-ancestor "$TARGET_SHA" "$EXPECTED_ANCESTOR"');
+    expect(clone).toContain(
+      'RECORDED_EXPECTED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"',
+    );
+    expect(clone).toContain(
+      'if [ "$EXPECTED_ANCESTOR" != "$RECORDED_EXPECTED_ANCESTOR" ]',
+    );
     expect(clone).not.toMatch(/x-access-token|secrets\.|Authorization/i);
   });
 
@@ -108,7 +114,10 @@ describe('external verification workflow', () => {
   it('runs the target test command without repository tokens', () => {
     const test = runOf('Run the target test command without repository tokens');
     expect(test).toContain('$SCRUB_ENV sh -c "$TEST_COMMAND"');
-    expect(test).toContain('set +e');
+    expect(test.indexOf('set +e')).toBeLessThan(test.indexOf('$SCRUB_ENV sh -c'));
+    expect(test.indexOf("echo '```' >> \"$LOG_PATH\"")).toBeGreaterThan(
+      test.indexOf('$SCRUB_ENV sh -c'),
+    );
   });
 
   it('retains the log when a clone or test step fails', () => {
@@ -131,6 +140,12 @@ describe('external verification workflow', () => {
     expect(summary).toContain('<pre>');
     expect(summary).toContain('&lt;');
     expect(summary).toContain('&gt;');
+    const amp = summary.indexOf('s/&/');
+    const lt = summary.indexOf('s/</');
+    const gt = summary.indexOf('s/>/');
+    expect(amp).toBeGreaterThanOrEqual(0);
+    expect(amp).toBeLessThan(lt);
+    expect(lt).toBeLessThan(gt);
     expect(summary).not.toContain('cat "$LOG_PATH" >> "$GITHUB_STEP_SUMMARY"');
   });
 
