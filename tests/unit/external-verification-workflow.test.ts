@@ -1,0 +1,118 @@
+import { readFileSync } from 'node:fs';
+import { parse } from 'yaml';
+import { describe, expect, it } from 'vitest';
+
+interface WorkflowInput {
+  default?: string;
+}
+
+interface WorkflowStep {
+  name?: string;
+  run?: string;
+  uses?: string;
+  with?: Record<string, string | number>;
+}
+
+interface WorkflowJob {
+  permissions?: Record<string, string>;
+  env?: Record<string, string>;
+  steps?: WorkflowStep[];
+}
+
+interface Workflow {
+  on?: { workflow_dispatch?: { inputs?: Record<string, WorkflowInput> } };
+  permissions?: Record<string, string>;
+  jobs?: Record<string, WorkflowJob>;
+}
+
+const WORKFLOW_PATH = '.github/workflows/external-verification.yml';
+const RECORD_PATH = 'docs/INDEPENDENT_VERIFICATION.md';
+
+const raw = readFileSync(WORKFLOW_PATH, 'utf8');
+const workflow = parse(raw) as Workflow;
+const jobs = Object.values(workflow.jobs ?? {});
+const steps = jobs.flatMap((job) => job.steps ?? []);
+
+function runOf(name: string): string {
+  return steps.find((step) => step.name === name)?.run ?? '';
+}
+
+function stepOf(name: string): WorkflowStep | undefined {
+  return steps.find((step) => step.name === name);
+}
+
+describe('external verification workflow', () => {
+  it('is manual-only and never runs on a push or pull request', () => {
+    expect(Object.keys(workflow.on ?? {})).toEqual(['workflow_dispatch']);
+  });
+
+  it('pins the target repository, commit, expected ancestor, and test command', () => {
+    const inputs = workflow.on?.workflow_dispatch?.inputs ?? {};
+    expect(inputs.repo?.default).toBe('tcyber925-del/pm-pilot-todo');
+    expect(inputs.sha?.default).toBe('b54457e1df52e0d5e0261aec2c6db3c1079cae9d');
+    expect(inputs.expected_ancestor?.default).toBe('f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a');
+    expect(inputs.test_command?.default).toBe('python -m pytest -q');
+  });
+
+  it('asks for contents: read only', () => {
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    for (const job of jobs) {
+      expect(job.permissions).toBeUndefined();
+    }
+    expect(raw).not.toMatch(/contents:\s*write/);
+  });
+
+  it('clones anonymously and checks the pinned SHA against the expected ancestor', () => {
+    const clone = runOf('Clone the target and verify the pinned SHA');
+    expect(clone).toContain('https://github.com/${TARGET_REPO}.git');
+    expect(clone).toContain('GIT_TERMINAL_PROMPT=0');
+    expect(clone).toContain('git rev-parse HEAD');
+    expect(clone).toContain('git merge-base --is-ancestor "$TARGET_SHA" "$EXPECTED_ANCESTOR"');
+    expect(clone).not.toMatch(/x-access-token|secrets\.|Authorization/i);
+  });
+
+  it('runs the target test command with the repository tokens removed', () => {
+    const test = runOf('Run the target test command without repository tokens');
+    expect(test).toContain(
+      'env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN sh -c "$TEST_COMMAND"',
+    );
+  });
+
+  it('writes the command, commit, Python version, and output to the log and summary', () => {
+    const clone = runOf('Clone the target and verify the pinned SHA');
+    const jobEnv = workflow.jobs?.['external-verification']?.env ?? {};
+    expect(jobEnv.LOG_PATH).toContain('external-verification.log');
+    expect(clone).toContain('>> "$LOG_PATH"');
+    expect(clone).toContain('${TARGET_SHA}');
+    expect(clone).toContain('${TEST_COMMAND}');
+    expect(clone).toContain('python3 --version');
+    expect(runOf('Run the target test command without repository tokens')).toContain(
+      '>> "$LOG_PATH"',
+    );
+    expect(runOf('Write the step summary')).toContain('$GITHUB_STEP_SUMMARY');
+  });
+
+  it('retains the log and pip freeze as a 90-day artifact', () => {
+    const upload = stepOf('Upload the log and installed packages');
+    expect(upload?.uses).toBe('actions/upload-artifact@v7');
+    expect(upload?.with?.name).toBe('external-verification-log');
+    expect(upload?.with?.['retention-days']).toBe(90);
+    expect(upload?.with?.path).toContain('external-verification.log');
+    expect(upload?.with?.path).toContain('pip-freeze.txt');
+  });
+
+  it('references no repository secret and installs into an isolated venv', () => {
+    expect(raw).not.toMatch(/secrets\./);
+    expect(runOf('Install the target in an isolated venv')).toContain('python3 -m venv "$VENV_PATH"');
+  });
+});
+
+describe('PR-03 verification record', () => {
+  const record = readFileSync(RECORD_PATH, 'utf8');
+
+  it('names the workflow and states whether it ran or is blocked', () => {
+    expect(record).toContain(WORKFLOW_PATH);
+    expect(record).toMatch(/dispatch/i);
+    expect(record).toMatch(/external-verification-log/);
+  });
+});
