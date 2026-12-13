@@ -15,6 +15,7 @@ interface WorkflowStep {
 }
 
 interface WorkflowJob {
+  name?: string;
   permissions?: Record<string, string>;
   env?: Record<string, string>;
   steps?: WorkflowStep[];
@@ -72,13 +73,41 @@ describe('external verification workflow', () => {
     expect(clone).not.toMatch(/x-access-token|secrets\.|Authorization/i);
   });
 
-  it('runs the target test command with the repository tokens and file commands removed', () => {
+  it('closes the log fence when the clone fails', () => {
+    const clone = runOf('Clone the target and verify the pinned SHA');
+    const failure = clone.slice(clone.indexOf('if [ "$clone_status" -ne 0 ]'));
+    expect(failure).toContain("echo '```' >> \"$LOG_PATH\"");
+    expect(failure).toContain('exit "$clone_status"');
+  });
+
+  it('defines one scrub list and applies it to every step that runs target code', () => {
+    const job = jobs.find((candidate) => candidate.name === 'Re-run pinned external commit');
+    const scrub = job?.env?.SCRUB_ENV ?? '';
+    for (const name of [
+      'GITHUB_TOKEN',
+      'ACTIONS_RUNTIME_TOKEN',
+      'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+      'ACTIONS_ID_TOKEN_REQUEST_URL',
+      'GITHUB_ENV',
+      'GITHUB_PATH',
+      'GITHUB_OUTPUT',
+      'GITHUB_STEP_SUMMARY',
+      'GITHUB_STATE',
+    ]) {
+      expect(scrub).toContain(`-u ${name}`);
+    }
+    expect(raw.match(/env -u GITHUB_TOKEN/g)?.length).toBe(1);
+    for (const stepName of [
+      'Install the target in an isolated venv',
+      'Run the target test command without repository tokens',
+    ]) {
+      expect(runOf(stepName)).toContain('$SCRUB_ENV');
+    }
+  });
+
+  it('runs the target test command without repository tokens', () => {
     const test = runOf('Run the target test command without repository tokens');
-    expect(test).toContain('env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN');
-    expect(test).toContain('-u GITHUB_ENV');
-    expect(test).toContain('-u GITHUB_PATH');
-    expect(test).toContain('-u GITHUB_STEP_SUMMARY');
-    expect(test).toContain('sh -c "$TEST_COMMAND"');
+    expect(test).toContain('$SCRUB_ENV sh -c "$TEST_COMMAND"');
     expect(test).toContain('set +e');
   });
 

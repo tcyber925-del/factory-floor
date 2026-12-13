@@ -112,20 +112,25 @@ The workflow clones `https://github.com/<repo>.git` anonymously into `$RUNNER_TE
 pinned SHA, and requires `git merge-base --is-ancestor <sha> <expected_ancestor>`. It installs the
 target plus pytest into an isolated venv and runs the test command with `GITHUB_TOKEN`,
 `ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`, `GITHUB_PATH`,
-`GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables removed, so the
-target cannot inject environment or path changes into later steps. It writes the command, SHA,
-Python version, and test output to `external-verification.log` and the step summary, and uploads the
-log plus `pip freeze` as the `external-verification-log` artifact for 90 days.
+`GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables removed from the
+target's direct process. That scrub is defense-in-depth, not a sandbox: the target still shares the
+runner, can enumerate `$RUNNER_TEMP`, and can rewrite the log or poison the venv before `pip freeze`.
+The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
+container or separate job with output staged outside the target's writable area would be stronger.
+This workflow does not do that: the target is private and cannot be cloned, so a container path
+could not be exercised end to end, and an untested container step would not improve the retained
+evidence. It writes the command, SHA, Python version, and test output to
+`external-verification.log` and the step summary, and uploads the log plus `pip freeze` as the
+`external-verification-log` artifact for 90 days.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
-permissions, pinned inputs, anonymous clone, token and file-command scrubbing, failure-path
-retention, and artifact retention.
+permissions, pinned inputs, anonymous clone, one shared scrub list applied to the install and test
+steps, clone-failure and test-failure log closure, and artifact retention.
 
-The log is still the target's own output: a malicious target can alter it, so the artifact is not
-tamper-evident. The workflow reduces credential exposure and retains an independent record; it is
-not a hostile-repository sandbox.
+The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
+actually installed, so the run is auditable but not fully reproducible.
 
-The workflow was dispatched from the pull-request branch at `5f8c45b`, so the default-branch
-restriction did not block it. The run is retained:
+The workflow was dispatched from the pull-request branch at `5f8c45b`. The documented
+default-branch restriction did not block it in this repository. The run is retained:
 
 | Item | Observed value |
 |---|---|
@@ -133,6 +138,33 @@ restriction did not block it. The run is retained:
 | Event / branch / workflow commit | `workflow_dispatch` / `issue/184-external-verification-artifact` / `5f8c45bc941a167d457313f3c93edc3822148037` |
 | Conclusion | `failure` at `Clone the target and verify the pinned SHA`; the install and test steps were skipped, and the summary and upload steps ran so the log was retained |
 | Artifact | `external-verification-log` (id `16666541511`, 559 bytes), created 2026-12-13T09:14:16Z, expires 2027-03-13T09:14:10Z (90 days) |
+
+The PR review questioned whether a `workflow_dispatch` run can exist when the workflow file is not
+on the default branch. The run itself is the answer. The API returns:
+
+```console
+$ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49091466403 \
+  | jq '{event, head_branch, head_sha, status, conclusion}'
+{
+  "event": "workflow_dispatch",
+  "head_branch": "issue/184-external-verification-artifact",
+  "head_sha": "5f8c45bc941a167d457313f3c93edc3822148037",
+  "status": "completed",
+  "conclusion": "failure"
+}
+$ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49091466403/artifacts \
+  | jq '.artifacts[] | {name, size_in_bytes, expires_at}'
+{
+  "name": "external-verification-log",
+  "size_in_bytes": 559,
+  "expires_at": "2027-03-13T09:14:10Z"
+}
+```
+
+The workflow file is absent from `b2ceebb`; the run's `event` and `head_branch` fields, plus the
+artifact, are the direct evidence that the dispatch and retention happened.
 
 The retained log records the exact blocker:
 
