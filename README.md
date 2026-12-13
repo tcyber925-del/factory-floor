@@ -353,7 +353,8 @@ Run the browser suites after `npm run setup:browsers` once: `npm run test:e2e`,
 CI runs typecheck, lint, unit/API tests, and build, plus end-to-end, accessibility, and responsive
 jobs and the Python SDK and fleet-skill suites. A regression in any of them turns the pull request
 red. `.github/workflows/opencode-review.yaml` posts advisory AI findings on pull requests; CI is
-the gate.
+the gate. `.github/workflows/external-verification.yml` is manual-only and re-runs a pinned external
+commit, retaining its log as an artifact; see `docs/INDEPENDENT_VERIFICATION.md`.
 
 ## License
 

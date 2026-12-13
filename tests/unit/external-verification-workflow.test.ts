@@ -8,6 +8,7 @@ interface WorkflowInput {
 
 interface WorkflowStep {
   name?: string;
+  if?: string;
   run?: string;
   uses?: string;
   with?: Record<string, string | number>;
@@ -71,11 +72,19 @@ describe('external verification workflow', () => {
     expect(clone).not.toMatch(/x-access-token|secrets\.|Authorization/i);
   });
 
-  it('runs the target test command with the repository tokens removed', () => {
+  it('runs the target test command with the repository tokens and file commands removed', () => {
     const test = runOf('Run the target test command without repository tokens');
-    expect(test).toContain(
-      'env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN sh -c "$TEST_COMMAND"',
-    );
+    expect(test).toContain('env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN');
+    expect(test).toContain('-u GITHUB_ENV');
+    expect(test).toContain('-u GITHUB_PATH');
+    expect(test).toContain('-u GITHUB_STEP_SUMMARY');
+    expect(test).toContain('sh -c "$TEST_COMMAND"');
+    expect(test).toContain('set +e');
+  });
+
+  it('retains the log when a clone or test step fails', () => {
+    expect(stepOf('Write the step summary')?.if).toBe('${{ !cancelled() }}');
+    expect(stepOf('Upload the log and installed packages')?.if).toBe('${{ !cancelled() }}');
   });
 
   it('writes the command, commit, Python version, and output to the log and summary', () => {
@@ -102,7 +111,9 @@ describe('external verification workflow', () => {
 
   it('references no repository secret and installs into an isolated venv', () => {
     expect(raw).not.toMatch(/secrets\./);
-    expect(runOf('Install the target in an isolated venv')).toContain('python3 -m venv "$VENV_PATH"');
+    const install = runOf('Install the target in an isolated venv');
+    expect(install).toContain('python3 -m venv "$VENV_PATH"');
+    expect(install).toContain('"$VENV_PATH/bin/python" -m pip freeze');
   });
 });
 

@@ -31,6 +31,12 @@ them, and do not treat their existence as evidence that Phase 4 is unmerged.
 
 CI does not pin a test count, so it cannot go stale.
 
+`.github/workflows/external-verification.yml` is manual-only (`workflow_dispatch`). It clones a
+pinned external commit anonymously, requires it to be an ancestor of the expected head, runs its
+tests in an isolated venv without repository tokens or runner file-command variables, and uploads
+`external-verification.log` plus `pip freeze` as a 90-day artifact. See
+[docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
+
 `.github/workflows/opencode-review.yaml` posts advisory AI findings on PRs. It is advisory only —
 CI is the gate — and it can time out (90 min) or fail on infrastructure without blocking a merge.
 

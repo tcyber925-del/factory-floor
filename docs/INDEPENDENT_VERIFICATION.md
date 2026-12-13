@@ -110,12 +110,19 @@ inputs default to the recorded target (`tcyber925-del/pm-pilot-todo`), commit
 
 The workflow clones `https://github.com/<repo>.git` anonymously into `$RUNNER_TEMP`, checks out the
 pinned SHA, and requires `git merge-base --is-ancestor <sha> <expected_ancestor>`. It installs the
-target plus pytest into an isolated venv and runs the test command with `GITHUB_TOKEN` and
-`ACTIONS_RUNTIME_TOKEN` removed. It writes the command, SHA, Python version, and test output to
-`external-verification.log` and the step summary, and uploads the log plus `pip freeze` as the
-`external-verification-log` artifact for 90 days.
+target plus pytest into an isolated venv and runs the test command with `GITHUB_TOKEN`,
+`ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`, `GITHUB_PATH`,
+`GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables removed, so the
+target cannot inject environment or path changes into later steps. It writes the command, SHA,
+Python version, and test output to `external-verification.log` and the step summary, and uploads the
+log plus `pip freeze` as the `external-verification-log` artifact for 90 days.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
-permissions, pinned inputs, anonymous clone, token scrubbing, and artifact retention.
+permissions, pinned inputs, anonymous clone, token and file-command scrubbing, failure-path
+retention, and artifact retention.
+
+The log is still the target's own output: a malicious target can alter it, so the artifact is not
+tamper-evident. The workflow reduces credential exposure and retains an independent record; it is
+not a hostile-repository sandbox.
 
 The workflow was dispatched from the pull-request branch at `5958e81`, so the default-branch
 restriction did not block it. The run is retained:

@@ -95,13 +95,22 @@ jobs:
           set -euo pipefail
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
           VENV_PATH="$RUNNER_TEMP/external-verification-venv"
-          env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN python3 -m venv "$VENV_PATH"
           env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE \
+            python3 -m venv "$VENV_PATH"
+          env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE \
             "$VENV_PATH/bin/python" -m pip install --quiet --upgrade pip
           env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN \
-            "$VENV_PATH/bin/pip" install -e . pytest
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE \
+            "$VENV_PATH/bin/python" -m pip install -e . pytest
           env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN \
-            "$VENV_PATH/bin/pip" freeze > "$RUNNER_TEMP/pip-freeze.txt"
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE \
+            "$VENV_PATH/bin/python" -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
           {
             echo
             echo '## Environment'
@@ -112,8 +121,10 @@ jobs:
             echo '```'
           } >> "$LOG_PATH"
 
-      # The target code runs with the Actions and GitHub tokens removed so a
-      # hostile repository cannot read this workflow's credentials.
+      # The target is untrusted. Its process runs with the repository tokens and
+      # the runner's file-command variables removed, so it cannot inject
+      # environment or path changes into later steps. The log is still the
+      # target's own output and is not tamper-evident against a malicious target.
       - name: Run the target test command without repository tokens
         working-directory: ${{ runner.temp }}/external-verification-target
         run: |
@@ -127,9 +138,13 @@ jobs:
             echo '```console'
             echo "\$ ${TEST_COMMAND}"
           } >> "$LOG_PATH"
-          env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN sh -c "$TEST_COMMAND" \
-            2>&1 | tee -a "$LOG_PATH"
+          set +e
+          env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE \
+            sh -c "$TEST_COMMAND" 2>&1 | tee -a "$LOG_PATH"
           test_status=${PIPESTATUS[0]}
+          set -e
           echo '```' >> "$LOG_PATH"
           echo "exit status: ${test_status}" >> "$LOG_PATH"
           exit "$test_status"
