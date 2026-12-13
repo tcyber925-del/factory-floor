@@ -5,13 +5,15 @@
 **Worker identity:** a separate OpenHands AI agent working on branch
 `issue/182-independent-verification`, conversation
 `091f833bae294772b56597f8b525b220`. This is an independent worker, not the agent that produced the
-2026-12-09 OpenHands run. The named-human sign-off requirement is scoped to PR-04, whose criterion is
-human authority; PR-03's technical claim is verified by this separate independent worker.
+2026-12-09 OpenHands run. PR-03's technical claim is supported by this separate worker's evidence,
+but it is not Verified: no CI artifact or log of the re-run was retained, and no named human or third
+party has checked it. A named human sign-off is required for PR-04, whose criterion is human
+authority.
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
-branch was cut). The branch head adds documentation only (`docs/INDEPENDENT_VERIFICATION.md`,
-`docs/PRIVATE_RELEASE_EVIDENCE.md`, `AGENTS.md`, and `README.md`), so the code exercised below is
-`22f3f61`.
+branch was cut). The branch changes four documentation files (`AGENTS.md`, `README.md`,
+`docs/INDEPENDENT_VERIFICATION.md`, and `docs/PRIVATE_RELEASE_EVIDENCE.md`) and no code, so the code
+exercised below is `22f3f61`.
 
 **Target repository:** `https://github.com/tcyber925-del/pm-pilot-todo`
 
@@ -168,14 +170,16 @@ $ npx playwright test tests/e2e/gates.spec.ts --reporter=list
 
 `npm run build` runs `vite build && tsc --noEmit`. All five checks exited 0.
 
-The same gate passed in CI on the reviewed PR head `4e8157f` in
-[run 49078632726](https://github.com/tcyber925-del/factory-floor/actions/runs/49078632726):
-Deterministic checks, Python SDK, Fleet skill, Accessibility, Responsive, and End-to-end all passed.
-The local gate above was run at code SHA `22f3f61`; the PR head differs only in documentation.
+CI run [49078632726](https://github.com/tcyber925-del/factory-floor/actions/runs/49078632726) passed
+on the earlier head `4e8157f`, and run
+[49080272490](https://github.com/tcyber925-del/factory-floor/actions/runs/49080272490) passed on
+`2870bcb`. Both heads are documentation-only relative to the code SHA `22f3f61`; the local gate above
+was run at `22f3f61`. The final head of this record is also documentation-only, so the code result
+does not change.
 
 ## Conclusion
 
-PR-03's specific claim is now backed by direct, inspectable evidence on the tested versions:
+The independent re-run and the negative cases are recorded evidence on the tested versions:
 
 - the recorded target diff's suite was independently re-run at `b54457e1` and reproduced
   `39 passed in 0.23s` (repeat: `39 passed in 0.20s`);
@@ -184,6 +188,11 @@ PR-03's specific claim is now backed by direct, inspectable evidence on the test
 - a run whose live harness is unavailable or lacks its credential ends `FAILED` with an error
   event rather than appearing successful;
 - the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec.
+
+**Status: PR-03 remains Partial.** The missing piece is retained independent evidence: no CI artifact
+or log of the re-run was kept, and no named human or third party has checked it. A self-authored
+transcript is not enough for Verified under the matrix vocabulary. To move PR-03 to Verified, retain
+the re-run's log or artifact and add a named human or third-party check.
 
 **Limitations:** no live-harness runtime verification was exercised, so this record does not claim
 that an `openhands` run's own verification stage ran on the release candidate; that remains PR-02's
