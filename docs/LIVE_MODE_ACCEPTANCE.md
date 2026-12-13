@@ -161,7 +161,10 @@ This is the F1 run for issue #186 and the PR-02 evidence in
 [docs/PRIVATE_RELEASE_EVIDENCE.md](PRIVATE_RELEASE_EVIDENCE.md). It is the first recorded live
 OpenHands run whose producing Factory Floor commit is recorded and whose target pull request is
 still open. An owner-authored inspection comment from the repository owner on target PR #21 at
-commit `a9fe7733` makes PR-02 Verified; the run evidence itself was produced by the same worker.
+commit `a9fe7733`, retained as
+[pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json), makes PR-02 Verified;
+the retained owner-authored comment is the recorded named-human check, and the run evidence itself
+was produced by the same worker.
 
 - Factory Floor release candidate: `c1716e8872bd5f0f13a3af8f770b1e0e7e2f851b` (`main`). The
   server started from that checkout before this record changed any file.
@@ -250,9 +253,10 @@ commit `a9fe7733` makes PR-02 Verified; the run evidence itself was produced by 
 - Independent check: the repository owner `tcyber925-del` posted an owner-authored inspection
   comment on target PR #21 created 2026-12-13T20:28:57Z: "Inspected; acceptable as PR-02 evidence at
   target commit a9fe7733."
-  ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667)).
-  PR-02 is Verified by that named-human check; the run evidence above was produced by the same worker
-  and is not independent verification.
+  ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667)),
+  retained as [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json). The retained
+  owner-authored comment is the recorded named-human check; the run evidence above was produced by the
+  same worker and is not independent verification.
 - Run event sequence: `created`, `run.started`, "OpenHands conversation requested", "OpenHands
   conversation finished", three `artifact` rows, and `run.finished`
   ([run-events.json](evidence/live-186/run-events.json)).

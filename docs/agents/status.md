@@ -152,12 +152,14 @@ Create a real operator with `npm run operator:create` before a live run; see
 | 3 Outbound | Slack and GitHub comment senders; real forge pull requests | #128, #136 |
 | 4 OpenAI harness | Bounded tool loop (fourteen spec tools, 40 steps, 15 minutes, 10 minutes per command) and the `openai` harness | #137 |
 | 5 Remaining harnesses | `anthropic` Messages harness; `claude-code` and `codex` CLI harnesses; registry wiring | #139, #138, #140 |
-| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 (`docs/LIVE_MODE_ACCEPTANCE.md`; OpenHands harness runs recorded 2026-12-09 and 2026-12-13, PR-02 Verified by the owner-authored inspection comment on target PR #21; other harness and judge runs outstanding) |
+| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 (`docs/LIVE_MODE_ACCEPTANCE.md`; OpenHands harness runs recorded 2026-12-09 and 2026-12-13, PR-02 Verified by the owner-authored inspection comment on target PR #21, retained as `docs/evidence/live-186/pr21-owner-inspection.json`; other harness and judge runs outstanding) |
 
 The acceptance record is `docs/LIVE_MODE_ACCEPTANCE.md` (#135); it records the 2026-12-09 and
 2026-12-13 `openhands` runs. PR-02 is Verified in `docs/PRIVATE_RELEASE_EVIDENCE.md` by the
 owner-authored inspection comment on target PR #21 at commit `a9fe7733`
-([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667)).
+([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667)),
+retained as `docs/evidence/live-186/pr21-owner-inspection.json`; that retained comment is the recorded
+named-human check.
 `getHarness` returns the real
 implementation for a live id only when live mode is on and the stub otherwise; the worker checks
 the stub's availability first and fails the run as "Harness unavailable" (the stub's `run` also
@@ -172,8 +174,9 @@ Known limits:
   release-candidate run that produced `tcyber925-del/pm-pilot-todo` PR #21. PR-02 is Verified in
   `docs/PRIVATE_RELEASE_EVIDENCE.md` by the owner-authored inspection comment on target PR #21 at
   commit `a9fe7733`
-  ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667));
-  the run evidence itself was produced by the same worker. The other
+  ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667)),
+  retained as `docs/evidence/live-186/pr21-owner-inspection.json`; that retained comment is the
+  recorded named-human check, and the run evidence itself was produced by the same worker. The other
   four harnesses and the model-backed judge remain unrecorded; their paths are
   covered by unit tests against stubbed transports. #135 recorded one real `SENT` and one real
   `FAILED` outbox row through the GitHub comment sender.

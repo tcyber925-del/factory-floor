@@ -338,5 +338,6 @@ in-process and make no provider request. This is a separate OpenHands conversati
 record; it is the same fleet, not a third party. The external-verification run and artifact are
 produced by GitHub Actions, but the run records a blocked clone, not a passing re-run. PR-02 is
 Verified by the owner-authored inspection comment on target PR #21 at commit `a9fe7733`
-([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667));
-PR-04's named-human sign-off remains open.
+([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667)),
+retained as [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json); the retained
+comment is the recorded named-human check. PR-04's named-human sign-off remains open.

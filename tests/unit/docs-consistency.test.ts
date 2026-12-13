@@ -121,8 +121,23 @@ describe('private release evidence', () => {
   const independent = normalize(independentVerification);
   const status = normalize(statusDoc);
   const acceptance = normalize(liveModeAcceptance);
+  const ownerInspection = JSON.parse(
+    read('docs/evidence/live-186/pr21-owner-inspection.json'),
+  ) as {
+    comment_id: number;
+    html_url: string;
+    api_url: string;
+    author_login: string;
+    author_id: number;
+    author_type: string;
+    author_association: string;
+    created_at: string;
+    body: string;
+    fetched_at: string;
+    fetched_via: string;
+  };
 
-  it('finds a Verified PR-02 row and names the human reviewer', () => {
+  it('finds a Verified PR-02 row backed by the retained owner comment', () => {
     const pr02Row = matrix.match(
       /PR-02 End-to-end OpenHands run\s*\|\s*\*\*([^*]+)\*\*/,
     );
@@ -135,19 +150,34 @@ describe('private release evidence', () => {
     expect(matrix).not.toContain('PR-02 is the first Verified criterion');
     expect(matrix).not.toContain('PR-02 is the one explicit exception');
     expect(matrix).not.toContain('PR-02 exception');
-    expect(matrix).toContain('PR-02 is Verified');
     expect(matrix).toContain(
       'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
     );
     expect(matrix).toContain('Inspected; acceptable as PR-02 evidence at target commit a9fe7733.');
+    expect(matrix).toContain('pr21-owner-inspection.json');
+    expect(matrix).toContain('recorded named-human check');
     expect(matrix).not.toContain("coordinator's note");
     expect(matrix).not.toContain('no separate owner-authored comment on target PR #21 is retained');
     expect(matrix).toContain('## PR-02 evidence record');
     expect(matrix).toContain('| Reviewer | `tcyber925-del`');
-    expect(matrix).toContain('[PR #21]');
     expect(matrix).toContain('2026-12-09 TEST_OUTPUT artifact is explicitly not evidence');
     expect(matrix).toContain('2026-12-13 TEST_OUTPUT is the run');
     expect(matrix).toContain('commit `a9fe7733`');
+
+    expect(ownerInspection.comment_id).toBe(7679793667);
+    expect(ownerInspection.html_url).toBe(
+      'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
+    );
+    expect(ownerInspection.api_url).toBe(
+      'https://api.github.com/repos/tcyber925-del/pm-pilot-todo/issues/comments/7679793667',
+    );
+    expect(ownerInspection.author_login).toBe('tcyber925-del');
+    expect(ownerInspection.author_id).toBe(267390670);
+    expect(ownerInspection.author_type).toBe('User');
+    expect(ownerInspection.author_association).toBe('OWNER');
+    expect(ownerInspection.created_at).toBe('2026-12-13T20:28:57Z');
+    expect(ownerInspection.body).toContain('a9fe7733');
+    expect(ownerInspection.fetched_via).toBe('GitHub REST API');
   });
 
   it('removes the old no-criterion and PR-02-gap contradictions', () => {
@@ -194,11 +224,17 @@ describe('private release evidence', () => {
     expect(status).toContain(
       'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
     );
+    expect(status).toContain('docs/evidence/live-186/pr21-owner-inspection.json');
+    expect(status).toContain('recorded named-human check');
     expect(acceptance).toContain('makes PR-02 Verified');
     expect(acceptance).toContain('repository owner `tcyber925-del` posted an owner-authored inspection');
     expect(acceptance).toContain(
       'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
     );
+    expect(acceptance).toContain('pr21-owner-inspection.json');
+    expect(acceptance).toContain('recorded named-human check');
+    expect(independent).toContain('pr21-owner-inspection.json');
+    expect(independent).toContain('recorded named-human check');
   });
 
   it('records the 2026-12-13 run in the live-mode acceptance doc', () => {

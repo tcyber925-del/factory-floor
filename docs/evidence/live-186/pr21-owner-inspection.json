@@ -1,0 +1,15 @@
+{
+  "comment_id": 7679793667,
+  "html_url": "https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667",
+  "api_url": "https://api.github.com/repos/tcyber925-del/pm-pilot-todo/issues/comments/7679793667",
+  "repository": "tcyber925-del/pm-pilot-todo",
+  "pull_request": 21,
+  "author_login": "tcyber925-del",
+  "author_id": 267390670,
+  "author_type": "User",
+  "author_association": "OWNER",
+  "created_at": "2026-12-13T20:28:57Z",
+  "body": "Inspected; acceptable as PR-02 evidence at target commit a9fe7733.",
+  "fetched_at": "2026-12-13T20:48:25Z",
+  "fetched_via": "GitHub REST API"
+}
