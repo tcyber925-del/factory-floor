@@ -127,6 +127,11 @@ describe('external verification workflow', () => {
       '>> "$LOG_PATH"',
     );
     expect(runOf('Write the step summary')).toContain('$GITHUB_STEP_SUMMARY');
+    const summary = runOf('Write the step summary');
+    expect(summary).toContain('<pre>');
+    expect(summary).toContain('&lt;');
+    expect(summary).toContain('&gt;');
+    expect(summary).not.toContain('cat "$LOG_PATH" >> "$GITHUB_STEP_SUMMARY"');
   });
 
   it('retains the log and pip freeze as a 90-day artifact', () => {

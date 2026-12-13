@@ -148,7 +148,14 @@ jobs:
         run: |
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
           if [ -f "$LOG_PATH" ]; then
-            cat "$LOG_PATH" >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo '<details><summary>external-verification.log</summary>'
+              echo
+              echo '<pre>'
+              sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$LOG_PATH"
+              echo '</pre>'
+              echo '</details>'
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "external-verification.log was not written" >> "$GITHUB_STEP_SUMMARY"
           fi

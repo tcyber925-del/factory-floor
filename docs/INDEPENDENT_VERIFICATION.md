@@ -119,9 +119,10 @@ The target is trusted only as the user's pinned repository; the log is not tampe
 container or separate job with output staged outside the target's writable area would be stronger.
 This workflow does not do that: the target is private and cannot be cloned, so a container path
 could not be exercised end to end, and an untested container step would not improve the retained
-evidence. It writes the command, SHA, Python version, and test output to
-`external-verification.log` and the step summary, and uploads the log plus `pip freeze` as the
-`external-verification-log` artifact for 90 days.
+evidence. The step summary escapes the log before rendering it, so a target cannot inject links or
+HTML into the Actions UI; the artifact still contains the raw log. It writes the command, SHA,
+Python version, and test output to `external-verification.log` and the step summary, and uploads the
+log plus `pip freeze` as the `external-verification-log` artifact for 90 days.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
 permissions, pinned inputs, anonymous clone, one shared scrub list applied to the install and test
 steps, clone-failure and test-failure log closure, and artifact retention.
@@ -292,7 +293,7 @@ The separate-conversation re-run and the negative cases are recorded evidence on
   event rather than appearing successful;
 - the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec;
 - an external-verification workflow run is retained as
-  [run 49091466403](https://github.com/tcyber925-del/factory-floor/actions/runs/49091466403) with
+  [run 49093607534](https://github.com/tcyber925-del/factory-floor/actions/runs/49093607534) with
   the `external-verification-log` artifact, but it failed at the anonymous clone because the target
   repository is private, so it records the blocker rather than a passing re-run.
 
