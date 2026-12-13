@@ -163,7 +163,9 @@ describe('external verification workflow', () => {
     expect(fenceIndex).toBeGreaterThan(timeoutIndex);
   });
 
-  it('keeps the step timeouts inside the job budget', () => {
+  it('retains the log when a clone or test step fails and keeps the job budget', () => {
+    expect(stepOf('Write the step summary')?.if).toBe('${{ !cancelled() }}');
+    expect(stepOf('Upload the log and installed packages')?.if).toBe('${{ !cancelled() }}');
     const job = jobs.find((candidate) => candidate.name === 'Re-run pinned external commit');
     expect(job?.['timeout-minutes']).toBe(15);
     const stepTimeouts = [
@@ -173,11 +175,6 @@ describe('external verification workflow', () => {
     ];
     expect(stepTimeouts.every((value) => value > 0)).toBe(true);
     expect(stepTimeouts.reduce((sum, value) => sum + value, 0)).toBeLessThan(15);
-  });
-
-  it('retains the log when a clone or test step fails', () => {
-    expect(stepOf('Write the step summary')?.if).toBe('${{ !cancelled() }}');
-    expect(stepOf('Upload the log and installed packages')?.if).toBe('${{ !cancelled() }}');
   });
 
   it('writes the command, commit, Python version, and output to the log and summary', () => {
