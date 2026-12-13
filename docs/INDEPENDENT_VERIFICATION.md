@@ -6,18 +6,21 @@
 `issue/182-independent-verification`, conversation
 `091f833bae294772b56597f8b525b220`. This is the same OpenHands fleet as the producing agent, not a
 third party. It did not produce the 2026-12-09 OpenHands run. PR-03's technical claim is supported by
-this conversation's evidence, but it is not Verified: the evidence was not independently produced and
-retained, and no named human or third party has checked it. A named human sign-off is required for
-PR-04, whose criterion is human authority.
+this conversation's evidence, but it is not Verified: the retained artifact records a blocked clone,
+not a passing re-run, and no named human or third party has checked it. A named human sign-off is
+required for PR-04, whose criterion is human authority. Issue [#184](https://github.com/tcyber925-del/factory-floor/issues/184)
+added a manual external-verification workflow; its retained run failed at the anonymous clone because
+the target repository is private (section 3).
 
 **Scope of issue [#182](https://github.com/tcyber925-del/factory-floor/issues/182):** the acceptance
 is to record the verification attempt and its evidence, not to make PR-03 Verified. Closing #182 with
 PR-03 Partial is therefore not premature.
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
-branch was cut). The branch changes four documentation files (`AGENTS.md`, `README.md`,
+branch was cut). The pre-F4 branch changed four documentation files (`AGENTS.md`, `README.md`,
 `docs/INDEPENDENT_VERIFICATION.md`, and `docs/PRIVATE_RELEASE_EVIDENCE.md`) and no code, so the code
-exercised below is `22f3f61`.
+exercised below is `22f3f61`. This PR adds a workflow, its guard test, and documentation on
+`issue/184-external-verification-artifact`; it does not change product code.
 
 **Target repository:** `https://github.com/tcyber925-del/pm-pilot-todo`
 
@@ -96,7 +99,117 @@ reported `39 passed in 0.23s` exactly. The suite was re-run by a separate conver
 OpenHands fleet on the exact tested commit. This is an additional record, not third-party
 corroboration, and it does not close the PR-03 gap.
 
-## 3. Factory Floor negative verification case
+## 3. External CI artifact attempt (issue #184)
+
+Issue #184 asked for an independently produced, retained CI artifact: a manual GitHub Actions
+workflow that re-runs the recorded diff at the pinned commit and uploads the test log. The workflow
+is [`.github/workflows/external-verification.yml`](../.github/workflows/external-verification.yml).
+It is `workflow_dispatch` only, requests `contents: read`, and holds no repository secret. Its
+inputs default to the recorded target (`tcyber925-del/pm-pilot-todo`), commit
+(`b54457e1df52e0d5e0261aec2c6db3c1079cae9d`), expected ancestor
+(`f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a`), and test command (`python -m pytest -q`).
+
+The workflow clones `https://github.com/<repo>.git` anonymously into `$RUNNER_TEMP`, checks out the
+pinned SHA, requires `git merge-base --is-ancestor <sha> <expected_ancestor>`, and rejects a
+dispatch whose `repo`, `sha`, `expected_ancestor`, or `test_command` differs from the recorded
+values, so the inputs are a visible interface rather than a way to change the evidence. It installs
+the target plus pytest into an isolated venv and runs the test command with `GITHUB_TOKEN`,
+`ACTIONS_RUNTIME_TOKEN`, the OIDC request tokens, and the runner's `GITHUB_ENV`, `GITHUB_PATH`,
+`GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, and `GITHUB_STATE` file-command variables removed from the
+target's direct process. The scrub uses absolute `/usr/bin/env`, `/bin/sh`, `/usr/bin/tee`, and
+`/usr/bin/timeout`, so the target cannot hijack those lookups through the venv PATH. That scrub is
+defense-in-depth, not a sandbox: the target still shares the runner, can enumerate `$RUNNER_TEMP`, and
+can rewrite the log or poison the venv before `pip freeze`.
+The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
+container or separate job with output staged outside the target's writable area would be stronger.
+This workflow does not do that: the target is private and cannot be cloned, so a container path
+could not be exercised end to end, and an untested container step would not improve the retained
+evidence. The step summary escapes the copy of the log it renders, which prevents accidental markdown
+or HTML in that copy. It does not prevent a target from writing to the runner's file-command files
+directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
+artifact still contains the raw log. The step summary embeds at most the last 60 KB of the log at a
+UTF-8 character boundary and marks a truncated copy; the artifact keeps the full log. It writes the
+command, SHA, Python version, and test output to `external-verification.log` and the step summary,
+and uploads the log plus `pip freeze` as the `external-verification-log` artifact for 90 days. The
+clone, install, and test steps each have a step timeout and an inner `/usr/bin/timeout -k 10` that
+fires first, so a hung step is killed before the step timeout and the script can still close the log
+fence and write the exit status. Their step timeouts sum to 13 minutes inside the 15-minute job
+budget, leaving room for the summary and artifact upload.
+`tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
+permissions, all four pinned inputs and their validation before the clone, anonymous clone, both
+clone fences, `set +e` ordering before the clone and install timeouts, one shared scrub list applied
+to the install and test steps, clone/install/test timeouts and log closure, the job budget, the
+bounded step summary, and artifact retention.
+
+The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
+actually installed, so the run is auditable but not fully reproducible. The workflow pins Python
+3.12; the recorded re-run used 3.13.15, so a future passing run would not be an exact environment
+match. The log records the actual version, so the difference is auditable.
+
+The workflow was dispatched from the pull-request branch eleven times: at `5f8c45b` (run
+`49091466403`, the run the review questioned), at `56bd471` (run `49093607534`), at `0478e77` (run
+`49094569993`), at `39a1fc3` (run `49095585584`), at `7209322` (run `49096596899`), at `ee11b3c`
+(run `49098429519`), at `6e8afcd` (run `49099376194`), at `c42c6e4` (run `49100209440`), at
+`68bf453` (run `49103692874`), at `3e037bb` (run `49107744921`), and at `05d523e`, the last commit
+touching the workflow (run `49108875239`). The documented default-branch restriction did not block
+any dispatch in this repository. The commit after `05d523e` changes only the docs; PR #185's head CI
+run covers the final head. The run at `05d523e` is retained:
+
+| Item | Observed value |
+|---|---|
+| Run | [External verification run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) |
+| Event / branch / workflow commit | `workflow_dispatch` / `issue/184-external-verification-artifact` / `05d523ebdf19b61a37f666f95181070698c41c9d` |
+| Conclusion | `failure` at `Clone the target and verify the pinned SHA`; the install and test steps were skipped, and the summary and upload steps ran so the log was retained |
+| Artifact | `external-verification-log` (id `16674405808`, 561 bytes), created 2026-12-13T12:21:33Z, expires 2027-03-13T12:21:24Z (90 days) |
+
+The PR review questioned whether a `workflow_dispatch` run can exist when the workflow file is not
+on the default branch. The retained run is the direct record; a reviewer can confirm it through the
+run and artifact links above, or with the two API calls below. The transcript is a convenience, not
+the only evidence. The run's `event` and `head_branch` fields are server-assigned; the workflow file
+on the branch cannot set them. The API returns for the retained run `49108875239`:
+
+```console
+$ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49108875239 \
+  | jq '{event, head_branch, head_sha, status, conclusion}'
+{
+  "event": "workflow_dispatch",
+  "head_branch": "issue/184-external-verification-artifact",
+  "head_sha": "05d523ebdf19b61a37f666f95181070698c41c9d",
+  "status": "completed",
+  "conclusion": "failure"
+}
+$ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49108875239/artifacts \
+  | jq '.artifacts[] | {name, size_in_bytes, expires_at}'
+{
+  "name": "external-verification-log",
+  "size_in_bytes": 561,
+  "expires_at": "2027-03-13T12:21:24Z"
+}
+```
+
+The workflow file is absent from `b2ceebb`; the run's `event` and `head_branch` fields, plus the
+artifact, are the direct evidence that the dispatch and retention happened. The earlier run
+`49091466403` (at `5f8c45b`) returns the same event and branch fields.
+
+The retained log records the exact blocker and now closes the fenced block on the failure path:
+
+```console
+$ git clone https://github.com/tcyber925-del/pm-pilot-todo.git
++ GIT_TERMINAL_PROMPT=0
++ git clone --quiet https://github.com/tcyber925-del/pm-pilot-todo.git /home/runner/work/_temp/external-verification-target
+fatal: could not read Username for 'https://github.com': terminal prompts disabled
+clone or ancestry check failed with exit status 128
+```
+
+`tcyber925-del/pm-pilot-todo` is private: an unauthenticated
+`GET https://api.github.com/repos/tcyber925-del/pm-pilot-todo` returns `404`, and an anonymous clone
+cannot prompt for credentials on a runner. The workflow deliberately holds no target credential, so
+it cannot clone this target. The artifact is independently produced and retained, but it records a
+blocked run, not a passing re-run. It does not make PR-03 Verified.
+
+## 4. Factory Floor negative verification case
 
 The negative cases were run on the Factory Floor candidate `22f3f61`.
 
@@ -148,7 +261,7 @@ With a real app and Chromium present, the verifier reaches `SUCCEEDED` and produ
 `SCREENSHOT` artifact. A pass is therefore not unconditional: the BLOCKED cases above are not
 passing by accident.
 
-## 4. Full repository gate on the candidate
+## 5. Full repository gate on the candidate
 
 The gate was run in the working clone at `/workspace/project/factory-floor`; the commands below are
 self-contained from a fresh clone at the code SHA.
@@ -181,9 +294,16 @@ $ npx playwright test tests/e2e/gates.spec.ts --reporter=list
 
 `npm run build` runs `vite build && tsc --noEmit`. All five checks exited 0.
 
-The PR's final-head CI run is the CI record for this documentation branch; see the checks on
-[PR #183](https://github.com/tcyber925-del/factory-floor/pull/183). The product-code gate was run
-locally at `22f3f61`, and the branch changes only documentation, so the code result does not change.
+Issue #184 re-ran the gate on `issue/184-external-verification-artifact` at the PR #185 head with the
+workflow and its guard test added: `npm run typecheck` exit 0, `npm run lint` exit 0, `npm test`
+**1490 tests in 101 files** all passed, `npm run build` exit 0, and `npx playwright test
+tests/e2e/gates.spec.ts --reporter=list` **3 passed**. The added files are a workflow, its guard
+test, and documentation; no product code changed on this branch.
+
+The PR's final-head CI run is the CI record for this branch; see the checks on
+[PR #185](https://github.com/tcyber925-del/factory-floor/pull/185). The product-code gate was run
+locally at `22f3f61`, and this branch adds a workflow, its guard test, and documentation; no product
+code changed, so the code result does not change.
 
 ## Conclusion
 
@@ -195,18 +315,26 @@ The separate-conversation re-run and the negative cases are recorded evidence on
   is unavailable;
 - a run whose live harness is unavailable or lacks its credential ends `FAILED` with an error
   event rather than appearing successful;
-- the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec.
+- the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec;
+- an external-verification workflow run is retained as
+  [run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) with
+  the `external-verification-log` artifact, but it failed at the anonymous clone because the target
+  repository is private, so it records the blocker rather than a passing re-run.
 
-**Status: PR-03 remains Partial.** The missing piece is independently produced and retained evidence,
-or a named human or third-party check: no CI artifact or log of the re-run was produced and retained
-independently, and no named human or third party has checked it. A self-authored shell transcript, or
-a log the same conversation saves itself, is not sufficient. To move PR-03 to Verified, have the
-evidence independently produced and retained (for example, as a CI artifact or log), **or** checked
-by a named human or third party.
+**Status: PR-03 remains Partial.** Two independent pieces are still missing: a successful retained
+re-run of the target diff, and a named human or third-party check. The workflow and artifact now
+exist and are independently produced and retained, but the run failed because `pm-pilot-todo` is
+private and the workflow deliberately carries no target credential; a credential-free run cannot
+clone it. A self-authored shell transcript, or a log the same conversation saves itself, is not
+sufficient. To move PR-03 to Verified, make the target cloneable without this repository's tokens
+(for example, a public mirror at the same pinned SHA, which requires updating the workflow's recorded
+repo and SHA constants in a PR), **or** have a named human or third party check the recorded
+evidence.
 
 **Limitations:** no live-harness runtime verification was exercised, so this record does not claim
 that an `openhands` run's own verification stage ran on the release candidate; that remains PR-02's
 gap. The browser verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative
 cases are in-process and make no provider request. This is a separate OpenHands conversation's
-record; it is the same fleet, not a third party. The named-human sign-off requirement is scoped to
-PR-04, which remains open.
+record; it is the same fleet, not a third party. The external-verification run and artifact are
+produced by GitHub Actions, but the run records a blocked clone, not a passing re-run. The
+named-human sign-off requirement is scoped to PR-04, which remains open.

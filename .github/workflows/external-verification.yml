@@ -1,0 +1,220 @@
+name: External verification
+
+# Manual-only: re-runs a pinned external commit and retains the test log as an
+# artifact. It never runs on a pull request and holds no credential for the
+# target repository, so the clone is anonymous. The target's direct process does
+# not receive this repository's tokens; the scrub is defense-in-depth, not a sandbox.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Target repository (owner/name)
+        required: false
+        default: tcyber925-del/pm-pilot-todo
+        type: string
+      sha:
+        description: Pinned commit to check out and test
+        required: false
+        default: b54457e1df52e0d5e0261aec2c6db3c1079cae9d
+        type: string
+      expected_ancestor:
+        description: Commit the pinned SHA must be an ancestor of
+        required: false
+        default: f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a
+        type: string
+      test_command:
+        description: Test command to run inside the target checkout
+        required: false
+        default: python -m pytest -q
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  external-verification:
+    name: Re-run pinned external commit
+    runs-on: ubuntu-latest
+    # Step timeouts sum to 13 minutes inside this 15-minute budget, leaving room
+    # for setup, the summary, and the artifact upload. Each target step's inner
+    # timeout fires first and closes its log fence.
+    timeout-minutes: 15
+    env:
+      TARGET_REPO: ${{ inputs.repo }}
+      TARGET_SHA: ${{ inputs.sha }}
+      EXPECTED_ANCESTOR: ${{ inputs.expected_ancestor }}
+      TEST_COMMAND: ${{ inputs.test_command }}
+      # One shared list: the target's direct process does not receive these
+      # variables. This is defense-in-depth, not a sandbox; the target still
+      # shares the runner and can enumerate $RUNNER_TEMP.
+      SCRUB_ENV: >-
+        /usr/bin/env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN
+        -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL
+        -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # No token is configured for the target: the clone is anonymous, and the
+      # pinned SHA is accepted only when it is an ancestor of the expected head.
+      - name: Clone the target and verify the pinned SHA
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          # The dispatch inputs are visible, but they must match the recorded
+          # target; otherwise the run is not the recorded re-run. These mirror
+          # the input defaults above and the guard-test literals; the equality
+          # check below keeps the defaults and recorded values in sync.
+          RECORDED_REPO="tcyber925-del/pm-pilot-todo"
+          RECORDED_SHA="b54457e1df52e0d5e0261aec2c6db3c1079cae9d"
+          RECORDED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"
+          RECORDED_TEST_COMMAND="python -m pytest -q"
+          if [ "$TARGET_REPO" != "$RECORDED_REPO" ] ||
+             [ "$TARGET_SHA" != "$RECORDED_SHA" ] ||
+             [ "$EXPECTED_ANCESTOR" != "$RECORDED_ANCESTOR" ] ||
+             [ "$TEST_COMMAND" != "$RECORDED_TEST_COMMAND" ]; then
+            echo "the dispatch inputs must match the recorded target" >&2
+            exit 2
+          fi
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          TARGET_PATH="$RUNNER_TEMP/external-verification-target"
+          CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"
+          : > "$LOG_PATH"
+          {
+            echo "# External verification"
+            echo
+            echo "- Repository: \`https://github.com/${TARGET_REPO}\`"
+            echo "- Pinned commit: \`${TARGET_SHA}\`"
+            echo "- Expected ancestor: \`${EXPECTED_ANCESTOR}\`"
+            echo "- Test command: \`${TEST_COMMAND}\`"
+            echo "- Python: \`$(python3 --version 2>&1)\`"
+            echo
+            echo '## Clone and ancestry'
+            echo '```console'
+            echo "\$ git clone https://github.com/${TARGET_REPO}.git"
+          } >> "$LOG_PATH"
+
+          rm -rf "$TARGET_PATH"
+          export TARGET_REPO TARGET_SHA EXPECTED_ANCESTOR TARGET_PATH
+          cat > "$CLONE_SCRIPT" <<'SCRIPT'
+          set -ex
+          GIT_TERMINAL_PROMPT=0 git clone --quiet \
+            "https://github.com/${TARGET_REPO}.git" "$TARGET_PATH"
+          cd "$TARGET_PATH"
+          git checkout --quiet "$TARGET_SHA"
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git merge-base --is-ancestor "$TARGET_SHA" "$EXPECTED_ANCESTOR"
+          git rev-parse HEAD
+          SCRIPT
+          set +e
+          /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
+          clone_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$clone_status" -ne 0 ]; then
+            echo "clone or ancestry check failed with exit status ${clone_status}" | /usr/bin/tee -a "$LOG_PATH"
+            echo '```' >> "$LOG_PATH"
+            exit "$clone_status"
+          fi
+          echo '```' >> "$LOG_PATH"
+
+      - name: Install the target in an isolated venv
+        working-directory: ${{ runner.temp }}/external-verification-target
+        timeout-minutes: 5
+        run: |
+          set -uo pipefail
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          VENV_PATH="$RUNNER_TEMP/external-verification-venv"
+          INSTALL_LOG="$RUNNER_TEMP/external-verification-install.log"
+          INSTALL_SCRIPT="$RUNNER_TEMP/external-verification-install.sh"
+          export VENV_PATH SCRUB_ENV
+          cat > "$INSTALL_SCRIPT" <<'SCRIPT'
+          set -e
+          echo "\$ python3 -m venv \"\$VENV_PATH\""
+          $SCRUB_ENV python3 -m venv "$VENV_PATH"
+          echo "\$ pip install --upgrade pip"
+          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install --quiet --upgrade pip
+          echo "\$ pip install -e . pytest"
+          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip install -e . pytest
+          echo "\$ pip freeze"
+          $SCRUB_ENV "$VENV_PATH/bin/python" -m pip freeze > "$RUNNER_TEMP/pip-freeze.txt"
+          SCRIPT
+          set +e
+          /usr/bin/timeout -k 10 240 /bin/bash "$INSTALL_SCRIPT" > "$INSTALL_LOG" 2>&1
+          install_status=$?
+          set -e
+          {
+            echo
+            echo '## Environment'
+            echo '```console'
+            cat "$INSTALL_LOG"
+            if [ -f "$RUNNER_TEMP/pip-freeze.txt" ]; then
+              cat "$RUNNER_TEMP/pip-freeze.txt"
+            fi
+            echo '```'
+            echo "exit status: ${install_status}"
+          } >> "$LOG_PATH"
+          exit "$install_status"
+
+      # The target is untrusted input from the pinned repository, not a
+      # sandboxed process. Removing these variables is defense-in-depth: the
+      # target still shares the runner and can enumerate $RUNNER_TEMP, so the
+      # log is not tamper-evident. The target is trusted only as the user's
+      # pinned repository.
+      - name: Run the target test command without repository tokens
+        working-directory: ${{ runner.temp }}/external-verification-target
+        timeout-minutes: 4
+        run: |
+          set -uo pipefail
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          VENV_PATH="$RUNNER_TEMP/external-verification-venv"
+          {
+            echo
+            echo '## Test output'
+            echo '```console'
+            echo "\$ ${TEST_COMMAND}"
+          } >> "$LOG_PATH"
+          set +e
+          /usr/bin/timeout -k 10 180 $SCRUB_ENV PATH="$VENV_PATH/bin:$PATH" /bin/sh -c "$TEST_COMMAND" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
+          test_status=${PIPESTATUS[0]}
+          set -e
+          echo '```' >> "$LOG_PATH"
+          echo "exit status: ${test_status}" >> "$LOG_PATH"
+          exit "$test_status"
+
+      - name: Write the step summary
+        if: ${{ !cancelled() }}
+        run: |
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          SUMMARY_LIMIT=60000
+          if [ -f "$LOG_PATH" ]; then
+            {
+              echo '<details><summary>external-verification.log</summary>'
+              echo
+              echo '<pre>'
+              if [ "$(wc -c < "$LOG_PATH")" -gt "$SUMMARY_LIMIT" ]; then
+                echo "log truncated to the last ${SUMMARY_LIMIT} bytes; the full log is in the artifact"
+                tail -c "$SUMMARY_LIMIT" "$LOG_PATH" \
+                  | python3 -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "ignore"))' \
+                  | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+              else
+                sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$LOG_PATH"
+              fi
+              echo '</pre>'
+              echo '</details>'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "external-verification.log was not written" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the log and installed packages
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: external-verification-log
+          path: |
+            ${{ runner.temp }}/external-verification.log
+            ${{ runner.temp }}/pip-freeze.txt
+          retention-days: 90
+          if-no-files-found: warn

@@ -327,7 +327,7 @@ repositories and are recreated from `fixtures/repos` when missing.
 | [`docs/agents/status.md`](docs/agents/status.md) | Current status: what is built, phase history, live mode, known limits |
 | [`docs/FEATURE_MATRIX.md`](docs/FEATURE_MATRIX.md) | Feature-by-feature status and limitations, mapped to real paths |
 | [`docs/LIVE_MODE_ACCEPTANCE.md`](docs/LIVE_MODE_ACCEPTANCE.md) | Live mode acceptance: recorded outbound rows, not-exercised harness and judge claims, measured gates |
-| [`docs/INDEPENDENT_VERIFICATION.md`](docs/INDEPENDENT_VERIFICATION.md) | Separate-conversation PR-03 verification record: target diff re-run, negative cases, and gate results |
+| [`docs/INDEPENDENT_VERIFICATION.md`](docs/INDEPENDENT_VERIFICATION.md) | Separate-conversation PR-03 verification record: target diff re-run, negative cases, gate results, and the external-verification CI artifact attempt |
 | [`docs/agents/commands.md`](docs/agents/commands.md) | Setup, scripts, ports, env vars, SQLite reset, production smoke |
 | [`docs/OPERATOR_RUNBOOK.md`](docs/OPERATOR_RUNBOOK.md) | Operator runbook: start, stop, restart, upgrade, rollback, health, backup and restore |
 | [`docs/agents/typescript-and-conventions.md`](docs/agents/typescript-and-conventions.md) | Strict-mode flags, `uid` rules, timestamps, money, error shape, test DB |
@@ -353,7 +353,8 @@ Run the browser suites after `npm run setup:browsers` once: `npm run test:e2e`,
 CI runs typecheck, lint, unit/API tests, and build, plus end-to-end, accessibility, and responsive
 jobs and the Python SDK and fleet-skill suites. A regression in any of them turns the pull request
 red. `.github/workflows/opencode-review.yaml` posts advisory AI findings on pull requests; CI is
-the gate.
+the gate. `.github/workflows/external-verification.yml` is manual-only and re-runs a pinned external
+commit, retaining its log as an artifact; see `docs/INDEPENDENT_VERIFICATION.md`.
 
 ## License
 
