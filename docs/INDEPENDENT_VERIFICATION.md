@@ -146,9 +146,10 @@ match. The log records the actual version, so the difference is auditable.
 The workflow was dispatched from the pull-request branch nine times: at `5f8c45b` (run
 `49091466403`, the run the review questioned), at `56bd471` (run `49093607534`), at `0478e77` (run
 `49094569993`), at `39a1fc3` (run `49095585584`), at `7209322` (run `49096596899`), at `ee11b3c`
-(run `49098429519`), at `6e8afcd` (run `49099376194`), at `c42c6e4` (run `49100209440`), and at the
-workflow head `68bf453` (run `49103692874`). The documented default-branch restriction did not block
-any dispatch in this repository. The workflow-head run is retained:
+(run `49098429519`), at `6e8afcd` (run `49099376194`), at `c42c6e4` (run `49100209440`), and at
+`68bf453`, the last commit touching the workflow (run `49103692874`). The documented default-branch
+restriction did not block any dispatch in this repository. The branch head changes only the guard test
+and docs; PR #185's head CI run covers that head. The run at `68bf453` is retained:
 
 | Item | Observed value |
 |---|---|
@@ -289,11 +290,11 @@ $ npx playwright test tests/e2e/gates.spec.ts --reporter=list
 
 `npm run build` runs `vite build && tsc --noEmit`. All five checks exited 0.
 
-Issue #184 re-ran the gate on `issue/184-external-verification-artifact` with the workflow and its
-guard test added: `npm run typecheck` exit 0, `npm run lint` exit 0, `npm test` **1490 tests in 101
-files** all passed, `npm run build` exit 0, and `npx playwright test tests/e2e/gates.spec.ts
---reporter=list` **3 passed**. The added files are a workflow, its guard test, and documentation; no
-product code changed on this branch.
+Issue #184 re-ran the gate on `issue/184-external-verification-artifact` at the PR #185 head with the
+workflow and its guard test added: `npm run typecheck` exit 0, `npm run lint` exit 0, `npm test`
+**1490 tests in 101 files** all passed, `npm run build` exit 0, and `npx playwright test
+tests/e2e/gates.spec.ts --reporter=list` **3 passed**. The added files are a workflow, its guard
+test, and documentation; no product code changed on this branch.
 
 The PR's final-head CI run is the CI record for this branch; see the checks on
 [PR #185](https://github.com/tcyber925-del/factory-floor/pull/185). The product-code gate was run

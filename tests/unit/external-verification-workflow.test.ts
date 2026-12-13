@@ -94,6 +94,8 @@ describe('external verification workflow', () => {
     const timeoutIndex = clone.indexOf('/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT"');
     const fence = "echo '```' >> \"$LOG_PATH\"";
     expect(timeoutIndex).toBeGreaterThanOrEqual(0);
+    expect(clone.indexOf('set +e')).toBeGreaterThanOrEqual(0);
+    expect(clone.indexOf('set +e')).toBeLessThan(timeoutIndex);
     expect(clone.split(fence).length - 1).toBe(2);
     expect(clone.lastIndexOf(fence)).toBeGreaterThan(timeoutIndex);
     expect(clone).toContain('clone or ancestry check failed with exit status ${clone_status}');
@@ -161,6 +163,8 @@ describe('external verification workflow', () => {
     const timeoutIndex = install.indexOf('/usr/bin/timeout -k 10 240 /bin/bash "$INSTALL_SCRIPT"');
     const fenceIndex = install.indexOf("echo '```'");
     expect(timeoutIndex).toBeGreaterThanOrEqual(0);
+    expect(install.indexOf('set +e')).toBeGreaterThanOrEqual(0);
+    expect(install.indexOf('set +e')).toBeLessThan(timeoutIndex);
     expect(fenceIndex).toBeGreaterThan(timeoutIndex);
   });
 
