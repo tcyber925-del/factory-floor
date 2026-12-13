@@ -37,9 +37,9 @@ Read the file that matches your task. Do not guess at an invariant from a neighb
   6 and 7 have and have not built (including Phase 7's proof artifacts and known limits), and the
   resolved audit decision that had blocked Phase 5 Tasks 4–5. Also records live mode, the post-spec
   work, wave by wave.
-- **[docs/INDEPENDENT_VERIFICATION.md](docs/INDEPENDENT_VERIFICATION.md)** — the independent PR-03
-  verification record: the recorded target diff re-run, the demo verifier and unavailable-harness
-  negative cases, and the gate results.
+- **[docs/INDEPENDENT_VERIFICATION.md](docs/INDEPENDENT_VERIFICATION.md)** — the separate-conversation
+  PR-03 verification record: the recorded target diff re-run, the demo verifier and
+  unavailable-harness negative cases, and the gate results.
 - **[docs/superpowers/specs/2026-12-05-live-mode-design.md](docs/superpowers/specs/2026-12-05-live-mode-design.md)**
   — live mode: one `LIVE_MODE` switch gates the real harnesses, the model-backed judge, forge pull
   requests, and outbound sends. Off by default, with no fallback to demo; the provider variables it

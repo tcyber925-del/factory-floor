@@ -1,14 +1,17 @@
-# Independent verification — PR-03
+# PR-03 verification record (separate OpenHands conversation)
 
 **Date:** 2026-12-13
 
-**Worker identity:** a separate OpenHands AI agent working on branch
+**Worker identity:** a separate OpenHands conversation on branch
 `issue/182-independent-verification`, conversation
-`091f833bae294772b56597f8b525b220`. This is an independent worker, not the agent that produced the
-2026-12-09 OpenHands run. PR-03's technical claim is supported by this separate worker's evidence,
-but it is not Verified: no CI artifact or log of the re-run was retained, and no named human or third
-party has checked it. A named human sign-off is required for PR-04, whose criterion is human
-authority.
+`091f833bae294772b56597f8b525b220`. This is the same OpenHands fleet as the producing agent, not a
+third party. It did not produce the 2026-12-09 OpenHands run. PR-03's technical claim is supported by
+this conversation's evidence, but it is not Verified: the evidence was not independently produced and
+retained, and no named human or third party has checked it. A named human sign-off is required for
+PR-04, whose criterion is human authority.
+
+**Scope of issue #182:** the acceptance is to record the verification attempt and its evidence, not
+to make PR-03 Verified. Closing #182 with PR-03 Partial is therefore not premature.
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
 branch was cut). The branch changes four documentation files (`AGENTS.md`, `README.md`,
@@ -170,32 +173,32 @@ $ npx playwright test tests/e2e/gates.spec.ts --reporter=list
 
 `npm run build` runs `vite build && tsc --noEmit`. All five checks exited 0.
 
-CI run [49078632726](https://github.com/tcyber925-del/factory-floor/actions/runs/49078632726) passed
-on the earlier head `4e8157f`, and run
-[49080272490](https://github.com/tcyber925-del/factory-floor/actions/runs/49080272490) passed on
-`2870bcb`. Both heads are documentation-only relative to the code SHA `22f3f61`; the local gate above
-was run at `22f3f61`. The final head of this record is also documentation-only, so the code result
-does not change.
+The PR's final-head CI run is the CI record for this documentation branch; see the checks on
+[PR #183](https://github.com/tcyber925-del/factory-floor/pull/183). The product-code gate was run
+locally at `22f3f61`, and the branch changes only documentation, so the code result does not change.
 
 ## Conclusion
 
-The independent re-run and the negative cases are recorded evidence on the tested versions:
+The separate-conversation re-run and the negative cases are recorded evidence on the tested versions:
 
-- the recorded target diff's suite was independently re-run at `b54457e1` and reproduced
-  `39 passed in 0.23s` (repeat: `39 passed in 0.20s`);
+- the recorded target diff's suite was re-run by a separate OpenHands conversation at `b54457e1` and
+  reproduced `39 passed in 0.23s` (repeat: `39 passed in 0.20s`);
 - the demo verifier returns `BLOCKED`, never a pass, when the start command or a real browser drive
   is unavailable;
 - a run whose live harness is unavailable or lacks its credential ends `FAILED` with an error
   event rather than appearing successful;
 - the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec.
 
-**Status: PR-03 remains Partial.** The missing piece is retained independent evidence: no CI artifact
-or log of the re-run was kept, and no named human or third party has checked it. A self-authored
-transcript is not enough for Verified under the matrix vocabulary. To move PR-03 to Verified, retain
-the re-run's log or artifact and add a named human or third-party check.
+**Status: PR-03 remains Partial.** The missing piece is independently produced and retained evidence,
+or a named human or third-party check: no CI artifact or log of the re-run was produced and retained
+independently, and no named human or third party has checked it. A self-authored shell transcript, or
+a log the same conversation saves itself, is not sufficient. To move PR-03 to Verified, have the
+evidence independently produced and retained (for example, as a CI artifact or log), **or** checked
+by a named human or third party.
 
 **Limitations:** no live-harness runtime verification was exercised, so this record does not claim
 that an `openhands` run's own verification stage ran on the release candidate; that remains PR-02's
-gap. The browser verifier is a demo-harness stage and default agents exclude `VERIFY`. The worker
-negative cases are in-process and make no provider request. This is an independent AI worker's
-record; the named-human sign-off requirement is scoped to PR-04, which remains open.
+gap. The browser verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative
+cases are in-process and make no provider request. This is a separate OpenHands conversation's
+record; it is the same fleet, not a third party. The named-human sign-off requirement is scoped to
+PR-04, which remains open.
