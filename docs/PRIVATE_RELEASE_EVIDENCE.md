@@ -1,9 +1,10 @@
 # Private Release Readiness — Evidence Matrix
 
 **Status:** F0 baseline reconciled; pre-F4 evidence added; external CI artifact attempted but blocked
-by the private target; no criterion Verified; provisional, not a release verdict
+by the private target; PR-02 Verified by the 2026-12-13 release-candidate run; other criteria remain
+Partial or Unverified; provisional, not a release verdict
 
-**Date prepared:** 2026-12-10 (updated 2026-12-13 for issue #184)
+**Date prepared:** 2026-12-10 (updated 2026-12-13 for issues #184 and #186)
 
 **F0 issue:** [#156](https://github.com/tcyber925-del/factory-floor/issues/156)
 
@@ -49,6 +50,10 @@ F0 step 1: record the default branch, current HEAD, and the latest CI run for th
 The F0 branch adds documentation only. Application code, host state, network configuration, and
 secrets were not modified.
 
+The F1 release candidate is `c1716e8872bd5f0f13a3af8f770b1e0e7e2f851b` (2026-12-13). PR-02's live
+run was produced from that SHA; the run record and retained evidence are in
+`docs/LIVE_MODE_ACCEPTANCE.md` and `docs/evidence/live-186/`.
+
 ## Document reconciliation
 
 F0 step 2: reconcile the front-door and design documents against current code and tests.
@@ -80,7 +85,7 @@ is pre-F4 evidence and does not complete F4.
 | Criterion | Status | Inspectable evidence | What remains unproven |
 |---|---|---|---|
 | PR-01 Capability truth | **Partial** | `README.md`; `docs/FEATURE_MATRIX.md`; `docs/agents/status.md`; `docs/LIVE_MODE_ACCEPTANCE.md`; `docs/superpowers/specs/2026-12-05-live-mode-design.md`; `tests/unit/feature-matrix.test.ts`; `tests/unit/docs-consistency.test.ts`; `tests/unit/live-mode-acceptance.test.ts` | No independent reviewer has signed off, and no host observation supports the capability claims. The F4 README audit wording gap is closed: the sentence now states the primary rule and the narrow derived-projection carve-out and links `docs/agents/domain-invariants.md`. |
-| PR-02 End-to-end OpenHands run | **Partial** | `docs/LIVE_MODE_ACCEPTANCE.md` “OpenHands live run (2026-12-09)”; run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff`; conversation `2e325652498f4c02b51df4285b7fa259`; target commit [`b54457e1`](https://github.com/tcyber925-del/pm-pilot-todo/commit/b54457e1df52e0d5e0261aec2c6db3c1079cae9d) (an ancestor of the merged head `f2ddf4cc`); [PR #16](https://github.com/tcyber925-del/pm-pilot-todo/pull/16) | The run did not execute on `eae5535`; the producing Factory Floor SHA is unrecorded. The recorded PR was merged after the observation. Verification was self-reported by the producing conversation. No second run on the release candidate. |
+| PR-02 End-to-end OpenHands run | **Verified** | `docs/LIVE_MODE_ACCEPTANCE.md` "OpenHands release-candidate run (2026-12-13, F1 PR-02)"; Factory Floor `c1716e8`; target base `0d409f3`; run `1f64430a-20d8-47f5-bd4e-eb3e314246e7`; conversation `52a95a30c02d4ef783f415437f5618eb`; target commit [`a9fe7733`](https://github.com/tcyber925-del/pm-pilot-todo/commit/a9fe7733c88e2d0599950f9110845f6a2ea2a2ed); [PR #21](https://github.com/tcyber925-del/pm-pilot-todo/pull/21), `OPEN`, non-draft, unmerged; artifacts `art_01M9QTK9QC91EM4RRG9X4DZW8Z` (DIFF), `art_01M9QTK9QFQX2JEM2AM9N157R8` (TEST_OUTPUT), `art_01M9QTK9QGJW1FBDK73NS7HK2Z` (LOG); committed evidence `docs/evidence/live-186/` (diff, harness test output, independent `57 passed`, run events, audit rows, PR metadata); secret scan clean | None. The 2026-12-09 run remains historical, and the target PR is intentionally left open as evidence. |
 | PR-03 Independent verification | **Partial** | [docs/INDEPENDENT_VERIFICATION.md](INDEPENDENT_VERIFICATION.md); `.github/workflows/external-verification.yml`; [External verification run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) with the `external-verification-log` artifact (90-day retention) | The retained CI artifact records a blocked run, not a passing re-run: the target `tcyber925-del/pm-pilot-todo` is private, so the workflow's anonymous, credential-free clone fails (`could not read Username`). No successful retained re-run and no named human or third-party check exist, so the row cannot be Verified under the matrix vocabulary. No live-harness runtime verification is claimed; that is PR-02's gap. |
 | PR-04 Human authority | **Partial** | `src/core/rbac.ts` `canMerge`/`canApproveSpec`/`assertHumanActor`; [docs/HUMAN_AUTHORITY_MATRIX.md](HUMAN_AUTHORITY_MATRIX.md) (each exercised human-gate call site, its guard, minimum role, and test, with the limits of the inventory and snapshot tests); `tests/api/human-authority-matrix.test.ts` (agent key, live-mode synthetic identity, unauthenticated, and real-human cases for each exercised route); `tests/unit/rbac.test.ts` “never allows agents to merge or approve specs”; `tests/api/gates.test.ts` “rejects an agent key approving a spec, and mutates nothing”, “rejects an agent key merging a pull request, and mutates nothing”, “rejects an agent key answering a gate question”, “rejects an agent key cancelling a work item”; `tests/e2e/gates.spec.ts` unauthenticated merge/approve `401` | A named human reviewer has not signed off; because PR-04 is the human-authority criterion, the row cannot be Verified without that sign-off. The route-level alternate paths are now enumerated in the matrix; only the external review remains. |
 | PR-05 Isolation and untrusted input | **Partial** | `src/core/harness/live/tools.ts` (40-step/15-minute loop, 10-minute command cap, environment allowlist, `bwrap` fail-closed); `tests/unit/live-tools.test.ts` (path traversal, absolute paths outside the workspace, `.git` internals, symlink escapes, poisoned `.git`, rewritten worktree `commondir`, sibling-secret read, command timeout, abort, `ALLOW_AGENT_COMMANDS`, bwrap argv, fail-closed without bwrap); `tests/unit/git-workspace.test.ts` | `bwrap` is not installed in the F0 environment, so no command actually ran inside the sandbox; the suite uses a fake `bwrap` binary and the test-only `none` seam. No hostile-repository end-to-end run on the target host. The limit is documented: without `bwrap`, `run_command` fails closed rather than running unsandboxed. |
@@ -207,7 +212,7 @@ F0 step 7: prioritized gaps, each mapped to a criterion and a phase or a Founder
 | G-04 | No host-level evidence that `bwrap` is installed and actually contains commands; the F0 environment lacks it | High | PR-05 | `tests/unit/live-tools.test.ts` fake-bwrap and fail-closed tests; `which bwrap` absent | F2/F3 |
 | G-05 | No upgrade, rollback, restart, or service-supervision exercise; runbook drafted, no host exercise | High | PR-10 | [docs/OPERATOR_RUNBOOK.md](OPERATOR_RUNBOOK.md) (host-agnostic draft); no host run or service-supervision observation | F3 |
 | G-06 | Closed in F2: `/api/health` now reads the worker and scheduler state (`stopped`, `stopping`, `idle`, `running`) instead of hardcoding `'idle'`; its top-level `status` and `503` derive from the database and both loop states, it also exposes `schedulerLastTickAt`, and both loops reset to `stopped` when stopped | — | PR-10 | `src/core/orchestrator/worker.ts`; `src/core/scheduler.ts`; `src/server/routes/health.ts`; `tests/unit/worker.test.ts`; `tests/unit/scheduler.test.ts`; `tests/api/health.test.ts` | None |
-| G-07 | The 2026-12-09 OpenHands run does not record the producing Factory Floor SHA and did not run on the release candidate | Medium | PR-02 | `docs/LIVE_MODE_ACCEPTANCE.md` | F1 re-run on the release candidate |
+| G-07 | Closed in F1 (issue #186): the 2026-12-13 run records Factory Floor `c1716e8`, target base `0d409f3`, run `1f64430a-20d8-47f5-bd4e-eb3e314246e7`, conversation `52a95a30c02d4ef783f415437f5618eb`, and [PR #21](https://github.com/tcyber925-del/pm-pilot-todo/pull/21), open and unmerged | — | PR-02 | `docs/LIVE_MODE_ACCEPTANCE.md`; `docs/evidence/live-186/` | None |
 | G-08 | Only `openhands` has a recorded live run; the other four harnesses and the model-backed judge are not exercised | Medium | PR-01/PR-02 | `docs/LIVE_MODE_ACCEPTANCE.md` “Recorded runs per live harness” and “Judge” | F1 if they are in release scope; otherwise Founder decision to exclude |
 | G-09 | Closed in F0: the live acceptance record's PR #16 state was annotated with the 2026-12-10 merge at head `f2ddf4cc`; no open action remains | — | PR-01 | `docs/LIVE_MODE_ACCEPTANCE.md`; GitHub API for `tcyber925-del/pm-pilot-todo` PR #16 | None |
 | G-10 | Closed in F4: the README audit sentence now states the primary rule and the narrow derived-projection carve-out, links [docs/agents/domain-invariants.md](agents/domain-invariants.md), and is guarded by `tests/unit/docs-consistency.test.ts`; PR-01 stays Partial | — | PR-01 | `README.md`; `docs/agents/domain-invariants.md`; `tests/unit/docs-consistency.test.ts` | None |
@@ -223,7 +228,7 @@ F0 step 8: assess the five gates named by the issue.
 | Intake | Webhook raw-byte auth, provider normalizers, deduplication, and retention are covered by `tests/unit/webhook-auth.test.ts`, `tests/unit/webhook-delivery.test.ts`, `tests/unit/intake.test.ts`, and `tests/api/webhook-endpoints.test.ts`; provider adapters are simulated | Moderate: strong local coverage, but no real provider delivery |
 | Isolation | Path traversal, symlinks, `.git` poisoning, worktree escapes, environment allowlist, timeout, abort, and bwrap fail-closed are covered by `tests/unit/live-tools.test.ts`; `bwrap` was absent, so no real sandbox execution | Moderate: strong unit evidence, no host exercise |
 | Tools and context | Fourteen tools, 40-step/15-minute loop, 10-minute command cap, redaction, and artifact limits are covered by `tests/unit/live-tools.test.ts`, `tests/unit/live-redaction.test.ts`, and `tests/unit/worker.test.ts` | Moderate to strong: bounded and tested, but no live provider run |
-| Verification | The browser verifier is demo-only and `VERIFY` is not a default agent; a separate OpenHands conversation re-ran the recorded diff (`39 passed`) and exercised the `BLOCKED` and unavailable-harness negative cases on `22f3f61` ([record](INDEPENDENT_VERIFICATION.md)); same fleet, not a third party; a manual external-verification workflow retained a run and artifact, but the run failed at the anonymous clone because the target is private; no successful retained re-run and no named human or third-party check; no live-harness runtime verification | **Weakest**: the code tests and the re-run are direct, but the re-run was not reviewed by a third party, the retained CI artifact records a blocked clone, and the live path remains unexercised |
+| Verification | The browser verifier is demo-only and `VERIFY` is not a default agent; a separate OpenHands conversation re-ran the recorded diff (`39 passed`) and exercised the `BLOCKED` and unavailable-harness negative cases on `22f3f61` ([record](INDEPENDENT_VERIFICATION.md)); same fleet, not a third party; a manual external-verification workflow retained a run and artifact, but the run failed at the anonymous clone because the target is private; no successful retained re-run and no named human or third-party check; the `openhands` harness has a live runtime run on the release candidate, but the other four do not | **Weakest**: the code tests and the re-run are direct, but the re-run was not reviewed by a third party, the retained CI artifact records a blocked clone, and only one harness has a live runtime run |
 | Merge and review | Agent merge/approve rejection is enforced in `src/core/rbac.ts` and tested at unit, API, and E2E level with state-mutation assertions | Strongest |
 
 **Weakest gate: verification.** The repository can prove that the demo verifier refuses to report a
@@ -232,10 +237,11 @@ conversation also reproduced the recorded diff's `39 passed`, but it is the same
 party. Issue #184 added a manual external-verification workflow and retained its run and artifact,
 but the run failed at the anonymous clone because the target is private, so the retained artifact
 records the blocker rather than a passing re-run. No successful retained re-run and no named human or
-third party check exist. PR-03 therefore stays Partial. The
-live-provider path (intake, isolation, tools) also remains unexercised on a release host: intake has
-no real provider delivery, isolation has no host `bwrap` run, and the tools have no live provider
-run. PR-03 does not claim live-harness runtime verification; that stays with PR-02.
+third party check exist. PR-03 therefore stays Partial. PR-02 now has a live OpenHands run on the
+release candidate with retained diff, test output, run events, and audit rows
+(`docs/evidence/live-186/`). That evidence does not make PR-03 independent, and it does not
+exercise a real provider intake delivery, a host `bwrap` sandbox, or the other four harnesses.
+PR-03 does not claim live-harness runtime verification; that stays with PR-02.
 
 **Release blockers named by the spec:** PR-04 (human authority), PR-06 (secret handling), and PR-08
 (private network boundary). PR-04 is Partial until a named human reviewer signs off; its
@@ -255,7 +261,9 @@ spec's hard-blocker list names PR-04, PR-06, and PR-08.
 
 ## Assumptions
 
-- `main` at `eae5535` is the baseline for F0. A later commit needs a new baseline record.
+- `main` at `eae5535` is the baseline for F0. A later commit needs a new baseline record. The F1
+  release candidate for PR-02 is `c1716e8872bd5f0f13a3af8f770b1e0e7e2f851b`; its run is recorded in
+  `docs/LIVE_MODE_ACCEPTANCE.md` and `docs/evidence/live-186/`.
 - A missing observation is Unverified or Not exercised, never an inferred pass.
 - No implementation issue is authorized by F0 alone.
 - Host inspection and mutation require a separate, explicit Founder authorization.
@@ -277,7 +285,11 @@ spec's hard-blocker list names PR-04, PR-06, and PR-08.
   external-verification attempt), `.github/workflows/external-verification.yml`,
   `tests/unit/external-verification-workflow.test.ts`, `docs/HUMAN_AUTHORITY_MATRIX.md`, `README.md`,
   `tests/unit/docs-consistency.test.ts` (F4 wording correction), and a dated reconciliation note in
-  `docs/LIVE_MODE_ACCEPTANCE.md`. No application code, host, network, secret, or production
-  configuration was changed; the workflow holds no target credential.
+  `docs/LIVE_MODE_ACCEPTANCE.md`. The issue #186 update adds the PR-02 row, closes G-07, and records
+  the 2026-12-13 run in `docs/LIVE_MODE_ACCEPTANCE.md` with evidence under
+  `docs/evidence/live-186/`. No Factory Floor application code, host, network, secret, or production
+  configuration was changed; the run used `c1716e8` unmodified, and the workflow holds no target
+  credential.
 - **Not checked:** Candidate-host resources and exposure, backup/restore, `bwrap` and Chromium on a
-  host, real provider delivery, and a fresh live run on `eae5535`.
+  host, real provider delivery, and a fresh live run on `eae5535`. The 2026-12-13 run covers
+  `c1716e8` for PR-02 only.

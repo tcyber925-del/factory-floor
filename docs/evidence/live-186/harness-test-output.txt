@@ -1,0 +1,8 @@
+$ cd /workspace/project/pm-pilot-todo && .venv/bin/python -m pytest -q tests/test_cli.py::test_list_json_empty_store 2>&1 | tail -3 && git status --short && grep -nE "venv|\.openhands" .gitignore
+.                                                                        [100%]
+1 passed in 0.01s
+ M src/pm_pilot_todo/cli.py
+ M tests/test_cli.py
+?? .openhands/
+51:venv/
+54:.venv/

@@ -1,0 +1,18 @@
+{
+  "number": 21,
+  "title": "Add list --json empty-store test",
+  "state": "open",
+  "draft": false,
+  "merged": false,
+  "mergeable": true,
+  "mergeable_state": "clean",
+  "html_url": "https://github.com/tcyber925-del/pm-pilot-todo/pull/21",
+  "created_at": "2026-12-13T13:48:25Z",
+  "commits": 1,
+  "changed_files": 2,
+  "additions": 17,
+  "deletions": 0,
+  "head_sha": "a9fe7733c88e2d0599950f9110845f6a2ea2a2ed",
+  "base_sha": "0d409f3894b29cabab9ba09e6758748f79b20d13",
+  "base_ref": "main"
+}

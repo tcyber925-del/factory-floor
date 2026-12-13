@@ -5,8 +5,9 @@
 > result below was run for this record; nothing is inferred from a design document or a unit
 > test that uses a stubbed transport. The OpenHands probe row and the fifth live harness were
 > added on 2026-12-09. The OpenHands live run was recorded on 2026-12-09 against
-> `tcyber925-del/pm-pilot-todo`; see "OpenHands live run (2026-12-09)". The rest is the
-> 2026-12-08 record.
+> `tcyber925-del/pm-pilot-todo`; see "OpenHands live run (2026-12-09)". The F1 release-candidate
+> run was recorded on 2026-12-13 on `main` at `c1716e8872bd5f0f13a3af8f770b1e0e7e2f851b`; see
+> "OpenHands release-candidate run (2026-12-13, F1 PR-02)". The rest is the 2026-12-08 record.
 
 This record is the Wave 6 acceptance record for live mode (#117, #135). It states what was
 actually exercised, what was not, and why. A claim is only marked **recorded** when this run
@@ -21,7 +22,7 @@ prove the GitHub outbound path and the gates.
 
 | Claim | Status | Evidence |
 |---|---|---|
-| One recorded run per live harness, with artifact ids and the commit it ran against | **Partially recorded** | `openhands` produced a live IMPLEMENT run against `tcyber925-del/pm-pilot-todo`: conversation `2e325652498f4c02b51df4285b7fa259`, commit `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`, and a non-draft pull request that was open on 2026-12-09. The other four harnesses produced no run. See "Recorded runs per live harness" and "OpenHands live run (2026-12-09)". |
+| One recorded run per live harness, with artifact ids and the commit it ran against | **Partially recorded** | `openhands` produced a live IMPLEMENT run against `tcyber925-del/pm-pilot-todo`: conversation `2e325652498f4c02b51df4285b7fa259`, commit `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`, and a non-draft pull request that was open on 2026-12-09. A second `openhands` run on 2026-12-13 ran on Factory Floor `c1716e8` and produced pull request #21. The other four harnesses produced no run. See "Recorded runs per live harness", "OpenHands live run (2026-12-09)", and "OpenHands release-candidate run (2026-12-13, F1 PR-02)". |
 | One judge result produced by a model, with the scorer and run ids | **Not exercised** | `OPENAI_API_KEY` is unset, so the live judge never left the deterministic path. No scorer id, run id, or result id is claimed. See "Judge". |
 | One `SENT` and one `FAILED` outbox row, with the redacted error | **Recorded** | GitHub comment sender: `obx_01M9BA7VC9QJY085BZYWMGY7BC` (`SENT`) and `obx_01M9BA7W7BFJC2J04RPRRJG89T` (`FAILED`, `GitHub rejected the comment with status 404: Not Found`). See "Outbound". |
 | Every gate command's result stated as measured | **Recorded** | `typecheck`, `lint`, `test`, `build`, and `test:e2e` were run on this branch. See "Gates". |
@@ -87,9 +88,9 @@ and no harness or judge run was attempted against it.
 
 ## Recorded runs per live harness
 
-The `openhands` harness produced a recorded run on 2026-12-09; the other four harnesses produced
-no run. The "Commit it ran against" column stays `none` for those four on purpose; filling it
-would invent a result.
+The `openhands` harness produced recorded runs on 2026-12-09 and 2026-12-13; the other four
+harnesses produced no run. The "Commit it ran against" column stays `none` for those four on
+purpose; filling it would invent a result.
 
 | Harness | Status | Reason measured | Artifact ids | Commit it ran against |
 |---|---|---|---|---|
@@ -97,7 +98,7 @@ would invent a result.
 | `anthropic` | **Not exercised** | `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` are unset; the probe returns unavailable. | none | none |
 | `claude-code` | **Not exercised** | The `claude` binary is not on `PATH`; the probe returns the install remediation. | none | none |
 | `codex` | **Not exercised** | The `codex` binary is not on `PATH`; the probe returns the install remediation. | none | none |
-| `openhands` | **Recorded** (2026-12-09) | Live IMPLEMENT run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff` on `tcyber925-del/pm-pilot-todo`; conversation `2e325652498f4c02b51df4285b7fa259`; the conversation ran `python -m pytest -q` and reported `39 passed in 0.23s`. | `art_01M9DZW7A94XWQNE2WRWPYC0HJ` (DIFF), `art_01M9DZW7ABR6FX6E4EC9Y1T0P4` (TEST_OUTPUT; not evidence), `art_01M9DZW7AEYNB10KCF809NTHBZ` (LOG) | `b54457e1df52e0d5e0261aec2c6db3c1079cae9d` |
+| `openhands` | **Recorded** (2026-12-09, 2026-12-13) | Live IMPLEMENT run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff` on 2026-12-09; live IMPLEMENT run `1f64430a-20d8-47f5-bd4e-eb3e314246e7` on 2026-12-13. Both target `tcyber925-del/pm-pilot-todo`. | 2026-12-09: `art_01M9DZW7A94XWQNE2WRWPYC0HJ` (DIFF), `art_01M9DZW7ABR6FX6E4EC9Y1T0P4` (TEST_OUTPUT; not evidence), `art_01M9DZW7AEYNB10KCF809NTHBZ` (LOG). 2026-12-13: `art_01M9QTK9QC91EM4RRG9X4DZW8Z` (DIFF), `art_01M9QTK9QFQX2JEM2AM9N157R8` (TEST_OUTPUT), `art_01M9QTK9QGJW1FBDK73NS7HK2Z` (LOG). | `b54457e1df52e0d5e0261aec2c6db3c1079cae9d` (2026-12-09), `a9fe7733c88e2d0599950f9110845f6a2ea2a2ed` (2026-12-13) |
 
 ### OpenHands live run (2026-12-09)
 
@@ -154,13 +155,111 @@ stubbed transports, which passed in the gate: `tests/unit/live-openai.test.ts`,
 `tests/unit/live-openhands.test.ts`, and `tests/unit/live-tools.test.ts`. Those tests prove the
 code paths; they are not a recorded live run and are not counted as one here.
 
+### OpenHands release-candidate run (2026-12-13, F1 PR-02)
+
+This is the F1 run for issue #186 and the PR-02 evidence in
+[docs/PRIVATE_RELEASE_EVIDENCE.md](PRIVATE_RELEASE_EVIDENCE.md). It is the first recorded live
+OpenHands run whose producing Factory Floor commit is recorded and whose target pull request is
+still open.
+
+- Factory Floor release candidate: `c1716e8872bd5f0f13a3af8f770b1e0e7e2f851b` (`main`). The
+  server started from that checkout before this record changed any file.
+- Runtime: `LIVE_MODE=true`, `DEMO_MODE=false`, `HOST=127.0.0.1`, `PORT=3100`, a file database
+  under `data/live-186/`, and one real operator (`is_synthetic=0`). The instance bound only to
+  loopback.
+- Target repository: `tcyber925-del/pm-pilot-todo`, base branch `main`, base SHA
+  `0d409f3894b29cabab9ba09e6758748f79b20d13`.
+- Intake: work item `c6686517-9b3d-4766-9da8-ca7d6336a16b`, source `MANUAL`, created through
+  the product's work-item route. The route queued the TRIAGE run.
+- Task prompt: "In tcyber925-del/pm-pilot-todo, add one focused unit test to the target's
+  `test_cli.py` for the `list --json` command on an empty store, following the existing test
+  style. The test must assert that the JSON output is `{"tasks": []}`. Do not change production
+  behavior. Run `.venv/bin/python -m pytest -q` and report the exact result. Create the worker
+  branch, commit the change, push it, and open a non-draft pull request against main. Do not
+  merge the pull request and do not push to main."
+- TRIAGE: run `8bec15b3-aba5-4954-8468-fde523384b00`, harness `demo`, `SUCCEEDED`. The factory
+  setting `specApproval` was `never`, so the foreman routed straight to IMPLEMENT and the product
+  recorded spec review `srev_01M9QTG3N0HCK7SH7N9T8AEWNM` as `APPROVED` with the reason "Spec
+  skipped by foreman decision".
+- IMPLEMENT: run `1f64430a-20d8-47f5-bd4e-eb3e314246e7`, harness `openhands`, `SUCCEEDED`,
+  2026-12-13T13:46:54.728Z to 13:48:40.200Z, commit
+  `a9fe7733c88e2d0599950f9110845f6a2ea2a2ed`.
+- Conversation: `52a95a30c02d4ef783f415437f5618eb`; sandbox: `3nryPNRcCuQWZJ8NBhSHDk`.
+- Branch: `factory/c6686517-add-a-list-json-empty-store-unit-test`.
+- REVIEW: run `da515b28-38b6-4be0-90d9-c247b2ba8069`, harness `demo`, `SUCCEEDED`. The work item
+  then moved to `WAITING_ON_HUMAN` at checkpoint `PR_REVIEW`, and attention item
+  `att_01M9QTKBH7R6M8CDJ6KV6Z8F7G` was created. That is the human review gate; no human merged
+  the pull request.
+- Pull request: #21, `OPEN`, `isDraft: false`, `merged: false`, `mergeable: true`, head
+  `a9fe7733c88e2d0599950f9110845f6a2ea2a2ed`, base
+  `0d409f3894b29cabab9ba09e6758748f79b20d13`
+  ([pull/21](https://github.com/tcyber925-del/pm-pilot-todo/pull/21)).
+- Local PR row: `pr_01M9QTK9RFVJW5Y2RC1CWKPR6Q`, status `OPEN`, checks
+  `[{"name":"forge","status":"success","summary":"adopted #21"}]`.
+- Artifacts: DIFF `art_01M9QTK9QC91EM4RRG9X4DZW8Z` (sha256
+  `80abbeb4972617db63503a5b9ec2f4f01e6c3f3c7be7acfab9d5b468401f9440`), TEST_OUTPUT
+  `art_01M9QTK9QFQX2JEM2AM9N157R8` (sha256
+  `ed6b78bded09a3110a895108e1fa367637a260a2bb541f0ec24520ca8bc0e008`), LOG
+  `art_01M9QTK9QGJW1FBDK73NS7HK2Z` (sha256
+  `f8ec1cc5569d000769fb98f24ab1486f8241da54a340e12eed508db99362f858`), and the orchestrator's
+  second DIFF `art_01M9QTK9RDMZ0C37N149KHXAGV`. The committed copies are
+  [implement-diff.patch](evidence/live-186/implement-diff.patch),
+  [harness-test-output.txt](evidence/live-186/harness-test-output.txt),
+  [run-events.json](evidence/live-186/run-events.json),
+  [audit-rows.json](evidence/live-186/audit-rows.json),
+  [artifacts.json](evidence/live-186/artifacts.json), and
+  [pr.json](evidence/live-186/pr.json).
+- Verification: the harness TEST_OUTPUT artifact records `1 passed in 0.01s` for the new
+  `test_list_json_empty_store`. An independent full-suite run at the pull-request head recorded
+  `57 passed in 0.32s`
+  ([independent-pytest.txt](evidence/live-186/independent-pytest.txt)).
+- Run event sequence: `created`, `run.started`, "OpenHands conversation requested", "OpenHands
+  conversation finished", three `artifact` rows, and `run.finished`
+  ([run-events.json](evidence/live-186/run-events.json)).
+- Audit rows: `work_item.created`, `run.created`/`run.claimed`/`run.started`/`run.finished` for
+  TRIAGE, IMPLEMENT, and REVIEW; `spec_review.created` and `spec_review.resolved`;
+  `work_item.transitioned` from TRIAGE to IMPLEMENT and from IMPLEMENT to REVIEW;
+  `pull_request.opened` and `pull_request.forge_opened`; and `attention.created` for `PR_REVIEW`
+  ([audit-rows.json](evidence/live-186/audit-rows.json)).
+- Target defect and minimal fix: the target's `cli.py` at base `0d409f3` ended
+  `stats_parser.add_argument(` without closing the call, so the target suite could not import
+  (`SyntaxError: '(' was never closed`). The run completed that parser call with the `--json`
+  flag and added the missing `return 0` at the end of the stats handler, which the existing
+  stats tests already expect. The pull request changes 17 lines across two files: that minimal
+  repair and the new test. No other production behavior changed.
+- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1490 tests
+  in 101 files), `npm run build`, and `CI=1 npm run test:e2e` (41 tests) all passed.
+- Secret check: no value of `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
+  `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, `FACTORY_SECRET_KEY`, or the
+  operator password appears in the database text columns, run events, artifacts, the server log,
+  or the committed evidence files; a scan for common provider token shapes also returned none.
+- Commands used (secret values redacted):
+
+```bash
+export LIVE_MODE=true DEMO_MODE=false HOST=127.0.0.1 PORT=3100 \
+  DATABASE_URL=file:./data/live-186/factory.db \
+  SESSION_SECRET=<redacted> FACTORY_SECRET_KEY=<redacted> \
+  OPENHANDS_API_KEY=<redacted> GITHUB_TOKEN=<redacted>
+npm run operator:create -- --email live-186@example.com --name "Live Operator 186" --role ADMIN --team live186
+npm start
+# login, create the factory and its GitHub repository row, add the openhands IMPLEMENT agent,
+# set specApproval=never, then create the work item through POST /api/app/factories/:uid/work-items
+curl -s -X POST "$BASE/api/app/factories/$FACTORY_UID/work-items" -H "Cookie: $SESSION" \
+  -H 'content-type: application/json' --data @work-item.json
+# poll GET /api/app/runs/:uid and GET /api/app/work-items/:uid
+curl -s "$BASE/api/app/runs/1f64430a-20d8-47f5-bd4e-eb3e314246e7" -H "Cookie: $SESSION"
+```
+
+The instance is not a production host and was stopped after the run. The target pull request is
+left open as the evidence; this record does not merge it.
+
 The `openhands` harness delegates the whole task to one OpenHands Cloud app conversation
 (`src/core/harness/live/openhands.ts`), polls the start task and the conversation under the shared
 15-minute cap, then reads the diff, commit, test output, and pull request from the conversation's
-sandbox. The recorded run adds the conversation id, the commit SHA, and the non-draft pull
+sandbox. Each recorded run adds the conversation id, the commit SHA, and the non-draft pull
 request URL to this table.
 
-The `openhands` run now provides those rows: a terminal `runs` row with the harness id, a non-null
+Both `openhands` runs provide those rows: a terminal `runs` row with the harness id, a non-null
 `commit_sha`, and the `DIFF`, `TEST_OUTPUT`, and `LOG` rows in `artifacts` (the worker persists
 them through `createArtifact`, `src/core/artifacts.ts`). The other four harnesses would add the
 same rows once their credentials or CLIs exist.
