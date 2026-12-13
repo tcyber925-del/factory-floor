@@ -8,6 +8,7 @@ function read(path: string): string {
 const readme = read('README.md');
 const handoff = read('HANDOFF.md');
 const releaseMatrix = read('docs/PRIVATE_RELEASE_EVIDENCE.md');
+const independentVerification = read('docs/INDEPENDENT_VERIFICATION.md');
 
 /**
  * Totals the README must not duplicate from docs/FEATURE_MATRIX.md or status.md.
@@ -113,16 +114,43 @@ describe('HANDOFF', () => {
 });
 
 describe('private release evidence', () => {
-  it('does not claim PR-02 Verified while saying no criterion is Verified', () => {
-    const matrix = normalize(releaseMatrix);
-    const pr02Verified =
-      /PR-02 End-to-end OpenHands run\s*\|\s*\*\*Verified\*\*/.test(matrix) ||
-      /PR-02 Verified/.test(matrix);
-    if (!pr02Verified) return;
+  const matrix = normalize(releaseMatrix);
+  const independent = normalize(independentVerification);
 
-    expect(matrix).not.toContain('No criterion was Verified at F0 or is Verified now');
-    expect(matrix).not.toMatch(/no criterion Verified/i);
-    expect(matrix).toContain('No criterion was Verified at F0');
+  it('finds a Verified PR-02 row and states the PR-02 exception', () => {
+    const pr02Row = matrix.match(
+      /PR-02 End-to-end OpenHands run\s*\|\s*\*\*(Verified|Partial)\*\*/,
+    );
+    expect(pr02Row, 'PR-02 row must exist').not.toBeNull();
+    expect(pr02Row?.[1], 'PR-02 must be Verified').toBe('Verified');
+    expect(matrix).toContain('No criterion was Verified at F0.');
     expect(matrix).toContain('PR-02 is the first Verified criterion');
+    expect(matrix).toContain('PR-02 is the one explicit exception');
+    expect(matrix).toContain('externally inspectable target pull request #21');
+    expect(matrix).toContain('commit `a9fe7733`');
+    expect(matrix).toContain('This exception does not apply to PR-03');
+  });
+
+  it('removes the old no-criterion and PR-02-gap contradictions', () => {
+    for (const doc of [matrix, independent]) {
+      expect(doc).not.toContain('No criterion was Verified at F0 or is Verified now');
+      expect(doc).not.toMatch(/no criterion[^.]*is Verified now/i);
+      expect(doc).not.toMatch(/PR-02['’]s gap/i);
+      expect(doc).not.toContain(
+        "No live-harness runtime verification is claimed; that is PR-02's gap.",
+      );
+      expect(doc).not.toContain("Live-harness runtime evidence remains PR-02's gap.");
+      expect(doc).not.toContain('live-harness runtime evidence stays with PR-02');
+      expect(doc).not.toContain(
+        'PR-03 does not claim live-harness runtime verification; that stays with PR-02.',
+      );
+      expect(doc).not.toMatch(/no live-harness runtime verification was exercised/i);
+    }
+    expect(matrix).toContain(
+      '`openhands` live runtime is now recorded under PR-02; the other four harnesses and the judge remain unproven.',
+    );
+    expect(independent).toContain(
+      '`openhands` live runtime is now recorded under PR-02; the other four harnesses and the judge remain unproven.',
+    );
   });
 });

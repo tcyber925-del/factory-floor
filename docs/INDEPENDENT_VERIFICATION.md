@@ -331,10 +331,10 @@ sufficient. To move PR-03 to Verified, make the target cloneable without this re
 repo and SHA constants in a PR), **or** have a named human or third party check the recorded
 evidence.
 
-**Limitations:** no live-harness runtime verification was exercised, so this record does not claim
-that an `openhands` run's own verification stage ran on the release candidate; that remains PR-02's
-gap. The browser verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative
-cases are in-process and make no provider request. This is a separate OpenHands conversation's
+**Limitations:** this PR-03 record did not exercise live-harness runtime. `openhands` live runtime is
+now recorded under PR-02; the other four harnesses and the judge remain unproven. The browser
+verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative cases are
+in-process and make no provider request. This is a separate OpenHands conversation's
 record; it is the same fleet, not a third party. The external-verification run and artifact are
 produced by GitHub Actions, but the run records a blocked clone, not a passing re-run. The
 named-human sign-off requirement is scoped to PR-04, which remains open.

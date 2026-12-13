@@ -2,6 +2,7 @@ Repository: https://github.com/tcyber925-del/pm-pilot-todo
 Base SHA: 0d409f3894b29cabab9ba09e6758748f79b20d13
 File: src/pm_pilot_todo/cli.py
 Working directory: /tmp/pm-pilot-todo-base-186
+Origin: Post-run reproduction prepared during review; not a Factory Floor run artifact.
 Excerpt (line numbers from the base file):
 
     88	    rm_parser.add_argument("id", type=int, help="Task ID")
@@ -17,6 +18,9 @@ Excerpt (line numbers from the base file):
     98	    clear_parser.add_argument(
     99	        "--yes",
    100	        action="store_true",
+
+    [... lines 101-167 omitted ...]
+
    168	        "total": len(tasks),
    169	    }
    170	    if args.json:

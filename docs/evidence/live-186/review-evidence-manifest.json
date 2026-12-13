@@ -1,0 +1,20 @@
+{
+  "repository": "tcyber925-del/pm-pilot-todo",
+  "base_sha": "0d409f3894b29cabab9ba09e6758748f79b20d13",
+  "observed_at": "2026-12-13T15:08:25Z",
+  "note": "Post-run review evidence. These files are reproductions prepared during review, not Factory Floor run artifacts.",
+  "files": [
+    {
+      "path": "target-base-cli-excerpt.txt",
+      "sha256": "20e735c68297dac9de7c0dac2c0f29f3ce45ba3e2a07ddfa26d81bcc2c6ddc53",
+      "bytes": 1605,
+      "origin": "post-run reproduction, not a Factory Floor run artifact"
+    },
+    {
+      "path": "target-base-syntax-error.txt",
+      "sha256": "ecde02b45c2c7ece9e4c71ff87c22207f64ba61738d75aa3fc2993890d9d12f7",
+      "bytes": 738,
+      "origin": "post-run reproduction, not a Factory Floor run artifact"
+    }
+  ]
+}

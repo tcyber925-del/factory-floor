@@ -210,8 +210,9 @@ still open.
   [artifacts.json](evidence/live-186/artifacts.json),
   [pr.json](evidence/live-186/pr.json),
   [target-pr-checks.json](evidence/live-186/target-pr-checks.json),
-  [target-base-cli-excerpt.txt](evidence/live-186/target-base-cli-excerpt.txt), and
-  [target-base-syntax-error.txt](evidence/live-186/target-base-syntax-error.txt).
+  [target-base-cli-excerpt.txt](evidence/live-186/target-base-cli-excerpt.txt),
+  [target-base-syntax-error.txt](evidence/live-186/target-base-syntax-error.txt), and
+  [review-evidence-manifest.json](evidence/live-186/review-evidence-manifest.json).
 - Verification: the harness TEST_OUTPUT artifact records `1 passed in 0.01s` for the new
   `test_list_json_empty_store`. A separate local full-suite run at the pull-request head, made by
   the same worker after the Factory Floor run, recorded `57 passed in 0.35s`
@@ -233,13 +234,14 @@ still open.
   ([audit-rows.json](evidence/live-186/audit-rows.json)).
 - Target defect and parser repair: the committed
   [target-base-cli-excerpt.txt](evidence/live-186/target-base-cli-excerpt.txt) and
-  [target-base-syntax-error.txt](evidence/live-186/target-base-syntax-error.txt) reproduce the base
-  `cli.py` failure at `0d409f3` (`SyntaxError: '(' was never closed`); that reproduction was made
-  after the run, not captured by it. The diff contains the new test plus a parser repair (the
-  `--json` flag and the missing `return 0`). The run's own pre-change log is not committed, so the
-  claim that the diff contains no other production change is supported by the diff, not by a
-  run-captured before/after.
-- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1491 tests
+  [target-base-syntax-error.txt](evidence/live-186/target-base-syntax-error.txt) are post-run
+  reproductions, not Factory Floor run artifacts; they reproduce the base `cli.py` failure at
+  `0d409f3` (`SyntaxError: '(' was never closed`). Their SHA-256 and byte sizes are in
+  [review-evidence-manifest.json](evidence/live-186/review-evidence-manifest.json). The diff
+  contains the new test plus a parser repair (the `--json` flag and the missing `return 0`). The
+  run's own pre-change log is not committed, so the claim that the diff contains no other production
+  change is supported by the diff, not by a run-captured before/after.
+- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1492 tests
   in 101 files), `npm run build`, and `CI=1 npm run test:e2e` (41 tests) all passed.
 - Secret check: no value of `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
   `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, `FACTORY_SECRET_KEY`, or the
