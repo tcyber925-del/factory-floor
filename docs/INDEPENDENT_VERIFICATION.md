@@ -146,45 +146,46 @@ actually installed, so the run is auditable but not fully reproducible. The work
 3.12; the recorded re-run used 3.13.15, so a future passing run would not be an exact environment
 match. The log records the actual version, so the difference is auditable.
 
-The workflow was dispatched from the pull-request branch nine times: at `5f8c45b` (run
+The workflow was dispatched from the pull-request branch ten times: at `5f8c45b` (run
 `49091466403`, the run the review questioned), at `56bd471` (run `49093607534`), at `0478e77` (run
 `49094569993`), at `39a1fc3` (run `49095585584`), at `7209322` (run `49096596899`), at `ee11b3c`
-(run `49098429519`), at `6e8afcd` (run `49099376194`), at `c42c6e4` (run `49100209440`), and at
-`68bf453`, the last commit touching the workflow (run `49103692874`). The documented default-branch
-restriction did not block any dispatch in this repository. The branch head changes only the guard test
-and docs; PR #185's head CI run covers that head. The run at `68bf453` is retained:
+(run `49098429519`), at `6e8afcd` (run `49099376194`), at `c42c6e4` (run `49100209440`), at
+`68bf453` (run `49103692874`), and at `3e037bb`, the last commit touching the workflow (run
+`49107744921`). The documented default-branch restriction did not block any dispatch in this
+repository. The branch head changes only the guard test and docs; PR #185's head CI run covers that
+head. The run at `3e037bb` is retained:
 
 | Item | Observed value |
 |---|---|
-| Run | [External verification run 49103692874](https://github.com/tcyber925-del/factory-floor/actions/runs/49103692874) |
-| Event / branch / workflow commit | `workflow_dispatch` / `issue/184-external-verification-artifact` / `68bf453143e545f12bf2b55d48de021b44b011cc` |
+| Run | [External verification run 49107744921](https://github.com/tcyber925-del/factory-floor/actions/runs/49107744921) |
+| Event / branch / workflow commit | `workflow_dispatch` / `issue/184-external-verification-artifact` / `3e037bb7449927aa4ad622329505faca34c06f8f` |
 | Conclusion | `failure` at `Clone the target and verify the pinned SHA`; the install and test steps were skipped, and the summary and upload steps ran so the log was retained |
-| Artifact | `external-verification-log` (id `16671801782`, 561 bytes), created 2026-12-13T11:25:52Z, expires 2027-03-13T11:25:46Z (90 days) |
+| Artifact | `external-verification-log` (id `16673851196`, 561 bytes), created 2026-12-13T12:09:36Z, expires 2027-03-13T12:09:32Z (90 days) |
 
 The PR review questioned whether a `workflow_dispatch` run can exist when the workflow file is not
 on the default branch. The retained run is the direct record; a reviewer can confirm it through the
 run and artifact links above, or with the two API calls below. The transcript is a convenience, not
 the only evidence. The run's `event` and `head_branch` fields are server-assigned; the workflow file
-on the branch cannot set them. The API returns for the retained run `49103692874`:
+on the branch cannot set them. The API returns for the retained run `49107744921`:
 
 ```console
 $ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49103692874 \
+    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49107744921 \
   | jq '{event, head_branch, head_sha, status, conclusion}'
 {
   "event": "workflow_dispatch",
   "head_branch": "issue/184-external-verification-artifact",
-  "head_sha": "68bf453143e545f12bf2b55d48de021b44b011cc",
+  "head_sha": "3e037bb7449927aa4ad622329505faca34c06f8f",
   "status": "completed",
   "conclusion": "failure"
 }
 $ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49103692874/artifacts \
+    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49107744921/artifacts \
   | jq '.artifacts[] | {name, size_in_bytes, expires_at}'
 {
   "name": "external-verification-log",
   "size_in_bytes": 561,
-  "expires_at": "2027-03-13T11:25:46Z"
+  "expires_at": "2027-03-13T12:09:32Z"
 }
 ```
 
@@ -316,7 +317,7 @@ The separate-conversation re-run and the negative cases are recorded evidence on
   event rather than appearing successful;
 - the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec;
 - an external-verification workflow run is retained as
-  [run 49103692874](https://github.com/tcyber925-del/factory-floor/actions/runs/49103692874) with
+  [run 49107744921](https://github.com/tcyber925-del/factory-floor/actions/runs/49107744921) with
   the `external-verification-log` artifact, but it failed at the anonymous clone because the target
   repository is private, so it records the blocker rather than a passing re-run.
 
