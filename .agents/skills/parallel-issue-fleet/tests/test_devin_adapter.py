@@ -238,6 +238,8 @@ def test_unconfirmed_close_keeps_the_branch_reserved(devin, capsys):
     assert code == 9
     code, _ = call(devin, capsys, "update", "--session", "devin-a", "--status", "running")
     assert code == 0
+    code, _ = call(devin, capsys, "close", "--session", "devin-a", "--confirmed")
+    assert code == 0 and devin.live_workers(devin.load_ledger()) == []
 
 
 def test_close_never_touches_sessions_outside_the_ledger(devin, capsys):

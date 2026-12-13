@@ -528,7 +528,7 @@ def cmd_followup(args) -> None:
 def cmd_close(args) -> None:
     ledger = load_ledger()
     worker = worker_by_session(ledger, args.session)
-    if worker["state"] not in TERMINAL and not args.force:
+    if worker["state"] not in TERMINAL and not (args.force or args.confirmed):
         die(
             f"session {worker['session_id']} is {worker['state']}; "
             "close only finished, failed, or suspended workers, or pass --force",
