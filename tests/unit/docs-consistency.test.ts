@@ -136,7 +136,12 @@ describe('private release evidence', () => {
     expect(matrix).not.toContain('PR-02 is the one explicit exception');
     expect(matrix).not.toContain('PR-02 exception');
     expect(matrix).toContain('PR-02 is Verified');
-    expect(matrix).toContain('reviewer `tcyber925-del` inspected target PR #21');
+    expect(matrix).toContain(
+      'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
+    );
+    expect(matrix).toContain('Inspected; acceptable as PR-02 evidence at target commit a9fe7733.');
+    expect(matrix).not.toContain("coordinator's note");
+    expect(matrix).not.toContain('no separate owner-authored comment on target PR #21 is retained');
     expect(matrix).toContain('## PR-02 evidence record');
     expect(matrix).toContain('| Reviewer | `tcyber925-del`');
     expect(matrix).toContain('[PR #21]');
@@ -186,8 +191,14 @@ describe('private release evidence', () => {
     expect(status).not.toContain('pending independent inspection');
     expect(status).not.toContain('under its explicit exception');
     expect(status).toContain('other four harnesses and the model-backed judge remain unrecorded');
+    expect(status).toContain(
+      'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
+    );
     expect(acceptance).toContain('makes PR-02 Verified');
-    expect(acceptance).toContain('repository owner `tcyber925-del` inspected');
+    expect(acceptance).toContain('repository owner `tcyber925-del` posted an owner-authored inspection');
+    expect(acceptance).toContain(
+      'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
+    );
   });
 
   it('records the 2026-12-13 run in the live-mode acceptance doc', () => {
