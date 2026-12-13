@@ -13,7 +13,8 @@ Actor: OpenHands agent (same worker that opened the Factory Floor PR)
 Host: runtime-gxqogjwcqpbwyfxn-64fbf4f44d-bmj89
 Observed at: 2026-12-13T15:08:25Z
 Origin: Post-run reproduction prepared during review; not a Factory Floor run artifact.
-Command: nl -ba src/pm_pilot_todo/cli.py | sed -n '88,100p'
+Command (first excerpt): nl -ba src/pm_pilot_todo/cli.py | sed -n '88,100p'
+Command (second excerpt): nl -ba src/pm_pilot_todo/cli.py | sed -n '168,182p'
 Excerpt (line numbers from the base file):
 
     88	    rm_parser.add_argument("id", type=int, help="Task ID")

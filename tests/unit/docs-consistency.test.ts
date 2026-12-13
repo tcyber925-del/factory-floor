@@ -138,6 +138,8 @@ describe('private release evidence', () => {
     expect(matrix).toContain('A named human or third-party inspection of target PR #21');
     expect(matrix).toContain('The release-candidate run is now recorded');
     expect(matrix).toContain('independent verification is still missing');
+    expect(matrix).toContain('2026-12-09 TEST_OUTPUT artifact is explicitly not evidence');
+    expect(matrix).toContain('2026-12-13 TEST_OUTPUT is the run');
     expect(matrix).toContain('commit `a9fe7733`');
   });
 
@@ -193,6 +195,9 @@ describe('private release evidence', () => {
     expect(acceptance).toContain('review-tests.txt');
     expect(acceptance).toContain('No test command configured.');
     expect(acceptance).toContain('demo review harness reported no findings');
+    expect(acceptance).toContain('REVIEW label is a workflow stage, not verification');
+    expect(acceptance).toContain('An audit-only view still sees the operator user as the actor');
+    expect(acceptance).toContain('2026-12-13 primary:');
     expect(acceptance).toContain('run_01M9QTG3NDRMEAJAJQMM6SXF4W');
     expect(acceptance).not.toContain('The 2026-12-09 OpenHands run did open a pull request');
     expect(acceptance).not.toContain('The `openhands` row is recorded (2026-12-09);');
@@ -219,9 +224,10 @@ describe('private release evidence', () => {
     }[];
     const implement = runs.find((run) => run.stage === 'IMPLEMENT');
     const review = runs.find((run) => run.stage === 'REVIEW');
-    expect(implement?.id).toBe('run_01M9QTG3NDRMEAJAJQMM6SXF4W');
-    expect(implement?.uid).toBe('1f64430a-20d8-47f5-bd4e-eb3e314246e7');
-    expect(review?.id).toBe('run_01M9QTKAWSTWDE2DMRWPM58J8V');
+    if (!implement || !review) throw new Error('runs.json must contain IMPLEMENT and REVIEW');
+    expect(implement.id).toBe('run_01M9QTG3NDRMEAJAJQMM6SXF4W');
+    expect(implement.uid).toBe('1f64430a-20d8-47f5-bd4e-eb3e314246e7');
+    expect(review.id).toBe('run_01M9QTKAWSTWDE2DMRWPM58J8V');
 
     const audit = JSON.parse(read(`${dir}/audit-rows.json`)) as {
       action: string;
@@ -231,8 +237,8 @@ describe('private release evidence', () => {
     const auditRows = (action: string) => audit.filter((row) => row.action === action);
     for (const run of runs) {
       const created = auditRows('run.created').find((row) => row.subject_id === run.id);
-      expect(created, `run.created for ${run.id}`).toBeTruthy();
-      expect(JSON.parse(created!.detail)).toMatchObject({
+      if (!created) throw new Error(`run.created missing for ${run.id}`);
+      expect(JSON.parse(created.detail)).toMatchObject({
         uid: run.uid,
         stage: run.stage,
       });
@@ -241,7 +247,7 @@ describe('private release evidence', () => {
     const events = JSON.parse(read(`${dir}/run-events.json`)) as { runId: string }[];
     expect(events.length).toBeGreaterThan(0);
     for (const event of events) {
-      expect(event.runId).toBe(implement!.id);
+      expect(event.runId).toBe(implement.id);
     }
 
     const implementArtifacts = JSON.parse(
@@ -257,16 +263,16 @@ describe('private release evidence', () => {
       read(`${dir}/review-artifacts.json`),
     ) as ReviewArtifact[];
     const artifactGroups: { runId: string; artifacts: { id: string }[] }[] = [
-      { runId: implement!.id, artifacts: implementArtifacts },
-      { runId: review!.id, artifacts: reviewArtifacts },
+      { runId: implement.id, artifacts: implementArtifacts },
+      { runId: review.id, artifacts: reviewArtifacts },
     ];
     for (const group of artifactGroups) {
       for (const artifact of group.artifacts) {
         const row = auditRows('artifact.created').find(
           (candidate) => candidate.subject_id === artifact.id,
         );
-        expect(row, `artifact.created for ${artifact.id}`).toBeTruthy();
-        expect(JSON.parse(row!.detail).runId).toBe(group.runId);
+        if (!row) throw new Error(`artifact.created missing for ${artifact.id}`);
+        expect(JSON.parse(row.detail).runId).toBe(group.runId);
       }
     }
 
@@ -277,7 +283,7 @@ describe('private release evidence', () => {
     };
     for (const artifact of reviewArtifacts) {
       const file = reviewFiles[artifact.name];
-      expect(file, `committed file for ${artifact.name}`).toBeTruthy();
+      if (!file) throw new Error(`no committed file for ${artifact.name}`);
       const bytes = readFileSync(`${dir}/${file}`);
       expect(bytes.length, `${artifact.name} byte length`).toBe(artifact.content_length);
       expect(createHash('sha256').update(bytes).digest('hex')).toBe(artifact.sha256);

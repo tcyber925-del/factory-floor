@@ -98,7 +98,7 @@ purpose; filling it would invent a result.
 | `anthropic` | **Not exercised** | `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` are unset; the probe returns unavailable. | none | none |
 | `claude-code` | **Not exercised** | The `claude` binary is not on `PATH`; the probe returns the install remediation. | none | none |
 | `codex` | **Not exercised** | The `codex` binary is not on `PATH`; the probe returns the install remediation. | none | none |
-| `openhands` | **Recorded** (2026-12-09, 2026-12-13) | Live IMPLEMENT run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff` on 2026-12-09; live IMPLEMENT run `1f64430a-20d8-47f5-bd4e-eb3e314246e7` on 2026-12-13. Both target `tcyber925-del/pm-pilot-todo`. | 2026-12-09: `art_01M9DZW7A94XWQNE2WRWPYC0HJ` (DIFF), `art_01M9DZW7ABR6FX6E4EC9Y1T0P4` (TEST_OUTPUT; not evidence), `art_01M9DZW7AEYNB10KCF809NTHBZ` (LOG). 2026-12-13: `art_01M9QTK9QC91EM4RRG9X4DZW8Z` (DIFF), `art_01M9QTK9QFQX2JEM2AM9N157R8` (TEST_OUTPUT), `art_01M9QTK9QGJW1FBDK73NS7HK2Z` (LOG). | `b54457e1df52e0d5e0261aec2c6db3c1079cae9d` (2026-12-09), `a9fe7733c88e2d0599950f9110845f6a2ea2a2ed` (2026-12-13) |
+| `openhands` | **Recorded** (2026-12-09, 2026-12-13) | Live IMPLEMENT run `b60acd4e-26ab-45da-b4bd-ffec6f3893ff` on 2026-12-09; live IMPLEMENT run `1f64430a-20d8-47f5-bd4e-eb3e314246e7` on 2026-12-13. Both target `tcyber925-del/pm-pilot-todo`. | 2026-12-09: `art_01M9DZW7A94XWQNE2WRWPYC0HJ` (DIFF), `art_01M9DZW7ABR6FX6E4EC9Y1T0P4` (TEST_OUTPUT; not evidence), `art_01M9DZW7AEYNB10KCF809NTHBZ` (LOG). 2026-12-13 primary: `art_01M9QTK9QC91EM4RRG9X4DZW8Z` (DIFF), `art_01M9QTK9QFQX2JEM2AM9N157R8` (TEST_OUTPUT), `art_01M9QTK9QGJW1FBDK73NS7HK2Z` (LOG); a fourth DIFF `art_01M9QTK9RDMZ0C37N149KHXAGV` duplicates the primary diff. | `b54457e1df52e0d5e0261aec2c6db3c1079cae9d` (2026-12-09), `a9fe7733c88e2d0599950f9110845f6a2ea2a2ed` (2026-12-13) |
 
 ### OpenHands live run (2026-12-09)
 
@@ -184,8 +184,9 @@ still open.
   `requested_by` operator user `usr_01M9QTDD09CXR8M09HDNRT8QJW`, `resolved_by: null`, and
   `comment: "Spec skipped by foreman decision (§8.5)."` The `audit-rows.json` detail omits that
   reason. The row is attributed to the operator user, but `resolved_by` is null and the comment
-  records a foreman decision, so the evidence alone is not a human spec approval. This was a foreman
-  decision, not a human approval.
+  records a foreman decision, so the evidence alone is not a human spec approval. An audit-only view
+  still sees the operator user as the actor; `spec-review.json` is the mitigating record. This was a
+  foreman decision, not a human approval.
 - IMPLEMENT: run UUID `1f64430a-20d8-47f5-bd4e-eb3e314246e7` (ULID
   `run_01M9QTG3NDRMEAJAJQMM6SXF4W`, recorded in [runs.json](evidence/live-186/runs.json) and
   `run-events.json`), harness `openhands`, `SUCCEEDED`,
@@ -200,7 +201,8 @@ still open.
   not independently test the added behavior. REVIEW still marked the work item `SUCCEEDED` because
   the demo review harness reported no findings and had no test command configured; it did not
   compare the diff against the prompt or run tests. That is a limitation of the run, not a pass for
-  instruction adherence. The work item then moved to
+  instruction adherence, and the REVIEW label is a workflow stage, not verification. The work item
+  then moved to
   `WAITING_ON_HUMAN` at checkpoint `PR_REVIEW`, and attention item `att_01M9QTKBH7R6M8CDJ6KV6Z8F7G`
   was created. That is the human review gate; no human merged the pull request.
 - Pull request: #21, `OPEN`, `isDraft: false`, `merged: false`, `mergeable: true`, head

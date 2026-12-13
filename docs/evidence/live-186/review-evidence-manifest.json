@@ -6,8 +6,8 @@
   "files": [
     {
       "path": "target-base-cli-excerpt.txt",
-      "sha256": "dfa4b9637ef121d254df8b3d8eea3d4687b6231a6abb934ec2dab6e12abe2a80",
-      "bytes": 2102,
+      "sha256": "214794b3eb72a02dfac5c8990dcac7dc705a98e1bdb17391ccbcf67564ae1473",
+      "bytes": 2196,
       "origin": "post-run reproduction, not a Factory Floor run artifact"
     },
     {
