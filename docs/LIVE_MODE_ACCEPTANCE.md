@@ -160,7 +160,8 @@ code paths; they are not a recorded live run and are not counted as one here.
 This is the F1 run for issue #186 and the PR-02 evidence in
 [docs/PRIVATE_RELEASE_EVIDENCE.md](PRIVATE_RELEASE_EVIDENCE.md). It is the first recorded live
 OpenHands run whose producing Factory Floor commit is recorded and whose target pull request is
-still open.
+still open. The repository owner's 2026-12-13 inspection of target PR #21 and commit `a9fe7733`
+makes PR-02 Verified; the run evidence itself was produced by the same worker.
 
 - Factory Floor release candidate: `c1716e8872bd5f0f13a3af8f770b1e0e7e2f851b` (`main`). The
   server started from that checkout before this record changed any file.
@@ -214,7 +215,11 @@ still open.
 - Artifacts: DIFF `art_01M9QTK9QC91EM4RRG9X4DZW8Z` (sha256
   `80abbeb4972617db63503a5b9ec2f4f01e6c3f3c7be7acfab9d5b468401f9440`), TEST_OUTPUT
   `art_01M9QTK9QFQX2JEM2AM9N157R8` (sha256
-  `ed6b78bded09a3110a895108e1fa367637a260a2bb541f0ec24520ca8bc0e008`), LOG
+  `ed6b78bded09a3110a895108e1fa367637a260a2bb541f0ec24520ca8bc0e008`; the committed copy
+  [harness-test-output.txt](evidence/live-186/harness-test-output.txt) adds one trailing newline, so
+  it is 377 bytes with sha256
+  `5939fea605a62ea1edd0d0c8670db6285febfd3f96d236870c794a8cd45783bd`, and
+  [implement-artifacts.json](evidence/live-186/implement-artifacts.json) records both), LOG
   `art_01M9QTK9QGJW1FBDK73NS7HK2Z` (sha256
   `f8ec1cc5569d000769fb98f24ab1486f8241da54a340e12eed508db99362f858`), and the orchestrator's
   second DIFF `art_01M9QTK9RDMZ0C37N149KHXAGV`. The committed copies are
@@ -242,6 +247,10 @@ still open.
   [target-pr-checks.json](evidence/live-186/target-pr-checks.json): the commit status list is
   empty, the check-runs API returns 403, and the head SHA has zero workflow runs, so GitHub CI is
   not corroboration.
+- Independent check: the repository owner `tcyber925-del` inspected target PR #21 and commit
+  `a9fe7733` on 2026-12-13, reported no defects, and instructed the coordinator to proceed. PR-02
+  is Verified by that named human check; the run evidence above was produced by the same worker and
+  is not independent verification.
 - Run event sequence: `created`, `run.started`, "OpenHands conversation requested", "OpenHands
   conversation finished", three `artifact` rows, and `run.finished`
   ([run-events.json](evidence/live-186/run-events.json)).
