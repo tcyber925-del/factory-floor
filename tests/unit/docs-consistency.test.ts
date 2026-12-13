@@ -136,7 +136,7 @@ describe('private release evidence', () => {
     expect(matrix).not.toContain('PR-02 is the one explicit exception');
     expect(matrix).not.toContain('PR-02 exception');
     expect(matrix).toContain('PR-02 is Verified');
-    expect(matrix).toContain('tcyber925-del');
+    expect(matrix).toContain('reviewer `tcyber925-del` inspected target PR #21');
     expect(matrix).toContain('## PR-02 evidence record');
     expect(matrix).toContain('| Reviewer | `tcyber925-del`');
     expect(matrix).toContain('[PR #21]');
