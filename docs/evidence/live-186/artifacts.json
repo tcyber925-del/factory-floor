@@ -13,7 +13,11 @@
     "name": "test-output.txt",
     "mime": "text/plain",
     "sha256": "ed6b78bded09a3110a895108e1fa367637a260a2bb541f0ec24520ca8bc0e008",
-    "content_length": 376
+    "content_length": 376,
+    "committed_file": "harness-test-output.txt",
+    "committed_sha256": "5939fea605a62ea1edd0d0c8670db6285febfd3f96d236870c794a8cd45783bd",
+    "committed_length": 377,
+    "committed_note": "A single trailing newline was added to the committed copy; sha256/content_length above are the stored artifact content."
   },
   {
     "id": "art_01M9QTK9QGJW1FBDK73NS7HK2Z",

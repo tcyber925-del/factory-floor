@@ -1,0 +1,15 @@
+Repository: https://github.com/tcyber925-del/pm-pilot-todo
+Base SHA: 0d409f3894b29cabab9ba09e6758748f79b20d13
+Working directory: /tmp/pm-pilot-todo-base-186
+Actor: OpenHands agent (same worker that opened the Factory Floor PR)
+Host: runtime-gxqogjwcqpbwyfxn-64fbf4f44d-bmj89
+Observed at: 2026-12-13T14:34:24Z
+Command: python3 -m py_compile src/pm_pilot_todo/cli.py
+Exit: 1
+Output:
+  File "src/pm_pilot_todo/cli.py", line 95
+    stats_parser.add_argument(
+                             ^
+SyntaxError: '(' was never closed
+
+Note: This reproduction was made after the Factory Floor run from the recorded base SHA. It is not a run-captured artifact.

@@ -1,0 +1,24 @@
+{
+  "repository": "tcyber925-del/pm-pilot-todo",
+  "pull_request": 21,
+  "head_sha": "a9fe7733c88e2d0599950f9110845f6a2ea2a2ed",
+  "observed_at": "2026-12-13T14:34:35Z",
+  "pull_request_state": "open",
+  "draft": false,
+  "merged": false,
+  "mergeable": true,
+  "mergeable_state": "clean",
+  "commit_status": {
+    "state": "pending",
+    "total_count": 0,
+    "statuses": []
+  },
+  "check_runs_api": {
+    "status": 403,
+    "message": "Resource not accessible by integration"
+  },
+  "workflow_runs": {
+    "total_count": 0
+  },
+  "note": "The target PR check surface is not fully readable with the available token: the commit status list is empty, the check-runs API returns 403, and the head SHA has zero workflow runs. GitHub reports the PR as mergeable with a clean state. This is recorded as a limitation, not as a passing CI check."
+}

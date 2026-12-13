@@ -207,27 +207,39 @@ still open.
   [harness-test-output.txt](evidence/live-186/harness-test-output.txt),
   [run-events.json](evidence/live-186/run-events.json),
   [audit-rows.json](evidence/live-186/audit-rows.json),
-  [artifacts.json](evidence/live-186/artifacts.json), and
-  [pr.json](evidence/live-186/pr.json).
+  [artifacts.json](evidence/live-186/artifacts.json),
+  [pr.json](evidence/live-186/pr.json),
+  [target-pr-checks.json](evidence/live-186/target-pr-checks.json),
+  [target-base-cli-excerpt.txt](evidence/live-186/target-base-cli-excerpt.txt), and
+  [target-base-syntax-error.txt](evidence/live-186/target-base-syntax-error.txt).
 - Verification: the harness TEST_OUTPUT artifact records `1 passed in 0.01s` for the new
-  `test_list_json_empty_store`. An independent full-suite run at the pull-request head recorded
-  `57 passed in 0.32s`
-  ([independent-pytest.txt](evidence/live-186/independent-pytest.txt)).
+  `test_list_json_empty_store`. A separate local full-suite run at the pull-request head, made by
+  the same worker after the Factory Floor run, recorded `57 passed in 0.35s`
+  ([separate-local-pytest.txt](evidence/live-186/separate-local-pytest.txt)). It corroborates the
+  harness output but is not independent verification. The target PR check surface is recorded in
+  [target-pr-checks.json](evidence/live-186/target-pr-checks.json): the commit status list is
+  empty, the check-runs API returns 403, and the head SHA has zero workflow runs, so GitHub CI is
+  not corroboration.
 - Run event sequence: `created`, `run.started`, "OpenHands conversation requested", "OpenHands
   conversation finished", three `artifact` rows, and `run.finished`
   ([run-events.json](evidence/live-186/run-events.json)).
 - Audit rows: `work_item.created`, `run.created`/`run.claimed`/`run.started`/`run.finished` for
-  TRIAGE, IMPLEMENT, and REVIEW; `spec_review.created` and `spec_review.resolved`;
-  `work_item.transitioned` from TRIAGE to IMPLEMENT and from IMPLEMENT to REVIEW;
-  `pull_request.opened` and `pull_request.forge_opened`; and `attention.created` for `PR_REVIEW`
+  TRIAGE, IMPLEMENT, and REVIEW; `spec_review.created` and `spec_review.resolved`; nine
+  `artifact.created` rows; `work_item.transitioned` from TRIAGE to IMPLEMENT, from IMPLEMENT to
+  REVIEW, and from REVIEW to REVIEW (the last sets the `PR_REVIEW` checkpoint); `pull_request.opened`
+  creates the local draft row (`number: 1`, `url: null`, status `DRAFT`), then
+  `pull_request.forge_opened` adopts the harness pull request as #21 and moves it from `DRAFT` to
+  `OPEN`; and `attention.created` for `PR_REVIEW`
   ([audit-rows.json](evidence/live-186/audit-rows.json)).
-- Target defect and minimal fix: the target's `cli.py` at base `0d409f3` ended
-  `stats_parser.add_argument(` without closing the call, so the target suite could not import
-  (`SyntaxError: '(' was never closed`). The run completed that parser call with the `--json`
-  flag and added the missing `return 0` at the end of the stats handler, which the existing
-  stats tests already expect. The pull request changes 17 lines across two files: that minimal
-  repair and the new test. No other production behavior changed.
-- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1490 tests
+- Target defect and parser repair: the committed
+  [target-base-cli-excerpt.txt](evidence/live-186/target-base-cli-excerpt.txt) and
+  [target-base-syntax-error.txt](evidence/live-186/target-base-syntax-error.txt) reproduce the base
+  `cli.py` failure at `0d409f3` (`SyntaxError: '(' was never closed`); that reproduction was made
+  after the run, not captured by it. The diff contains the new test plus a parser repair (the
+  `--json` flag and the missing `return 0`). The run's own pre-change log is not committed, so the
+  claim that the diff contains no other production change is supported by the diff, not by a
+  run-captured before/after.
+- Factory Floor gate on this branch: `npm run typecheck`, `npm run lint`, `npm test` (1491 tests
   in 101 files), `npm run build`, and `CI=1 npm run test:e2e` (41 tests) all passed.
 - Secret check: no value of `OPENHANDS_API_KEY`, `GITHUB_TOKEN`,
   `OH_GIT_CREDENTIAL_ACCESS_TOKEN_GITHUB`, `SESSION_SECRET`, `FACTORY_SECRET_KEY`, or the

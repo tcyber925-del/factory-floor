@@ -7,6 +7,7 @@ function read(path: string): string {
 
 const readme = read('README.md');
 const handoff = read('HANDOFF.md');
+const releaseMatrix = read('docs/PRIVATE_RELEASE_EVIDENCE.md');
 
 /**
  * Totals the README must not duplicate from docs/FEATURE_MATRIX.md or status.md.
@@ -108,5 +109,20 @@ describe('HANDOFF', () => {
     expect(opening).toMatch(/historical/i);
     expect(opening).toContain('docs/agents/status.md');
     expect(opening).toContain('9ad43f0');
+  });
+});
+
+describe('private release evidence', () => {
+  it('does not claim PR-02 Verified while saying no criterion is Verified', () => {
+    const matrix = normalize(releaseMatrix);
+    const pr02Verified =
+      /PR-02 End-to-end OpenHands run\s*\|\s*\*\*Verified\*\*/.test(matrix) ||
+      /PR-02 Verified/.test(matrix);
+    if (!pr02Verified) return;
+
+    expect(matrix).not.toContain('No criterion was Verified at F0 or is Verified now');
+    expect(matrix).not.toMatch(/no criterion Verified/i);
+    expect(matrix).toContain('No criterion was Verified at F0');
+    expect(matrix).toContain('PR-02 is the first Verified criterion');
   });
 });
