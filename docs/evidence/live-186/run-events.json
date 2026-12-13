@@ -1,0 +1,100 @@
+[
+  {
+    "id": "rev_01M9QTG3NE82PFGBGJ0M1DGD6T",
+    "runId": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "seq": 1,
+    "type": "created",
+    "title": "Run queued for IMPLEMENT",
+    "detail": "",
+    "payload": {
+      "stage": "IMPLEMENT",
+      "source": "MANUAL"
+    },
+    "createdAt": "2026-12-13T13:46:54.510Z"
+  },
+  {
+    "id": "rev_01M9QTG3WA2YJEB99DRRE97ZPD",
+    "runId": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "seq": 2,
+    "type": "run.started",
+    "title": "Run started (IMPLEMENT)",
+    "detail": "",
+    "payload": {
+      "harness": "openhands",
+      "stage": "IMPLEMENT"
+    },
+    "createdAt": "2026-12-13T13:46:54.730Z"
+  },
+  {
+    "id": "rev_01M9QTG4988E1SV3068VSYXYPS",
+    "runId": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "seq": 3,
+    "type": "message",
+    "title": "OpenHands conversation requested",
+    "detail": "",
+    "payload": {
+      "harness": "openhands"
+    },
+    "createdAt": "2026-12-13T13:46:55.144Z"
+  },
+  {
+    "id": "rev_01M9QTK9QAARR1VXY17F7FWJAG",
+    "runId": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "seq": 4,
+    "type": "message",
+    "title": "OpenHands conversation finished",
+    "detail": "",
+    "payload": {
+      "harness": "openhands"
+    },
+    "createdAt": "2026-12-13T13:48:39.019Z"
+  },
+  {
+    "id": "rev_01M9QTK9QDTH2GPCGHH2Y7CSYA",
+    "runId": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "seq": 5,
+    "type": "artifact",
+    "title": "Artifact diff.patch",
+    "detail": "",
+    "payload": {
+      "kind": "DIFF"
+    },
+    "createdAt": "2026-12-13T13:48:39.022Z"
+  },
+  {
+    "id": "rev_01M9QTK9QFJWCPFNYCBV45VYX6",
+    "runId": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "seq": 6,
+    "type": "artifact",
+    "title": "Artifact test-output.txt",
+    "detail": "",
+    "payload": {
+      "kind": "TEST_OUTPUT"
+    },
+    "createdAt": "2026-12-13T13:48:39.024Z"
+  },
+  {
+    "id": "rev_01M9QTK9QH97E3A9HSNCFFYRV6",
+    "runId": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "seq": 7,
+    "type": "artifact",
+    "title": "Artifact agent.log",
+    "detail": "",
+    "payload": {
+      "kind": "LOG"
+    },
+    "createdAt": "2026-12-13T13:48:39.026Z"
+  },
+  {
+    "id": "rev_01M9QTKAW9Y3WZPVGFNRDYKTM1",
+    "runId": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "seq": 8,
+    "type": "run.finished",
+    "title": "Run succeeded",
+    "detail": "",
+    "payload": {
+      "status": "SUCCEEDED"
+    },
+    "createdAt": "2026-12-13T13:48:40.201Z"
+  }
+]

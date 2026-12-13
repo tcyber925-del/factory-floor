@@ -1,0 +1,52 @@
+Repository: https://github.com/tcyber925-del/pm-pilot-todo
+Base SHA: 0d409f3894b29cabab9ba09e6758748f79b20d13
+File: src/pm_pilot_todo/cli.py
+Working directory: /tmp/pm-pilot-todo-base-186
+Git verify:
+  $ git rev-parse HEAD
+  0d409f3894b29cabab9ba09e6758748f79b20d13
+  $ git status --short
+  (empty)
+  $ git show -s --format='%H %s' HEAD
+  0d409f3894b29cabab9ba09e6758748f79b20d13 Merge pull request #16 from tcyber925-del/factory/6ff57103-add-a-stats-subcommand-to-the-cli
+Actor: OpenHands agent (same worker that opened the Factory Floor PR)
+Host: runtime-gxqogjwcqpbwyfxn-64fbf4f44d-bmj89
+Observed at: 2026-12-13T15:08:25Z
+Origin: Post-run reproduction prepared during review; not a Factory Floor run artifact.
+Command (first excerpt): nl -ba src/pm_pilot_todo/cli.py | sed -n '88,100p'
+Command (second excerpt): nl -ba src/pm_pilot_todo/cli.py | sed -n '168,182p'
+Excerpt (line numbers from the base file):
+
+    88	    rm_parser.add_argument("id", type=int, help="Task ID")
+    89	    rm_parser.add_argument(
+    90	        "--json", action="store_true", help="Output as JSON"
+    91	    )
+    92	
+    93	    # stats
+    94	    stats_parser = subparsers.add_parser("stats", help="Show task counts")
+    95	    stats_parser.add_argument(
+    96	    # clear
+    97	    clear_parser = subparsers.add_parser("clear", help="Remove all tasks")
+    98	    clear_parser.add_argument(
+    99	        "--yes",
+   100	        action="store_true",
+
+    [... lines 101-167 omitted ...]
+
+   168	        "total": len(tasks),
+   169	    }
+   170	    if args.json:
+   171	        print(json.dumps(counts))
+   172	    else:
+   173	        for key in ("open", "done", "total"):
+   174	            print(f"{key}: {counts[key]}")
+   175	def _handle_clear(args: argparse.Namespace, store_path: Path) -> int:
+   176	    """Run the clear subcommand."""
+   177	    removed = store_clear(store_path)
+   178	    if args.json:
+   179	        print(json.dumps({"removed": removed}))
+   180	    elif removed == 0:
+   181	        print("No tasks to remove")
+   182	    elif removed == 1:
+
+Note: The unclosed call at line 95 and the missing return before _handle_clear at line 175 are the base defects the target PR repairs.

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -7,6 +8,10 @@ function read(path: string): string {
 
 const readme = read('README.md');
 const handoff = read('HANDOFF.md');
+const releaseMatrix = read('docs/PRIVATE_RELEASE_EVIDENCE.md');
+const independentVerification = read('docs/INDEPENDENT_VERIFICATION.md');
+const statusDoc = read('docs/agents/status.md');
+const liveModeAcceptance = read('docs/LIVE_MODE_ACCEPTANCE.md');
 
 /**
  * Totals the README must not duplicate from docs/FEATURE_MATRIX.md or status.md.
@@ -108,5 +113,180 @@ describe('HANDOFF', () => {
     expect(opening).toMatch(/historical/i);
     expect(opening).toContain('docs/agents/status.md');
     expect(opening).toContain('9ad43f0');
+  });
+});
+
+describe('private release evidence', () => {
+  const matrix = normalize(releaseMatrix);
+  const independent = normalize(independentVerification);
+  const status = normalize(statusDoc);
+  const acceptance = normalize(liveModeAcceptance);
+
+  it('finds a Partial PR-02 row and records the remaining independent-verification gap', () => {
+    const pr02Row = matrix.match(
+      /PR-02 End-to-end OpenHands run\s*\|\s*\*\*([^*]+)\*\*/,
+    );
+    expect(pr02Row, 'PR-02 row must exist').not.toBeNull();
+    expect(
+      pr02Row?.[1],
+      `PR-02 row must be Partial, found ${pr02Row?.[1] ?? 'no row'}`,
+    ).toBe('Partial');
+    expect(matrix).toContain('No criterion was Verified at F0.');
+    expect(matrix).not.toContain('PR-02 is the first Verified criterion');
+    expect(matrix).not.toContain('PR-02 is the one explicit exception');
+    expect(matrix).not.toContain('PR-02 exception');
+    expect(matrix).toContain('A named human or third-party inspection of target PR #21');
+    expect(matrix).toContain('The release-candidate run is now recorded');
+    expect(matrix).toContain('independent verification is still missing');
+    expect(matrix).toContain('2026-12-09 TEST_OUTPUT artifact is explicitly not evidence');
+    expect(matrix).toContain('2026-12-13 TEST_OUTPUT is the run');
+    expect(matrix).toContain('commit `a9fe7733`');
+  });
+
+  it('removes the old no-criterion and PR-02-gap contradictions', () => {
+    for (const doc of [matrix, independent]) {
+      expect(doc).not.toContain('No criterion was Verified at F0 or is Verified now');
+      expect(doc).not.toMatch(/no criterion[^.]*is Verified now/i);
+      expect(doc).not.toMatch(/PR-02['’]s gap/i);
+      expect(doc).not.toContain(
+        "No live-harness runtime verification is claimed; that is PR-02's gap.",
+      );
+      expect(doc).not.toContain("Live-harness runtime evidence remains PR-02's gap.");
+      expect(doc).not.toContain('live-harness runtime evidence stays with PR-02');
+      expect(doc).not.toContain(
+        'PR-03 does not claim live-harness runtime verification; that stays with PR-02.',
+      );
+      expect(doc).not.toMatch(/no live-harness runtime verification was exercised/i);
+    }
+    expect(matrix).toContain(
+      '`openhands` live runtime is now recorded under PR-02; the other four harnesses and the judge remain unproven.',
+    );
+    expect(independent).toContain(
+      '`openhands` live runtime is now recorded under PR-02; the other four harnesses and the judge remain unproven.',
+    );
+  });
+
+  it('keeps the current-status doc in step with the recorded PR-02 run', () => {
+    for (const doc of [status, acceptance, matrix]) {
+      expect(doc).not.toContain('has one recorded live run');
+      expect(doc).not.toContain('one recorded live run (2026-12-09)');
+      expect(doc).not.toContain('row is recorded (2026-12-09)');
+    }
+    expect(status).toContain('OpenHands harness runs recorded 2026-12-09 and 2026-12-13');
+    expect(status).toContain('two recorded live runs');
+    expect(status).toContain('2026-12-13');
+    expect(status).toContain('PR-02 remains Partial');
+    expect(status).not.toContain('PR-02 is Verified');
+    expect(status).not.toContain('under its explicit exception');
+    expect(status).toContain('other four harnesses and the model-backed judge remain unrecorded');
+  });
+
+  it('records the 2026-12-13 run in the live-mode acceptance doc', () => {
+    expect(acceptance).toContain('OpenHands release-candidate run (2026-12-13, F1 PR-02)');
+    expect(acceptance).toContain('recorded runs on 2026-12-09 and 2026-12-13');
+    expect(acceptance).toContain('produced pull request #21');
+    expect(acceptance).toContain('PR-02 evidence');
+    expect(acceptance).toContain('the new behavior is unverified');
+    expect(acceptance).toContain('foreman decision, not a human approval');
+    expect(acceptance).toContain('usr_01M9QTDD09CXR8M09HDNRT8QJW');
+    expect(acceptance).toContain('runs.json');
+    expect(acceptance).toContain('spec-review.json');
+    expect(acceptance).toContain('review-artifacts.json');
+    expect(acceptance).toContain('review-tests.txt');
+    expect(acceptance).toContain('No test command configured.');
+    expect(acceptance).toContain('demo review harness reported no findings');
+    expect(acceptance).toContain('REVIEW label is a workflow stage, not verification');
+    expect(acceptance).toContain('An audit-only view still sees the operator user as the actor');
+    expect(acceptance).toContain('2026-12-13 primary:');
+    expect(acceptance).toContain('run_01M9QTG3NDRMEAJAJQMM6SXF4W');
+    expect(acceptance).not.toContain('The 2026-12-09 OpenHands run did open a pull request');
+    expect(acceptance).not.toContain('The `openhands` row is recorded (2026-12-09);');
+  });
+
+  it('keeps the evidence manifest and run/artifact ids consistent', () => {
+    const dir = 'docs/evidence/live-186';
+    const manifest = JSON.parse(read(`${dir}/review-evidence-manifest.json`)) as {
+      files: { path: string; sha256: string; bytes: number }[];
+    };
+    for (const file of manifest.files) {
+      const bytes = readFileSync(`${dir}/${file.path}`);
+      expect(bytes.length, `${file.path} byte length`).toBe(file.bytes);
+      expect(
+        createHash('sha256').update(bytes).digest('hex'),
+        `${file.path} sha256`,
+      ).toBe(file.sha256);
+    }
+
+    const runs = JSON.parse(read(`${dir}/runs.json`)) as {
+      id: string;
+      uid: string;
+      stage: string;
+    }[];
+    const implement = runs.find((run) => run.stage === 'IMPLEMENT');
+    const review = runs.find((run) => run.stage === 'REVIEW');
+    if (!implement || !review) throw new Error('runs.json must contain IMPLEMENT and REVIEW');
+    expect(implement.id).toBe('run_01M9QTG3NDRMEAJAJQMM6SXF4W');
+    expect(implement.uid).toBe('1f64430a-20d8-47f5-bd4e-eb3e314246e7');
+    expect(review.id).toBe('run_01M9QTKAWSTWDE2DMRWPM58J8V');
+
+    const audit = JSON.parse(read(`${dir}/audit-rows.json`)) as {
+      action: string;
+      subject_id: string;
+      detail: string;
+    }[];
+    const auditRows = (action: string) => audit.filter((row) => row.action === action);
+    for (const run of runs) {
+      const created = auditRows('run.created').find((row) => row.subject_id === run.id);
+      if (!created) throw new Error(`run.created missing for ${run.id}`);
+      expect(JSON.parse(created.detail)).toMatchObject({
+        uid: run.uid,
+        stage: run.stage,
+      });
+    }
+
+    const events = JSON.parse(read(`${dir}/run-events.json`)) as { runId: string }[];
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events) {
+      expect(event.runId).toBe(implement.id);
+    }
+
+    const implementArtifacts = JSON.parse(
+      read(`${dir}/implement-artifacts.json`),
+    ) as { id: string }[];
+    type ReviewArtifact = {
+      id: string;
+      name: string;
+      sha256: string;
+      content_length: number;
+    };
+    const reviewArtifacts = JSON.parse(
+      read(`${dir}/review-artifacts.json`),
+    ) as ReviewArtifact[];
+    const artifactGroups: { runId: string; artifacts: { id: string }[] }[] = [
+      { runId: implement.id, artifacts: implementArtifacts },
+      { runId: review.id, artifacts: reviewArtifacts },
+    ];
+    for (const group of artifactGroups) {
+      for (const artifact of group.artifacts) {
+        const row = auditRows('artifact.created').find(
+          (candidate) => candidate.subject_id === artifact.id,
+        );
+        if (!row) throw new Error(`artifact.created missing for ${artifact.id}`);
+        expect(JSON.parse(row.detail).runId).toBe(group.runId);
+      }
+    }
+
+    const reviewFiles: Record<string, string> = {
+      'review.md': 'review.md',
+      'review-tests.txt': 'review-tests.txt',
+      'diff.patch': 'review-diff.patch',
+    };
+    for (const artifact of reviewArtifacts) {
+      const file = reviewFiles[artifact.name];
+      if (!file) throw new Error(`no committed file for ${artifact.name}`);
+      const bytes = readFileSync(`${dir}/${file}`);
+      expect(bytes.length, `${artifact.name} byte length`).toBe(artifact.content_length);
+      expect(createHash('sha256').update(bytes).digest('hex')).toBe(artifact.sha256);
+    }
   });
 });

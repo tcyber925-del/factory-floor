@@ -152,9 +152,12 @@ Create a real operator with `npm run operator:create` before a live run; see
 | 3 Outbound | Slack and GitHub comment senders; real forge pull requests | #128, #136 |
 | 4 OpenAI harness | Bounded tool loop (fourteen spec tools, 40 steps, 15 minutes, 10 minutes per command) and the `openai` harness | #137 |
 | 5 Remaining harnesses | `anthropic` Messages harness; `claude-code` and `codex` CLI harnesses; registry wiring | #139, #138, #140 |
-| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 (`docs/LIVE_MODE_ACCEPTANCE.md`; OpenHands harness run recorded 2026-12-09, other harness and judge runs outstanding) |
+| 6 Claims | Redaction audit; this matrix and status record; acceptance record | #141; #142 (this record); #135 (`docs/LIVE_MODE_ACCEPTANCE.md`; OpenHands harness runs recorded 2026-12-09 and 2026-12-13, PR-02 recorded but Partial pending independent inspection; other harness and judge runs outstanding) |
 
-The acceptance record is `docs/LIVE_MODE_ACCEPTANCE.md` (#135). `getHarness` returns the real
+The acceptance record is `docs/LIVE_MODE_ACCEPTANCE.md` (#135); it records the 2026-12-09 and
+2026-12-13 `openhands` runs, and PR-02 remains Partial in `docs/PRIVATE_RELEASE_EVIDENCE.md` pending
+independent inspection.
+`getHarness` returns the real
 implementation for a live id only when live mode is on and the stub otherwise; the worker checks
 the stub's availability first and fails the run as "Harness unavailable" (the stub's `run` also
 throws a 501). `isHarnessAvailable` delegates to the credential/CLI probe. The redaction audit
@@ -164,11 +167,12 @@ messages, and fails closed when an agent secret cannot be decrypted for redactio
 
 Known limits:
 
-- The `openhands` harness has one recorded live run (2026-12-09) against
-  `tcyber925-del/pm-pilot-todo`; see `docs/LIVE_MODE_ACCEPTANCE.md`. The other four harnesses and
-  the model-backed judge remain unrecorded; their paths are covered by unit tests against stubbed
-  transports. #135 recorded one real `SENT` and one real `FAILED` outbox row through the GitHub
-  comment sender.
+- The `openhands` harness has two recorded live runs: 2026-12-09 and the 2026-12-13
+  release-candidate run that produced `tcyber925-del/pm-pilot-todo` PR #21. PR-02 remains Partial in
+  `docs/PRIVATE_RELEASE_EVIDENCE.md` pending a named human or third-party inspection of target
+  PR #21. The other four harnesses and the model-backed judge remain unrecorded; their paths are
+  covered by unit tests against stubbed transports. #135 recorded one real `SENT` and one real
+  `FAILED` outbox row through the GitHub comment sender.
 - The live judge speaks the OpenAI-compatible chat completions API and runs only for a scorer with
   `model` set.
 - Outbound senders exist for Slack and GitHub comments only; Teams, Linear, and Jira remain

@@ -1,0 +1,272 @@
+[
+  {
+    "id": "aud_01M9QTG2X4STBGKR3YBAB9FFE3",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "work_item.created",
+    "subject_type": "work_item",
+    "subject_id": "wi_01M9QTG2X37XX9D6073M82N969",
+    "detail": "{\"uid\":\"c6686517-9b3d-4766-9da8-ca7d6336a16b\",\"factoryId\":\"fac_01M9QTDWSX92MMHC35F5S281H8\",\"title\":\"Add a list --json empty-store unit test\"}",
+    "created_at": "2026-12-13T13:46:53.732Z"
+  },
+  {
+    "id": "aud_01M9QTG2X8V5TWE9HQ0707Q79W",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.created",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTG2X7QFND39YMYSZ5V0T4",
+    "detail": "{\"uid\":\"8bec15b3-aba5-4954-8468-fde523384b00\",\"stage\":\"TRIAGE\",\"source\":\"MANUAL\"}",
+    "created_at": "2026-12-13T13:46:53.736Z"
+  },
+  {
+    "id": "aud_01M9QTG3CKRMT0T9VRFQSP3BR5",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.claimed",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTG2X7QFND39YMYSZ5V0T4",
+    "detail": "{\"uid\":\"8bec15b3-aba5-4954-8468-fde523384b00\",\"stage\":\"TRIAGE\"}",
+    "created_at": "2026-12-13T13:46:54.227Z"
+  },
+  {
+    "id": "aud_01M9QTG3CNQ6RXAV9D7Z7SG4AJ",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.started",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTG2X7QFND39YMYSZ5V0T4",
+    "detail": "{\"uid\":\"8bec15b3-aba5-4954-8468-fde523384b00\",\"stage\":\"TRIAGE\"}",
+    "created_at": "2026-12-13T13:46:54.229Z"
+  },
+  {
+    "id": "aud_01M9QTG3MVKS5RCTKE326F85WB",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTG3MVB860YTA8NQZV8WQK",
+    "detail": "{\"kind\":\"FINDINGS\",\"name\":\"triage-findings.md\",\"runId\":\"run_01M9QTG2X7QFND39YMYSZ5V0T4\"}",
+    "created_at": "2026-12-13T13:46:54.491Z"
+  },
+  {
+    "id": "aud_01M9QTG3MXM3PEXBRRSK9BYEZN",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTG3MXCMQMMMK0KE8WG5ZQ",
+    "detail": "{\"kind\":\"FINDINGS\",\"name\":\"foreman-plan.md\",\"runId\":\"run_01M9QTG2X7QFND39YMYSZ5V0T4\"}",
+    "created_at": "2026-12-13T13:46:54.493Z"
+  },
+  {
+    "id": "aud_01M9QTG3N047TPYM3AQ88APD9Z",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "spec_review.created",
+    "subject_type": "spec_review",
+    "subject_id": "srev_01M9QTG3N0HCK7SH7N9T8AEWNM",
+    "detail": "{\"workItemId\":\"wi_01M9QTG2X37XX9D6073M82N969\",\"runId\":\"run_01M9QTG2X7QFND39YMYSZ5V0T4\",\"status\":\"APPROVED\"}",
+    "created_at": "2026-12-13T13:46:54.496Z"
+  },
+  {
+    "id": "aud_01M9QTG3N1DMTQ8Y9K4SJ87MSB",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "spec_review.resolved",
+    "subject_type": "spec_review",
+    "subject_id": "srev_01M9QTG3N0HCK7SH7N9T8AEWNM",
+    "detail": "{\"workItemId\":\"wi_01M9QTG2X37XX9D6073M82N969\",\"status\":\"APPROVED\"}",
+    "created_at": "2026-12-13T13:46:54.497Z"
+  },
+  {
+    "id": "aud_01M9QTG3N2Y1C7MSP5P3MFPHYC",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.finished",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTG2X7QFND39YMYSZ5V0T4",
+    "detail": "{\"uid\":\"8bec15b3-aba5-4954-8468-fde523384b00\",\"stage\":\"TRIAGE\",\"status\":\"SUCCEEDED\"}",
+    "created_at": "2026-12-13T13:46:54.498Z"
+  },
+  {
+    "id": "aud_01M9QTG3NAMEWZ44S4D4B00BZ9",
+    "actor_user_id": null,
+    "action": "work_item.transitioned",
+    "subject_type": "work_item",
+    "subject_id": "wi_01M9QTG2X37XX9D6073M82N969",
+    "detail": "{\"from\":\"TRIAGE\",\"to\":\"IMPLEMENT\",\"reason\":\"run 8bec15b3-aba5-4954-8468-fde523384b00 succeeded\"}",
+    "created_at": "2026-12-13T13:46:54.506Z"
+  },
+  {
+    "id": "aud_01M9QTG3NEAPDNWZMKBFFM69P2",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.created",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "detail": "{\"uid\":\"1f64430a-20d8-47f5-bd4e-eb3e314246e7\",\"stage\":\"IMPLEMENT\",\"source\":\"MANUAL\"}",
+    "created_at": "2026-12-13T13:46:54.510Z"
+  },
+  {
+    "id": "aud_01M9QTG3W8NMZHP6VW5HH14RNB",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.claimed",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "detail": "{\"uid\":\"1f64430a-20d8-47f5-bd4e-eb3e314246e7\",\"stage\":\"IMPLEMENT\"}",
+    "created_at": "2026-12-13T13:46:54.728Z"
+  },
+  {
+    "id": "aud_01M9QTG3W9PTDES4H1B89YPCKV",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.started",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "detail": "{\"uid\":\"1f64430a-20d8-47f5-bd4e-eb3e314246e7\",\"stage\":\"IMPLEMENT\"}",
+    "created_at": "2026-12-13T13:46:54.729Z"
+  },
+  {
+    "id": "aud_01M9QTK9QC8RE9H00YHVCV8FCD",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTK9QC91EM4RRG9X4DZW8Z",
+    "detail": "{\"kind\":\"DIFF\",\"name\":\"diff.patch\",\"runId\":\"run_01M9QTG3NDRMEAJAJQMM6SXF4W\"}",
+    "created_at": "2026-12-13T13:48:39.021Z"
+  },
+  {
+    "id": "aud_01M9QTK9QF7VJRWMSD523RPYY1",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTK9QFQX2JEM2AM9N157R8",
+    "detail": "{\"kind\":\"TEST_OUTPUT\",\"name\":\"test-output.txt\",\"runId\":\"run_01M9QTG3NDRMEAJAJQMM6SXF4W\"}",
+    "created_at": "2026-12-13T13:48:39.023Z"
+  },
+  {
+    "id": "aud_01M9QTK9QHE8N53X9FTMK4X1WB",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTK9QGJW1FBDK73NS7HK2Z",
+    "detail": "{\"kind\":\"LOG\",\"name\":\"agent.log\",\"runId\":\"run_01M9QTG3NDRMEAJAJQMM6SXF4W\"}",
+    "created_at": "2026-12-13T13:48:39.025Z"
+  },
+  {
+    "id": "aud_01M9QTK9REEEBZHTHTE44N51PW",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTK9RDMZ0C37N149KHXAGV",
+    "detail": "{\"kind\":\"DIFF\",\"name\":\"diff.patch\",\"runId\":\"run_01M9QTG3NDRMEAJAJQMM6SXF4W\"}",
+    "created_at": "2026-12-13T13:48:39.054Z"
+  },
+  {
+    "id": "aud_01M9QTK9RG2765YD3TS4RJCM10",
+    "actor_user_id": null,
+    "action": "pull_request.opened",
+    "subject_type": "pull_request",
+    "subject_id": "pr_01M9QTK9RFVJW5Y2RC1CWKPR6Q",
+    "detail": "{\"uid\":\"d863a0e9-8f41-446e-a25a-2493200e7ae7\",\"number\":1,\"url\":null,\"forgeNumber\":null,\"branch\":\"factory/c6686517-add-a-list-json-empty-store-unit-test\",\"status\":\"DRAFT\",\"draft\":null}",
+    "created_at": "2026-12-13T13:48:39.056Z"
+  },
+  {
+    "id": "aud_01M9QTKAW66GF3ZPHRYHDPWEAW",
+    "actor_user_id": null,
+    "action": "pull_request.forge_opened",
+    "subject_type": "pull_request",
+    "subject_id": "pr_01M9QTK9RFVJW5Y2RC1CWKPR6Q",
+    "detail": "{\"uid\":\"d863a0e9-8f41-446e-a25a-2493200e7ae7\",\"branch\":\"factory/c6686517-add-a-list-json-empty-store-unit-test\",\"number\":21,\"forgeNumber\":21,\"url\":\"https://github.com/tcyber925-del/pm-pilot-todo/pull/21\",\"draft\":false,\"adopted\":true,\"from\":\"DRAFT\",\"to\":\"OPEN\"}",
+    "created_at": "2026-12-13T13:48:40.198Z"
+  },
+  {
+    "id": "aud_01M9QTKAW8BW0WY1XR13KF147D",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.finished",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTG3NDRMEAJAJQMM6SXF4W",
+    "detail": "{\"uid\":\"1f64430a-20d8-47f5-bd4e-eb3e314246e7\",\"stage\":\"IMPLEMENT\",\"status\":\"SUCCEEDED\"}",
+    "created_at": "2026-12-13T13:48:40.200Z"
+  },
+  {
+    "id": "aud_01M9QTKAWDW57P49TKWDPG26SX",
+    "actor_user_id": null,
+    "action": "work_item.transitioned",
+    "subject_type": "work_item",
+    "subject_id": "wi_01M9QTG2X37XX9D6073M82N969",
+    "detail": "{\"from\":\"IMPLEMENT\",\"to\":\"REVIEW\",\"reason\":\"run 1f64430a-20d8-47f5-bd4e-eb3e314246e7 succeeded\"}",
+    "created_at": "2026-12-13T13:48:40.206Z"
+  },
+  {
+    "id": "aud_01M9QTKAWT5KM63129ZTQ9ZPYA",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.created",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTKAWSTWDE2DMRWPM58J8V",
+    "detail": "{\"uid\":\"da515b28-38b6-4be0-90d9-c247b2ba8069\",\"stage\":\"REVIEW\",\"source\":\"MANUAL\"}",
+    "created_at": "2026-12-13T13:48:40.219Z"
+  },
+  {
+    "id": "aud_01M9QTKB4J2HF2YRRPVRTAW4TG",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.claimed",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTKAWSTWDE2DMRWPM58J8V",
+    "detail": "{\"uid\":\"da515b28-38b6-4be0-90d9-c247b2ba8069\",\"stage\":\"REVIEW\"}",
+    "created_at": "2026-12-13T13:48:40.466Z"
+  },
+  {
+    "id": "aud_01M9QTKB4MN6DGV0J82ZEG887G",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.started",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTKAWSTWDE2DMRWPM58J8V",
+    "detail": "{\"uid\":\"da515b28-38b6-4be0-90d9-c247b2ba8069\",\"stage\":\"REVIEW\"}",
+    "created_at": "2026-12-13T13:48:40.468Z"
+  },
+  {
+    "id": "aud_01M9QTKBFYE2YV23XMKG2K6HWZ",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTKBFYTCZ3KQTHGHTGP9FY",
+    "detail": "{\"kind\":\"REVIEW\",\"name\":\"review.md\",\"runId\":\"run_01M9QTKAWSTWDE2DMRWPM58J8V\"}",
+    "created_at": "2026-12-13T13:48:40.830Z"
+  },
+  {
+    "id": "aud_01M9QTKBG0CBA1G7WFAWPVHC9J",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTKBG0ES8A576S6BW0REHJ",
+    "detail": "{\"kind\":\"TEST_OUTPUT\",\"name\":\"review-tests.txt\",\"runId\":\"run_01M9QTKAWSTWDE2DMRWPM58J8V\"}",
+    "created_at": "2026-12-13T13:48:40.832Z"
+  },
+  {
+    "id": "aud_01M9QTKBGYXZKV8279JWJNRNER",
+    "actor_user_id": null,
+    "action": "artifact.created",
+    "subject_type": "artifact",
+    "subject_id": "art_01M9QTKBGXTJBBD97FBDQ0E54Z",
+    "detail": "{\"kind\":\"DIFF\",\"name\":\"diff.patch\",\"runId\":\"run_01M9QTKAWSTWDE2DMRWPM58J8V\"}",
+    "created_at": "2026-12-13T13:48:40.862Z"
+  },
+  {
+    "id": "aud_01M9QTKBH05ZDXM98DVZZEXVSP",
+    "actor_user_id": "usr_01M9QTDD09CXR8M09HDNRT8QJW",
+    "action": "run.finished",
+    "subject_type": "run",
+    "subject_id": "run_01M9QTKAWSTWDE2DMRWPM58J8V",
+    "detail": "{\"uid\":\"da515b28-38b6-4be0-90d9-c247b2ba8069\",\"stage\":\"REVIEW\",\"status\":\"SUCCEEDED\"}",
+    "created_at": "2026-12-13T13:48:40.864Z"
+  },
+  {
+    "id": "aud_01M9QTKBH6E7PPQS1JRMD3G0WP",
+    "actor_user_id": null,
+    "action": "work_item.transitioned",
+    "subject_type": "work_item",
+    "subject_id": "wi_01M9QTG2X37XX9D6073M82N969",
+    "detail": "{\"from\":\"REVIEW\",\"to\":\"REVIEW\",\"reason\":\"run da515b28-38b6-4be0-90d9-c247b2ba8069 awaits pull request review\"}",
+    "created_at": "2026-12-13T13:48:40.870Z"
+  },
+  {
+    "id": "aud_01M9QTKBH8BG5XXQX1QRV4A9S9",
+    "actor_user_id": null,
+    "action": "attention.created",
+    "subject_type": "attention",
+    "subject_id": "att_01M9QTKBH7R6M8CDJ6KV6Z8F7G",
+    "detail": "{\"kind\":\"PR_REVIEW\",\"workItemId\":\"wi_01M9QTG2X37XX9D6073M82N969\",\"runId\":\"run_01M9QTKAWSTWDE2DMRWPM58J8V\"}",
+    "created_at": "2026-12-13T13:48:40.872Z"
+  }
+]
