@@ -327,6 +327,7 @@ repositories and are recreated from `fixtures/repos` when missing.
 | [`docs/agents/status.md`](docs/agents/status.md) | Current status: what is built, phase history, live mode, known limits |
 | [`docs/FEATURE_MATRIX.md`](docs/FEATURE_MATRIX.md) | Feature-by-feature status and limitations, mapped to real paths |
 | [`docs/LIVE_MODE_ACCEPTANCE.md`](docs/LIVE_MODE_ACCEPTANCE.md) | Live mode acceptance: recorded outbound rows, not-exercised harness and judge claims, measured gates |
+| [`docs/INDEPENDENT_VERIFICATION.md`](docs/INDEPENDENT_VERIFICATION.md) | Independent PR-03 verification record: target diff re-run, negative cases, and gate results |
 | [`docs/agents/commands.md`](docs/agents/commands.md) | Setup, scripts, ports, env vars, SQLite reset, production smoke |
 | [`docs/OPERATOR_RUNBOOK.md`](docs/OPERATOR_RUNBOOK.md) | Operator runbook: start, stop, restart, upgrade, rollback, health, backup and restore |
 | [`docs/agents/typescript-and-conventions.md`](docs/agents/typescript-and-conventions.md) | Strict-mode flags, `uid` rules, timestamps, money, error shape, test DB |

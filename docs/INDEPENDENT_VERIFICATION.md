@@ -3,12 +3,15 @@
 **Date:** 2026-12-13
 
 **Worker identity:** a separate OpenHands AI agent working on branch
-`issue/182-independent-verification`. This is an independent worker, not the agent that produced
-the 2026-12-09 OpenHands run and not a named human reviewer. No human has signed this record.
+`issue/182-independent-verification`, conversation
+`091f833bae294772b56597f8b525b220`. This is an independent worker, not the agent that produced the
+2026-12-09 OpenHands run. The named-human sign-off requirement is scoped to PR-04, whose criterion is
+human authority; PR-03's technical claim is verified by this separate independent worker.
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
-branch was cut). The branch head adds only `docs/INDEPENDENT_VERIFICATION.md` and the PR-03 update
-in `docs/PRIVATE_RELEASE_EVIDENCE.md`, so the code exercised below is `22f3f61`.
+branch was cut). The branch head adds documentation only (`docs/INDEPENDENT_VERIFICATION.md`,
+`docs/PRIVATE_RELEASE_EVIDENCE.md`, `AGENTS.md`, and `README.md`), so the code exercised below is
+`22f3f61`.
 
 **Target repository:** `https://github.com/tcyber925-del/pm-pilot-todo`
 
@@ -165,6 +168,11 @@ $ npx playwright test tests/e2e/gates.spec.ts --reporter=list
 
 `npm run build` runs `vite build && tsc --noEmit`. All five checks exited 0.
 
+The same gate passed in CI on the reviewed PR head `4e8157f` in
+[run 49078632726](https://github.com/tcyber925-del/factory-floor/actions/runs/49078632726):
+Deterministic checks, Python SDK, Fleet skill, Accessibility, Responsive, and End-to-end all passed.
+The local gate above was run at code SHA `22f3f61`; the PR head differs only in documentation.
+
 ## Conclusion
 
 PR-03's specific claim is now backed by direct, inspectable evidence on the tested versions:
@@ -181,4 +189,4 @@ PR-03's specific claim is now backed by direct, inspectable evidence on the test
 that an `openhands` run's own verification stage ran on the release candidate; that remains PR-02's
 gap. The browser verifier is a demo-harness stage and default agents exclude `VERIFY`. The worker
 negative cases are in-process and make no provider request. This is an independent AI worker's
-record, not a named human reviewer, so PR-04 remains open.
+record; the named-human sign-off requirement is scoped to PR-04, which remains open.
