@@ -64,7 +64,9 @@ jobs:
         run: |
           set -euo pipefail
           # The dispatch inputs are visible, but they must match the recorded
-          # target; otherwise the run is not the recorded re-run.
+          # target; otherwise the run is not the recorded re-run. These mirror
+          # the input defaults above and the guard-test literals; the equality
+          # check below keeps the defaults and recorded values in sync.
           RECORDED_REPO="tcyber925-del/pm-pilot-todo"
           RECORDED_SHA="b54457e1df52e0d5e0261aec2c6db3c1079cae9d"
           RECORDED_ANCESTOR="f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"
@@ -185,12 +187,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          SUMMARY_LIMIT=60000
           if [ -f "$LOG_PATH" ]; then
             {
               echo '<details><summary>external-verification.log</summary>'
               echo
               echo '<pre>'
-              sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$LOG_PATH"
+              if [ "$(wc -c < "$LOG_PATH")" -gt "$SUMMARY_LIMIT" ]; then
+                echo "log truncated to the last ${SUMMARY_LIMIT} bytes; the full log is in the artifact"
+                tail -c "$SUMMARY_LIMIT" "$LOG_PATH" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+              else
+                sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$LOG_PATH"
+              fi
               echo '</pre>'
               echo '</details>'
             } >> "$GITHUB_STEP_SUMMARY"

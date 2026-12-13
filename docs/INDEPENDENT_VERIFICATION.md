@@ -127,16 +127,19 @@ could not be exercised end to end, and an untested container step would not impr
 evidence. The step summary escapes the copy of the log it renders, which prevents accidental markdown
 or HTML in that copy. It does not prevent a target from writing to the runner's file-command files
 directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
-artifact still contains the raw log. It writes the command, SHA, Python version, and test output to
-`external-verification.log` and the step summary, and uploads the log plus `pip freeze` as the
-`external-verification-log` artifact for 90 days. The clone, install, and test steps each have a step
-timeout and an inner `/usr/bin/timeout -k 10` that fires first, so a hung step is killed before the
-step timeout and the script can still close the log fence and write the exit status. Their step
-timeouts sum to 13 minutes inside the 15-minute job budget, leaving room for the summary and artifact
-upload.
+artifact still contains the raw log. The step summary embeds at most the last 60 KB of the log and
+marks a truncated copy; the artifact keeps the full log. It writes the command, SHA, Python version,
+and test output to `external-verification.log` and the step summary, and uploads the log plus `pip
+freeze` as the `external-verification-log` artifact for 90 days. The clone, install, and test steps
+each have a step timeout and an inner `/usr/bin/timeout -k 10` that fires first, so a hung step is
+killed before the step timeout and the script can still close the log fence and write the exit
+status. Their step timeouts sum to 13 minutes inside the 15-minute job budget, leaving room for the
+summary and artifact upload.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
-permissions, all four pinned inputs, anonymous clone, one shared scrub list applied to the install
-and test steps, clone/install/test timeouts and log closure, the job budget, and artifact retention.
+permissions, all four pinned inputs and their validation before the clone, anonymous clone, both
+clone fences, `set +e` ordering before the clone and install timeouts, one shared scrub list applied
+to the install and test steps, clone/install/test timeouts and log closure, the job budget, the
+bounded step summary, and artifact retention.
 
 The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
 actually installed, so the run is auditable but not fully reproducible. The workflow pins Python
@@ -162,32 +165,32 @@ The PR review questioned whether a `workflow_dispatch` run can exist when the wo
 on the default branch. The retained run is the direct record; a reviewer can confirm it through the
 run and artifact links above, or with the two API calls below. The transcript is a convenience, not
 the only evidence. The run's `event` and `head_branch` fields are server-assigned; the workflow file
-on the branch cannot set them. The API returns for run `49091466403`:
+on the branch cannot set them. The API returns for the retained run `49103692874`:
 
 ```console
 $ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49091466403 \
+    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49103692874 \
   | jq '{event, head_branch, head_sha, status, conclusion}'
 {
   "event": "workflow_dispatch",
   "head_branch": "issue/184-external-verification-artifact",
-  "head_sha": "5f8c45bc941a167d457313f3c93edc3822148037",
+  "head_sha": "68bf453143e545f12bf2b55d48de021b44b011cc",
   "status": "completed",
   "conclusion": "failure"
 }
 $ curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
-    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49091466403/artifacts \
+    https://api.github.com/repos/tcyber925-del/factory-floor/actions/runs/49103692874/artifacts \
   | jq '.artifacts[] | {name, size_in_bytes, expires_at}'
 {
   "name": "external-verification-log",
-  "size_in_bytes": 559,
-  "expires_at": "2027-03-13T09:14:10Z"
+  "size_in_bytes": 561,
+  "expires_at": "2027-03-13T11:25:46Z"
 }
 ```
 
 The workflow file is absent from `b2ceebb`; the run's `event` and `head_branch` fields, plus the
-artifact, are the direct evidence that the dispatch and retention happened. The workflow-head run
-`49103692874` returns the same event and branch fields.
+artifact, are the direct evidence that the dispatch and retention happened. The earlier run
+`49091466403` (at `5f8c45b`) returns the same event and branch fields.
 
 The retained log records the exact blocker and now closes the fenced block on the failure path:
 

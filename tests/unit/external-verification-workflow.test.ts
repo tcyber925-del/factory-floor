@@ -82,6 +82,10 @@ describe('external verification workflow', () => {
         '   [ "$EXPECTED_ANCESTOR" != "$RECORDED_ANCESTOR" ] ||\n' +
         '   [ "$TEST_COMMAND" != "$RECORDED_TEST_COMMAND" ]; then',
     );
+    const validationIndex = clone.indexOf('if [ "$TARGET_REPO" != "$RECORDED_REPO" ]');
+    const cloneCommandIndex = clone.indexOf('git clone --quiet');
+    expect(validationIndex).toBeGreaterThanOrEqual(0);
+    expect(cloneCommandIndex).toBeGreaterThan(validationIndex);
     expect(clone).not.toMatch(/x-access-token|secrets\.|Authorization/i);
   });
 
@@ -180,6 +184,10 @@ describe('external verification workflow', () => {
     ];
     expect(stepTimeouts.every((value) => value > 0)).toBe(true);
     expect(stepTimeouts.reduce((sum, value) => sum + value, 0)).toBeLessThan(15);
+    const summary = runOf('Write the step summary');
+    expect(summary).toContain('SUMMARY_LIMIT=60000');
+    expect(summary).toContain('tail -c "$SUMMARY_LIMIT"');
+    expect(summary).toContain('log truncated to the last ${SUMMARY_LIMIT} bytes');
   });
 
   it('writes the command, commit, Python version, and output to the log and summary', () => {
