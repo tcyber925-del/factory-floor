@@ -223,9 +223,21 @@ def test_close_frees_slot_and_blocks_followups(devin, capsys):
     call(devin, capsys, "update", "--session", "devin-a", "--status", "exit")
     code, body = call(devin, capsys, "close", "--session", "devin-a", "--archive")
     assert code == 0 and body["tool_call"]["args"]["archive_on_terminate"] is True
+    assert len(devin.live_workers(devin.load_ledger())) == 1
+    code, body = call(devin, capsys, "close", "--session", "devin-a", "--confirmed")
+    assert code == 0 and "tool_call" not in body
     assert devin.live_workers(devin.load_ledger()) == []
     code, _ = call(devin, capsys, "followup", "--session", "devin-a", "--message", "x")
     assert code == 3
+
+
+def test_unconfirmed_close_keeps_the_branch_reserved(devin, capsys):
+    launch(devin, capsys, 1, "devin-a")
+    call(devin, capsys, "close", "--session", "devin-a", "--force")
+    code, _ = call(devin, capsys, "brief", "--repo", "o/r", "--issue", "1", "--slug", "task-1")
+    assert code == 9
+    code, _ = call(devin, capsys, "update", "--session", "devin-a", "--status", "running")
+    assert code == 0
 
 
 def test_close_never_touches_sessions_outside_the_ledger(devin, capsys):
@@ -316,6 +328,22 @@ def test_isolation_flags_shared_pr(devin, capsys, monkeypatch):
     }))
     code, body = call(devin, capsys, "verify-isolation")
     assert code == 11 and any("shares PR" in p for p in body["problems"])
+
+
+def test_isolation_flags_pr_in_another_repository_or_fork(devin, capsys, monkeypatch):
+    two_workers_with_prs(devin, capsys)
+    monkeypatch.setattr(devin, "run", fake_gh({
+        "https://github.com/o/r/pull/1": {"headRefName": "issue/1-task-1", "baseRefName": "main",
+                                          "isDraft": False, "state": "OPEN",
+                                          "url": "https://github.com/fork/r/pull/1"},
+        "https://github.com/o/r/pull/2": {"headRefName": "issue/2-task-2", "baseRefName": "main",
+                                          "isDraft": False, "state": "OPEN",
+                                          "isCrossRepository": True},
+    }))
+    code, body = call(devin, capsys, "verify-isolation")
+    assert code == 11
+    text = "\n".join(body["problems"])
+    assert "PR is in fork/r, expected o/r" in text and "head is on a fork" in text
 
 
 # ---------------------------------------------------------------- readiness

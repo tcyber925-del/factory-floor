@@ -28,10 +28,10 @@ makes the call. A REST backend can be added later by implementing `Backend` in
 | Worker status | start-task + conversation polling | `devin_session_interact action=get` (or a `notify_on_response` wake-up), then `update --status --status-detail --pr` |
 | Review the changes | `GET .../git/changes`, `.../git/diff` | `diff` runs `gh pr diff` on the worker's PR; there is no session diff endpoint |
 | Follow-up | `POST .../send-message` | `followup` prints a `devin_session_interact action=message` call; messaging wakes a sleeping session |
-| Clean up | `DELETE .../app-conversations/{id}` | `close` prints a `terminate` call (`--archive` to archive too) |
+| Clean up | `DELETE .../app-conversations/{id}` | `close` prints a `terminate` call (`--archive` to archive too); `close --confirmed` frees the slot after it succeeds |
 | Quota pre-check | `GET /api/quota/status` | none exists; the cap of 4 stays, and a suspended session with a limit reason is `failed` |
 | Shared-sandbox fallback | one sandbox, many worktrees | not available; every session has its own machine, so the mode is dropped |
-| Isolation check | sandbox ids, worktree checks | `verify-isolation`: distinct sessions, branches, and PRs; each PR's head and base match the ledger, not draft, not merged |
+| Isolation check | sandbox ids, worktree checks | `verify-isolation`: distinct sessions, branches, and PRs; each PR is in the worker's repository (not a fork) and its head and base match the ledger, not draft, not merged |
 
 Equivalent v3 REST endpoints, for a future REST backend (service user or personal access token
 with `UseDevinSessions`):
@@ -101,7 +101,8 @@ is `unknown`. `update` exits 6 on `failed` or `unknown`, so neither can pass as 
 6. **Correct.** `followup --session <devin-id> --message "..."`, then make the printed call. Do
    not start a replacement worker for the same issue.
 7. **Integrate.** Merging is a human action, one PR at a time in dependency order.
-8. **Clean up.** `close --session <devin-id> [--archive]`, then make the printed call. `close`
+8. **Clean up.** `close --session <devin-id> [--archive]`, make the printed call, and only once
+   it succeeds run `close --session <devin-id> --confirmed` to free the slot. `close`
    refuses a worker that is still working or waiting unless `--force` is given, and refuses any
    session not in the ledger. Remote branches are left; delete `issue/<n>-*` branches once a PR
    is merged or abandoned.

@@ -38,6 +38,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -278,7 +279,7 @@ def pr_facts(pr_url: str) -> dict:
             "view",
             pr_url,
             "--json",
-            "headRefName,baseRefName,isDraft,state,headRefOid,url",
+            "headRefName,baseRefName,isDraft,state,headRefOid,url,isCrossRepository",
         ]
     )
     if proc.returncode != 0:
@@ -441,6 +442,11 @@ def cmd_diff(args) -> None:
     )
 
 
+def pr_repository(pr_url: str) -> str | None:
+    match = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/\d+", pr_url or "")
+    return match.group(1).lower() if match else None
+
+
 def isolation_report(ledger: dict) -> dict:
     live = [w for w in live_workers(ledger) if w.get("session_id")]
     problems: list[str] = []
@@ -471,6 +477,11 @@ def isolation_report(ledger: dict) -> dict:
                 row["pr"] = None
             else:
                 row["pr"] = facts
+                pr_repo = pr_repository(facts.get("url") or pr_url)
+                if pr_repo != worker["repo"].lower():
+                    problems.append(f"{label}: PR is in {pr_repo}, expected {worker['repo']}")
+                if facts.get("isCrossRepository"):
+                    problems.append(f"{label}: PR head is on a fork, expected {worker['repo']}")
                 if facts.get("headRefName") != worker["branch"]:
                     problems.append(
                         f"{label}: PR head is {facts.get('headRefName')}, expected {worker['branch']}"
@@ -523,6 +534,20 @@ def cmd_close(args) -> None:
             "close only finished, failed, or suspended workers, or pass --force",
             12,
         )
+    if not args.confirmed:
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "worker": worker,
+                    "tool_call": backend_for(args).close(worker["session_id"], args.archive),
+                    "note": "the slot stays reserved; once the call succeeds, run close again "
+                    "with --confirmed",
+                },
+                indent=2,
+            )
+        )
+        return
     worker.update(state=CLOSED, closed_at=now())
     save_ledger(ledger)
     print(
@@ -530,7 +555,6 @@ def cmd_close(args) -> None:
             {
                 "ok": True,
                 "worker": worker,
-                "tool_call": backend_for(args).close(worker["session_id"], args.archive),
                 "note": "remote branches are left in place; delete them yourself once the PR "
                 "is merged or abandoned",
             },
@@ -597,6 +621,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", required=True)
     p.add_argument("--archive", action="store_true")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--confirmed", action="store_true", help="record that the terminate call succeeded")
     p.set_defaults(func=cmd_close)
 
     p = sub.add_parser("readiness", help="gate an issue body; exit 0 dispatchable, 1 not")
