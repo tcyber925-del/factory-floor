@@ -199,7 +199,8 @@ and responsive suites were not rerun.
 
 ## PR-03 external verification
 
-PR-03 is Verified. The manual `.github/workflows/external-verification.yml` now has a successful
+PR-03 is Verified via the retained GitHub Actions artifact (not tamper-evident; the target shares the
+runner's trust). The manual `.github/workflows/external-verification.yml` now has a successful
 retained run:
 [run 49259428085](https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085)
 (`workflow_dispatch`, `success`, head `d565b8d` — the merge of PR #193, which closed issue #192 —

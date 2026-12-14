@@ -120,8 +120,8 @@
     },
     {
       "path": "external-verification-49259428085.json",
-      "sha256": "9b13402f3589509c02c8aa1567a2ed01486a80aaf6246222f6e09cc4f38b55cc",
-      "bytes": 1465,
+      "sha256": "74ad1f29b0c12bb7c8d3c91092163436aaf4777eeee1d5d2d5d6aa7c14c65f8b",
+      "bytes": 1669,
       "origin": "run and artifact metadata captured from the GitHub Actions REST API"
     }
   ]

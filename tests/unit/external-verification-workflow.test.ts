@@ -450,7 +450,7 @@ interface ExternalVerificationRunRecord {
   python_version: string;
   result: string;
   files: Record<string, RunRecordFile>;
-  token_scan: { matches: number; result: string };
+  token_scan: { markers: string[]; matches: number; result: string };
 }
 
 function sha256(path: string): string {
@@ -520,12 +520,20 @@ describe('external verification run 49259428085', () => {
       ...manifest.files.map((entry) => `docs/evidence/live-186/${entry.path}`),
       MANIFEST_PATH,
     ];
+    const markers = runRecord.token_scan.markers;
+    expect(markers).toEqual(TOKEN_MARKERS);
     let matches = 0;
     const hits: string[] = [];
     for (const file of files) {
-      const text = readFileSync(file, 'utf8').toLowerCase();
-      for (const marker of TOKEN_MARKERS) {
-        const count = text.split(marker.toLowerCase()).length - 1;
+      let text = readFileSync(file, 'utf8');
+      if (file === RUN_RECORD_PATH) {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        delete parsed.token_scan;
+        text = JSON.stringify(parsed);
+      }
+      const lower = text.toLowerCase();
+      for (const marker of markers) {
+        const count = lower.split(marker.toLowerCase()).length - 1;
         if (count > 0) {
           matches += count;
           hits.push(`${file}: ${marker} x${count}`);
@@ -539,22 +547,41 @@ describe('external verification run 49259428085', () => {
 
   it('records PR-03 as Verified and links run 49259428085', () => {
     const matrix = readFileSync(RELEASE_MATRIX_PATH, 'utf8');
-    const row = matrix
+    const rows = matrix
       .split('\n')
-      .find((line) => line.startsWith('| PR-03 Independent verification'));
-    expect(row).toBeDefined();
-    const cells = (row ?? '').split('|').map((cell) => cell.trim());
-    expect(cells[2]).toBe('**Verified**');
-    expect(row).toContain('49259428085');
+      .filter((line) => line.startsWith('| PR-03 Independent verification'));
+    expect(rows).toHaveLength(1);
+    const cells = (rows[0] ?? '').split('|').map((cell) => cell.trim());
+    expect(cells[2]).toMatch(/^\*\*Verified\*\* via the retained GitHub Actions artifact/);
+    expect(cells[2]).toContain('not tamper-evident');
+    expect(cells[2]).toContain('optional');
+    expect(cells[2]).not.toMatch(/Partial/);
+    expect(rows[0]).toContain('49259428085');
+    expect(rows[0]).not.toMatch(/PR-03 (remains|stays) Partial/);
 
     const record = readFileSync(RECORD_PATH, 'utf8');
-    expect(record).toContain('**Status: PR-03 is Verified.**');
-    expect(record).toContain('49259428085');
-    expect(record).not.toMatch(/\*\*Status: PR-03 (remains|stays) Partial/);
+    const statusLines = record
+      .split('\n')
+      .filter((line) => line.startsWith('**Status: PR-03'));
+    expect(statusLines).toHaveLength(1);
+    expect(statusLines[0]).toMatch(/^\*\*Status: PR-03 is Verified\.\*\*/);
+    const statusParagraph = record
+      .split(/\n{2,}/)
+      .find((block) => block.startsWith('**Status: PR-03'));
+    expect(statusParagraph).toBeDefined();
+    expect(statusParagraph).toContain('not tamper-evident');
+    expect(statusParagraph).toContain('optional');
+    expect(statusParagraph).toContain('49259428085');
+    expect(statusParagraph).not.toMatch(/Status: PR-03 (remains|stays) Partial/);
+    expect(statusParagraph).not.toMatch(/PR-03 (remains|stays) Partial/);
 
     const status = readFileSync(STATUS_PATH, 'utf8');
-    expect(status).toMatch(/^PR-03 is Verified\./m);
+    expect(
+      status.match(/^PR-03 is Verified via the retained GitHub Actions artifact/m),
+    ).toHaveLength(1);
+    expect(status).toContain('not tamper-evident');
+    expect(status).toContain('optional');
     expect(status).toContain('49259428085');
-    expect(status).not.toMatch(/PR-03 stays Partial/);
+    expect(status).not.toMatch(/PR-03 (remains|stays) Partial/);
   });
 });

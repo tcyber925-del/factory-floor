@@ -9,7 +9,8 @@ third party. It did not produce the 2026-12-09 OpenHands run. PR-03's technical 
 this conversation's evidence and by a passing retained external-verification run
 ([run 49259428085](https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085)), which
 GitHub Actions independently produced and retained. That satisfies the first branch of the matrix
-rule, so PR-03 is Verified; a named human or third-party check is optional corroboration. A named
+rule, so PR-03 is Verified via that artifact (not tamper-evident; the target shares the runner's
+trust); a named human or third-party check is optional corroboration, not a blocker. A named
 human sign-off is still required for PR-04, whose criterion is human authority. Issue
 [#184](https://github.com/tcyber925-del/factory-floor/issues/184)
 added a manual external-verification workflow; its first retained run failed at the anonymous clone
@@ -19,7 +20,8 @@ because the target repository is private (section 3). Issue #192 added an option
 
 **Scope of issue [#182](https://github.com/tcyber925-del/factory-floor/issues/182):** the acceptance
 is to record the verification attempt and its evidence. Issue #194's retained GitHub Actions run
-later supplied the independently produced and retained evidence, so PR-03 is Verified.
+later supplied the independently produced and retained evidence, so PR-03 is Verified via that
+artifact (not tamper-evident; the target shares the runner's trust).
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
 branch was cut). The pre-F4 branch changed four documentation files (`AGENTS.md`, `README.md`,
@@ -271,15 +273,15 @@ PR #193, which closed issue #192.
 
 The exact log and `pip freeze` are committed byte-for-byte under
 [`docs/evidence/live-186/external-verification-49259428085/`](evidence/live-186/external-verification-49259428085/);
-the log uses the `.txt` name because the repository ignores `*.log`, and its bytes and SHA-256 are
+the log uses the sanctioned `.txt` evidence filename, and its bytes and SHA-256 are
 unchanged. The run, artifact, target, command, result, byte lengths, SHA-256 values, and token-scan
 result are in
 [`external-verification-49259428085.json`](evidence/live-186/external-verification-49259428085.json).
 `tests/unit/external-verification-workflow.test.ts` guards the run record and the committed hashes.
 The artifact is independently produced and retained by GitHub Actions, and it records a passing
-re-run. That satisfies the first branch of the matrix rule, so PR-03 is Verified. A named human or
-third-party check is optional corroboration, not a blocker. The log is not tamper-evident because
-the target shares the runner's trust; that is a known limit of the retained artifact.
+re-run. That satisfies the first branch of the matrix rule, so PR-03 is Verified via that artifact
+(not tamper-evident; the target shares the runner's trust). A named human or third-party check is
+optional corroboration, not a blocker.
 
 ## 4. Factory Floor negative verification case
 
@@ -395,9 +397,10 @@ The separate-conversation re-run and the negative cases are recorded evidence on
   [run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) stays
   as history: it failed at the anonymous clone because the target repository is private.
 
-**Status: PR-03 is Verified.** The retained GitHub Actions artifact from run 49259428085 is
-independently produced and retained, satisfying the first branch of the matrix rule. A named human or
-third-party check is optional corroboration, not a blocker. The exact log and `pip freeze` are
+**Status: PR-03 is Verified.** Verified via the retained GitHub Actions artifact from run
+49259428085 (not tamper-evident; the target shares the runner's trust). The artifact is independently
+produced and retained, satisfying the first branch of the matrix rule. A named-human check is
+optional corroboration, not a blocker. The exact log and `pip freeze` are
 committed under `docs/evidence/live-186/external-verification-49259428085/`. The earlier blocked run
 is history. A self-authored shell transcript, or a log the same conversation saves itself, is not
 sufficient on its own; this run is independently produced and retained by GitHub Actions.
@@ -407,9 +410,9 @@ now recorded under PR-02; the other four harnesses and the judge remain unproven
 verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative cases are
 in-process and make no provider request. This is a separate OpenHands conversation's
 record; it is the same fleet, not a third party. The external-verification run and artifact are
-produced by GitHub Actions and the retained run passes, so PR-03 is Verified; a named-human check is
-optional corroboration. The log is not tamper-evident because the target shares the runner's trust.
-PR-02 has a
+produced by GitHub Actions and the retained run passes, so PR-03 is Verified via that artifact (not
+tamper-evident; the target shares the runner's trust); a named-human check is optional corroboration,
+not a blocker. PR-02 has a
 recorded run and a retained owner inspection comment on target PR #21 at commit `a9fe7733`
 ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667),
 [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json)), but the same account
