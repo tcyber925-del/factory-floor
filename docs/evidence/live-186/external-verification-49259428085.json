@@ -1,0 +1,51 @@
+{
+  "run_id": 49259428085,
+  "run_attempt": 1,
+  "run_url": "https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085",
+  "workflow": ".github/workflows/external-verification.yml",
+  "event": "workflow_dispatch",
+  "conclusion": "success",
+  "head_branch": "main",
+  "head_sha": "d565b8d6ab71fd10726cc79c85eef2a65fae303b",
+  "created_at": "2026-12-14T09:55:50Z",
+  "updated_at": "2026-12-14T09:56:08Z",
+  "artifact": {
+    "id": 16737592460,
+    "name": "external-verification-log",
+    "size_in_bytes": 2337,
+    "created_at": "2026-12-14T09:56:06Z",
+    "expires_at": "2027-03-14T09:55:52Z"
+  },
+  "target": {
+    "repository": "tcyber925-del/pm-pilot-todo",
+    "sha": "b54457e1df52e0d5e0261aec2c6db3c1079cae9d",
+    "expected_ancestor": "f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a"
+  },
+  "command": "python -m pytest -q",
+  "python_version": "3.12.16",
+  "result": "39 passed in 0.23s",
+  "files": {
+    "external-verification.log": {
+      "bytes": 10676,
+      "sha256": "d650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9"
+    },
+    "pip-freeze.txt": {
+      "bytes": 195,
+      "sha256": "171b1cd81a6526b779451a5015bb49d39f153c03d96761bb9e02bb484d811ed5"
+    }
+  },
+  "token_scan": {
+    "markers": [
+      "x-access-token",
+      "github_pat_",
+      "ghp_",
+      "Authorization",
+      "TARGET_REPO_TOKEN"
+    ],
+    "matches": 0,
+    "result": "clean"
+  },
+  "evidence_dir": "docs/evidence/live-186/external-verification-49259428085",
+  "fetched_at": "2026-12-14T09:58:47Z",
+  "fetched_via": "gh run download and the GitHub Actions REST API"
+}

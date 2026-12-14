@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
@@ -409,5 +410,112 @@ describe('PR-03 verification record', () => {
   it('documents the optional read-only target credential and keeps PR-03 Partial', () => {
     expect(record).toContain('TARGET_REPO_TOKEN');
     expect(record).toMatch(/Partial/);
+  });
+});
+
+const RUN_RECORD_PATH = 'docs/evidence/live-186/external-verification-49259428085.json';
+const RUN_EVIDENCE_DIR = 'docs/evidence/live-186/external-verification-49259428085';
+const RELEASE_MATRIX_PATH = 'docs/PRIVATE_RELEASE_EVIDENCE.md';
+const STATUS_PATH = 'docs/agents/status.md';
+
+interface RunRecordFile {
+  bytes: number;
+  sha256: string;
+}
+
+interface ExternalVerificationRunRecord {
+  run_id: number;
+  run_attempt: number;
+  event: string;
+  conclusion: string;
+  head_branch: string;
+  head_sha: string;
+  artifact: { id: number; name: string; size_in_bytes: number };
+  target: { repository: string; sha: string; expected_ancestor: string };
+  command: string;
+  python_version: string;
+  result: string;
+  files: Record<string, RunRecordFile>;
+  token_scan: { markers: string[]; matches: number; result: string };
+}
+
+function sha256(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+describe('external verification run 49259428085', () => {
+  const runRecord = JSON.parse(
+    readFileSync(RUN_RECORD_PATH, 'utf8'),
+  ) as ExternalVerificationRunRecord;
+
+  it('records a successful workflow_dispatch run with the pinned target', () => {
+    expect(runRecord.run_id).toBe(49259428085);
+    expect(runRecord.run_attempt).toBe(1);
+    expect(runRecord.event).toBe('workflow_dispatch');
+    expect(runRecord.conclusion).toBe('success');
+    expect(runRecord.head_branch).toBe('main');
+    expect(runRecord.head_sha).toBe('d565b8d6ab71fd10726cc79c85eef2a65fae303b');
+    expect(runRecord.artifact).toMatchObject({
+      id: 16737592460,
+      name: 'external-verification-log',
+      size_in_bytes: 2337,
+    });
+    expect(runRecord.target).toEqual({
+      repository: 'tcyber925-del/pm-pilot-todo',
+      sha: 'b54457e1df52e0d5e0261aec2c6db3c1079cae9d',
+      expected_ancestor: 'f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a',
+    });
+    expect(runRecord.command).toBe('python -m pytest -q');
+    expect(runRecord.python_version).toBe('3.12.16');
+    expect(runRecord.result).toBe('39 passed in 0.23s');
+  });
+
+  it('commits the exact log and pip freeze with the recorded hashes', () => {
+    const logPath = `${RUN_EVIDENCE_DIR}/external-verification.log`;
+    const freezePath = `${RUN_EVIDENCE_DIR}/pip-freeze.txt`;
+    expect(runRecord.files['external-verification.log']).toEqual({
+      bytes: 10676,
+      sha256: 'd650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9',
+    });
+    expect(runRecord.files['pip-freeze.txt']).toEqual({
+      bytes: 195,
+      sha256: '171b1cd81a6526b779451a5015bb49d39f153c03d96761bb9e02bb484d811ed5',
+    });
+    expect(readFileSync(logPath).length).toBe(
+      runRecord.files['external-verification.log']?.bytes,
+    );
+    expect(readFileSync(freezePath).length).toBe(
+      runRecord.files['pip-freeze.txt']?.bytes,
+    );
+    expect(sha256(logPath)).toBe(
+      runRecord.files['external-verification.log']?.sha256,
+    );
+    expect(sha256(freezePath)).toBe(
+      runRecord.files['pip-freeze.txt']?.sha256,
+    );
+    const log = readFileSync(logPath, 'utf8');
+    expect(log).toContain('39 passed in 0.23s');
+    expect(log).toContain('b54457e1df52e0d5e0261aec2c6db3c1079cae9d');
+  });
+
+  it('scans the committed log for credential markers', () => {
+    expect(runRecord.token_scan.matches).toBe(0);
+    expect(runRecord.token_scan.result).toBe('clean');
+    const log = readFileSync(`${RUN_EVIDENCE_DIR}/external-verification.log`, 'utf8');
+    for (const marker of runRecord.token_scan.markers) {
+      expect(log).not.toContain(marker);
+    }
+  });
+
+  it('links the run in the docs and keeps PR-03 Partial for the named-human gap', () => {
+    for (const doc of [
+      readFileSync(RECORD_PATH, 'utf8'),
+      readFileSync(RELEASE_MATRIX_PATH, 'utf8'),
+      readFileSync(STATUS_PATH, 'utf8'),
+    ]) {
+      expect(doc).toContain('49259428085');
+      expect(doc).toMatch(/PR-03 (remains|stays) Partial/);
+      expect(doc).toMatch(/named human or third[- ]party/i);
+    }
   });
 });
