@@ -409,7 +409,9 @@ describe('PR-03 verification record', () => {
 
   it('documents the optional read-only target credential and records PR-03 as Verified', () => {
     expect(record).toContain('TARGET_REPO_TOKEN');
-    expect(record).toContain('**Status: PR-03 is Verified.**');
+    expect(record).toContain(
+      '**Status: PR-03 is Verified via the retained GitHub Actions artifact; the log is not tamper-evident.**',
+    );
   });
 });
 
@@ -419,18 +421,22 @@ const RUN_LOG_NAME = 'external-verification-49259428085.txt';
 const MANIFEST_PATH = 'docs/evidence/live-186/review-evidence-manifest.json';
 const RELEASE_MATRIX_PATH = 'docs/PRIVATE_RELEASE_EVIDENCE.md';
 const STATUS_PATH = 'docs/agents/status.md';
-const TOKEN_MARKERS = [
+const TOKEN_PREFIXES = [
   'ghp_',
   'gho_',
   'ghu_',
   'ghs_',
   'ghr_',
   'github_pat_',
+];
+const TOKEN_MARKERS = [
+  ...TOKEN_PREFIXES,
   'x-access-token',
   'Authorization',
   'Bearer',
   'TARGET_REPO_TOKEN',
 ];
+const TOKEN_SHAPE = /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,})\b/;
 
 interface RunRecordFile {
   bytes: number;
@@ -512,7 +518,8 @@ describe('external verification run 49259428085', () => {
     expect(log).toContain('b54457e1df52e0d5e0261aec2c6db3c1079cae9d');
   });
 
-  it('scans every manifest-registered evidence file for the broader credential marker set', () => {
+  // Scope: the manifest-registered evidence plus the manifest. This does not scan docs or workflow YAML.
+  it('scans only the manifest-registered evidence files and the manifest for credential markers and token shapes', () => {
     const manifest = JSON.parse(
       readFileSync(MANIFEST_PATH, 'utf8'),
     ) as { files: Array<{ path: string }> };
@@ -523,6 +530,7 @@ describe('external verification run 49259428085', () => {
     const markers = runRecord.token_scan.markers;
     expect(markers).toEqual(TOKEN_MARKERS);
     let matches = 0;
+    let shapes = 0;
     const hits: string[] = [];
     for (const file of files) {
       let text = readFileSync(file, 'utf8');
@@ -532,6 +540,10 @@ describe('external verification run 49259428085', () => {
         text = JSON.stringify(parsed);
       }
       const lower = text.toLowerCase();
+      if (TOKEN_SHAPE.test(lower)) {
+        shapes += 1;
+        hits.push(`${file}: token-shape`);
+      }
       for (const marker of markers) {
         const count = lower.split(marker.toLowerCase()).length - 1;
         if (count > 0) {
@@ -543,6 +555,7 @@ describe('external verification run 49259428085', () => {
     expect(runRecord.token_scan.matches).toBe(0);
     expect(runRecord.token_scan.result).toBe('clean');
     expect(matches, hits.join('\n')).toBe(0);
+    expect(shapes, hits.join('\n')).toBe(0);
   });
 
   it('records PR-03 as Verified and links run 49259428085', () => {
@@ -552,36 +565,57 @@ describe('external verification run 49259428085', () => {
       .filter((line) => line.startsWith('| PR-03 Independent verification'));
     expect(rows).toHaveLength(1);
     const cells = (rows[0] ?? '').split('|').map((cell) => cell.trim());
-    expect(cells[2]).toMatch(/^\*\*Verified\*\* via the retained GitHub Actions artifact/);
-    expect(cells[2]).toContain('not tamper-evident');
-    expect(cells[2]).toContain('optional');
-    expect(cells[2]).not.toMatch(/Partial/);
+    expect(cells[2]).toBe('**Verified** (CI artifact; not tamper-evident)');
+    expect(rows[0]).toContain('optional corroboration, not a blocker');
     expect(rows[0]).toContain('49259428085');
+    expect(rows[0]).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
     expect(rows[0]).not.toMatch(/PR-03 (remains|stays) Partial/);
+
+    const pr03Record =
+      matrix
+        .split(/\n(?=## )/)
+        .find((block) => block.startsWith('## PR-03 evidence record')) ?? '';
+    expect(pr03Record).not.toBe('');
+    const recordStatusRow = pr03Record
+      .split('\n')
+      .find((line) => line.startsWith('| Status |'));
+    expect(recordStatusRow).toContain(
+      '**Verified** (CI artifact; not tamper-evident)',
+    );
+    expect(recordStatusRow).toContain(
+      'optional corroboration, not a blocker',
+    );
 
     const record = readFileSync(RECORD_PATH, 'utf8');
     const statusLines = record
       .split('\n')
       .filter((line) => line.startsWith('**Status: PR-03'));
     expect(statusLines).toHaveLength(1);
-    expect(statusLines[0]).toMatch(/^\*\*Status: PR-03 is Verified\.\*\*/);
+    expect(statusLines[0]).toBe(
+      '**Status: PR-03 is Verified via the retained GitHub Actions artifact; the log is not tamper-evident.**',
+    );
     const statusParagraph = record
       .split(/\n{2,}/)
       .find((block) => block.startsWith('**Status: PR-03'));
     expect(statusParagraph).toBeDefined();
-    expect(statusParagraph).toContain('not tamper-evident');
     expect(statusParagraph).toContain('optional');
-    expect(statusParagraph).toContain('49259428085');
-    expect(statusParagraph).not.toMatch(/Status: PR-03 (remains|stays) Partial/);
+    expect(statusParagraph).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
     expect(statusParagraph).not.toMatch(/PR-03 (remains|stays) Partial/);
+    expect(record).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
+    expect(record).not.toMatch(/PR-03 (remains|stays) Partial/);
 
     const status = readFileSync(STATUS_PATH, 'utf8');
     expect(
-      status.match(/^PR-03 is Verified via the retained GitHub Actions artifact/m),
+      status.match(/^PR-03 is Verified \(CI artifact; not tamper-evident\)\./m),
     ).toHaveLength(1);
-    expect(status).toContain('not tamper-evident');
     expect(status).toContain('optional');
     expect(status).toContain('49259428085');
-    expect(status).not.toMatch(/PR-03 (remains|stays) Partial/);
+    const statusSection = status
+      .split(/\n(?=## )/)
+      .find((block) => block.startsWith('## PR-03 external verification'));
+    expect(statusSection).toBeDefined();
+    expect(statusSection).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
+    expect(statusSection).not.toMatch(/PR-03 (remains|stays) Partial/);
+    expect(status).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
   });
 });

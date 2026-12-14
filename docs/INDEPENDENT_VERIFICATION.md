@@ -139,8 +139,8 @@ The target still shares the runner's user. The summary and artifact
 fail closed: without the marker the summary says the log was withheld, and the upload stage copies
 only `pip-freeze.txt`. The install and test steps scrub `TARGET_REPO_TOKEN` and
 `GIT_ASKPASS` along with the other variables. When the secret is absent the clone is anonymous, as
-before, and a failed clone appends guidance to the log. Run 49259428085 is the first dispatch with the
-read-only credential, and it succeeds and retains the passing log (below).
+before, and a failed clone appends guidance to the log. Run 49259428085 dispatched with the read-only
+credential and succeeded, retaining the passing log (below).
 
 The workflow clones `https://github.com/<repo>.git` anonymously by default (or with the optional
 `TARGET_REPO_TOKEN` through `GIT_ASKPASS`) into `$RUNNER_TEMP`, checks out the
@@ -249,8 +249,8 @@ clone or ancestry check failed with exit status 128
 cannot prompt for credentials on a runner. That run was dispatched before the optional credential
 existed, and the workflow then held no target credential, so it could not clone the target. It stays
 in this record as history: it records a blocked clone, not a passing re-run. The workflow now
-supports the optional read-only `TARGET_REPO_TOKEN` described above, and run `49259428085` dispatches
-with it and passes.
+supports the optional read-only `TARGET_REPO_TOKEN` described above, and run `49259428085` dispatched
+with it and passed.
 
 ### Passing run 49259428085
 
@@ -397,10 +397,9 @@ The separate-conversation re-run and the negative cases are recorded evidence on
   [run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) stays
   as history: it failed at the anonymous clone because the target repository is private.
 
-**Status: PR-03 is Verified.** Verified via the retained GitHub Actions artifact from run
-49259428085 (not tamper-evident; the target shares the runner's trust). The artifact is independently
-produced and retained, satisfying the first branch of the matrix rule. A named-human check is
-optional corroboration, not a blocker. The exact log and `pip freeze` are
+**Status: PR-03 is Verified via the retained GitHub Actions artifact; the log is not tamper-evident.**
+The artifact is independently produced and retained, satisfying the first branch of the matrix rule. A
+named-human check is optional corroboration, not a blocker. The exact log and `pip freeze` are
 committed under `docs/evidence/live-186/external-verification-49259428085/`. The earlier blocked run
 is history. A self-authored shell transcript, or a log the same conversation saves itself, is not
 sufficient on its own; this run is independently produced and retained by GitHub Actions.

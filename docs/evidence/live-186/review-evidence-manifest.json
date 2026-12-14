@@ -2,7 +2,7 @@
   "repository": "tcyber925-del/pm-pilot-todo",
   "base_sha": "0d409f3894b29cabab9ba09e6758748f79b20d13",
   "observed_at": "2026-12-14T09:58:47Z",
-  "note": "Review evidence. Each entry states its origin. Base excerpts and the separate local transcript are post-run reproductions; the JSON rows and run artifacts are copies from the live database; PR metadata and check surface are API captures; the owner inspection comment is retained as the named-human check for PR-02, but it is not independently distinguishable because the same account operates this agent. The external-verification log, pip freeze, and run JSON are GitHub Actions artifacts and REST API captures from run 49259428085; they are independently produced and retained, but the log is not tamper-evident because the target shares the runner's trust. The remaining entries are not independently produced verification.",
+  "note": "Review evidence. Each entry states its origin. This manifest is authored. Base excerpts and the separate local transcript are post-run reproductions; the JSON rows and run artifacts are copies from the live database; PR metadata and check surface are API captures; the owner inspection comment is retained as the named-human check for PR-02, but it is not independently distinguishable because the same account operates this agent. The external-verification log and pip freeze are GitHub Actions artifacts from run 49259428085, downloaded and committed byte-for-byte; the run JSON is an author-compiled record of REST API metadata plus local byte lengths, SHA-256 values, and a token scan, not a GitHub Actions artifact. The log and pip freeze are independently produced and retained, but the log is not tamper-evident because the target shares the runner's trust. The remaining entries, including the run JSON and this manifest, are not independently produced verification.",
   "files": [
     {
       "path": "target-base-cli-excerpt.txt",
@@ -122,7 +122,7 @@
       "path": "external-verification-49259428085.json",
       "sha256": "74ad1f29b0c12bb7c8d3c91092163436aaf4777eeee1d5d2d5d6aa7c14c65f8b",
       "bytes": 1669,
-      "origin": "run and artifact metadata captured from the GitHub Actions REST API"
+      "origin": "author-compiled run record: run and artifact metadata from the GitHub Actions REST API, with local byte lengths, SHA-256 values, and a self-attested token scan; not a GitHub Actions artifact and not independently produced"
     }
   ]
 }
