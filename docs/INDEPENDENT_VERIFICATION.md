@@ -113,12 +113,18 @@ It is `workflow_dispatch` only, requests `contents: read`, and reads at most the
 **Optional read-only credential (issue #192).** A private target can be cloned when the repository
 secret `TARGET_REPO_TOKEN` is set. Use a fine-grained token limited to the target repository with
 only `Contents: read`; add it under Settings → Secrets and variables → Actions as
-`TARGET_REPO_TOKEN`. The workflow passes it only to the clone step, through a `GIT_ASKPASS` helper
+`TARGET_REPO_TOKEN`. The workflow passes it to the clone step and to the separate redaction step,
+and to no step that runs target code. The clone reads it through a `GIT_ASKPASS` helper
 that reads the token from the environment, so it never appears in the clone URL or a command line.
-The helper is deleted when the clone script exits (and again by the step after the timeout), and the
-token is removed from the log defensively. Clone output is captured in a scratch file and appended
-to the uploaded log only after that redaction, so a redaction failure or a killed step leaves the
-uploaded log without clone output. The install and test steps scrub `TARGET_REPO_TOKEN` and
+The helper is deleted when the clone script exits (and again by the step after the timeout). A
+separate `always()` step, `Redact the external verification log`, runs after the clone and before the
+summary and artifact. It replaces the literal token with `<redacted>` using Python, never echoes the
+token, and writes `$RUNNER_TEMP/external-verification.redacted`. On any redaction error it overwrites
+the log with `log withheld: redaction failed` and leaves the marker absent. The clone log is created
+owner-only (`umask 077`) because it can hold the token until redaction; the runner is ephemeral, and
+the target still shares the runner's user. The summary and artifact
+fail closed: without the marker the summary says the log was withheld, and the upload stage copies
+only `pip-freeze.txt`. The install and test steps scrub `TARGET_REPO_TOKEN` and
 `GIT_ASKPASS` along with the other variables. When the secret is absent the clone is anonymous, as
 before, and a failed clone appends guidance to the log. No run with the secret has been dispatched or
 retained, so this changes the capability, not the PR-03 status.
@@ -153,11 +159,12 @@ fence and write the exit status. Their step timeouts sum to 13 minutes inside th
 budget, leaving room for the summary and artifact upload.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
 permissions, all four pinned inputs and their validation before the clone, the anonymous clone path,
-the optional `TARGET_REPO_TOKEN` clone path (clone-step-only secret reference, `GIT_ASKPASS`
-creation and removal, no token in the URL, fail-closed log redaction, missing-secret guidance), the
-clone log fence, `set +e` ordering before the clone and install timeouts, one shared scrub list
-applied to the install and test steps, clone/install/test timeouts and log closure, the job budget,
-the bounded step summary, and artifact retention.
+the optional `TARGET_REPO_TOKEN` clone path (clone-step-only credential use, `GIT_ASKPASS`
+creation and removal, no token in the URL, separate `always()` redaction step, `<redacted>`
+replacement, withheld-on-error message, marker gate on the summary and artifact, missing-secret
+guidance), the clone log fence, `set +e` ordering before the clone and install timeouts, one shared
+scrub list applied to the install and test steps, clone/install/test timeouts and log closure, the
+job budget, the bounded step summary, and artifact retention.
 
 The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
 actually installed, so the run is auditable but not fully reproducible. The workflow pins Python

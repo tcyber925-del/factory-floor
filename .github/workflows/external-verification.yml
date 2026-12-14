@@ -3,7 +3,8 @@ name: External verification
 # Manual-only: re-runs a pinned external commit and retains the test log as an
 # artifact. It never runs on a pull request. The clone is anonymous by default;
 # for a private target, the optional read-only TARGET_REPO_TOKEN secret is passed
-# only to the clone step. The target's direct process does not receive this
+# only to the clone step and the separate redaction step, never to a step that
+# runs target code. The target's direct process does not receive this
 # repository's tokens or the target token; the scrub is defense-in-depth, not a sandbox.
 on:
   workflow_dispatch:
@@ -61,8 +62,9 @@ jobs:
 
       # The clone is anonymous unless the optional TARGET_REPO_TOKEN secret is
       # set. That token is read-only and scoped to the target repository, and is
-      # passed only to this step, never to the install or test steps. The pinned
-      # SHA is accepted only when it is an ancestor of the expected head.
+      # passed to this step and the redaction step, never to the install or test
+      # steps. The pinned SHA is accepted only when it is an ancestor of the
+      # expected head.
       - name: Clone the target and verify the pinned SHA
         timeout-minutes: 4
         env:
@@ -85,13 +87,13 @@ jobs:
             exit 2
           fi
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
-          RAW_LOG="$RUNNER_TEMP/external-verification-raw.log"
           TARGET_PATH="$RUNNER_TEMP/external-verification-target"
           CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"
           ASKPASS_SCRIPT="$RUNNER_TEMP/external-verification-askpass.sh"
-          trap 'rm -f "$RAW_LOG"' EXIT
-          : > "$LOG_PATH"
-          : > "$RAW_LOG"
+          # This log can hold the token until the redaction step runs, so create
+          # it owner-only. The runner is ephemeral, but the target can enumerate
+          # $RUNNER_TEMP.
+          (umask 077; : > "$LOG_PATH")
           {
             echo "# External verification"
             echo
@@ -148,20 +150,38 @@ jobs:
           git rev-parse HEAD
           SCRIPT
           set +e
-          # Capture the clone output in a scratch file. Only the redacted copy is
-          # appended to the uploaded log, so raw output never reaches the job log,
-          # the step summary, or the artifact, even if this step is killed.
-          /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$RAW_LOG" 2>&1
+          # Capture the clone output in the log; the separate redaction step
+          # prints and redacts it before the summary or artifact reads it.
+          /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$LOG_PATH" 2>&1
           clone_status=$?
           set -e
           # The helper's own trap removes it; remove it again in case the timeout
           # had to SIGKILL the clone script before that trap could run.
           rm -f "$ASKPASS_SCRIPT"
-          # Redact before the output reaches the uploaded log. If redaction fails,
-          # the uploaded log keeps only the header and the step fails closed. The
-          # token stays in the environment, never in this process's arguments.
-          if [ -n "${TARGET_REPO_TOKEN:-}" ]; then
-            if ! python3 - "$RAW_LOG" <<'REDACT'
+          if [ "$clone_status" -ne 0 ]; then
+            echo "clone or ancestry check failed with exit status ${clone_status}" >> "$LOG_PATH"
+            if [ -z "${TARGET_REPO_TOKEN:-}" ]; then
+              echo "the target repository may be private and TARGET_REPO_TOKEN is not set; add a read-only token scoped to the target repository as the TARGET_REPO_TOKEN secret to clone it" >> "$LOG_PATH"
+            fi
+          fi
+          echo '```' >> "$LOG_PATH"
+          if [ "$clone_status" -ne 0 ]; then
+            exit "$clone_status"
+          fi
+
+      # Runs even when the clone step failed, so the log is redacted before the
+      # summary or artifact reads it. The token is read from the environment and
+      # never appears in argv or output.
+      - name: Redact the external verification log
+        if: ${{ always() }}
+        env:
+          TARGET_REPO_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          MARKER="$RUNNER_TEMP/external-verification.redacted"
+          if [ -f "$LOG_PATH" ]; then
+            if ! python3 - "$LOG_PATH" <<'REDACT'
           import os
           import sys
 
@@ -171,26 +191,17 @@ jobs:
               with open(path, encoding="utf-8", errors="replace") as handle:
                   content = handle.read()
               with open(path, "w", encoding="utf-8") as handle:
-                  handle.write(content.replace(token, "***REDACTED***"))
+                  handle.write(content.replace(token, "<redacted>"))
           REDACT
             then
-              echo "token redaction failed; the clone output was withheld" >> "$LOG_PATH"
-              echo '```' >> "$LOG_PATH"
+              printf '%s\n' "log withheld: redaction failed" > "$LOG_PATH"
+              cat "$LOG_PATH"
               exit 1
             fi
           fi
-          cat "$RAW_LOG" >> "$LOG_PATH"
-          rm -f "$RAW_LOG"
-          if [ "$clone_status" -ne 0 ]; then
-            echo "clone or ancestry check failed with exit status ${clone_status}" >> "$LOG_PATH"
-            if [ -z "${TARGET_REPO_TOKEN:-}" ]; then
-              echo "the target repository may be private and TARGET_REPO_TOKEN is not set; add a read-only token scoped to the target repository as the TARGET_REPO_TOKEN secret to clone it" >> "$LOG_PATH"
-            fi
-          fi
-          echo '```' >> "$LOG_PATH"
-          cat "$LOG_PATH"
-          if [ "$clone_status" -ne 0 ]; then
-            exit "$clone_status"
+          : > "$MARKER"
+          if [ -f "$LOG_PATH" ]; then
+            cat "$LOG_PATH"
           fi
 
       - name: Install the target in an isolated venv
@@ -261,8 +272,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          MARKER="$RUNNER_TEMP/external-verification.redacted"
           SUMMARY_LIMIT=60000
-          if [ -f "$LOG_PATH" ]; then
+          if [ ! -f "$MARKER" ]; then
+            echo "external-verification.log was withheld because redaction did not complete" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f "$LOG_PATH" ]; then
             {
               echo '<details><summary>external-verification.log</summary>'
               echo
@@ -282,13 +296,24 @@ jobs:
             echo "external-verification.log was not written" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Stage the upload
+        if: ${{ !cancelled() }}
+        run: |
+          STAGE="$RUNNER_TEMP/external-verification-upload"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          if [ -f "$RUNNER_TEMP/external-verification.redacted" ] && [ -f "$RUNNER_TEMP/external-verification.log" ]; then
+            cp "$RUNNER_TEMP/external-verification.log" "$STAGE/external-verification.log"
+          fi
+          if [ -f "$RUNNER_TEMP/pip-freeze.txt" ]; then
+            cp "$RUNNER_TEMP/pip-freeze.txt" "$STAGE/pip-freeze.txt"
+          fi
+
       - name: Upload the log and installed packages
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: external-verification-log
-          path: |
-            ${{ runner.temp }}/external-verification.log
-            ${{ runner.temp }}/pip-freeze.txt
+          path: ${{ runner.temp }}/external-verification-upload/
           retention-days: 90
           if-no-files-found: warn
