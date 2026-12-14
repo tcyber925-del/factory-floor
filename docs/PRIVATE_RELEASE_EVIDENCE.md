@@ -31,8 +31,8 @@ missing observation stays Unverified or Not exercised rather than being inferred
 - **Not exercised:** The capability was not run; do not infer a pass.
 
 Each criterion below carries exactly one status from this list. A named human sign-off is required
-for PR-04, whose criterion is human authority. A technical criterion such as PR-03 is Verified when
-its evidence is independently produced and retained (for example, a CI artifact or log) **or**
+for PR-04, whose criterion is human authority. A technical criterion such as PR-03 is Verified only
+when its evidence is independently produced and retained (for example, a CI artifact or log) **or**
 checked by a named human or third party. PR-03's retained GitHub Actions artifact satisfies the first
 branch. A named-human check is optional corroboration, not a blocker. A self-authored shell
 transcript, or a log the same conversation saves itself, is not sufficient.

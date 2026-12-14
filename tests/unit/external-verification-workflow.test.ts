@@ -409,7 +409,7 @@ describe('PR-03 verification record', () => {
 
   it('documents the optional read-only target credential and records PR-03 as Verified', () => {
     expect(record).toContain('TARGET_REPO_TOKEN');
-    expect(pr03Scope(record)).toMatch(/Verified/);
+    expect(record).toContain('**Status: PR-03 is Verified.**');
   });
 });
 
@@ -455,19 +455,6 @@ interface ExternalVerificationRunRecord {
 
 function sha256(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
-}
-
-/** The PR-03 matrix row, or the PR-03 Verified status paragraph in prose docs. */
-function pr03Scope(doc: string): string {
-  const matrixRow = doc
-    .split('\n')
-    .find((line) => line.startsWith('| PR-03 Independent verification'));
-  if (matrixRow) return matrixRow;
-  const paragraph = doc
-    .split(/\n{2,}/)
-    .find((block) => /PR-03 (is|remains|stays) (Verified|Partial)/.test(block));
-  if (!paragraph) throw new Error('no PR-03 status scope found');
-  return paragraph;
 }
 
 describe('external verification run 49259428085', () => {
@@ -525,11 +512,12 @@ describe('external verification run 49259428085', () => {
     expect(log).toContain('b54457e1df52e0d5e0261aec2c6db3c1079cae9d');
   });
 
-  it('scans the committed external-verification evidence for the broader credential marker set', () => {
+  it('scans every manifest-registered evidence file for the broader credential marker set', () => {
+    const manifest = JSON.parse(
+      readFileSync(MANIFEST_PATH, 'utf8'),
+    ) as { files: Array<{ path: string }> };
     const files = [
-      `${RUN_EVIDENCE_DIR}/${RUN_LOG_NAME}`,
-      `${RUN_EVIDENCE_DIR}/pip-freeze.txt`,
-      RUN_RECORD_PATH,
+      ...manifest.files.map((entry) => `docs/evidence/live-186/${entry.path}`),
       MANIFEST_PATH,
     ];
     let matches = 0;
@@ -544,20 +532,29 @@ describe('external verification run 49259428085', () => {
         }
       }
     }
+    expect(runRecord.token_scan.matches).toBe(0);
     expect(runRecord.token_scan.result).toBe('clean');
     expect(matches, hits.join('\n')).toBe(0);
   });
 
   it('records PR-03 as Verified and links run 49259428085', () => {
-    for (const doc of [
-      readFileSync(RECORD_PATH, 'utf8'),
-      readFileSync(RELEASE_MATRIX_PATH, 'utf8'),
-      readFileSync(STATUS_PATH, 'utf8'),
-    ]) {
-      const scope = pr03Scope(doc);
-      expect(scope).toContain('49259428085');
-      expect(scope).toMatch(/PR-03/);
-      expect(scope).toMatch(/Verified/);
-    }
+    const matrix = readFileSync(RELEASE_MATRIX_PATH, 'utf8');
+    const row = matrix
+      .split('\n')
+      .find((line) => line.startsWith('| PR-03 Independent verification'));
+    expect(row).toBeDefined();
+    const cells = (row ?? '').split('|').map((cell) => cell.trim());
+    expect(cells[2]).toBe('**Verified**');
+    expect(row).toContain('49259428085');
+
+    const record = readFileSync(RECORD_PATH, 'utf8');
+    expect(record).toContain('**Status: PR-03 is Verified.**');
+    expect(record).toContain('49259428085');
+    expect(record).not.toMatch(/\*\*Status: PR-03 (remains|stays) Partial/);
+
+    const status = readFileSync(STATUS_PATH, 'utf8');
+    expect(status).toMatch(/^PR-03 is Verified\./m);
+    expect(status).toContain('49259428085');
+    expect(status).not.toMatch(/PR-03 stays Partial/);
   });
 });
