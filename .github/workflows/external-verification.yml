@@ -1,9 +1,10 @@
 name: External verification
 
 # Manual-only: re-runs a pinned external commit and retains the test log as an
-# artifact. It never runs on a pull request and holds no credential for the
-# target repository, so the clone is anonymous. The target's direct process does
-# not receive this repository's tokens; the scrub is defense-in-depth, not a sandbox.
+# artifact. It never runs on a pull request. The clone is anonymous by default;
+# for a private target, the optional read-only TARGET_REPO_TOKEN secret is passed
+# only to the clone step. The target's direct process does not receive this
+# repository's tokens or the target token; the scrub is defense-in-depth, not a sandbox.
 on:
   workflow_dispatch:
     inputs:
@@ -51,16 +52,21 @@ jobs:
         /usr/bin/env -u GITHUB_TOKEN -u ACTIONS_RUNTIME_TOKEN
         -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL
         -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE
+        -u TARGET_REPO_TOKEN -u GIT_ASKPASS
     steps:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      # No token is configured for the target: the clone is anonymous, and the
-      # pinned SHA is accepted only when it is an ancestor of the expected head.
+      # The clone is anonymous unless the optional TARGET_REPO_TOKEN secret is
+      # set. That token is read-only and scoped to the target repository, and is
+      # passed only to this step, never to the install or test steps. The pinned
+      # SHA is accepted only when it is an ancestor of the expected head.
       - name: Clone the target and verify the pinned SHA
         timeout-minutes: 4
+        env:
+          TARGET_REPO_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
         run: |
           set -euo pipefail
           # The dispatch inputs are visible, but they must match the recorded
@@ -81,6 +87,7 @@ jobs:
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
           TARGET_PATH="$RUNNER_TEMP/external-verification-target"
           CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"
+          ASKPASS_SCRIPT="$RUNNER_TEMP/external-verification-askpass.sh"
           : > "$LOG_PATH"
           {
             echo "# External verification"
@@ -97,11 +104,37 @@ jobs:
           } >> "$LOG_PATH"
 
           rm -rf "$TARGET_PATH"
-          export TARGET_REPO TARGET_SHA EXPECTED_ANCESTOR TARGET_PATH
+          # Decide the branch outside the traced clone script: `set -x` there
+          # would print the token when testing it.
+          if [ -n "${TARGET_REPO_TOKEN:-}" ]; then USE_TARGET_TOKEN=1; else USE_TARGET_TOKEN=0; fi
+          export TARGET_REPO TARGET_SHA EXPECTED_ANCESTOR TARGET_PATH ASKPASS_SCRIPT USE_TARGET_TOKEN
           cat > "$CLONE_SCRIPT" <<'SCRIPT'
           set -ex
-          GIT_TERMINAL_PROMPT=0 git clone --quiet \
-            "https://github.com/${TARGET_REPO}.git" "$TARGET_PATH"
+          cleanup() {
+            rm -f "$ASKPASS_SCRIPT"
+            unset GIT_ASKPASS
+          }
+          trap cleanup EXIT
+          trap 'exit 143' TERM
+          if [ "$USE_TARGET_TOKEN" = "1" ]; then
+            # GIT_ASKPASS supplies the credential without putting it in the clone
+            # URL or on a command line; the helper reads the token from the
+            # environment and is deleted when this script exits.
+            cat > "$ASKPASS_SCRIPT" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            Username*) printf '%s\n' "x-access-token" ;;
+            *) printf '%s\n' "$TARGET_REPO_TOKEN" ;;
+          esac
+          ASKPASS
+            chmod 700 "$ASKPASS_SCRIPT"
+            export GIT_ASKPASS="$ASKPASS_SCRIPT"
+            export GIT_TERMINAL_PROMPT=0
+            git clone --quiet "https://github.com/${TARGET_REPO}.git" "$TARGET_PATH"
+          else
+            GIT_TERMINAL_PROMPT=0 git clone --quiet \
+              "https://github.com/${TARGET_REPO}.git" "$TARGET_PATH"
+          fi
           cd "$TARGET_PATH"
           git checkout --quiet "$TARGET_SHA"
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
@@ -109,15 +142,42 @@ jobs:
           git rev-parse HEAD
           SCRIPT
           set +e
-          /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" 2>&1 | /usr/bin/tee -a "$LOG_PATH"
-          clone_status=${PIPESTATUS[0]}
+          # Capture the clone output in the log rather than streaming it: the
+          # redacted log is printed below, so a raw token never reaches the job log.
+          /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$LOG_PATH" 2>&1
+          clone_status=$?
           set -e
+          # The helper's own trap removes it; remove it again in case the timeout
+          # had to SIGKILL the clone script before that trap could run.
+          rm -f "$ASKPASS_SCRIPT"
+          # Redact the token defensively: git should never print it, but the log
+          # and artifact must not carry it if it ever does. The token stays in the
+          # environment, never in this process's arguments.
+          if [ -n "${TARGET_REPO_TOKEN:-}" ]; then
+            python3 - "$LOG_PATH" <<'REDACT'
+          import os
+          import sys
+
+          token = os.environ.get("TARGET_REPO_TOKEN")
+          if token:
+              path = sys.argv[1]
+              with open(path, encoding="utf-8", errors="replace") as handle:
+                  content = handle.read()
+              with open(path, "w", encoding="utf-8") as handle:
+                  handle.write(content.replace(token, "***REDACTED***"))
+          REDACT
+          fi
           if [ "$clone_status" -ne 0 ]; then
-            echo "clone or ancestry check failed with exit status ${clone_status}" | /usr/bin/tee -a "$LOG_PATH"
-            echo '```' >> "$LOG_PATH"
-            exit "$clone_status"
+            echo "clone or ancestry check failed with exit status ${clone_status}" >> "$LOG_PATH"
+            if [ -z "${TARGET_REPO_TOKEN:-}" ]; then
+              echo "the target repository may be private and TARGET_REPO_TOKEN is not set; add a read-only token scoped to the target repository as the TARGET_REPO_TOKEN secret to clone it" >> "$LOG_PATH"
+            fi
           fi
           echo '```' >> "$LOG_PATH"
+          cat "$LOG_PATH"
+          if [ "$clone_status" -ne 0 ]; then
+            exit "$clone_status"
+          fi
 
       - name: Install the target in an isolated venv
         working-directory: ${{ runner.temp }}/external-verification-target

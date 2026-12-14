@@ -32,10 +32,16 @@ them, and do not treat their existence as evidence that Phase 4 is unmerged.
 CI does not pin a test count, so it cannot go stale.
 
 `.github/workflows/external-verification.yml` is manual-only (`workflow_dispatch`). It clones a
-pinned external commit anonymously, requires it to be an ancestor of the expected head, runs its
-tests in an isolated venv with repository tokens and runner file-command variables removed
-(defense-in-depth, not a sandbox), and uploads `external-verification.log` plus `pip freeze` as a
-90-day artifact. See [docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
+pinned external commit, requires it to be an ancestor of the expected head, runs its tests in an
+isolated venv with repository tokens, the optional target token, and runner file-command variables
+removed (defense-in-depth, not a sandbox), and uploads `external-verification.log` plus `pip freeze`
+as a 90-day artifact. The clone is anonymous unless the optional `TARGET_REPO_TOKEN` repository
+secret is set; use a read-only fine-grained token scoped to the target repository only
+(`Contents: read`). The workflow passes it only to the clone step through a short-lived
+`GIT_ASKPASS` helper, never in the clone URL or a log line, removes the helper after the clone, and
+redacts the token from the log defensively. Without the secret the anonymous path still runs, and a
+failed clone appends guidance to the log. A passing run has not been retained, so PR-03 remains
+Partial. See [docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
 
 `.github/workflows/opencode-review.yaml` posts advisory AI findings on PRs. It is advisory only —
 CI is the gate — and it can time out (90 min) or fail on infrastructure without blocking a merge.
