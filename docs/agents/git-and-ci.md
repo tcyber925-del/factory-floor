@@ -32,10 +32,26 @@ them, and do not treat their existence as evidence that Phase 4 is unmerged.
 CI does not pin a test count, so it cannot go stale.
 
 `.github/workflows/external-verification.yml` is manual-only (`workflow_dispatch`). It clones a
-pinned external commit anonymously, requires it to be an ancestor of the expected head, runs its
-tests in an isolated venv with repository tokens and runner file-command variables removed
-(defense-in-depth, not a sandbox), and uploads `external-verification.log` plus `pip freeze` as a
-90-day artifact. See [docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
+pinned external commit, requires it to be an ancestor of the expected head, runs its tests in an
+isolated venv with repository tokens, the optional target token, and runner file-command variables
+removed (defense-in-depth, not a sandbox), and uploads `external-verification.log` plus `pip freeze`
+as a 90-day artifact. The clone is anonymous unless the optional `TARGET_REPO_TOKEN` repository
+secret is set; use a read-only fine-grained token scoped to the target repository only
+(`Contents: read`). The workflow passes it to the clone step and to the separate redaction step, and
+to no step that runs target code. The clone uses a short-lived
+`GIT_ASKPASS` helper, never in the clone URL or a log line, and removes the helper after the clone.
+A first `always()` step clears the secure directory, target checkout, venv, upload stage, marker,
+log, pip-freeze, and install log before setup. A separate `always()` redaction step replaces the
+literal token with `<redacted>` and writes a marker
+only when the log exists; on error it overwrites the log with `log withheld: redaction failed`. The
+clone log and askpass helper live under a `0700` directory, and the log is created owner-only
+(`umask 077`) because it can hold the token until redaction. A hard SIGKILL on a persistent runner
+can leave them behind, so the workflow assumes an ephemeral runner. The target still shares the
+runner's user. The summary and artifact fail
+closed when the marker is absent: the summary says the log was withheld, and the upload stage copies
+only `pip-freeze.txt`. Without the secret the anonymous path still runs, and a failed clone appends
+guidance to the log. A passing run has not been retained, so PR-03 remains Partial. See
+[docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
 
 `.github/workflows/opencode-review.yaml` posts advisory AI findings on PRs. It is advisory only —
 CI is the gate — and it can time out (90 min) or fail on infrastructure without blocking a merge.

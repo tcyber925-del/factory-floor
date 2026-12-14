@@ -104,12 +104,38 @@ corroboration, and it does not close the PR-03 gap.
 Issue #184 asked for an independently produced, retained CI artifact: a manual GitHub Actions
 workflow that re-runs the recorded diff at the pinned commit and uploads the test log. The workflow
 is [`.github/workflows/external-verification.yml`](../.github/workflows/external-verification.yml).
-It is `workflow_dispatch` only, requests `contents: read`, and holds no repository secret. Its
-inputs default to the recorded target (`tcyber925-del/pm-pilot-todo`), commit
+It is `workflow_dispatch` only, requests `contents: read`, and reads at most the optional read-only
+`TARGET_REPO_TOKEN` repository secret (see below). Its inputs default to the recorded target
+(`tcyber925-del/pm-pilot-todo`), commit
 (`b54457e1df52e0d5e0261aec2c6db3c1079cae9d`), expected ancestor
 (`f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a`), and test command (`python -m pytest -q`).
 
-The workflow clones `https://github.com/<repo>.git` anonymously into `$RUNNER_TEMP`, checks out the
+**Optional read-only credential (issue #192).** A private target can be cloned when the repository
+secret `TARGET_REPO_TOKEN` is set. Use a fine-grained token limited to the target repository with
+only `Contents: read`; add it under Settings → Secrets and variables → Actions as
+`TARGET_REPO_TOKEN`. The workflow passes it to the clone step and to the separate redaction step,
+and to no step that runs target code. The clone reads it through a `GIT_ASKPASS` helper
+that reads the token from the environment, so it never appears in the clone URL or a command line.
+The helper is deleted when the clone script exits (and again by the step after the timeout). A first
+`always()` step, `Clear stale external verification state`, removes the secure directory, target
+checkout, venv, upload stage, marker, log, pip-freeze, and install log before setup, so a persistent
+runner cannot carry stale state into a run. A
+separate `always()` step, `Redact the external verification log`, runs after the clone and before the
+summary and artifact. It replaces the literal token with `<redacted>` using Python, never echoes the
+token, and writes `$RUNNER_TEMP/external-verification.redacted` only when the log exists. On any
+redaction error it overwrites the log with `log withheld: redaction failed` and leaves the marker
+absent. The clone log and the askpass helper live under a `0700` directory, and the log is created
+owner-only (`umask 077`) because it can hold the token until redaction. A hard SIGKILL on a
+persistent runner can leave the helper or log behind, so the workflow assumes an ephemeral runner.
+The target still shares the runner's user. The summary and artifact
+fail closed: without the marker the summary says the log was withheld, and the upload stage copies
+only `pip-freeze.txt`. The install and test steps scrub `TARGET_REPO_TOKEN` and
+`GIT_ASKPASS` along with the other variables. When the secret is absent the clone is anonymous, as
+before, and a failed clone appends guidance to the log. No run with the secret has been dispatched or
+retained, so this changes the capability, not the PR-03 status.
+
+The workflow clones `https://github.com/<repo>.git` anonymously by default (or with the optional
+`TARGET_REPO_TOKEN` through `GIT_ASKPASS`) into `$RUNNER_TEMP`, checks out the
 pinned SHA, requires `git merge-base --is-ancestor <sha> <expected_ancestor>`, and rejects a
 dispatch whose `repo`, `sha`, `expected_ancestor`, or `test_command` differs from the recorded
 values, so the inputs are a visible interface rather than a way to change the evidence. It installs
@@ -122,12 +148,13 @@ defense-in-depth, not a sandbox: the target still shares the runner, can enumera
 can rewrite the log or poison the venv before `pip freeze`.
 The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
 container or separate job with output staged outside the target's writable area would be stronger.
-This workflow does not do that: the target is private and cannot be cloned, so a container path
-could not be exercised end to end, and an untested container step would not improve the retained
-evidence. The step summary escapes the copy of the log it renders, which prevents accidental markdown
-or HTML in that copy. It does not prevent a target from writing to the runner's file-command files
-directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
-artifact still contains the raw log. The step summary embeds at most the last 60 KB of the log at a
+This workflow does not do that: the target is private and was not cloneable when this record was
+written, so a container path could not be exercised end to end, and an untested container step would
+not improve the retained evidence. The optional `TARGET_REPO_TOKEN` path does not change that: it is
+a credential for the target, not a sandbox. The step summary escapes the copy of the log it renders,
+which prevents accidental markdown or HTML in that copy. It does not prevent a target from writing
+to the runner's file-command files directly: they live under `$RUNNER_TEMP`, and the scrub only
+removes their environment variables. The step summary embeds at most the last 60 KB of the log at a
 UTF-8 character boundary and marks a truncated copy; the artifact keeps the full log. It writes the
 command, SHA, Python version, and test output to `external-verification.log` and the step summary,
 and uploads the log plus `pip freeze` as the `external-verification-log` artifact for 90 days. The
@@ -136,10 +163,13 @@ fires first, so a hung step is killed before the step timeout and the script can
 fence and write the exit status. Their step timeouts sum to 13 minutes inside the 15-minute job
 budget, leaving room for the summary and artifact upload.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
-permissions, all four pinned inputs and their validation before the clone, anonymous clone, both
-clone fences, `set +e` ordering before the clone and install timeouts, one shared scrub list applied
-to the install and test steps, clone/install/test timeouts and log closure, the job budget, the
-bounded step summary, and artifact retention.
+permissions, all four pinned inputs and their validation before the clone, the anonymous clone path,
+the optional `TARGET_REPO_TOKEN` clone path (clone-step-only credential use, `GIT_ASKPASS`
+creation and removal, no token in the URL, separate `always()` redaction step, `<redacted>`
+replacement, withheld-on-error message, marker gate on the summary and artifact, missing-secret
+guidance), the clone log fence, `set +e` ordering before the clone and install timeouts, one shared
+scrub list applied to the install and test steps, clone/install/test timeouts and log closure, the
+job budget, the bounded step summary, and artifact retention.
 
 The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
 actually installed, so the run is auditable but not fully reproducible. The workflow pins Python
@@ -205,9 +235,11 @@ clone or ancestry check failed with exit status 128
 
 `tcyber925-del/pm-pilot-todo` is private: an unauthenticated
 `GET https://api.github.com/repos/tcyber925-del/pm-pilot-todo` returns `404`, and an anonymous clone
-cannot prompt for credentials on a runner. The workflow deliberately holds no target credential, so
-it cannot clone this target. The artifact is independently produced and retained, but it records a
-blocked run, not a passing re-run. It does not make PR-03 Verified.
+cannot prompt for credentials on a runner. The run recorded here was dispatched before the optional
+credential existed, and the workflow then held no target credential, so it could not clone this
+target. The workflow now supports the optional read-only `TARGET_REPO_TOKEN` described above, but no
+run with it has been dispatched. The artifact is independently produced and retained, but it records
+a blocked run, not a passing re-run. It does not make PR-03 Verified.
 
 ## 4. Factory Floor negative verification case
 
@@ -323,20 +355,22 @@ The separate-conversation re-run and the negative cases are recorded evidence on
 
 **Status: PR-03 remains Partial.** Two independent pieces are still missing: a successful retained
 re-run of the target diff, and a named human or third-party check. The workflow and artifact now
-exist and are independently produced and retained, but the run failed because `pm-pilot-todo` is
-private and the workflow deliberately carries no target credential; a credential-free run cannot
-clone it. A self-authored shell transcript, or a log the same conversation saves itself, is not
-sufficient. To move PR-03 to Verified, make the target cloneable without this repository's tokens
-(for example, a public mirror at the same pinned SHA, which requires updating the workflow's recorded
-repo and SHA constants in a PR), **or** have a named human or third party check the recorded
-evidence.
+exist and are independently produced and retained, but the retained run failed because
+`pm-pilot-todo` is private and it was dispatched before the optional `TARGET_REPO_TOKEN` path
+existed; a credential-free run cannot clone it. A self-authored shell transcript, or a log the same
+conversation saves itself, is not sufficient. To move PR-03 to Verified, set the read-only
+`TARGET_REPO_TOKEN` secret described above and dispatch the workflow to retain a passing re-run (or
+make the target cloneable without a credential, for example a public mirror at the same pinned SHA,
+which requires updating the workflow's recorded repo and SHA constants in a PR), **and** have a named
+human or third party check the recorded evidence.
 
 **Limitations:** this PR-03 record did not exercise live-harness runtime. `openhands` live runtime is
 now recorded under PR-02; the other four harnesses and the judge remain unproven. The browser
 verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative cases are
 in-process and make no provider request. This is a separate OpenHands conversation's
 record; it is the same fleet, not a third party. The external-verification run and artifact are
-produced by GitHub Actions, but the run records a blocked clone, not a passing re-run. PR-02 has a
+produced by GitHub Actions, but the run records a blocked clone, not a passing re-run, and no run
+with the optional `TARGET_REPO_TOKEN` credential has been dispatched or retained. PR-02 has a
 recorded run and a retained owner inspection comment on target PR #21 at commit `a9fe7733`
 ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667),
 [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json)), but the same account
