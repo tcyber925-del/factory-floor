@@ -250,8 +250,8 @@ with it and passes.
 
 Issue [#192](https://github.com/tcyber925-del/factory-floor/issues/192) added the optional
 read-only credential, and issue [#194](https://github.com/tcyber925-del/factory-floor/issues/194)
-records the first successful retained run. It was dispatched from `main` at `d565b8d`, the commit
-that merged #192.
+records the first successful retained run. It was dispatched from `main` at `d565b8d`, the merge of
+PR #193, which closed issue #192.
 
 | Item | Observed value |
 |---|---|
@@ -261,14 +261,15 @@ that merged #192.
 | Artifact | `external-verification-log` (id `16737592460`, 2,337 bytes zipped), created 2026-12-14T09:56:06Z, expires 2027-03-14T09:55:52Z (90 days) |
 | Target | `tcyber925-del/pm-pilot-todo` at `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`, an ancestor of `f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a` |
 | Command / result | `python -m pytest -q` on Python 3.12.16 → `39 passed in 0.23s` |
-| Log | `external-verification.log`, 10,676 bytes, SHA-256 `d650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9` |
+| Log | `external-verification-49259428085.txt`, 10,676 bytes, SHA-256 `d650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9` |
 | Pip freeze | `pip-freeze.txt`, 195 bytes, SHA-256 `171b1cd81a6526b779451a5015bb49d39f153c03d96761bb9e02bb484d811ed5` |
-| Token scan | no `x-access-token`, `github_pat_`, `ghp_`, `Authorization`, or `TARGET_REPO_TOKEN` marker |
+| Token scan | no `ghp_`, `gho_`, `ghs_`, `github_pat_`, `x-access-token`, `Authorization`, `Bearer`, or `TARGET_REPO_TOKEN` marker |
 
 The exact log and `pip freeze` are committed byte-for-byte under
-[`docs/evidence/live-186/external-verification-49259428085/`](evidence/live-186/external-verification-49259428085/),
-and the run, artifact, target, command, result, byte lengths, SHA-256 values, and token-scan result
-are in
+[`docs/evidence/live-186/external-verification-49259428085/`](evidence/live-186/external-verification-49259428085/);
+the log uses the `.txt` name because the repository ignores `*.log`, and its bytes and SHA-256 are
+unchanged. The run, artifact, target, command, result, byte lengths, SHA-256 values, and token-scan
+result are in
 [`external-verification-49259428085.json`](evidence/live-186/external-verification-49259428085.json).
 `tests/unit/external-verification-workflow.test.ts` guards the run record and the committed hashes.
 The artifact is independently produced and retained by GitHub Actions, and it records a passing

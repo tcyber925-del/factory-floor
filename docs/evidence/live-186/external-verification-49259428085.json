@@ -25,7 +25,7 @@
   "python_version": "3.12.16",
   "result": "39 passed in 0.23s",
   "files": {
-    "external-verification.log": {
+    "external-verification-49259428085.txt": {
       "bytes": 10676,
       "sha256": "d650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9"
     },
@@ -36,10 +36,13 @@
   },
   "token_scan": {
     "markers": [
-      "x-access-token",
-      "github_pat_",
       "ghp_",
+      "gho_",
+      "ghs_",
+      "github_pat_",
+      "x-access-token",
       "Authorization",
+      "Bearer",
       "TARGET_REPO_TOKEN"
     ],
     "matches": 0,

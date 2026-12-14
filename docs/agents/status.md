@@ -202,7 +202,8 @@ and responsive suites were not rerun.
 PR-03 stays Partial. The manual `.github/workflows/external-verification.yml` now has a successful
 retained run:
 [run 49259428085](https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085)
-(`workflow_dispatch`, `success`, head `d565b8d`, attempt 1). Its `external-verification-log` artifact
+(`workflow_dispatch`, `success`, head `d565b8d` — the merge of PR #193, which closed issue #192 —
+attempt 1). Its `external-verification-log` artifact
 re-ran `python -m pytest -q` at `b54457e1` in `tcyber925-del/pm-pilot-todo` and reported
 `39 passed in 0.23s` on Python 3.12.16. The exact log and `pip freeze` are committed under
 `docs/evidence/live-186/external-verification-49259428085/`, with the run record in

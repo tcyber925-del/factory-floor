@@ -14,9 +14,5 @@ test-results/
 .fleet/
 .tmp/
 
-# Committed external-verification evidence log (issue #194). Scoped to the one
-# artifact the PR-03 record requires byte-for-byte.
-!docs/evidence/live-186/external-verification-49259428085/external-verification.log
-
 # Session transcript archive kept for reference; not part of the build.
 Warp\ software\ factory\ rebuild.zip

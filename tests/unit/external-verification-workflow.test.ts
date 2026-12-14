@@ -415,8 +415,19 @@ describe('PR-03 verification record', () => {
 
 const RUN_RECORD_PATH = 'docs/evidence/live-186/external-verification-49259428085.json';
 const RUN_EVIDENCE_DIR = 'docs/evidence/live-186/external-verification-49259428085';
+const RUN_LOG_NAME = 'external-verification-49259428085.txt';
 const RELEASE_MATRIX_PATH = 'docs/PRIVATE_RELEASE_EVIDENCE.md';
 const STATUS_PATH = 'docs/agents/status.md';
+const TOKEN_MARKERS = [
+  'ghp_',
+  'gho_',
+  'ghs_',
+  'github_pat_',
+  'x-access-token',
+  'Authorization',
+  'Bearer',
+  'TARGET_REPO_TOKEN',
+];
 
 interface RunRecordFile {
   bytes: number;
@@ -441,6 +452,19 @@ interface ExternalVerificationRunRecord {
 
 function sha256(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+/** The PR-03 matrix row, or the PR-03 Partial status paragraph in prose docs. */
+function pr03Scope(doc: string): string {
+  const matrixRow = doc
+    .split('\n')
+    .find((line) => line.startsWith('| PR-03 Independent verification'));
+  if (matrixRow) return matrixRow;
+  const paragraph = doc
+    .split(/\n{2,}/)
+    .find((block) => /PR-03 (remains|stays) Partial/.test(block));
+  if (!paragraph) throw new Error('no PR-03 Partial scope found');
+  return paragraph;
 }
 
 describe('external verification run 49259428085', () => {
@@ -471,9 +495,9 @@ describe('external verification run 49259428085', () => {
   });
 
   it('commits the exact log and pip freeze with the recorded hashes', () => {
-    const logPath = `${RUN_EVIDENCE_DIR}/external-verification.log`;
+    const logPath = `${RUN_EVIDENCE_DIR}/${RUN_LOG_NAME}`;
     const freezePath = `${RUN_EVIDENCE_DIR}/pip-freeze.txt`;
-    expect(runRecord.files['external-verification.log']).toEqual({
+    expect(runRecord.files[RUN_LOG_NAME]).toEqual({
       bytes: 10676,
       sha256: 'd650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9',
     });
@@ -482,13 +506,13 @@ describe('external verification run 49259428085', () => {
       sha256: '171b1cd81a6526b779451a5015bb49d39f153c03d96761bb9e02bb484d811ed5',
     });
     expect(readFileSync(logPath).length).toBe(
-      runRecord.files['external-verification.log']?.bytes,
+      runRecord.files[RUN_LOG_NAME]?.bytes,
     );
     expect(readFileSync(freezePath).length).toBe(
       runRecord.files['pip-freeze.txt']?.bytes,
     );
     expect(sha256(logPath)).toBe(
-      runRecord.files['external-verification.log']?.sha256,
+      runRecord.files[RUN_LOG_NAME]?.sha256,
     );
     expect(sha256(freezePath)).toBe(
       runRecord.files['pip-freeze.txt']?.sha256,
@@ -498,12 +522,13 @@ describe('external verification run 49259428085', () => {
     expect(log).toContain('b54457e1df52e0d5e0261aec2c6db3c1079cae9d');
   });
 
-  it('scans the committed log for credential markers', () => {
+  it('scans the committed log for the broader credential marker set', () => {
+    expect(runRecord.token_scan.markers).toEqual(TOKEN_MARKERS);
     expect(runRecord.token_scan.matches).toBe(0);
     expect(runRecord.token_scan.result).toBe('clean');
-    const log = readFileSync(`${RUN_EVIDENCE_DIR}/external-verification.log`, 'utf8');
-    for (const marker of runRecord.token_scan.markers) {
-      expect(log).not.toContain(marker);
+    const log = readFileSync(`${RUN_EVIDENCE_DIR}/${RUN_LOG_NAME}`, 'utf8');
+    for (const marker of TOKEN_MARKERS) {
+      expect(log, `log must not contain ${marker}`).not.toContain(marker);
     }
   });
 
@@ -513,9 +538,11 @@ describe('external verification run 49259428085', () => {
       readFileSync(RELEASE_MATRIX_PATH, 'utf8'),
       readFileSync(STATUS_PATH, 'utf8'),
     ]) {
-      expect(doc).toContain('49259428085');
-      expect(doc).toMatch(/PR-03 (remains|stays) Partial/);
-      expect(doc).toMatch(/named human or third[- ]party/i);
+      const scope = pr03Scope(doc);
+      expect(scope).toContain('49259428085');
+      expect(scope).toMatch(/PR-03/);
+      expect(scope).toMatch(/Partial/);
+      expect(scope).toMatch(/named human or third[- ]party/i);
     }
   });
 });
