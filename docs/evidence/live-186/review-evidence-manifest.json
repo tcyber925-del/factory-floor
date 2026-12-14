@@ -1,8 +1,8 @@
 {
   "repository": "tcyber925-del/pm-pilot-todo",
   "base_sha": "0d409f3894b29cabab9ba09e6758748f79b20d13",
-  "observed_at": "2026-12-13T15:08:25Z",
-  "note": "Review evidence. Each entry states its origin. Base excerpts and the separate local transcript are post-run reproductions; the JSON rows and run artifacts are copies from the live database; PR metadata and check surface are API captures; the owner inspection comment is retained as the named-human check for PR-02, but it is not independently distinguishable because the same account operates this agent. The rest is not independently produced verification.",
+  "observed_at": "2026-12-14T09:58:47Z",
+  "note": "Review evidence. Each entry states its origin. This manifest is authored. Base excerpts and the separate local transcript are post-run reproductions; the JSON rows and run artifacts are copies from the live database; PR metadata and check surface are API captures; the owner inspection comment is retained as the named-human check for PR-02, but it is not independently distinguishable because the same account operates this agent. The external-verification log and pip freeze are GitHub Actions artifacts from run 49259428085, downloaded and committed byte-for-byte; the run JSON is an author-compiled record of REST API metadata plus local byte lengths, SHA-256 values, and a token scan, not a GitHub Actions artifact. The log and pip freeze are independently produced and retained, but the log is not tamper-evident because the target shares the runner's trust. The remaining entries, including the run JSON and this manifest, are not independently produced verification.",
   "files": [
     {
       "path": "target-base-cli-excerpt.txt",
@@ -105,6 +105,24 @@
       "sha256": "7ebf7072c2d52fe798dcbe6ccd13c8dd59bbf71e333112d5aabebf029391804a",
       "bytes": 611,
       "origin": "inspection comment copied from the GitHub REST API; provenance not independently distinguishable"
+    },
+    {
+      "path": "external-verification-49259428085/external-verification-49259428085.txt",
+      "sha256": "d650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9",
+      "bytes": 10676,
+      "origin": "GitHub Actions artifact external-verification-log (id 16737592460) from run 49259428085, downloaded with gh run download and committed byte-for-byte"
+    },
+    {
+      "path": "external-verification-49259428085/pip-freeze.txt",
+      "sha256": "171b1cd81a6526b779451a5015bb49d39f153c03d96761bb9e02bb484d811ed5",
+      "bytes": 195,
+      "origin": "GitHub Actions artifact external-verification-log (id 16737592460) from run 49259428085, downloaded with gh run download and committed byte-for-byte"
+    },
+    {
+      "path": "external-verification-49259428085.json",
+      "sha256": "74ad1f29b0c12bb7c8d3c91092163436aaf4777eeee1d5d2d5d6aa7c14c65f8b",
+      "bytes": 1669,
+      "origin": "author-compiled run record: run and artifact metadata from the GitHub Actions REST API, with local byte lengths, SHA-256 values, and a self-attested token scan; not a GitHub Actions artifact and not independently produced"
     }
   ]
 }

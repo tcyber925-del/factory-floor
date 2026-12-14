@@ -1,0 +1,2 @@
+# Evidence artifacts are byte-for-byte; never apply text/EOL conversion.
+docs/evidence/** -text

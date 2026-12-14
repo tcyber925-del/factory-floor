@@ -1,0 +1,6 @@
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+-e git+https://github.com/tcyber925-del/pm-pilot-todo.git@b54457e1df52e0d5e0261aec2c6db3c1079cae9d#egg=pm_pilot_todo
+Pygments==2.21.0
+pytest==9.2.0

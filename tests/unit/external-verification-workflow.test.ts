@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
@@ -406,8 +407,220 @@ describe('PR-03 verification record', () => {
     expect(record).toMatch(/external-verification-log/);
   });
 
-  it('documents the optional read-only target credential and keeps PR-03 Partial', () => {
+  it('documents the optional read-only target credential and records PR-03 as Verified', () => {
     expect(record).toContain('TARGET_REPO_TOKEN');
-    expect(record).toMatch(/Partial/);
+    expect(record).toContain(
+      '**Status: Verified — PR-03 via the retained GitHub Actions artifact; the log is not tamper-evident.**',
+    );
+  });
+});
+
+const RUN_RECORD_PATH = 'docs/evidence/live-186/external-verification-49259428085.json';
+const RUN_EVIDENCE_DIR = 'docs/evidence/live-186/external-verification-49259428085';
+const RUN_LOG_NAME = 'external-verification-49259428085.txt';
+const MANIFEST_PATH = 'docs/evidence/live-186/review-evidence-manifest.json';
+const RELEASE_MATRIX_PATH = 'docs/PRIVATE_RELEASE_EVIDENCE.md';
+const STATUS_PATH = 'docs/agents/status.md';
+const TOKEN_PREFIXES = [
+  'ghp_',
+  'gho_',
+  'ghu_',
+  'ghs_',
+  'ghr_',
+  'github_pat_',
+];
+const TOKEN_MARKERS = [
+  ...TOKEN_PREFIXES,
+  'x-access-token',
+  'Authorization',
+  'Bearer',
+  'TARGET_REPO_TOKEN',
+];
+const TOKEN_SHAPE = /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,})\b/;
+
+interface RunRecordFile {
+  bytes: number;
+  sha256: string;
+}
+
+interface ExternalVerificationRunRecord {
+  run_id: number;
+  run_attempt: number;
+  event: string;
+  conclusion: string;
+  head_branch: string;
+  head_sha: string;
+  artifact: { id: number; name: string; size_in_bytes: number };
+  target: { repository: string; sha: string; expected_ancestor: string };
+  command: string;
+  python_version: string;
+  result: string;
+  files: Record<string, RunRecordFile>;
+  token_scan: { markers: string[]; matches: number; result: string };
+}
+
+function sha256(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+describe('external verification run 49259428085', () => {
+  const runRecord = JSON.parse(
+    readFileSync(RUN_RECORD_PATH, 'utf8'),
+  ) as ExternalVerificationRunRecord;
+
+  it('records a successful workflow_dispatch run with the pinned target', () => {
+    expect(runRecord.run_id).toBe(49259428085);
+    expect(runRecord.run_attempt).toBe(1);
+    expect(runRecord.event).toBe('workflow_dispatch');
+    expect(runRecord.conclusion).toBe('success');
+    expect(runRecord.head_branch).toBe('main');
+    expect(runRecord.head_sha).toBe('d565b8d6ab71fd10726cc79c85eef2a65fae303b');
+    expect(runRecord.artifact).toMatchObject({
+      id: 16737592460,
+      name: 'external-verification-log',
+      size_in_bytes: 2337,
+    });
+    expect(runRecord.target).toEqual({
+      repository: 'tcyber925-del/pm-pilot-todo',
+      sha: 'b54457e1df52e0d5e0261aec2c6db3c1079cae9d',
+      expected_ancestor: 'f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a',
+    });
+    expect(runRecord.command).toBe('python -m pytest -q');
+    expect(runRecord.python_version).toBe('3.12.16');
+    expect(runRecord.result).toBe('39 passed in 0.23s');
+  });
+
+  it('commits the exact log and pip freeze with the recorded hashes', () => {
+    const logPath = `${RUN_EVIDENCE_DIR}/${RUN_LOG_NAME}`;
+    const freezePath = `${RUN_EVIDENCE_DIR}/pip-freeze.txt`;
+    expect(runRecord.files[RUN_LOG_NAME]).toEqual({
+      bytes: 10676,
+      sha256: 'd650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9',
+    });
+    expect(runRecord.files['pip-freeze.txt']).toEqual({
+      bytes: 195,
+      sha256: '171b1cd81a6526b779451a5015bb49d39f153c03d96761bb9e02bb484d811ed5',
+    });
+    expect(readFileSync(logPath).length).toBe(
+      runRecord.files[RUN_LOG_NAME]?.bytes,
+    );
+    expect(readFileSync(freezePath).length).toBe(
+      runRecord.files['pip-freeze.txt']?.bytes,
+    );
+    expect(sha256(logPath)).toBe(
+      runRecord.files[RUN_LOG_NAME]?.sha256,
+    );
+    expect(sha256(freezePath)).toBe(
+      runRecord.files['pip-freeze.txt']?.sha256,
+    );
+    const log = readFileSync(logPath, 'utf8');
+    expect(log).toContain('39 passed in 0.23s');
+    expect(log).toContain('b54457e1df52e0d5e0261aec2c6db3c1079cae9d');
+  });
+
+  // Scope: the manifest-registered evidence plus the manifest. This does not scan docs or workflow YAML.
+  it('scans only the manifest-registered evidence files and the manifest for credential markers and token shapes', () => {
+    const manifest = JSON.parse(
+      readFileSync(MANIFEST_PATH, 'utf8'),
+    ) as { files: Array<{ path: string }> };
+    const files = [
+      ...manifest.files.map((entry) => `docs/evidence/live-186/${entry.path}`),
+      MANIFEST_PATH,
+    ];
+    const markers = runRecord.token_scan.markers;
+    expect(markers).toEqual(TOKEN_MARKERS);
+    let matches = 0;
+    let shapes = 0;
+    const hits: string[] = [];
+    for (const file of files) {
+      let text = readFileSync(file, 'utf8');
+      if (file === RUN_RECORD_PATH) {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        delete parsed.token_scan;
+        text = JSON.stringify(parsed);
+      }
+      const lower = text.toLowerCase();
+      if (TOKEN_SHAPE.test(lower)) {
+        shapes += 1;
+        hits.push(`${file}: token-shape`);
+      }
+      for (const marker of markers) {
+        const count = lower.split(marker.toLowerCase()).length - 1;
+        if (count > 0) {
+          matches += count;
+          hits.push(`${file}: ${marker} x${count}`);
+        }
+      }
+    }
+    expect(runRecord.token_scan.matches).toBe(0);
+    expect(runRecord.token_scan.result).toBe('clean');
+    expect(matches, hits.join('\n')).toBe(0);
+    expect(shapes, hits.join('\n')).toBe(0);
+  });
+
+  it('records PR-03 as Verified and links run 49259428085', () => {
+    const matrix = readFileSync(RELEASE_MATRIX_PATH, 'utf8');
+    const rows = matrix
+      .split('\n')
+      .filter((line) => line.startsWith('| PR-03 Independent verification'));
+    expect(rows).toHaveLength(1);
+    const cells = (rows[0] ?? '').split('|').map((cell) => cell.trim());
+    expect(cells[2]).toBe('**Verified**');
+    expect(rows[0]).toContain('not tamper-evident');
+    expect(rows[0]).toContain('optional corroboration, not a blocker');
+    expect(rows[0]).toContain('49259428085');
+    expect(rows[0]).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
+    expect(rows[0]).not.toMatch(/PR-03\s+(?:is|remains|stays)\s+Partial/i);
+
+    const pr03Record =
+      matrix
+        .split(/\n(?=## )/)
+        .find((block) => block.startsWith('## PR-03 evidence record')) ?? '';
+    expect(pr03Record).not.toBe('');
+    const recordStatusRow = pr03Record
+      .split('\n')
+      .find((line) => line.startsWith('| Status |'));
+    expect(recordStatusRow).toBe('| Status | **Verified** |');
+    const knownLimitationsRow = pr03Record
+      .split('\n')
+      .find((line) => line.startsWith('| Known limitations'));
+    expect(knownLimitationsRow).toContain('not tamper-evident');
+    expect(knownLimitationsRow).toContain(
+      'optional corroboration, not a blocker',
+    );
+
+    const record = readFileSync(RECORD_PATH, 'utf8');
+    const statusLines = record
+      .split('\n')
+      .filter((line) => line.startsWith('**Status:'));
+    expect(statusLines).toHaveLength(1);
+    expect(statusLines[0]).toBe(
+      '**Status: Verified — PR-03 via the retained GitHub Actions artifact; the log is not tamper-evident.**',
+    );
+    const statusParagraph = record
+      .split(/\n{2,}/)
+      .find((block) => block.startsWith('**Status:'));
+    expect(statusParagraph).toBeDefined();
+    expect(statusParagraph).toContain('optional');
+    expect(statusParagraph).toContain('not tamper-evident');
+    expect(statusParagraph).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
+    expect(statusParagraph).not.toMatch(/PR-03\s+(?:is|remains|stays)\s+Partial/i);
+    expect(record).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
+    expect(record).not.toMatch(/PR-03\s+(?:is|remains|stays)\s+Partial/i);
+
+    const status = readFileSync(STATUS_PATH, 'utf8');
+    expect(
+      [...status.matchAll(/^PR-03 is Verified\./gm)],
+    ).toHaveLength(1);
+    const statusSection = status
+      .split(/\n(?=## )/)
+      .find((block) => block.startsWith('## PR-03 external verification'));
+    expect(statusSection).toBeDefined();
+    expect(statusSection).toContain('not tamper-evident');
+    expect(statusSection).toContain('optional');
+    expect(statusSection).toContain('49259428085');
+    expect(statusSection).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
+    expect(statusSection).not.toMatch(/PR-03\s+(?:is|remains|stays)\s+Partial/i);
+    expect(status).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
   });
 });

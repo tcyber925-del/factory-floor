@@ -39,7 +39,8 @@ as a 90-day artifact. The clone is anonymous unless the optional `TARGET_REPO_TO
 secret is set; use a read-only fine-grained token scoped to the target repository only
 (`Contents: read`). The workflow passes it to the clone step and to the separate redaction step, and
 to no step that runs target code. The clone uses a short-lived
-`GIT_ASKPASS` helper, never in the clone URL or a log line, and removes the helper after the clone.
+`GIT_ASKPASS` helper. The token never appears in the clone URL or an unredacted log line, though the
+helper path can. The helper is removed after the clone.
 A first `always()` step clears the secure directory, target checkout, venv, upload stage, marker,
 log, pip-freeze, and install log before setup. A separate `always()` redaction step replaces the
 literal token with `<redacted>` and writes a marker
@@ -50,7 +51,10 @@ can leave them behind, so the workflow assumes an ephemeral runner. The target s
 runner's user. The summary and artifact fail
 closed when the marker is absent: the summary says the log was withheld, and the upload stage copies
 only `pip-freeze.txt`. Without the secret the anonymous path still runs, and a failed clone appends
-guidance to the log. A passing run has not been retained, so PR-03 remains Partial. See
+guidance to the log. Run 49259428085 is the passing retained run; its GitHub Actions artifact
+satisfies the first branch of the matrix rule, so PR-03 is Verified via that artifact (not
+tamper-evident; the target shares the runner's trust). A named-human or third-party check is optional
+corroboration, not a blocker. See
 [docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
 
 `.github/workflows/opencode-review.yaml` posts advisory AI findings on PRs. It is advisory only —
@@ -92,6 +96,10 @@ check you have not explained.
 `node_modules/`, `dist/`, `data/`, `.env`, `.DS_Store`, `playwright-report/`, `test-results/`,
 `*.log`, `.openhands/`, `.fleet/`, `.tmp/`. These are all in `.gitignore`; do not commit them or
 work around the ignore rules to include them.
+
+`docs/evidence/**/*.txt` is the sanctioned evidence location and filename for retained logs.
+`.gitattributes` marks `docs/evidence/**` as `-text` so a checkout cannot rewrite the byte-exact
+evidence. Do not change `.gitignore` or add negations for evidence.
 
 ## Recovery
 

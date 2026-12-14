@@ -1,20 +1,28 @@
 # PR-03 verification record (separate OpenHands conversation)
 
-**Date:** 2026-12-13
+**Date:** 2026-12-13 (updated 2026-12-14 for issue #194)
 
 **Worker identity:** a separate OpenHands conversation on branch
 `issue/182-independent-verification`, conversation
 `091f833bae294772b56597f8b525b220`. This is the same OpenHands fleet as the producing agent, not a
 third party. It did not produce the 2026-12-09 OpenHands run. PR-03's technical claim is supported by
-this conversation's evidence, but it is not Verified: the retained artifact records a blocked clone,
-not a passing re-run, and no named human or third party has checked it. A named human sign-off is
-required for PR-04, whose criterion is human authority. Issue [#184](https://github.com/tcyber925-del/factory-floor/issues/184)
-added a manual external-verification workflow; its retained run failed at the anonymous clone because
-the target repository is private (section 3).
+this conversation's evidence and by a passing retained external-verification run
+([run 49259428085](https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085)), which
+GitHub Actions independently produced and retained. That satisfies the first branch of the matrix
+rule, so PR-03 is Verified via that artifact (not tamper-evident; the target shares the runner's
+trust); a named human or third-party check is optional corroboration, not a blocker. A named
+human sign-off is still required for PR-04, whose criterion is human authority. Issue
+[#184](https://github.com/tcyber925-del/factory-floor/issues/184)
+added a manual external-verification workflow; the retained run
+[49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) failed at the
+anonymous clone because the target repository is private (section 3). Issue #192 added an optional
+read-only `TARGET_REPO_TOKEN` clone path, and run 49259428085 now succeeds and retains the passing log
+(section 3).
 
 **Scope of issue [#182](https://github.com/tcyber925-del/factory-floor/issues/182):** the acceptance
-is to record the verification attempt and its evidence, not to make PR-03 Verified. Closing #182 with
-PR-03 Partial is therefore not premature.
+is to record the verification attempt and its evidence. Issue #194's retained GitHub Actions run
+later supplied the independently produced and retained evidence, so PR-03 is Verified via that
+artifact (not tamper-evident; the target shares the runner's trust).
 
 **Factory Floor candidate:** `22f3f61123122409214173fd6654d8a0453ef576` (`origin/main` when this
 branch was cut). The pre-F4 branch changed four documentation files (`AGENTS.md`, `README.md`,
@@ -27,7 +35,9 @@ exercised below is `22f3f61`. This PR adds a workflow, its guard test, and docum
 **Target commit:** `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`; merged head
 `f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a`
 
-**Environment:** Node v24.22.3, npm 12.2.2, Python 3.13.15. Playwright Chromium headless shell
+**Environment:** Local separate-conversation re-run at Factory Floor `22f3f61`: Node v24.22.3,
+npm 12.2.2, Python 3.13.15. Retained CI run 49259428085 at Factory Floor `d565b8d` used Python
+3.12.16 on the GitHub Actions runner. Playwright Chromium headless shell
 158.0.8127.18 was installed with `npm run setup:browsers`; the demo verifier used the system
 `/usr/bin/chromium` 156.0.8078.129.
 
@@ -97,9 +107,10 @@ $ .venv/bin/python -m pytest -q
 **Observed counts:** 39 passed, 0 failed, 0 errors. This reproduces the producing conversation's
 reported `39 passed in 0.23s` exactly. The suite was re-run by a separate conversation in the same
 OpenHands fleet on the exact tested commit. This is an additional record, not third-party
-corroboration, and it does not close the PR-03 gap.
+corroboration; the retained GitHub Actions run 49259428085 is the independent evidence that
+satisfies the first branch of the matrix rule.
 
-## 3. External CI artifact attempt (issue #184)
+## 3. External CI verification artifact (issue #184)
 
 Issue #184 asked for an independently produced, retained CI artifact: a manual GitHub Actions
 workflow that re-runs the recorded diff at the pinned commit and uploads the test log. The workflow
@@ -131,8 +142,8 @@ The target still shares the runner's user. The summary and artifact
 fail closed: without the marker the summary says the log was withheld, and the upload stage copies
 only `pip-freeze.txt`. The install and test steps scrub `TARGET_REPO_TOKEN` and
 `GIT_ASKPASS` along with the other variables. When the secret is absent the clone is anonymous, as
-before, and a failed clone appends guidance to the log. No run with the secret has been dispatched or
-retained, so this changes the capability, not the PR-03 status.
+before, and a failed clone appends guidance to the log. Run 49259428085 dispatched with the read-only
+credential and succeeded, retaining the passing log (below).
 
 The workflow clones `https://github.com/<repo>.git` anonymously by default (or with the optional
 `TARGET_REPO_TOKEN` through `GIT_ASKPASS`) into `$RUNNER_TEMP`, checks out the
@@ -148,11 +159,11 @@ defense-in-depth, not a sandbox: the target still shares the runner, can enumera
 can rewrite the log or poison the venv before `pip freeze`.
 The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
 container or separate job with output staged outside the target's writable area would be stronger.
-This workflow does not do that: the target is private and was not cloneable when this record was
-written, so a container path could not be exercised end to end, and an untested container step would
-not improve the retained evidence. The optional `TARGET_REPO_TOKEN` path does not change that: it is
-a credential for the target, not a sandbox. The step summary escapes the copy of the log it renders,
-which prevents accidental markdown or HTML in that copy. It does not prevent a target from writing
+This workflow does not do that. The earlier anonymous runs could not clone the private target, and
+run 49259428085 now clones it with the read-only `TARGET_REPO_TOKEN`, but that credential is for the
+target, not a sandbox; an untested container step would not improve the retained evidence. The step
+summary escapes the copy of the log it renders, which prevents accidental markdown or HTML in that
+copy. It does not prevent a target from writing
 to the runner's file-command files directly: they live under `$RUNNER_TEMP`, and the scrub only
 removes their environment variables. The step summary embeds at most the last 60 KB of the log at a
 UTF-8 character boundary and marks a truncated copy; the artifact keeps the full log. It writes the
@@ -172,9 +183,10 @@ scrub list applied to the install and test steps, clone/install/test timeouts an
 job budget, the bounded step summary, and artifact retention.
 
 The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
-actually installed, so the run is auditable but not fully reproducible. The workflow pins Python
-3.12; the recorded re-run used 3.13.15, so a future passing run would not be an exact environment
-match. The log records the actual version, so the difference is auditable.
+actually installed, so each run is auditable but not fully reproducible. The separate conversation's
+local re-run used Python 3.13.15, while the workflow pins Python 3.12; the retained CI run
+49259428085 used 3.12.16, matching the pin. The logs record the actual versions, so the difference
+between the local re-run and the CI run is auditable.
 
 The workflow was dispatched from the pull-request branch eleven times: at `5f8c45b` (run
 `49091466403`, the run the review questioned), at `56bd471` (run `49093607534`), at `0478e77` (run
@@ -183,7 +195,9 @@ The workflow was dispatched from the pull-request branch eleven times: at `5f8c4
 `68bf453` (run `49103692874`), at `3e037bb` (run `49107744921`), and at `05d523e`, the last commit
 touching the workflow (run `49108875239`). The documented default-branch restriction did not block
 any dispatch in this repository. The commit after `05d523e` changes only the docs; PR #185's head CI
-run covers the final head. The run at `05d523e` is retained:
+run covers the final head. A later dispatch from `main` at `d565b8d`, after issue #192 merged the
+read-only credential path, is the passing run recorded below. The run at `05d523e` is retained as
+history:
 
 | Item | Observed value |
 |---|---|
@@ -235,11 +249,42 @@ clone or ancestry check failed with exit status 128
 
 `tcyber925-del/pm-pilot-todo` is private: an unauthenticated
 `GET https://api.github.com/repos/tcyber925-del/pm-pilot-todo` returns `404`, and an anonymous clone
-cannot prompt for credentials on a runner. The run recorded here was dispatched before the optional
-credential existed, and the workflow then held no target credential, so it could not clone this
-target. The workflow now supports the optional read-only `TARGET_REPO_TOKEN` described above, but no
-run with it has been dispatched. The artifact is independently produced and retained, but it records
-a blocked run, not a passing re-run. It does not make PR-03 Verified.
+cannot prompt for credentials on a runner. That run was dispatched before the optional credential
+existed, and the workflow then held no target credential, so it could not clone the target. It stays
+in this record as history: it records a blocked clone, not a passing re-run. The workflow now
+supports the optional read-only `TARGET_REPO_TOKEN` described above, and run `49259428085` dispatched
+with it and passed.
+
+### Passing run 49259428085
+
+Issue [#192](https://github.com/tcyber925-del/factory-floor/issues/192) added the optional
+read-only credential, and issue [#194](https://github.com/tcyber925-del/factory-floor/issues/194)
+records a successful retained run. It was dispatched from `main` at `d565b8d`, the merge of
+PR #193, which closed issue #192.
+
+| Item | Observed value |
+|---|---|
+| Run | [External verification run 49259428085](https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085) |
+| Event / branch / workflow commit | `workflow_dispatch` / `main` / `d565b8d6ab71fd10726cc79c85eef2a65fae303b` (attempt 1) |
+| Conclusion | `success`; the clone, install, and test steps ran and the summary and upload steps retained the log |
+| Artifact | `external-verification-log` (id `16737592460`, 2,337 bytes zipped), created 2026-12-14T09:56:06Z, expires 2027-03-14T09:55:52Z (90 days) |
+| Target | `tcyber925-del/pm-pilot-todo` at `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`, an ancestor of `f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a` |
+| Command / result | `python -m pytest -q` on Python 3.12.16 → `39 passed in 0.23s` |
+| Log | `external-verification-49259428085.txt`, 10,676 bytes, SHA-256 `d650a28e7aae800404ef4e5bda74ca8212402f5efba316516ceae826f1795bb9` |
+| Pip freeze | `pip-freeze.txt`, 195 bytes, SHA-256 `171b1cd81a6526b779451a5015bb49d39f153c03d96761bb9e02bb484d811ed5` |
+| Token scan | no `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `x-access-token`, `Authorization`, `Bearer`, or `TARGET_REPO_TOKEN` marker |
+
+The exact log and `pip freeze` are committed byte-for-byte under
+[`docs/evidence/live-186/external-verification-49259428085/`](evidence/live-186/external-verification-49259428085/);
+the log uses the sanctioned `.txt` evidence filename, and its bytes and SHA-256 are
+unchanged. The run, artifact, target, command, result, byte lengths, SHA-256 values, and token-scan
+result are in
+[`external-verification-49259428085.json`](evidence/live-186/external-verification-49259428085.json).
+`tests/unit/external-verification-workflow.test.ts` guards the run record and the committed hashes.
+The artifact is independently produced and retained by GitHub Actions, and it records a passing
+re-run. That satisfies the first branch of the matrix rule, so PR-03 is Verified via that artifact
+(not tamper-evident; the target shares the runner's trust). A named human or third-party check is
+optional corroboration, not a blocker.
 
 ## 4. Factory Floor negative verification case
 
@@ -349,28 +394,27 @@ The separate-conversation re-run and the negative cases are recorded evidence on
   event rather than appearing successful;
 - the candidate passes typecheck, lint, 1477 tests, build, and the gates E2E spec;
 - an external-verification workflow run is retained as
-  [run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) with
-  the `external-verification-log` artifact, but it failed at the anonymous clone because the target
-  repository is private, so it records the blocker rather than a passing re-run.
+  [run 49259428085](https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085) with
+  the `external-verification-log` artifact; it succeeded, re-ran the pinned target diff, and
+  retained `39 passed in 0.23s`. The earlier
+  [run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) stays
+  as history: it failed at the anonymous clone because the target repository is private.
 
-**Status: PR-03 remains Partial.** Two independent pieces are still missing: a successful retained
-re-run of the target diff, and a named human or third-party check. The workflow and artifact now
-exist and are independently produced and retained, but the retained run failed because
-`pm-pilot-todo` is private and it was dispatched before the optional `TARGET_REPO_TOKEN` path
-existed; a credential-free run cannot clone it. A self-authored shell transcript, or a log the same
-conversation saves itself, is not sufficient. To move PR-03 to Verified, set the read-only
-`TARGET_REPO_TOKEN` secret described above and dispatch the workflow to retain a passing re-run (or
-make the target cloneable without a credential, for example a public mirror at the same pinned SHA,
-which requires updating the workflow's recorded repo and SHA constants in a PR), **and** have a named
-human or third party check the recorded evidence.
+**Status: Verified — PR-03 via the retained GitHub Actions artifact; the log is not tamper-evident.**
+The artifact is independently produced and retained, satisfying the first branch of the matrix rule. A
+named-human check is optional corroboration, not a blocker. The exact log and `pip freeze` are
+committed under `docs/evidence/live-186/external-verification-49259428085/`. The earlier blocked run
+is history. A self-authored shell transcript, or a log the same conversation saves itself, is not
+sufficient on its own; this run is independently produced and retained by GitHub Actions.
 
 **Limitations:** this PR-03 record did not exercise live-harness runtime. `openhands` live runtime is
 now recorded under PR-02; the other four harnesses and the judge remain unproven. The browser
 verifier is a demo-harness stage and default agents exclude `VERIFY`. The negative cases are
 in-process and make no provider request. This is a separate OpenHands conversation's
 record; it is the same fleet, not a third party. The external-verification run and artifact are
-produced by GitHub Actions, but the run records a blocked clone, not a passing re-run, and no run
-with the optional `TARGET_REPO_TOKEN` credential has been dispatched or retained. PR-02 has a
+produced by GitHub Actions and the retained run passes, so PR-03 is Verified via that artifact (not
+tamper-evident; the target shares the runner's trust); a named-human check is optional corroboration,
+not a blocker. PR-02 has a
 recorded run and a retained owner inspection comment on target PR #21 at commit `a9fe7733`
 ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667),
 [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json)), but the same account
