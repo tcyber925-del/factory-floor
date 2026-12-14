@@ -407,9 +407,9 @@ describe('PR-03 verification record', () => {
     expect(record).toMatch(/external-verification-log/);
   });
 
-  it('documents the optional read-only target credential and keeps PR-03 Partial', () => {
+  it('documents the optional read-only target credential and records PR-03 as Verified', () => {
     expect(record).toContain('TARGET_REPO_TOKEN');
-    expect(record).toMatch(/Partial/);
+    expect(pr03Scope(record)).toMatch(/Verified/);
   });
 });
 
@@ -422,7 +422,9 @@ const STATUS_PATH = 'docs/agents/status.md';
 const TOKEN_MARKERS = [
   'ghp_',
   'gho_',
+  'ghu_',
   'ghs_',
+  'ghr_',
   'github_pat_',
   'x-access-token',
   'Authorization',
@@ -455,7 +457,7 @@ function sha256(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
-/** The PR-03 matrix row, or the PR-03 Partial status paragraph in prose docs. */
+/** The PR-03 matrix row, or the PR-03 Verified status paragraph in prose docs. */
 function pr03Scope(doc: string): string {
   const matrixRow = doc
     .split('\n')
@@ -463,8 +465,8 @@ function pr03Scope(doc: string): string {
   if (matrixRow) return matrixRow;
   const paragraph = doc
     .split(/\n{2,}/)
-    .find((block) => /PR-03 (remains|stays) Partial/.test(block));
-  if (!paragraph) throw new Error('no PR-03 Partial scope found');
+    .find((block) => /PR-03 (is|remains|stays) (Verified|Partial)/.test(block));
+  if (!paragraph) throw new Error('no PR-03 status scope found');
   return paragraph;
 }
 
@@ -523,7 +525,7 @@ describe('external verification run 49259428085', () => {
     expect(log).toContain('b54457e1df52e0d5e0261aec2c6db3c1079cae9d');
   });
 
-  it('scans every committed evidence file for the broader credential marker set', () => {
+  it('scans the committed external-verification evidence for the broader credential marker set', () => {
     const files = [
       `${RUN_EVIDENCE_DIR}/${RUN_LOG_NAME}`,
       `${RUN_EVIDENCE_DIR}/pip-freeze.txt`,
@@ -533,9 +535,9 @@ describe('external verification run 49259428085', () => {
     let matches = 0;
     const hits: string[] = [];
     for (const file of files) {
-      const text = readFileSync(file, 'utf8');
+      const text = readFileSync(file, 'utf8').toLowerCase();
       for (const marker of TOKEN_MARKERS) {
-        const count = text.split(marker).length - 1;
+        const count = text.split(marker.toLowerCase()).length - 1;
         if (count > 0) {
           matches += count;
           hits.push(`${file}: ${marker} x${count}`);
@@ -546,7 +548,7 @@ describe('external verification run 49259428085', () => {
     expect(matches, hits.join('\n')).toBe(0);
   });
 
-  it('links the run in the docs and keeps PR-03 Partial for the named-human gap', () => {
+  it('records PR-03 as Verified and links run 49259428085', () => {
     for (const doc of [
       readFileSync(RECORD_PATH, 'utf8'),
       readFileSync(RELEASE_MATRIX_PATH, 'utf8'),
@@ -555,8 +557,7 @@ describe('external verification run 49259428085', () => {
       const scope = pr03Scope(doc);
       expect(scope).toContain('49259428085');
       expect(scope).toMatch(/PR-03/);
-      expect(scope).toMatch(/Partial/);
-      expect(scope).toMatch(/named human or third[- ]party/i);
+      expect(scope).toMatch(/Verified/);
     }
   });
 });

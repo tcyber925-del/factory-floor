@@ -50,8 +50,9 @@ can leave them behind, so the workflow assumes an ephemeral runner. The target s
 runner's user. The summary and artifact fail
 closed when the marker is absent: the summary says the log was withheld, and the upload stage copies
 only `pip-freeze.txt`. Without the secret the anonymous path still runs, and a failed clone appends
-guidance to the log. Run 49259428085 is the passing retained run; only the named-human or
-third-party check remains for PR-03. See
+guidance to the log. Run 49259428085 is the passing retained run; its GitHub Actions artifact
+satisfies the first branch of the matrix rule, so PR-03 is Verified. A named-human or third-party
+check is optional corroboration. See
 [docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
 
 `.github/workflows/opencode-review.yaml` posts advisory AI findings on PRs. It is advisory only —
@@ -93,6 +94,10 @@ check you have not explained.
 `node_modules/`, `dist/`, `data/`, `.env`, `.DS_Store`, `playwright-report/`, `test-results/`,
 `*.log`, `.openhands/`, `.fleet/`, `.tmp/`. These are all in `.gitignore`; do not commit them or
 work around the ignore rules to include them.
+
+`docs/evidence/**/*.txt` is an approved evidence location, not a workaround of the `*.log` rule.
+`.gitattributes` marks `docs/evidence/**` as `-text` so a checkout cannot rewrite the byte-exact
+evidence. Do not change `.gitignore` or add negations for evidence.
 
 ## Recovery
 

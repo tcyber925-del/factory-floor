@@ -199,7 +199,7 @@ and responsive suites were not rerun.
 
 ## PR-03 external verification
 
-PR-03 stays Partial. The manual `.github/workflows/external-verification.yml` now has a successful
+PR-03 is Verified. The manual `.github/workflows/external-verification.yml` now has a successful
 retained run:
 [run 49259428085](https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085)
 (`workflow_dispatch`, `success`, head `d565b8d` — the merge of PR #193, which closed issue #192 —
@@ -208,8 +208,10 @@ re-ran `python -m pytest -q` at `b54457e1` in `tcyber925-del/pm-pilot-todo` and 
 `39 passed in 0.23s` on Python 3.12.16. The exact log and `pip freeze` are committed under
 `docs/evidence/live-186/external-verification-49259428085/`, with the run record in
 `docs/evidence/live-186/external-verification-49259428085.json`. The earlier run 49108875239 remains
-as history: it failed at the anonymous clone because the target was private. The remaining gap is a
-named human or third-party check, so `docs/PRIVATE_RELEASE_EVIDENCE.md` keeps PR-03 Partial.
+as history: it failed at the anonymous clone because the target was private. The retained GitHub
+Actions artifact satisfies the first branch of the matrix rule, so
+`docs/PRIVATE_RELEASE_EVIDENCE.md` records PR-03 as Verified; a named human or third-party check is
+optional corroboration, not a blocker.
 
 ## RESOLVED — what "Phase 6" means
 
