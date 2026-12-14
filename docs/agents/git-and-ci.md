@@ -40,7 +40,9 @@ secret is set; use a read-only fine-grained token scoped to the target repositor
 (`Contents: read`). The workflow passes it to the clone step and to the separate redaction step, and
 to no step that runs target code. The clone uses a short-lived
 `GIT_ASKPASS` helper, never in the clone URL or a log line, and removes the helper after the clone.
-A separate `always()` redaction step replaces the literal token with `<redacted>` and writes a marker
+A first `always()` step clears the secure directory, target checkout, venv, upload stage, marker,
+log, pip-freeze, and install log before setup. A separate `always()` redaction step replaces the
+literal token with `<redacted>` and writes a marker
 only when the log exists; on error it overwrites the log with `log withheld: redaction failed`. The
 clone log and askpass helper live under a `0700` directory, and the log is created owner-only
 (`umask 077`) because it can hold the token until redaction. A hard SIGKILL on a persistent runner

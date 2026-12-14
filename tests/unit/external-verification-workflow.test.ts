@@ -67,6 +67,30 @@ describe('external verification workflow', () => {
     expect(raw).not.toMatch(/contents:\s*write/);
   });
 
+  it('clears stale state first, even when the clone step is skipped', () => {
+    const cleanup = stepOf('Clear stale external verification state');
+    expect(cleanup?.if).toBe('${{ always() }}');
+    expect(steps[0]?.name).toBe('Clear stale external verification state');
+    expect(steps[1]?.name).toBe('Set up Python');
+    const run = runOf('Clear stale external verification state');
+    expect(run).toContain('rm -rf "$SECURE_DIR"');
+    for (const path of [
+      '$RUNNER_TEMP/external-verification-target',
+      '$RUNNER_TEMP/external-verification-venv',
+      '$RUNNER_TEMP/external-verification-upload',
+    ]) {
+      expect(run).toContain(`rm -rf "${path}"`);
+    }
+    for (const path of [
+      '$RUNNER_TEMP/external-verification.redacted',
+      '$LOG_PATH',
+      '$RUNNER_TEMP/pip-freeze.txt',
+      '$RUNNER_TEMP/external-verification-install.log',
+    ]) {
+      expect(run).toContain(`rm -f "${path}"`);
+    }
+  });
+
   it('clones anonymously and checks the pinned SHA against the expected ancestor', () => {
     const clone = runOf('Clone the target and verify the pinned SHA');
     expect(clone).toContain('https://github.com/${TARGET_REPO}.git');
@@ -109,6 +133,9 @@ describe('external verification workflow', () => {
     for (const step of steps) {
       if (credentialSteps.includes(step.name ?? '')) continue;
       expect(step.env?.TARGET_REPO_TOKEN).toBeUndefined();
+      expect(JSON.stringify(step)).not.toMatch(/secrets[.[]/);
+      expect(step.run ?? '').not.toMatch(/secrets[.[]/);
+      expect(JSON.stringify(step.with ?? {})).not.toMatch(/secrets[.[]/);
     }
     const clone = runOf('Clone the target and verify the pinned SHA');
     expect(clone).toContain('SECURE_DIR="$RUNNER_TEMP/external-verification-secure"');
@@ -187,9 +214,12 @@ describe('external verification workflow', () => {
     expect(summary).toContain('LOG_PATH="$SECURE_DIR/external-verification.log"');
     expect(summary).not.toContain('RAW_LOG');
     expect(summary).not.toContain('external-verification-raw');
+    const notWrittenIndex = summary.indexOf('external-verification.log was not written');
     const withheldIndex = summary.indexOf('was withheld because redaction did not complete');
     const readIndex = summary.indexOf('tail -c "$SUMMARY_LIMIT"');
+    expect(notWrittenIndex).toBeGreaterThanOrEqual(0);
     expect(withheldIndex).toBeGreaterThanOrEqual(0);
+    expect(notWrittenIndex).toBeLessThan(withheldIndex);
     expect(withheldIndex).toBeLessThan(readIndex);
     const stage = runOf('Stage the upload');
     expect(stage).toContain('external-verification.redacted');

@@ -55,6 +55,21 @@ jobs:
         -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE
         -u TARGET_REPO_TOKEN -u GIT_ASKPASS
     steps:
+      - name: Clear stale external verification state
+        if: ${{ always() }}
+        run: |
+          SECURE_DIR="$RUNNER_TEMP/external-verification-secure"
+          LOG_PATH="$SECURE_DIR/external-verification.log"
+          rm -rf "$SECURE_DIR"
+          rm -rf "$RUNNER_TEMP/external-verification-target"
+          rm -rf "$RUNNER_TEMP/external-verification-venv"
+          rm -rf "$RUNNER_TEMP/external-verification-upload"
+          rm -f "$RUNNER_TEMP/external-verification.redacted"
+          rm -f "$LOG_PATH"
+          rm -f "$RUNNER_TEMP/pip-freeze.txt"
+          rm -f "$RUNNER_TEMP/external-verification-install.log"
+          rm -f "$RUNNER_TEMP/external-verification-install.sh"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -156,7 +171,8 @@ jobs:
           SCRIPT
           set +e
           # Capture the clone output in the log; the separate redaction step
-          # prints and redacts it before the summary or artifact reads it.
+          # redacts it before the summary or artifact reads it. The summary is
+          # the only rendering path.
           /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$LOG_PATH" 2>&1
           clone_status=$?
           set -e
@@ -279,9 +295,11 @@ jobs:
           LOG_PATH="$SECURE_DIR/external-verification.log"
           MARKER="$RUNNER_TEMP/external-verification.redacted"
           SUMMARY_LIMIT=60000
-          if [ ! -f "$MARKER" ]; then
+          if [ ! -f "$LOG_PATH" ]; then
+            echo "external-verification.log was not written" >> "$GITHUB_STEP_SUMMARY"
+          elif [ ! -f "$MARKER" ]; then
             echo "external-verification.log was withheld because redaction did not complete" >> "$GITHUB_STEP_SUMMARY"
-          elif [ -f "$LOG_PATH" ]; then
+          else
             {
               echo '<details><summary>external-verification.log</summary>'
               echo
@@ -297,8 +315,6 @@ jobs:
               echo '</pre>'
               echo '</details>'
             } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "external-verification.log was not written" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Stage the upload

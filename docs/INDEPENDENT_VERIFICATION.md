@@ -116,7 +116,10 @@ only `Contents: read`; add it under Settings → Secrets and variables → Actio
 `TARGET_REPO_TOKEN`. The workflow passes it to the clone step and to the separate redaction step,
 and to no step that runs target code. The clone reads it through a `GIT_ASKPASS` helper
 that reads the token from the environment, so it never appears in the clone URL or a command line.
-The helper is deleted when the clone script exits (and again by the step after the timeout). A
+The helper is deleted when the clone script exits (and again by the step after the timeout). A first
+`always()` step, `Clear stale external verification state`, removes the secure directory, target
+checkout, venv, upload stage, marker, log, pip-freeze, and install log before setup, so a persistent
+runner cannot carry stale state into a run. A
 separate `always()` step, `Redact the external verification log`, runs after the clone and before the
 summary and artifact. It replaces the literal token with `<redacted>` using Python, never echoes the
 token, and writes `$RUNNER_TEMP/external-verification.redacted` only when the log exists. On any
