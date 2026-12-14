@@ -102,7 +102,7 @@ reported `39 passed in 0.23s` exactly. The suite was re-run by a separate conver
 OpenHands fleet on the exact tested commit. This is an additional record, not third-party
 corroboration, and it does not close the PR-03 gap.
 
-## 3. External CI artifact attempt (issue #184)
+## 3. External CI verification artifact (issue #184)
 
 Issue #184 asked for an independently produced, retained CI artifact: a manual GitHub Actions
 workflow that re-runs the recorded diff at the pinned commit and uploads the test log. The workflow
@@ -151,11 +151,11 @@ defense-in-depth, not a sandbox: the target still shares the runner, can enumera
 can rewrite the log or poison the venv before `pip freeze`.
 The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
 container or separate job with output staged outside the target's writable area would be stronger.
-This workflow does not do that: the target is private and was not cloneable when this record was
-written, so a container path could not be exercised end to end, and an untested container step would
-not improve the retained evidence. The optional `TARGET_REPO_TOKEN` path does not change that: it is
-a credential for the target, not a sandbox. The step summary escapes the copy of the log it renders,
-which prevents accidental markdown or HTML in that copy. It does not prevent a target from writing
+This workflow does not do that. The earlier anonymous runs could not clone the private target, and
+run 49259428085 now clones it with the read-only `TARGET_REPO_TOKEN`, but that credential is for the
+target, not a sandbox; an untested container step would not improve the retained evidence. The step
+summary escapes the copy of the log it renders, which prevents accidental markdown or HTML in that
+copy. It does not prevent a target from writing
 to the runner's file-command files directly: they live under `$RUNNER_TEMP`, and the scrub only
 removes their environment variables. The step summary embeds at most the last 60 KB of the log at a
 UTF-8 character boundary and marks a truncated copy; the artifact keeps the full log. It writes the
@@ -175,9 +175,10 @@ scrub list applied to the install and test steps, clone/install/test timeouts an
 job budget, the bounded step summary, and artifact retention.
 
 The target install is not version-pinned (`pip install -e . pytest`); `pip freeze` records what was
-actually installed, so the run is auditable but not fully reproducible. The workflow pins Python
-3.12; the recorded re-run used 3.13.15, so a future passing run would not be an exact environment
-match. The log records the actual version, so the difference is auditable.
+actually installed, so each run is auditable but not fully reproducible. The separate conversation's
+local re-run used Python 3.13.15, while the workflow pins Python 3.12; the retained CI run
+49259428085 used 3.12.16, matching the pin. The logs record the actual versions, so the difference
+between the local re-run and the CI run is auditable.
 
 The workflow was dispatched from the pull-request branch eleven times: at `5f8c45b` (run
 `49091466403`, the run the review questioned), at `56bd471` (run `49093607534`), at `0478e77` (run

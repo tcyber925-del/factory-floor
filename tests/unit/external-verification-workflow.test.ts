@@ -416,6 +416,7 @@ describe('PR-03 verification record', () => {
 const RUN_RECORD_PATH = 'docs/evidence/live-186/external-verification-49259428085.json';
 const RUN_EVIDENCE_DIR = 'docs/evidence/live-186/external-verification-49259428085';
 const RUN_LOG_NAME = 'external-verification-49259428085.txt';
+const MANIFEST_PATH = 'docs/evidence/live-186/review-evidence-manifest.json';
 const RELEASE_MATRIX_PATH = 'docs/PRIVATE_RELEASE_EVIDENCE.md';
 const STATUS_PATH = 'docs/agents/status.md';
 const TOKEN_MARKERS = [
@@ -447,7 +448,7 @@ interface ExternalVerificationRunRecord {
   python_version: string;
   result: string;
   files: Record<string, RunRecordFile>;
-  token_scan: { markers: string[]; matches: number; result: string };
+  token_scan: { matches: number; result: string };
 }
 
 function sha256(path: string): string {
@@ -522,14 +523,27 @@ describe('external verification run 49259428085', () => {
     expect(log).toContain('b54457e1df52e0d5e0261aec2c6db3c1079cae9d');
   });
 
-  it('scans the committed log for the broader credential marker set', () => {
-    expect(runRecord.token_scan.markers).toEqual(TOKEN_MARKERS);
-    expect(runRecord.token_scan.matches).toBe(0);
-    expect(runRecord.token_scan.result).toBe('clean');
-    const log = readFileSync(`${RUN_EVIDENCE_DIR}/${RUN_LOG_NAME}`, 'utf8');
-    for (const marker of TOKEN_MARKERS) {
-      expect(log, `log must not contain ${marker}`).not.toContain(marker);
+  it('scans every committed evidence file for the broader credential marker set', () => {
+    const files = [
+      `${RUN_EVIDENCE_DIR}/${RUN_LOG_NAME}`,
+      `${RUN_EVIDENCE_DIR}/pip-freeze.txt`,
+      RUN_RECORD_PATH,
+      MANIFEST_PATH,
+    ];
+    let matches = 0;
+    const hits: string[] = [];
+    for (const file of files) {
+      const text = readFileSync(file, 'utf8');
+      for (const marker of TOKEN_MARKERS) {
+        const count = text.split(marker).length - 1;
+        if (count > 0) {
+          matches += count;
+          hits.push(`${file}: ${marker} x${count}`);
+        }
+      }
     }
+    expect(runRecord.token_scan.result).toBe('clean');
+    expect(matches, hits.join('\n')).toBe(0);
   });
 
   it('links the run in the docs and keeps PR-03 Partial for the named-human gap', () => {

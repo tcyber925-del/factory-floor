@@ -328,7 +328,7 @@ spec's hard-blocker list names PR-04, PR-06, and PR-08.
   corrected in F4 and is guarded by `tests/unit/docs-consistency.test.ts`. No conflict was found
   that requires an application-code change.
 - **Affected:** This matrix, `docs/INDEPENDENT_VERIFICATION.md` (pre-F4 evidence and the issue #184
-  external-verification attempt), `.github/workflows/external-verification.yml`,
+  external-verification workflow and retained run), `.github/workflows/external-verification.yml`,
   `tests/unit/external-verification-workflow.test.ts`, `docs/HUMAN_AUTHORITY_MATRIX.md`, `README.md`,
   `tests/unit/docs-consistency.test.ts` (F4 wording correction), and a dated reconciliation note in
   `docs/LIVE_MODE_ACCEPTANCE.md`. The issue #186 update adds the PR-02 row, closes G-07, and records

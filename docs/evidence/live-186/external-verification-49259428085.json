@@ -35,16 +35,6 @@
     }
   },
   "token_scan": {
-    "markers": [
-      "ghp_",
-      "gho_",
-      "ghs_",
-      "github_pat_",
-      "x-access-token",
-      "Authorization",
-      "Bearer",
-      "TARGET_REPO_TOKEN"
-    ],
     "matches": 0,
     "result": "clean"
   },

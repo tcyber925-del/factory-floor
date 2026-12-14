@@ -50,7 +50,8 @@ can leave them behind, so the workflow assumes an ephemeral runner. The target s
 runner's user. The summary and artifact fail
 closed when the marker is absent: the summary says the log was withheld, and the upload stage copies
 only `pip-freeze.txt`. Without the secret the anonymous path still runs, and a failed clone appends
-guidance to the log. A passing run has not been retained, so PR-03 remains Partial. See
+guidance to the log. Run 49259428085 is the passing retained run; only the named-human or
+third-party check remains for PR-03. See
 [docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
 
 `.github/workflows/opencode-review.yaml` posts advisory AI findings on PRs. It is advisory only —
