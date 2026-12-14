@@ -13,9 +13,10 @@ rule, so PR-03 is Verified via that artifact (not tamper-evident; the target sha
 trust); a named human or third-party check is optional corroboration, not a blocker. A named
 human sign-off is still required for PR-04, whose criterion is human authority. Issue
 [#184](https://github.com/tcyber925-del/factory-floor/issues/184)
-added a manual external-verification workflow; its first retained run failed at the anonymous clone
-because the target repository is private (section 3). Issue #192 added an optional read-only
-`TARGET_REPO_TOKEN` clone path, and run 49259428085 now succeeds and retains the passing log
+added a manual external-verification workflow; the retained run
+[49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) failed at the
+anonymous clone because the target repository is private (section 3). Issue #192 added an optional
+read-only `TARGET_REPO_TOKEN` clone path, and run 49259428085 now succeeds and retains the passing log
 (section 3).
 
 **Scope of issue [#182](https://github.com/tcyber925-del/factory-floor/issues/182):** the acceptance
@@ -34,7 +35,9 @@ exercised below is `22f3f61`. This PR adds a workflow, its guard test, and docum
 **Target commit:** `b54457e1df52e0d5e0261aec2c6db3c1079cae9d`; merged head
 `f2ddf4cc21d71abe34f3badbf9b97d8b44b1497a`
 
-**Environment:** Node v24.22.3, npm 12.2.2, Python 3.13.15. Playwright Chromium headless shell
+**Environment:** Local separate-conversation re-run at Factory Floor `22f3f61`: Node v24.22.3,
+npm 12.2.2, Python 3.13.15. Retained CI run 49259428085 at Factory Floor `d565b8d` used Python
+3.12.16 on the GitHub Actions runner. Playwright Chromium headless shell
 158.0.8127.18 was installed with `npm run setup:browsers`; the demo verifier used the system
 `/usr/bin/chromium` 156.0.8078.129.
 

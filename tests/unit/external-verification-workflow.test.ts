@@ -608,12 +608,12 @@ describe('external verification run 49259428085', () => {
     expect(
       status.match(/^PR-03 is Verified \(CI artifact; not tamper-evident\)\./m),
     ).toHaveLength(1);
-    expect(status).toContain('optional');
-    expect(status).toContain('49259428085');
     const statusSection = status
       .split(/\n(?=## )/)
       .find((block) => block.startsWith('## PR-03 external verification'));
     expect(statusSection).toBeDefined();
+    expect(statusSection).toContain('optional');
+    expect(statusSection).toContain('49259428085');
     expect(statusSection).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
     expect(statusSection).not.toMatch(/PR-03 (remains|stays) Partial/);
     expect(status).not.toMatch(/\*{0,2}Status:\s*PR-03[^\n]*Partial/i);
