@@ -160,10 +160,10 @@ code paths; they are not a recorded live run and are not counted as one here.
 This is the F1 run for issue #186 and the PR-02 evidence in
 [docs/PRIVATE_RELEASE_EVIDENCE.md](PRIVATE_RELEASE_EVIDENCE.md). It is the first recorded live
 OpenHands run whose producing Factory Floor commit is recorded and whose target pull request is
-still open. An owner-authored inspection comment from the repository owner on target PR #21 at
-commit `a9fe7733`, retained as
-[pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json), makes PR-02 Verified;
-the retained owner-authored comment is the recorded named-human check, and the run evidence itself
+still open. An inspection comment from the repository owner on target PR #21 at commit `a9fe7733`
+is retained as [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json), but the
+same account operates this agent, so the check is not independently distinguishable. PR-02 remains
+Partial; a third-party or human-distinguishable check is the remaining gap. The run evidence itself
 was produced by the same worker.
 
 - Factory Floor release candidate: `c1716e8872bd5f0f13a3af8f770b1e0e7e2f851b` (`main`). The
@@ -250,13 +250,15 @@ was produced by the same worker.
   [target-pr-checks.json](evidence/live-186/target-pr-checks.json): the commit status list is
   empty, the check-runs API returns 403, and the head SHA has zero workflow runs, so GitHub CI is
   not corroboration.
-- Independent check: the repository owner `tcyber925-del` posted an owner-authored inspection
-  comment on target PR #21 created 2026-12-13T20:28:57Z: "Inspected; acceptable as PR-02 evidence at
-  target commit a9fe7733."
+- Named-human check (retained, not independently distinguishable): the repository owner
+  `tcyber925-del` posted an inspection comment on target PR #21 created 2026-12-13T20:28:57Z:
+  "Inspected; acceptable as PR-02 evidence at target commit a9fe7733."
   ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667)),
-  retained as [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json). The retained
-  owner-authored comment is the recorded named-human check; the run evidence above was produced by the
-  same worker and is not independent verification.
+  retained as [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json). The comment
+  reports `author_association: OWNER`, but the same account operates this agent, so its provenance is
+  not independently established. PR-02 remains Partial; a third-party or human-distinguishable check
+  is the remaining gap. The run evidence above was produced by the same worker and is not independent
+  verification.
 - Run event sequence: `created`, `run.started`, "OpenHands conversation requested", "OpenHands
   conversation finished", three `artifact` rows, and `run.finished`
   ([run-events.json](evidence/live-186/run-events.json)).
