@@ -122,7 +122,25 @@ describe('private release evidence', () => {
   const status = normalize(statusDoc);
   const acceptance = normalize(liveModeAcceptance);
 
-  it('finds a Partial PR-02 row and records the remaining independent-verification gap', () => {
+  it('finds a Partial PR-02 row with the retained owner comment', () => {
+    const ownerInspectionText = read('docs/evidence/live-186/pr21-owner-inspection.json');
+    expect(
+      () => JSON.parse(ownerInspectionText),
+      'pr21-owner-inspection.json must be valid JSON',
+    ).not.toThrow();
+    const ownerInspection = JSON.parse(ownerInspectionText) as {
+      comment_id: number;
+      html_url: string;
+      api_url: string;
+      author_login: string;
+      author_id: number;
+      author_type: string;
+      author_association: string;
+      created_at: string;
+      body: string;
+      fetched_at: string;
+      fetched_via: string;
+    };
     const pr02Row = matrix.match(
       /PR-02 End-to-end OpenHands run\s*\|\s*\*\*([^*]+)\*\*/,
     );
@@ -135,19 +153,43 @@ describe('private release evidence', () => {
     expect(matrix).not.toContain('PR-02 is the first Verified criterion');
     expect(matrix).not.toContain('PR-02 is the one explicit exception');
     expect(matrix).not.toContain('PR-02 exception');
-    expect(matrix).toContain('A named human or third-party inspection of target PR #21');
-    expect(matrix).toContain('The release-candidate run is now recorded');
-    expect(matrix).toContain('independent verification is still missing');
+    expect(matrix).not.toContain('PR-02 is Verified');
+    expect(matrix).toContain(
+      'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
+    );
+    expect(matrix).toContain('Inspected; acceptable as PR-02 evidence at target commit a9fe7733.');
+    expect(matrix).toContain('pr21-owner-inspection.json');
+    expect(matrix).toContain('not independently distinguishable');
+    expect(matrix).toContain('A third-party or human-distinguishable check is the remaining gap');
+    expect(matrix).not.toContain("coordinator's note");
+    expect(matrix).not.toContain('no separate owner-authored comment on target PR #21 is retained');
+    expect(matrix).toContain('## PR-02 evidence record');
     expect(matrix).toContain('2026-12-09 TEST_OUTPUT artifact is explicitly not evidence');
     expect(matrix).toContain('2026-12-13 TEST_OUTPUT is the run');
     expect(matrix).toContain('commit `a9fe7733`');
+
+    expect(ownerInspection.comment_id).toBe(7679793667);
+    expect(ownerInspection.html_url).toBe(
+      'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
+    );
+    expect(ownerInspection.api_url).toBe(
+      'https://api.github.com/repos/tcyber925-del/pm-pilot-todo/issues/comments/7679793667',
+    );
+    expect(ownerInspection.author_login).toBe('tcyber925-del');
+    expect(ownerInspection.author_id).toBe(267390670);
+    expect(ownerInspection.author_type).toBe('User');
+    expect(ownerInspection.author_association).toBe('OWNER');
+    expect(ownerInspection.created_at).toBe('2026-12-13T20:28:57Z');
+    expect(ownerInspection.body).toContain('a9fe7733');
+    expect(ownerInspection.fetched_via).toBe('GitHub REST API');
   });
 
   it('removes the old no-criterion and PR-02-gap contradictions', () => {
-    for (const doc of [matrix, independent]) {
+    for (const doc of [matrix, independent, status, acceptance]) {
       expect(doc).not.toContain('No criterion was Verified at F0 or is Verified now');
       expect(doc).not.toMatch(/no criterion[^.]*is Verified now/i);
       expect(doc).not.toMatch(/PR-02['’]s gap/i);
+      expect(doc).not.toContain('pending independent inspection');
       expect(doc).not.toContain(
         "No live-harness runtime verification is claimed; that is PR-02's gap.",
       );
@@ -175,10 +217,26 @@ describe('private release evidence', () => {
     expect(status).toContain('OpenHands harness runs recorded 2026-12-09 and 2026-12-13');
     expect(status).toContain('two recorded live runs');
     expect(status).toContain('2026-12-13');
-    expect(status).toContain('PR-02 remains Partial');
+    expect(status).toContain('PR-02 is Partial');
     expect(status).not.toContain('PR-02 is Verified');
+    expect(status).not.toContain('pending independent inspection');
     expect(status).not.toContain('under its explicit exception');
     expect(status).toContain('other four harnesses and the model-backed judge remain unrecorded');
+    expect(status).toContain(
+      'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
+    );
+    expect(status).toContain('docs/evidence/live-186/pr21-owner-inspection.json');
+    expect(status).toContain('not independently distinguishable');
+    expect(acceptance).toContain('PR-02 remains Partial');
+    expect(acceptance).toContain('repository owner `tcyber925-del` posted an inspection');
+    expect(acceptance).toContain(
+      'https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667',
+    );
+    expect(acceptance).toContain('pr21-owner-inspection.json');
+    expect(acceptance).toContain('not independently distinguishable');
+    expect(independent).toContain('pr21-owner-inspection.json');
+    expect(independent).toContain('PR-02 remains Partial');
+    expect(independent).toContain('not independently distinguishable');
   });
 
   it('records the 2026-12-13 run in the live-mode acceptance doc', () => {

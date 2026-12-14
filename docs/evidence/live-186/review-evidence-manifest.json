@@ -2,7 +2,7 @@
   "repository": "tcyber925-del/pm-pilot-todo",
   "base_sha": "0d409f3894b29cabab9ba09e6758748f79b20d13",
   "observed_at": "2026-12-13T15:08:25Z",
-  "note": "Review evidence. Each entry states its origin. Base excerpts and the separate local transcript are post-run reproductions; the JSON rows and run artifacts are copies from the live database; PR metadata and check surface are API captures. None is an independently produced verification.",
+  "note": "Review evidence. Each entry states its origin. Base excerpts and the separate local transcript are post-run reproductions; the JSON rows and run artifacts are copies from the live database; PR metadata and check surface are API captures; the owner inspection comment is retained as the named-human check for PR-02, but it is not independently distinguishable because the same account operates this agent. The rest is not independently produced verification.",
   "files": [
     {
       "path": "target-base-cli-excerpt.txt",
@@ -99,6 +99,12 @@
       "sha256": "41d549c7c23000e4d467e7181fa1ebc51ffe4d10ca65b0aaf44d5f78b2b69f63",
       "bytes": 842,
       "origin": "live API response captured after the run"
+    },
+    {
+      "path": "pr21-owner-inspection.json",
+      "sha256": "7ebf7072c2d52fe798dcbe6ccd13c8dd59bbf71e333112d5aabebf029391804a",
+      "bytes": 611,
+      "origin": "inspection comment copied from the GitHub REST API; provenance not independently distinguishable"
     }
   ]
 }
