@@ -39,8 +39,8 @@ as a 90-day artifact. The clone is anonymous unless the optional `TARGET_REPO_TO
 secret is set; use a read-only fine-grained token scoped to the target repository only
 (`Contents: read`). The workflow passes it to the clone step and to the separate redaction step, and
 to no step that runs target code. The clone uses a short-lived
-`GIT_ASKPASS` helper. The token never appears in the clone URL or a log line, though the helper path
-can. The helper is removed after the clone.
+`GIT_ASKPASS` helper. The token never appears in the clone URL or an unredacted log line, though the
+helper path can. The helper is removed after the clone.
 A first `always()` step clears the secure directory, target checkout, venv, upload stage, marker,
 log, pip-freeze, and install log before setup. A separate `always()` redaction step replaces the
 literal token with `<redacted>` and writes a marker

@@ -259,7 +259,7 @@ with it and passed.
 
 Issue [#192](https://github.com/tcyber925-del/factory-floor/issues/192) added the optional
 read-only credential, and issue [#194](https://github.com/tcyber925-del/factory-floor/issues/194)
-records the first successful retained run. It was dispatched from `main` at `d565b8d`, the merge of
+records a successful retained run. It was dispatched from `main` at `d565b8d`, the merge of
 PR #193, which closed issue #192.
 
 | Item | Observed value |
@@ -400,7 +400,7 @@ The separate-conversation re-run and the negative cases are recorded evidence on
   [run 49108875239](https://github.com/tcyber925-del/factory-floor/actions/runs/49108875239) stays
   as history: it failed at the anonymous clone because the target repository is private.
 
-**Status: PR-03 is Verified via the retained GitHub Actions artifact; the log is not tamper-evident.**
+**Status: Verified — PR-03 via the retained GitHub Actions artifact; the log is not tamper-evident.**
 The artifact is independently produced and retained, satisfying the first branch of the matrix rule. A
 named-human check is optional corroboration, not a blocker. The exact log and `pip freeze` are
 committed under `docs/evidence/live-186/external-verification-49259428085/`. The earlier blocked run

@@ -199,7 +199,8 @@ and responsive suites were not rerun.
 
 ## PR-03 external verification
 
-PR-03 is Verified (CI artifact; not tamper-evident). The manual
+PR-03 is Verified. The retained GitHub Actions artifact is not tamper-evident, and a named-human
+check is optional corroboration, not a blocker. The manual
 `.github/workflows/external-verification.yml` now has a successful
 retained run:
 [run 49259428085](https://github.com/tcyber925-del/factory-floor/actions/runs/49259428085)
