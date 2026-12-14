@@ -116,7 +116,9 @@ only `Contents: read`; add it under Settings → Secrets and variables → Actio
 `TARGET_REPO_TOKEN`. The workflow passes it only to the clone step, through a `GIT_ASKPASS` helper
 that reads the token from the environment, so it never appears in the clone URL or a command line.
 The helper is deleted when the clone script exits (and again by the step after the timeout), and the
-token is removed from the log defensively. The install and test steps scrub `TARGET_REPO_TOKEN` and
+token is removed from the log defensively. Clone output is captured in a scratch file and appended
+to the uploaded log only after that redaction, so a redaction failure or a killed step leaves the
+uploaded log without clone output. The install and test steps scrub `TARGET_REPO_TOKEN` and
 `GIT_ASKPASS` along with the other variables. When the secret is absent the clone is anonymous, as
 before, and a failed clone appends guidance to the log. No run with the secret has been dispatched or
 retained, so this changes the capability, not the PR-03 status.
@@ -135,12 +137,13 @@ defense-in-depth, not a sandbox: the target still shares the runner, can enumera
 can rewrite the log or poison the venv before `pip freeze`.
 The target is trusted only as the user's pinned repository; the log is not tamper-evident. A
 container or separate job with output staged outside the target's writable area would be stronger.
-This workflow does not do that: the target is private and cannot be cloned, so a container path
-could not be exercised end to end, and an untested container step would not improve the retained
-evidence. The step summary escapes the copy of the log it renders, which prevents accidental markdown
-or HTML in that copy. It does not prevent a target from writing to the runner's file-command files
-directly: they live under `$RUNNER_TEMP`, and the scrub only removes their environment variables. The
-artifact still contains the raw log. The step summary embeds at most the last 60 KB of the log at a
+This workflow does not do that: the target is private and was not cloneable when this record was
+written, so a container path could not be exercised end to end, and an untested container step would
+not improve the retained evidence. The optional `TARGET_REPO_TOKEN` path does not change that: it is
+a credential for the target, not a sandbox. The step summary escapes the copy of the log it renders,
+which prevents accidental markdown or HTML in that copy. It does not prevent a target from writing
+to the runner's file-command files directly: they live under `$RUNNER_TEMP`, and the scrub only
+removes their environment variables. The step summary embeds at most the last 60 KB of the log at a
 UTF-8 character boundary and marks a truncated copy; the artifact keeps the full log. It writes the
 command, SHA, Python version, and test output to `external-verification.log` and the step summary,
 and uploads the log plus `pip freeze` as the `external-verification-log` artifact for 90 days. The
@@ -151,7 +154,7 @@ budget, leaving room for the summary and artifact upload.
 `tests/unit/external-verification-workflow.test.ts` guards the manual-only trigger, read-only
 permissions, all four pinned inputs and their validation before the clone, the anonymous clone path,
 the optional `TARGET_REPO_TOKEN` clone path (clone-step-only secret reference, `GIT_ASKPASS`
-creation and removal, no token in the URL, log redaction, missing-secret guidance), the
+creation and removal, no token in the URL, fail-closed log redaction, missing-secret guidance), the
 clone log fence, `set +e` ordering before the clone and install timeouts, one shared scrub list
 applied to the install and test steps, clone/install/test timeouts and log closure, the job budget,
 the bounded step summary, and artifact retention.

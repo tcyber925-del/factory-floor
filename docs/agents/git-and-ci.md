@@ -39,9 +39,11 @@ as a 90-day artifact. The clone is anonymous unless the optional `TARGET_REPO_TO
 secret is set; use a read-only fine-grained token scoped to the target repository only
 (`Contents: read`). The workflow passes it only to the clone step through a short-lived
 `GIT_ASKPASS` helper, never in the clone URL or a log line, removes the helper after the clone, and
-redacts the token from the log defensively. Without the secret the anonymous path still runs, and a
-failed clone appends guidance to the log. A passing run has not been retained, so PR-03 remains
-Partial. See [docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
+redacts the token from the log defensively. Clone output is captured in a scratch file and appended
+to the uploaded log only after redaction, so a redaction failure leaves the uploaded log without
+clone output. Without the secret the anonymous path still runs, and a failed clone appends guidance
+to the log. A passing run has not been retained, so PR-03 remains Partial. See
+[docs/INDEPENDENT_VERIFICATION.md](../INDEPENDENT_VERIFICATION.md).
 
 `.github/workflows/opencode-review.yaml` posts advisory AI findings on PRs. It is advisory only —
 CI is the gate — and it can time out (90 min) or fail on infrastructure without blocking a merge.

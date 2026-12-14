@@ -99,19 +99,32 @@ describe('external verification workflow', () => {
     }
     const clone = runOf('Clone the target and verify the pinned SHA');
     expect(clone).toContain('ASKPASS_SCRIPT="$RUNNER_TEMP/external-verification-askpass.sh"');
+    expect(clone).toContain('(umask 077; cat > "$ASKPASS_SCRIPT" <<\'ASKPASS\'');
     expect(clone).toContain('export GIT_ASKPASS="$ASKPASS_SCRIPT"');
     expect(clone).toContain('chmod 700 "$ASKPASS_SCRIPT"');
     expect(clone).toContain('trap cleanup EXIT');
     expect(clone).toContain('rm -f "$ASKPASS_SCRIPT"');
     expect(clone).toContain('GIT_TERMINAL_PROMPT=0');
     expect(clone).not.toMatch(/https:\/\/[^\s"']*TARGET_REPO_TOKEN/);
-    expect(clone).not.toContain('x-access-token:');
+    expect(clone).not.toMatch(/https:\/\/[^\s"']*x-access-token/);
     expect(clone).toContain('content.replace(token, "***REDACTED***")');
     expect(clone).toContain('if [ -z "${TARGET_REPO_TOKEN:-}" ]; then');
     expect(clone).toContain('the target repository may be private and TARGET_REPO_TOKEN is not set');
+    expect(clone).toContain('RAW_LOG="$RUNNER_TEMP/external-verification-raw.log"');
+    expect(clone).toContain('trap \'rm -f "$RAW_LOG"\' EXIT');
+    expect(clone).toContain('/bin/bash "$CLONE_SCRIPT" >> "$RAW_LOG" 2>&1');
+    const captureIndex = clone.indexOf('>> "$RAW_LOG" 2>&1');
     const redactIndex = clone.indexOf('content.replace(token, "***REDACTED***")');
-    expect(redactIndex).toBeLessThan(clone.indexOf('exit "$clone_status"'));
+    const appendIndex = clone.indexOf('cat "$RAW_LOG" >> "$LOG_PATH"');
+    expect(captureIndex).toBeGreaterThanOrEqual(0);
+    expect(redactIndex).toBeGreaterThan(captureIndex);
+    expect(appendIndex).toBeGreaterThan(redactIndex);
     expect(redactIndex).toBeLessThan(clone.indexOf('cat "$LOG_PATH"'));
+    const withheldIndex = clone.indexOf(
+      'token redaction failed; the clone output was withheld',
+    );
+    expect(withheldIndex).toBeGreaterThan(redactIndex);
+    expect(withheldIndex).toBeLessThan(appendIndex);
     const cloneScriptStart = clone.indexOf('cat > "$CLONE_SCRIPT" <<\'SCRIPT\'');
     const cloneScriptEnd = clone.indexOf('\nSCRIPT\n', cloneScriptStart);
     const cloneScript = clone.slice(cloneScriptStart, cloneScriptEnd);
@@ -124,6 +137,7 @@ describe('external verification workflow', () => {
     const clone = runOf('Clone the target and verify the pinned SHA');
     expect(clone).toContain('if [ -n "${TARGET_REPO_TOKEN:-}" ]; then USE_TARGET_TOKEN=1; else USE_TARGET_TOKEN=0; fi');
     expect(clone).toContain('if [ "$USE_TARGET_TOKEN" = "1" ]; then');
+    expect(clone).toContain('unset GIT_ASKPASS');
     expect(clone).toContain('GIT_TERMINAL_PROMPT=0 git clone --quiet');
     const cloneStepIndex = steps.findIndex(
       (step) => step.name === 'Clone the target and verify the pinned SHA',
@@ -140,7 +154,7 @@ describe('external verification workflow', () => {
     expect(stepOf('Clone the target and verify the pinned SHA')?.['timeout-minutes']).toBe(4);
     expect(clone).toContain('CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"');
     expect(clone).toContain(
-      '/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$LOG_PATH" 2>&1',
+      '/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$RAW_LOG" 2>&1',
     );
     expect(clone).toContain('cat "$LOG_PATH"');
     const timeoutIndex = clone.indexOf('/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT"');
@@ -148,7 +162,7 @@ describe('external verification workflow', () => {
     expect(timeoutIndex).toBeGreaterThanOrEqual(0);
     expect(clone.indexOf('set +e')).toBeGreaterThanOrEqual(0);
     expect(clone.indexOf('set +e')).toBeLessThan(timeoutIndex);
-    expect(clone.split(fence).length - 1).toBe(1);
+    expect(clone.split(fence).length - 1).toBe(2);
     expect(clone.lastIndexOf(fence)).toBeGreaterThan(timeoutIndex);
     expect(clone).toContain('clone or ancestry check failed with exit status ${clone_status}');
     expect(clone).toContain('exit "$clone_status"');
@@ -272,11 +286,10 @@ describe('external verification workflow', () => {
     expect(upload?.with?.['retention-days']).toBe(90);
     expect(upload?.with?.path).toContain('external-verification.log');
     expect(upload?.with?.path).toContain('pip-freeze.txt');
+    expect(upload?.with?.path).not.toContain('raw');
   });
 
-  it('references only the optional target credential and installs into an isolated venv', () => {
-    expect(raw.match(/secrets\./g)).toHaveLength(1);
-    expect(raw).toContain('secrets.TARGET_REPO_TOKEN');
+  it('installs into an isolated venv', () => {
     const install = runOf('Install the target in an isolated venv');
     expect(install).toContain('python3 -m venv "$VENV_PATH"');
     expect(install).toContain('"$VENV_PATH/bin/python" -m pip freeze');

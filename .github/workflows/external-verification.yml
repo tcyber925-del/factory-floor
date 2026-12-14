@@ -85,10 +85,13 @@ jobs:
             exit 2
           fi
           LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          RAW_LOG="$RUNNER_TEMP/external-verification-raw.log"
           TARGET_PATH="$RUNNER_TEMP/external-verification-target"
           CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"
           ASKPASS_SCRIPT="$RUNNER_TEMP/external-verification-askpass.sh"
+          trap 'rm -f "$RAW_LOG"' EXIT
           : > "$LOG_PATH"
+          : > "$RAW_LOG"
           {
             echo "# External verification"
             echo
@@ -119,19 +122,22 @@ jobs:
           if [ "$USE_TARGET_TOKEN" = "1" ]; then
             # GIT_ASKPASS supplies the credential without putting it in the clone
             # URL or on a command line; the helper reads the token from the
-            # environment and is deleted when this script exits.
-            cat > "$ASKPASS_SCRIPT" <<'ASKPASS'
+            # environment and is deleted when this script exits. umask 077 makes
+            # the file owner-only from creation.
+            (umask 077; cat > "$ASKPASS_SCRIPT" <<'ASKPASS'
           #!/bin/sh
           case "$1" in
             Username*) printf '%s\n' "x-access-token" ;;
             *) printf '%s\n' "$TARGET_REPO_TOKEN" ;;
           esac
           ASKPASS
+            )
             chmod 700 "$ASKPASS_SCRIPT"
             export GIT_ASKPASS="$ASKPASS_SCRIPT"
             export GIT_TERMINAL_PROMPT=0
             git clone --quiet "https://github.com/${TARGET_REPO}.git" "$TARGET_PATH"
           else
+            unset GIT_ASKPASS
             GIT_TERMINAL_PROMPT=0 git clone --quiet \
               "https://github.com/${TARGET_REPO}.git" "$TARGET_PATH"
           fi
@@ -142,19 +148,20 @@ jobs:
           git rev-parse HEAD
           SCRIPT
           set +e
-          # Capture the clone output in the log rather than streaming it: the
-          # redacted log is printed below, so a raw token never reaches the job log.
-          /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$LOG_PATH" 2>&1
+          # Capture the clone output in a scratch file. Only the redacted copy is
+          # appended to the uploaded log, so raw output never reaches the job log,
+          # the step summary, or the artifact, even if this step is killed.
+          /usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$RAW_LOG" 2>&1
           clone_status=$?
           set -e
           # The helper's own trap removes it; remove it again in case the timeout
           # had to SIGKILL the clone script before that trap could run.
           rm -f "$ASKPASS_SCRIPT"
-          # Redact the token defensively: git should never print it, but the log
-          # and artifact must not carry it if it ever does. The token stays in the
-          # environment, never in this process's arguments.
+          # Redact before the output reaches the uploaded log. If redaction fails,
+          # the uploaded log keeps only the header and the step fails closed. The
+          # token stays in the environment, never in this process's arguments.
           if [ -n "${TARGET_REPO_TOKEN:-}" ]; then
-            python3 - "$LOG_PATH" <<'REDACT'
+            if ! python3 - "$RAW_LOG" <<'REDACT'
           import os
           import sys
 
@@ -166,7 +173,14 @@ jobs:
               with open(path, "w", encoding="utf-8") as handle:
                   handle.write(content.replace(token, "***REDACTED***"))
           REDACT
+            then
+              echo "token redaction failed; the clone output was withheld" >> "$LOG_PATH"
+              echo '```' >> "$LOG_PATH"
+              exit 1
+            fi
           fi
+          cat "$RAW_LOG" >> "$LOG_PATH"
+          rm -f "$RAW_LOG"
           if [ "$clone_status" -ne 0 ]; then
             echo "clone or ancestry check failed with exit status ${clone_status}" >> "$LOG_PATH"
             if [ -z "${TARGET_REPO_TOKEN:-}" ]; then
