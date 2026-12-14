@@ -90,10 +90,15 @@ describe('external verification workflow', () => {
   });
 
   it('uses the optional read-only target credential only in the clone and redaction steps', () => {
-    expect(raw.match(/secrets\.[A-Za-z0-9_]+/g)).toEqual([
-      'secrets.TARGET_REPO_TOKEN',
-      'secrets.TARGET_REPO_TOKEN',
-    ]);
+    const withoutComments = raw
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('#'))
+      .join('\n');
+    const secretRefs = withoutComments.match(/secrets\.([A-Za-z0-9_]+)/g) ?? [];
+    expect(secretRefs.length).toBeGreaterThan(0);
+    expect(new Set(secretRefs.map((ref) => ref.replace('secrets.', '')))).toEqual(
+      new Set(['TARGET_REPO_TOKEN']),
+    );
     const credentialSteps = steps
       .filter((step) => step.env?.TARGET_REPO_TOKEN !== undefined)
       .map((step) => step.name);
@@ -106,7 +111,12 @@ describe('external verification workflow', () => {
       expect(step.env?.TARGET_REPO_TOKEN).toBeUndefined();
     }
     const clone = runOf('Clone the target and verify the pinned SHA');
-    expect(clone).toContain('ASKPASS_SCRIPT="$RUNNER_TEMP/external-verification-askpass.sh"');
+    expect(clone).toContain('SECURE_DIR="$RUNNER_TEMP/external-verification-secure"');
+    expect(clone).toContain('chmod 700 "$SECURE_DIR"');
+    expect(clone).toContain('rm -f "$RUNNER_TEMP/external-verification.redacted"');
+    expect(clone).toContain('rm -f "$LOG_PATH"');
+    expect(clone).toContain('(umask 077; : > "$LOG_PATH")');
+    expect(clone).toContain('ASKPASS_SCRIPT="$SECURE_DIR/external-verification-askpass.sh"');
     expect(clone).toContain('(umask 077; cat > "$ASKPASS_SCRIPT" <<\'ASKPASS\'');
     expect(clone).toContain('export GIT_ASKPASS="$ASKPASS_SCRIPT"');
     expect(clone).toContain('chmod 700 "$ASKPASS_SCRIPT"');
@@ -121,11 +131,18 @@ describe('external verification workflow', () => {
     expect(clone).not.toContain('RAW_LOG');
     expect(clone).not.toContain('cat "$LOG_PATH"');
     const cloneScriptStart = clone.indexOf('cat > "$CLONE_SCRIPT" <<\'SCRIPT\'');
-    const cloneScriptEnd = clone.indexOf('\nSCRIPT\n', cloneScriptStart);
-    const cloneScript = clone.slice(cloneScriptStart, cloneScriptEnd);
-    expect(cloneScript).toContain('if [ "$USE_TARGET_TOKEN" = "1" ]; then');
-    expect(cloneScript).not.toContain('[ -n "${TARGET_REPO_TOKEN:-}" ]');
-    expect(cloneScript).not.toContain('[ -z "${TARGET_REPO_TOKEN:-}" ]');
+    const cloneStatusIndex = clone.indexOf('clone_status=$?');
+    expect(cloneScriptStart).toBeGreaterThanOrEqual(0);
+    expect(cloneStatusIndex).toBeGreaterThan(cloneScriptStart);
+    const tokenTestIndex = clone.indexOf('if [ -n "${TARGET_REPO_TOKEN:-}" ]');
+    const tokenBranchIndex = clone.indexOf('if [ "$USE_TARGET_TOKEN" = "1" ]; then');
+    expect(tokenTestIndex).toBeGreaterThanOrEqual(0);
+    expect(tokenTestIndex).toBeLessThan(cloneScriptStart);
+    expect(tokenBranchIndex).toBeGreaterThan(cloneScriptStart);
+    expect(tokenBranchIndex).toBeLessThan(cloneStatusIndex);
+    expect(clone.indexOf('if [ -z "${TARGET_REPO_TOKEN:-}" ]')).toBeGreaterThan(
+      cloneStatusIndex,
+    );
   });
 
   it('redacts the log in a separate always step before the summary and artifact', () => {
@@ -133,7 +150,7 @@ describe('external verification workflow', () => {
     expect(redactStep?.if).toBe('${{ always() }}');
     expect(redactStep?.env).toEqual({ TARGET_REPO_TOKEN: '${{ secrets.TARGET_REPO_TOKEN }}' });
     const redact = runOf('Redact the external verification log');
-    expect(redact).toContain('LOG_PATH="$RUNNER_TEMP/external-verification.log"');
+    expect(redact).toContain('LOG_PATH="$SECURE_DIR/external-verification.log"');
     expect(redact).toContain('MARKER="$RUNNER_TEMP/external-verification.redacted"');
     expect(redact).toContain('if [ -f "$LOG_PATH" ]; then');
     expect(redact).toContain('content.replace(token, "<redacted>")');
@@ -141,13 +158,20 @@ describe('external verification workflow', () => {
     expect(redact).toContain('log withheld: redaction failed');
     expect(redact).toContain(': > "$MARKER"');
     expect(redact).not.toContain('$TARGET_REPO_TOKEN');
+    expect(redact).not.toContain('cat "$LOG_PATH"');
     const names = steps.map((step) => step.name);
     const cloneIndex = names.indexOf('Clone the target and verify the pinned SHA');
     const redactIndex = names.indexOf('Redact the external verification log');
+    const installIndex = names.indexOf('Install the target in an isolated venv');
+    const testIndex = names.indexOf('Run the target test command without repository tokens');
     const summaryIndex = names.indexOf('Write the step summary');
     const stageIndex = names.indexOf('Stage the upload');
     const uploadIndex = names.indexOf('Upload the log and installed packages');
     expect(redactIndex).toBeGreaterThan(cloneIndex);
+    expect(installIndex).toBeGreaterThanOrEqual(0);
+    expect(testIndex).toBeGreaterThanOrEqual(0);
+    expect(redactIndex).toBeLessThan(installIndex);
+    expect(redactIndex).toBeLessThan(testIndex);
     expect(summaryIndex).toBeGreaterThan(redactIndex);
     expect(stageIndex).toBeGreaterThan(redactIndex);
     expect(uploadIndex).toBeGreaterThan(stageIndex);
@@ -160,7 +184,7 @@ describe('external verification workflow', () => {
     expect(summary).toContain(
       'external-verification.log was withheld because redaction did not complete',
     );
-    expect(summary).toContain('LOG_PATH="$RUNNER_TEMP/external-verification.log"');
+    expect(summary).toContain('LOG_PATH="$SECURE_DIR/external-verification.log"');
     expect(summary).not.toContain('RAW_LOG');
     expect(summary).not.toContain('external-verification-raw');
     const withheldIndex = summary.indexOf('was withheld because redaction did not complete');
@@ -170,7 +194,7 @@ describe('external verification workflow', () => {
     const stage = runOf('Stage the upload');
     expect(stage).toContain('external-verification.redacted');
     expect(stage).toContain(
-      'cp "$RUNNER_TEMP/external-verification.log" "$STAGE/external-verification.log"',
+      'cp "$LOG_PATH" "$STAGE/external-verification.log"',
     );
     expect(stage).toContain('cp "$RUNNER_TEMP/pip-freeze.txt" "$STAGE/pip-freeze.txt"');
     const upload = stepOf('Upload the log and installed packages');
@@ -198,7 +222,7 @@ describe('external verification workflow', () => {
   it('bounds the clone step and closes the log fence on failure or timeout', () => {
     const clone = runOf('Clone the target and verify the pinned SHA');
     expect(stepOf('Clone the target and verify the pinned SHA')?.['timeout-minutes']).toBe(4);
-    expect(clone).toContain('CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"');
+    expect(clone).toContain('CLONE_SCRIPT="$SECURE_DIR/external-verification-clone.sh"');
     expect(clone).toContain(
       '/usr/bin/timeout -k 10 180 /bin/bash "$CLONE_SCRIPT" >> "$LOG_PATH" 2>&1',
     );
@@ -302,7 +326,7 @@ describe('external verification workflow', () => {
 
   it('writes the command, commit, Python version, and output to the log and summary', () => {
     const clone = runOf('Clone the target and verify the pinned SHA');
-    expect(clone).toContain('$RUNNER_TEMP/external-verification.log');
+    expect(clone).toContain('$SECURE_DIR/external-verification.log');
     expect(clone).toContain('>> "$LOG_PATH"');
     expect(clone).toContain('${TARGET_SHA}');
     expect(clone).toContain('${TEST_COMMAND}');

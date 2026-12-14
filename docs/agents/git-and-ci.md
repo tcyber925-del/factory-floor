@@ -40,10 +40,12 @@ secret is set; use a read-only fine-grained token scoped to the target repositor
 (`Contents: read`). The workflow passes it to the clone step and to the separate redaction step, and
 to no step that runs target code. The clone uses a short-lived
 `GIT_ASKPASS` helper, never in the clone URL or a log line, and removes the helper after the clone.
-A separate `always()` redaction step replaces the literal token with `<redacted>` and writes a marker;
-on error it overwrites the log with `log withheld: redaction failed`. The clone log is created
-owner-only (`umask 077`) because it can hold the token until redaction; the runner is ephemeral, and
-the target still shares the runner's user. The summary and artifact fail
+A separate `always()` redaction step replaces the literal token with `<redacted>` and writes a marker
+only when the log exists; on error it overwrites the log with `log withheld: redaction failed`. The
+clone log and askpass helper live under a `0700` directory, and the log is created owner-only
+(`umask 077`) because it can hold the token until redaction. A hard SIGKILL on a persistent runner
+can leave them behind, so the workflow assumes an ephemeral runner. The target still shares the
+runner's user. The summary and artifact fail
 closed when the marker is absent: the summary says the log was withheld, and the upload stage copies
 only `pip-freeze.txt`. Without the secret the anonymous path still runs, and a failed clone appends
 guidance to the log. A passing run has not been retained, so PR-03 remains Partial. See

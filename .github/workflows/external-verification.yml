@@ -86,13 +86,18 @@ jobs:
             echo "the dispatch inputs must match the recorded target" >&2
             exit 2
           fi
-          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          SECURE_DIR="$RUNNER_TEMP/external-verification-secure"
+          rm -rf "$SECURE_DIR"
+          mkdir -p "$SECURE_DIR"
+          chmod 700 "$SECURE_DIR"
+          LOG_PATH="$SECURE_DIR/external-verification.log"
           TARGET_PATH="$RUNNER_TEMP/external-verification-target"
-          CLONE_SCRIPT="$RUNNER_TEMP/external-verification-clone.sh"
-          ASKPASS_SCRIPT="$RUNNER_TEMP/external-verification-askpass.sh"
-          # This log can hold the token until the redaction step runs, so create
-          # it owner-only. The runner is ephemeral, but the target can enumerate
-          # $RUNNER_TEMP.
+          CLONE_SCRIPT="$SECURE_DIR/external-verification-clone.sh"
+          ASKPASS_SCRIPT="$SECURE_DIR/external-verification-askpass.sh"
+          # Clear a stale marker and log from a persistent runner, then create
+          # the log owner-only. It can hold the token until redaction.
+          rm -f "$RUNNER_TEMP/external-verification.redacted"
+          rm -f "$LOG_PATH"
           (umask 077; : > "$LOG_PATH")
           {
             echo "# External verification"
@@ -178,7 +183,8 @@ jobs:
           TARGET_REPO_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
         run: |
           set -euo pipefail
-          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          SECURE_DIR="$RUNNER_TEMP/external-verification-secure"
+          LOG_PATH="$SECURE_DIR/external-verification.log"
           MARKER="$RUNNER_TEMP/external-verification.redacted"
           if [ -f "$LOG_PATH" ]; then
             if ! python3 - "$LOG_PATH" <<'REDACT'
@@ -195,13 +201,9 @@ jobs:
           REDACT
             then
               printf '%s\n' "log withheld: redaction failed" > "$LOG_PATH"
-              cat "$LOG_PATH"
               exit 1
             fi
-          fi
-          : > "$MARKER"
-          if [ -f "$LOG_PATH" ]; then
-            cat "$LOG_PATH"
+            : > "$MARKER"
           fi
 
       - name: Install the target in an isolated venv
@@ -209,7 +211,8 @@ jobs:
         timeout-minutes: 5
         run: |
           set -uo pipefail
-          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          SECURE_DIR="$RUNNER_TEMP/external-verification-secure"
+          LOG_PATH="$SECURE_DIR/external-verification.log"
           VENV_PATH="$RUNNER_TEMP/external-verification-venv"
           INSTALL_LOG="$RUNNER_TEMP/external-verification-install.log"
           INSTALL_SCRIPT="$RUNNER_TEMP/external-verification-install.sh"
@@ -252,7 +255,8 @@ jobs:
         timeout-minutes: 4
         run: |
           set -uo pipefail
-          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          SECURE_DIR="$RUNNER_TEMP/external-verification-secure"
+          LOG_PATH="$SECURE_DIR/external-verification.log"
           VENV_PATH="$RUNNER_TEMP/external-verification-venv"
           {
             echo
@@ -271,7 +275,8 @@ jobs:
       - name: Write the step summary
         if: ${{ !cancelled() }}
         run: |
-          LOG_PATH="$RUNNER_TEMP/external-verification.log"
+          SECURE_DIR="$RUNNER_TEMP/external-verification-secure"
+          LOG_PATH="$SECURE_DIR/external-verification.log"
           MARKER="$RUNNER_TEMP/external-verification.redacted"
           SUMMARY_LIMIT=60000
           if [ ! -f "$MARKER" ]; then
@@ -299,11 +304,13 @@ jobs:
       - name: Stage the upload
         if: ${{ !cancelled() }}
         run: |
+          SECURE_DIR="$RUNNER_TEMP/external-verification-secure"
+          LOG_PATH="$SECURE_DIR/external-verification.log"
           STAGE="$RUNNER_TEMP/external-verification-upload"
           rm -rf "$STAGE"
           mkdir -p "$STAGE"
-          if [ -f "$RUNNER_TEMP/external-verification.redacted" ] && [ -f "$RUNNER_TEMP/external-verification.log" ]; then
-            cp "$RUNNER_TEMP/external-verification.log" "$STAGE/external-verification.log"
+          if [ -f "$RUNNER_TEMP/external-verification.redacted" ] && [ -f "$LOG_PATH" ]; then
+            cp "$LOG_PATH" "$STAGE/external-verification.log"
           fi
           if [ -f "$RUNNER_TEMP/pip-freeze.txt" ]; then
             cp "$RUNNER_TEMP/pip-freeze.txt" "$STAGE/pip-freeze.txt"

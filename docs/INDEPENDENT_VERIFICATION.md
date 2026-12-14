@@ -119,10 +119,12 @@ that reads the token from the environment, so it never appears in the clone URL 
 The helper is deleted when the clone script exits (and again by the step after the timeout). A
 separate `always()` step, `Redact the external verification log`, runs after the clone and before the
 summary and artifact. It replaces the literal token with `<redacted>` using Python, never echoes the
-token, and writes `$RUNNER_TEMP/external-verification.redacted`. On any redaction error it overwrites
-the log with `log withheld: redaction failed` and leaves the marker absent. The clone log is created
-owner-only (`umask 077`) because it can hold the token until redaction; the runner is ephemeral, and
-the target still shares the runner's user. The summary and artifact
+token, and writes `$RUNNER_TEMP/external-verification.redacted` only when the log exists. On any
+redaction error it overwrites the log with `log withheld: redaction failed` and leaves the marker
+absent. The clone log and the askpass helper live under a `0700` directory, and the log is created
+owner-only (`umask 077`) because it can hold the token until redaction. A hard SIGKILL on a
+persistent runner can leave the helper or log behind, so the workflow assumes an ephemeral runner.
+The target still shares the runner's user. The summary and artifact
 fail closed: without the marker the summary says the log was withheld, and the upload stage copies
 only `pip-freeze.txt`. The install and test steps scrub `TARGET_REPO_TOKEN` and
 `GIT_ASKPASS` along with the other variables. When the secret is absent the clone is anonymous, as
