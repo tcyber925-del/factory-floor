@@ -551,6 +551,51 @@ describe('openhands harness', () => {
     expect(testOutput?.content).toContain('real test output');
   });
 
+  it('records a failed gh pr list instead of silently reporting no PR', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: could not be read');
+    expect(log?.content).toContain('gh: not logged in');
+  });
+
+  it('redacts gh pr list stderr before truncating it', async () => {
+    const secret = `SECRETVALUE${'s'.repeat(40)}`;
+    const stderr = `${'x'.repeat(495)}${secret}`;
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      json({ exit_code: 1, stdout: '', stderr }),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext({ secrets: { token: secret } }));
+
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('gh pr list exited 1');
+    expect(log?.content).not.toContain(secret.slice(0, 5));
+    expect(log?.content).not.toContain(secret);
+  });
+
   it('adopts a draft PR and derives a missing number from its URL', async () => {
     stubFetch(
       successfulRunReplies(
