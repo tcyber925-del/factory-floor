@@ -2,12 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  ensureRuntimeSecrets,
-  loadConfig,
-  loopbackAppUrlWarning,
-  secureSessionCookie,
-} from '../../src/shared/config';
+import { ensureRuntimeSecrets, loadConfig, loopbackAppUrlWarning } from '../../src/shared/config';
 
 const testKey = Buffer.alloc(32, 7).toString('base64');
 const dirs: string[] = [];
@@ -61,22 +56,23 @@ describe('loadConfig', () => {
     );
   });
 
-  it('derives secure cookies and the loopback warning from configured origins', () => {
+  it('warns about a loopback APP_URL in a production live deployment', () => {
     const production = {
       NODE_ENV: 'production',
       DEMO_MODE: 'false',
       SESSION_SECRET: 'x'.repeat(16),
       FACTORY_SECRET_KEY: testKey,
     };
-    const loopback = loadConfig(production);
-    expect(secureSessionCookie(loopback)).toBe(false);
-    expect(loopbackAppUrlWarning(loopback)).toContain('APP_URL is loopback');
-
-    const proxied = loadConfig({ ...production, TRUSTED_ORIGINS: 'https://public.example' });
-    expect(secureSessionCookie(proxied)).toBe(true);
-    expect(loopbackAppUrlWarning(proxied)).toBeNull();
-
-    expect(secureSessionCookie(loadConfig({ APP_URL: 'https://public.example' }))).toBe(true);
+    expect(loopbackAppUrlWarning(loadConfig(production))).toContain('APP_URL is loopback');
+    expect(
+      loopbackAppUrlWarning(
+        loadConfig({ ...production, TRUSTED_ORIGINS: 'https://public.example' }),
+      ),
+    ).toContain('TRUSTED_ORIGINS');
+    expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'https://public.example' })),
+    ).toBeNull();
+    expect(loopbackAppUrlWarning(loadConfig({ NODE_ENV: 'production' }))).toBeNull();
   });
 
   it('parses booleans explicitly', () => {

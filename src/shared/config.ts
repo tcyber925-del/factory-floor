@@ -186,27 +186,14 @@ function parseTrustedOrigins(value: string | undefined): string[] {
   return [...new Set(origins)];
 }
 
-/** Cookies are secure when any configured browser origin is HTTPS. */
-export function secureSessionCookie(
-  config: Pick<Config, 'appUrl' | 'trustedOrigins'>,
-): boolean {
-  return [config.appUrl, ...config.trustedOrigins].some((value) => {
-    try {
-      return new URL(value).protocol === 'https:';
-    } catch {
-      return false;
-    }
-  });
-}
-
 /**
- * A production live server with a loopback APP_URL cannot accept mutations
- * from the public host unless the operator adds a trusted origin.
+ * A production live server with a loopback APP_URL needs TRUSTED_ORIGINS to
+ * match the public host before browser mutations can pass the origin check.
  */
 export function loopbackAppUrlWarning(
-  config: Pick<Config, 'isProduction' | 'demoMode' | 'appUrl' | 'trustedOrigins'>,
+  config: Pick<Config, 'isProduction' | 'demoMode' | 'appUrl'>,
 ): string | null {
-  if (!config.isProduction || config.demoMode || config.trustedOrigins.length > 0) return null;
+  if (!config.isProduction || config.demoMode) return null;
   let hostname: string;
   try {
     hostname = new URL(config.appUrl).hostname;
@@ -214,7 +201,7 @@ export function loopbackAppUrlWarning(
     return null;
   }
   if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname)) return null;
-  return 'APP_URL is loopback in a production live deployment; browser mutations from the public host will be rejected. Set APP_URL or TRUSTED_ORIGINS.';
+  return 'APP_URL is loopback in a production live deployment; verify TRUSTED_ORIGINS matches the public host or set APP_URL to that origin.';
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

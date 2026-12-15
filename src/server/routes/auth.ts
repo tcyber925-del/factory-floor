@@ -4,9 +4,10 @@ import type { Db } from '../../db/client';
 import { deleteSession, login, validateSession } from '../../core/auth';
 import { writeAudit } from '../../core/audit';
 import { createRateLimiter } from '../../core/rate-limit';
-import { secureSessionCookie, type RuntimeConfig } from '../../shared/config';
+import type { RuntimeConfig } from '../../shared/config';
 import { AppError } from '../../shared/errors';
 import { getSessionToken } from '../plugins/auth';
+import { secureSessionCookie } from '../session-cookie';
 
 const LoginBody = z.object({
   email: z.string().email(),
@@ -51,7 +52,7 @@ export function createAuthRoutes(deps: { db: Db; config: RuntimeConfig }) {
         signed: true,
         httpOnly: true,
         sameSite: 'lax',
-        secure: secureSessionCookie(deps.config),
+        secure: secureSessionCookie(deps.config, request),
         path: '/',
         maxAge: 7 * 24 * 60 * 60,
       });
