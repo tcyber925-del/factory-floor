@@ -468,6 +468,15 @@ async function publishForgePrInner(
     }
     if (state?.state === 'open') {
       if (state.baseRef === pr.baseBranch) {
+        const current = Array.isArray(pr.checks) ? pr.checks : [];
+        const checks = withoutForgeCheck(current);
+        if (checks.length !== current.length) {
+          db.update(pullRequests)
+            .set({ checks: JSON.stringify(checks) })
+            .where(eq(pullRequests.id, pr.id))
+            .run();
+          return { pr: { ...pr, checks }, published: false };
+        }
         return { pr, published: false };
       }
       return {

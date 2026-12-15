@@ -1729,7 +1729,16 @@ describe('openPr', () => {
     });
     const forge = { liveMode: true, githubToken: 'ghp-test', repoDir: source.path };
 
-    await openPr(db, events, { ...prInput(source.branch), workItemId: item.id }, forge);
+    const first = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      forge,
+    );
+    db.update(pullRequests)
+      .set({ checks: JSON.stringify([{ name: 'forge', status: 'failure', summary: 'old' }]) })
+      .where(eq(pullRequests.id, first.id))
+      .run();
     const updated = await openPr(
       db,
       events,
@@ -1740,6 +1749,7 @@ describe('openPr', () => {
     expect(fetchStub).toHaveBeenCalledTimes(2);
     expect(updated.url).toBe('https://github.com/acme/payments/pull/7');
     expect(updated.title).toBe('Add refunds (final)');
+    expect(JSON.stringify(updated.checks)).not.toContain('"forge"');
     sqlite.close();
   });
 
@@ -1817,8 +1827,8 @@ describe('openPr', () => {
       .from(auditLog)
       .all()
       .find((row) => row.action === 'pull_request.forge_link_stale');
-    expect(stale).toBeDefined();
-    expect(JSON.parse(stale!.detail)).toMatchObject({
+    if (!stale) throw new Error('expected a stale-link audit row');
+    expect(JSON.parse(stale.detail)).toMatchObject({
       number: 16,
       state: 'closed',
       previousUrl: 'https://github.com/acme/payments/pull/16',
