@@ -134,8 +134,8 @@ Defect status after the rerun:
 
 | ID | Status after `15c7416` |
 | --- | --- |
-| F1A-E1, F1A-E2 | Fixed by PR #209. Live login accepted the operator email/password through the public origin. |
-| F1A-E3 | Fixed by #199; the negative factory uses a harness-only agent. |
+| F1A-E1, F1A-E2 | Fixed by PR #209. API login with the operator email/password succeeded through the public origin; the UI login path was not separately captured. |
+| F1A-E3 | Still open (#199). The negative factory was created harness-only, which bypasses the PATCH path; this run does not verify #199. |
 | F1A-E4 | Not exercised; the repo cache was present. |
 | F1A-E5 | Still open (#201). A spec PR is still created; this run closed #26 and deleted its branch before implementation. |
 | F1A-E6 | Fixed by PR #208 and verified. The audit cleared closed #26 and adopted #27; the local row is #27 `OPEN`. |
@@ -149,6 +149,8 @@ Defect status after the rerun:
 
 The acceptance-relevant rows are consistent: work item `cf813c3a-96d2-4cd8-997d-2c63225ca128`,
 IMPLEMENT run `4a8adf0c-cd16-479f-a29a-fd9fa123b82b`, target PR #27, local PR row
-`e1bc1672-7f85-43eb-9ecf-57ee59f3a59d`, and the audit trail all agree. The remaining open defects
+`e1bc1672-7f85-43eb-9ecf-57ee59f3a59d`, and the full audit window (including `spec_review.*` and
+`run.*`) all agree. The negative work item's `spec_review` row is an automatic skip, not a human
+approval. The remaining open defects
 are limitations outside the F1a acceptance criteria; they are not evidence of a failed run.
 

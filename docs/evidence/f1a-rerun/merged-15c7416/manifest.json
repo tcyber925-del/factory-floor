@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T18:08:25.533Z",
+  "generatedAt": "2026-12-15T18:25:21.852Z",
   "factoryFloor": "15c7416",
   "targetMain": "bd7047861e528dc65931ee7634012aaa7560a543",
   "targetPr": 27,
@@ -7,13 +7,13 @@
   "files": [
     {
       "name": "README.md",
-      "bytes": 4230,
-      "sha256": "54d2f61049b5f6242428ccc9a61e2f4b20cec923db180d0372445ef1d6d4a2f2"
+      "bytes": 4603,
+      "sha256": "25db66469da0bcc344bdd3daaac6d51bcbd2e8ef5b028bee4069cad91cf739c9"
     },
     {
       "name": "db-rows.json",
-      "bytes": 20527,
-      "sha256": "e2f184e35e48b2e03ad0b9d5cdfdfdabd0515cb0507394f397e209fea4030980"
+      "bytes": 40892,
+      "sha256": "138a46426e5a49937c54da84271edc7ce7824d8e8e8c11ff95d618fd53e98fb4"
     },
     {
       "name": "diff.patch",

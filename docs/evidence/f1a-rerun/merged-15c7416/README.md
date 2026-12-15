@@ -23,7 +23,10 @@ The SPEC was approved by the operator user `usr_01M9WBN0NFJSCMT394K770BBV4`
 (`Live Operator 196`, `is_synthetic=0`) at `2026-12-15T17:57:14.185Z`. The approval row is
 `srev_01M9XDF70J8FQSYRQQ1BPMDVHK`, `status=APPROVED`, with both `requested_by` and `resolved_by`
 set to that user. The worker did not call the approval route or substitute a synthetic fixture.
-The approval is a real human click in the live UI, not the demo account picker.
+The product records the approval as a human action: `resolved_by` is the operator user and
+`is_synthetic=0`. The retained evidence does not include a browser session or login artifact, so
+the human-gate claim rests on the product's recorded review row and user row, not on a captured
+login trace.
 
 ## Stale-link path
 
@@ -61,6 +64,8 @@ Work item `c9312901-1328-4345-a438-bebb047693c7` routed straight to IMPLEMENT an
 - Error: `OPENAI_API_KEY is not set; configure it to run the OpenAI-compatible harness.`
 - No commit, no PR, no demo fallback
 - Work item stayed `IMPLEMENT / FAILED / NONE`
+- Its `spec_review` row is an automatic skip (`APPROVED`, `resolved_by: null`, comment
+  "Spec skipped by foreman decision (§8.5)."), not a human approval
 
 ## Gate
 
