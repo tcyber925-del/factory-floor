@@ -468,8 +468,8 @@ async function publishForgePrInner(
     }
     if (state?.state === 'open') {
       if (state.baseRef === pr.baseBranch) {
-        const cleared = clearForgeCheck(db, events, pr, 'forge link re-verified');
-        return { pr: cleared.pr, published: cleared.changed };
+        const reconciled = reconcileVerifiedForge(db, events, pr, state);
+        return { pr: reconciled.pr, published: reconciled.changed };
       }
       return {
         pr: recordForgeFailure(
@@ -625,11 +625,11 @@ function clearStaleForgeLink(
   return publishRefreshed(db, events, pr);
 }
 
-function clearForgeCheck(
+function reconcileVerifiedForge(
   db: Db,
   events: EventPublisher,
   pr: PullRequestDto,
-  reason: string,
+  state: ForgePrState,
 ): { pr: PullRequestDto; changed: boolean } {
   let changed = false;
   db.transaction((tx) => {
@@ -643,21 +643,37 @@ function clearForgeCheck(
         (entry as { name?: unknown }).name !== 'forge' ||
         (entry as { status?: unknown }).status !== 'failure',
     );
-    if (checks.length === current.length) return;
+    const canReconcile = row.status === 'DRAFT' || row.status === 'OPEN';
+    const nextStatus =
+      canReconcile && state.draft === true
+        ? 'DRAFT'
+        : canReconcile && state.draft === false
+          ? 'OPEN'
+          : row.status;
+    const statusChanged = nextStatus !== row.status;
+    if (checks.length === current.length && !statusChanged) return;
     changed = true;
+    const firstReviewAt =
+      statusChanged && nextStatus === 'OPEN' ? (row.firstReviewAt ?? new Date().toISOString()) : null;
     tx.update(pullRequests)
-      .set({ checks: JSON.stringify(checks) })
+      .set({
+        checks: JSON.stringify(checks),
+        ...(statusChanged ? { status: nextStatus } : {}),
+        ...(firstReviewAt ? { firstReviewAt } : {}),
+      })
       .where(eq(pullRequests.id, pr.id))
       .run();
     writeAudit(tx, {
       actorUserId: null,
-      action: 'pull_request.updated',
+      action: statusChanged ? 'pull_request.status_changed' : 'pull_request.updated',
       subjectType: 'pull_request',
       subjectId: pr.id,
-      detail: { uid: pr.uid, branch: pr.branch, reason },
+      detail: statusChanged
+        ? { uid: pr.uid, branch: pr.branch, from: row.status, to: nextStatus, reason: 'forge link re-verified' }
+        : { uid: pr.uid, branch: pr.branch, reason: 'forge link re-verified' },
     });
   });
-  if (!changed) return { pr, changed: false };
+  if (!changed) return { pr: getPr(db, pr.id) ?? pr, changed: false };
   return { pr: publishRefreshed(db, events, pr), changed: true };
 }
 
