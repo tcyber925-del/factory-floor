@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ensureRuntimeSecrets, loadConfig } from '../../src/shared/config';
+import { ensureRuntimeSecrets, loadConfig, loopbackAppUrlWarning } from '../../src/shared/config';
 
 const testKey = Buffer.alloc(32, 7).toString('base64');
 const dirs: string[] = [];
@@ -36,6 +36,52 @@ describe('loadConfig', () => {
     });
     expect(config.port).toBe(3000);
     expect(config.appUrl).toBe('http://localhost:3000');
+  });
+
+  it('normalizes trusted origins and rejects invalid ones', () => {
+    const config = loadConfig({
+      TRUSTED_ORIGINS: 'https://public.example, https://second.example/',
+    });
+    expect(config.trustedOrigins).toEqual([
+      'https://public.example',
+      'https://second.example',
+    ]);
+    expect(() => loadConfig({ TRUSTED_ORIGINS: 'not a url' })).toThrow(/TRUSTED_ORIGINS/);
+    expect(() => loadConfig({ TRUSTED_ORIGINS: 'file:///tmp/app' })).toThrow(/http or https/);
+    expect(() => loadConfig({ TRUSTED_ORIGINS: 'https://public.example/app' })).toThrow(
+      /without a path/,
+    );
+    expect(() => loadConfig({ TRUSTED_ORIGINS: 'https://user:pass@public.example' })).toThrow(
+      /credentials/,
+    );
+  });
+
+  it('warns about a loopback APP_URL in a production live deployment', () => {
+    const production = {
+      NODE_ENV: 'production',
+      DEMO_MODE: 'false',
+      SESSION_SECRET: 'x'.repeat(16),
+      FACTORY_SECRET_KEY: testKey,
+    };
+    expect(loopbackAppUrlWarning(loadConfig(production))).toContain('APP_URL is loopback');
+    expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'http://localhost.:3000' })),
+    ).toContain('APP_URL is loopback');
+    expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'http://0.0.0.0:3000' })),
+    ).toContain('APP_URL is loopback');
+    expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'http://127.0.0.2:3000' })),
+    ).toContain('APP_URL is loopback');
+    expect(
+      loopbackAppUrlWarning(
+        loadConfig({ ...production, TRUSTED_ORIGINS: 'https://public.example' }),
+      ),
+    ).toContain('TRUSTED_ORIGINS');
+    expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'https://public.example' })),
+    ).toBeNull();
+    expect(loopbackAppUrlWarning(loadConfig({ NODE_ENV: 'production' }))).toBeNull();
   });
 
   it('parses booleans explicitly', () => {

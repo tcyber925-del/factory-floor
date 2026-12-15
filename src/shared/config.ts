@@ -29,6 +29,7 @@ const EnvSchema = z.object({
   PORT: optionalPort,
   HOST: optionalString,
   APP_URL: optionalUrl,
+  TRUSTED_ORIGINS: optionalString,
   DATABASE_URL: databaseUrl,
   SESSION_SECRET: optionalString,
   FACTORY_SECRET_KEY: optionalString,
@@ -71,6 +72,8 @@ export interface Config {
   port: number;
   host: string;
   appUrl: string;
+  /** Additional browser origins allowed to mutate a session (proxy/alternate host). */
+  trustedOrigins: string[];
   dbPath: string;
   dataDir: string;
   demoMode: boolean;
@@ -161,6 +164,57 @@ function resolveDataDir(dbPath: string): string {
   return dir === '.' ? resolve('./data') : resolve(dir);
 }
 
+function parseTrustedOrigins(value: string | undefined): string[] {
+  if (!value) return [];
+  const origins = value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      let url: URL;
+      try {
+        url = new URL(entry);
+      } catch {
+        throw new Error('TRUSTED_ORIGINS entries must be valid http(s) origins');
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        throw new Error('TRUSTED_ORIGINS entries must use http or https');
+      }
+      if (url.username !== '' || url.password !== '') {
+        throw new Error('TRUSTED_ORIGINS entries must not contain credentials');
+      }
+      if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+        throw new Error('TRUSTED_ORIGINS entries must be origins without a path');
+      }
+      return url.origin;
+    });
+  return [...new Set(origins)];
+}
+
+/**
+ * A production server with demo mode off and a loopback APP_URL needs
+ * TRUSTED_ORIGINS to match the public host before browser mutations pass.
+ */
+export function loopbackAppUrlWarning(
+  config: Pick<Config, 'isProduction' | 'demoMode' | 'appUrl'>,
+): string | null {
+  if (!config.isProduction || config.demoMode) return null;
+  let hostname: string;
+  try {
+    hostname = new URL(config.appUrl).hostname.replace(/\.$/, '').toLowerCase();
+  } catch {
+    return null;
+  }
+  const loopback =
+    hostname === 'localhost' ||
+    hostname === '0.0.0.0' ||
+    hostname === '::1' ||
+    hostname === '[::1]' ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname);
+  if (!loopback) return null;
+  return 'APP_URL is loopback in a production deployment; set APP_URL to the public origin. TRUSTED_ORIGINS does not clear this warning.';
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = EnvSchema.parse(env);
   const isProduction = parsed.NODE_ENV === 'production';
@@ -168,6 +222,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // The API is local-first: it binds to loopback unless HOST says otherwise.
   const host = parsed.HOST ?? '127.0.0.1';
   const appUrl = parsed.APP_URL ?? (isProduction ? 'http://localhost:3000' : 'http://localhost:5173');
+  const trustedOrigins = parseTrustedOrigins(parsed.TRUSTED_ORIGINS);
   const dbPath = parsed.DATABASE_URL.replace(/^file:/, '') || './data/factory.db';
   const dataDir = resolveDataDir(dbPath);
 
@@ -186,6 +241,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     host,
     appUrl,
+    trustedOrigins,
     dbPath,
     dataDir,
     demoMode: parsed.DEMO_MODE,

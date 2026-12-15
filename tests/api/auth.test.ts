@@ -12,6 +12,133 @@ afterEach(async () => {
 });
 
 describe('auth API', () => {
+  it('publishes the demo-mode flag for the unauthenticated login page', async () => {
+    const demo = await makeApp();
+    apps.push(demo);
+    const demoConfig = await demo.app.inject({ method: 'GET', url: '/api/app/config' });
+    expect(demoConfig.statusCode).toBe(200);
+    expect(demoConfig.json()).toEqual({ demoMode: true });
+
+    const live = await makeApp({ demoMode: false, liveMode: true });
+    apps.push(live);
+    const liveConfig = await live.app.inject({ method: 'GET', url: '/api/app/config' });
+    expect(liveConfig.statusCode).toBe(200);
+    expect(liveConfig.json()).toEqual({ demoMode: false });
+  });
+
+  it('accepts a configured trusted origin for session mutations', async () => {
+    const ctx = await makeApp({ env: { TRUSTED_ORIGINS: 'https://public.example' } });
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const foreign = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: { cookie, origin: 'https://evil.example' },
+    });
+    expect(foreign.statusCode).toBe(403);
+    expect(foreign.json().error.message).toBe('Cross-origin request rejected');
+
+    const trusted = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: { cookie, origin: 'https://public.example' },
+    });
+    expect(trusted.statusCode).toBe(200);
+  });
+
+  it('rejects a null origin even when a trusted origin is configured', async () => {
+    const ctx = await makeApp({ env: { TRUSTED_ORIGINS: 'https://public.example' } });
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: { cookie, origin: 'null' },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('marks the session cookie Secure for an HTTPS trusted host only', async () => {
+    const ctx = await makeApp({ env: { TRUSTED_ORIGINS: 'https://public.example' } });
+    apps.push(ctx);
+
+    const publicLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'public.example' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(publicLogin.statusCode).toBe(200);
+    const setCookie = publicLogin.headers['set-cookie'];
+    const cookie = Array.isArray(setCookie) ? setCookie.join(';') : String(setCookie ?? '');
+    expect(cookie).toMatch(/; Secure/i);
+
+    const proxiedLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'internal:3000', origin: 'https://public.example' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(proxiedLogin.statusCode).toBe(200);
+    const proxiedCookie = proxiedLogin.headers['set-cookie'];
+    expect(String(proxiedCookie ?? '')).toMatch(/; Secure/i);
+
+    const defaultPortLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'public.example:443' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(defaultPortLogin.statusCode).toBe(200);
+    expect(String(defaultPortLogin.headers['set-cookie'] ?? '')).toMatch(/; Secure/i);
+
+    const trailingDotLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'public.example.' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(trailingDotLogin.statusCode).toBe(200);
+    expect(String(trailingDotLogin.headers['set-cookie'] ?? '')).toMatch(/; Secure/i);
+
+    const httpOriginLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'public.example', origin: 'http://public.example' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(httpOriginLogin.statusCode).toBe(200);
+    expect(String(httpOriginLogin.headers['set-cookie'] ?? '')).not.toMatch(/; Secure/i);
+
+    const localLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'localhost:3000' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(localLogin.statusCode).toBe(200);
+    const localCookie = localLogin.headers['set-cookie'];
+    const local = Array.isArray(localCookie) ? localCookie.join(';') : String(localCookie ?? '');
+    expect(local).not.toMatch(/; Secure/i);
+  });
+
+  it('does not mark the cookie Secure for an HTTP trusted origin when APP_URL is HTTPS', async () => {
+    const ctx = await makeApp({
+      env: { APP_URL: 'https://public.example', TRUSTED_ORIGINS: 'http://localhost:3000' },
+    });
+    apps.push(ctx);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'localhost:3000', origin: 'http://localhost:3000' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(String(response.headers['set-cookie'] ?? '')).not.toMatch(/; Secure/i);
+  });
+
   it('logs in with a demo user and returns the current user', async () => {
     const ctx = await makeApp();
     apps.push(ctx);

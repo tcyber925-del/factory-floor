@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
-import { ensureRuntimeSecrets, loadConfig } from '../shared/config';
+import { ensureRuntimeSecrets, loadConfig, loopbackAppUrlWarning } from '../shared/config';
 import { createDb } from '../db/client';
 import { migrate } from '../db/migrate';
 import { deriveKey } from '../core/crypto';
@@ -43,6 +43,11 @@ async function main() {
     schedulerStatus: () => scheduler?.status() ?? 'stopped',
     schedulerLastTickAt: () => scheduler?.lastTickAt() ?? null,
   });
+
+  const appUrlWarning = loopbackAppUrlWarning(config);
+  if (appUrlWarning) {
+    app.log.warn({ appUrlHost: new URL(config.appUrl).hostname }, appUrlWarning);
+  }
 
   // §9.1: fail runs left INPROGRESS by a previous crash before claiming new work.
   recoverStaleRuns(db, app.domainEvents, { timeoutMs: config.runTimeoutMs });

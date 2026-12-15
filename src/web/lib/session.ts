@@ -1,5 +1,6 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { api, isUnauthorized, type User } from './api';
+import { appConfigQueryKey } from './config';
 
 /** The cache key that holds the signed-in identity. */
 export const meQueryKey = ['me'];
@@ -17,7 +18,8 @@ export const meQueryKey = ['me'];
  */
 export function clearSession(queryClient: QueryClient): void {
   queryClient.setQueryData(meQueryKey, null);
-  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] });
+  const preserved = new Set<unknown>([meQueryKey[0], appConfigQueryKey[0]]);
+  queryClient.removeQueries({ predicate: (query) => !preserved.has(query.queryKey[0]) });
 }
 
 /**

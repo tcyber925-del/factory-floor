@@ -25,6 +25,7 @@ import type { RuntimeConfig } from '../../shared/config';
 import { AppError } from '../../shared/errors';
 import { AGENT_TYPES, PROVIDERS, type AgentType, type Role } from '../../shared/types';
 import { toFactoryDetail } from '../plugins/auth';
+import { secureSessionCookie } from '../session-cookie';
 import {
   toAgentDto,
   toEnvironmentDto,
@@ -1518,7 +1519,7 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
         signed: true,
         httpOnly: true,
         sameSite: 'lax',
-        secure: config.appUrl.startsWith('https://'),
+        secure: secureSessionCookie(config, request),
         path: '/',
         maxAge: 7 * 24 * 60 * 60,
       });
