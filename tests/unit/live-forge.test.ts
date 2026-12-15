@@ -1750,6 +1750,12 @@ describe('openPr', () => {
     expect(updated.url).toBe('https://github.com/acme/payments/pull/7');
     expect(updated.title).toBe('Add refunds (final)');
     expect(JSON.stringify(updated.checks)).not.toContain('"forge"');
+    const cleared = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.updated' && row.detail?.includes('forge link re-verified'));
+    expect(cleared).toBeDefined();
     sqlite.close();
   });
 

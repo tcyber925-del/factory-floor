@@ -468,16 +468,10 @@ async function publishForgePrInner(
     }
     if (state?.state === 'open') {
       if (state.baseRef === pr.baseBranch) {
-        const current = Array.isArray(pr.checks) ? pr.checks : [];
-        const checks = withoutForgeCheck(current);
-        if (checks.length !== current.length) {
-          db.update(pullRequests)
-            .set({ checks: JSON.stringify(checks) })
-            .where(eq(pullRequests.id, pr.id))
-            .run();
-          return { pr: { ...pr, checks }, published: false };
-        }
-        return { pr, published: false };
+        return {
+          pr: clearForgeCheck(db, events, pr, 'forge link re-verified'),
+          published: false,
+        };
       }
       return {
         pr: recordForgeFailure(
@@ -628,6 +622,33 @@ function clearStaleForgeLink(
         baseRef: stale.baseRef,
         previousUrl: pr.url,
       },
+    });
+  });
+  return publishRefreshed(db, events, pr);
+}
+
+function clearForgeCheck(
+  db: Db,
+  events: EventPublisher,
+  pr: PullRequestDto,
+  reason: string,
+): PullRequestDto {
+  db.transaction((tx) => {
+    const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
+    if (!row) return;
+    const current = parseJson<unknown[]>(row.checks, []);
+    const checks = withoutForgeCheck(current);
+    if (checks.length === current.length) return;
+    tx.update(pullRequests)
+      .set({ checks: JSON.stringify(checks) })
+      .where(eq(pullRequests.id, pr.id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'pull_request.updated',
+      subjectType: 'pull_request',
+      subjectId: pr.id,
+      detail: { uid: pr.uid, branch: pr.branch, reason },
     });
   });
   return publishRefreshed(db, events, pr);
