@@ -988,6 +988,74 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('keeps provider checks when re-adopting the same PR URL', () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const input = {
+      ...prInput('factory/refunds'),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    };
+    const first = openLocalPr(db, events, input);
+    db.update(pullRequests)
+      .set({
+        checks: JSON.stringify([
+          { name: 'github:keep', status: 'completed' },
+          { name: 'forge', status: 'success', summary: 'adopted #16' },
+        ]),
+      })
+      .where(eq(pullRequests.id, first.id))
+      .run();
+
+    const again = openLocalPr(db, events, input);
+
+    expect(JSON.stringify(again.checks)).toContain('github:keep');
+    expect(JSON.stringify(again.checks)).toContain('adopted #16');
+    sqlite.close();
+  });
+
+  it('records a forge failure when the stored URL belongs to another repository', async () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const draft = openLocalPr(db, events, { ...prInput('factory/refunds'), workItemId: item.id });
+    db.update(pullRequests)
+      .set({
+        number: 16,
+        url: 'https://github.com/other/repo/pull/16',
+        status: 'OPEN',
+      })
+      .where(eq(pullRequests.id, draft.id))
+      .run();
+
+    const updated = await openPr(
+      db,
+      events,
+      { ...prInput('factory/refunds'), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: null },
+    );
+
+    expect(updated.url).toBe('https://github.com/other/repo/pull/16');
+    const failed = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.forge_failed');
+    expect(failed).toBeDefined();
+    sqlite.close();
+  });
+
   it('records a forge failure and keeps the row DRAFT when the branch is missing', async () => {
     const source = sourceRepo();
     const remote = bareRemote();

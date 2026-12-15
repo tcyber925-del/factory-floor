@@ -207,7 +207,9 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           : existing.status;
       const checks = input.url
         ? JSON.stringify([
-            ...withoutGithubChecks(withoutForgeCheck(parseJson<unknown[]>(existing.checks, []))),
+            ...(input.url === existing.url
+              ? withoutForgeCheck(parseJson<unknown[]>(existing.checks, []))
+              : withoutGithubChecks(withoutForgeCheck(parseJson<unknown[]>(existing.checks, [])))),
             {
               name: 'forge',
               status: 'success',
@@ -419,10 +421,30 @@ async function publishForgePrInner(
   if (pr.url !== null) {
     const expectedPrefix = `https://github.com/${repository.owner}/${repository.name}/pull/`;
     if (!pr.url.toLowerCase().startsWith(expectedPrefix.toLowerCase())) {
-      return { pr, published: false };
+      return {
+        pr: recordForgeFailure(
+          db,
+          events,
+          pr,
+          'the stored pull request URL does not belong to this repository',
+          secrets,
+        ),
+        published: true,
+      };
     }
     const number = pullRequestNumberFromUrl(pr.url);
-    if (number === null) return { pr, published: false };
+    if (number === null) {
+      return {
+        pr: recordForgeFailure(
+          db,
+          events,
+          pr,
+          'the stored pull request URL has no pull request number',
+          secrets,
+        ),
+        published: true,
+      };
+    }
     let state: ForgePrState | null;
     try {
       state = await fetchForgePr({
