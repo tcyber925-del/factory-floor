@@ -1775,7 +1775,11 @@ describe('openPr', () => {
       .select()
       .from(auditLog)
       .all()
-      .find((row) => row.action === 'pull_request.updated' && row.detail?.includes('forge link re-verified'));
+      .find(
+        (row) =>
+          (row.action === 'pull_request.updated' || row.action === 'pull_request.status_changed') &&
+          row.detail?.includes('forge link re-verified'),
+      );
     expect(cleared).toBeDefined();
     sqlite.close();
   });
@@ -1839,7 +1843,7 @@ describe('openPr', () => {
       .select()
       .from(auditLog)
       .all()
-      .find((row) => row.action === 'pull_request.updated' && row.detail?.includes('forge link re-verified'));
+      .find((row) => row.action === 'pull_request.status_changed' && row.detail?.includes('forge link re-verified'));
     expect(JSON.parse(audit?.detail ?? '{}')).toMatchObject({ from: 'DRAFT', to: 'OPEN' });
     sqlite.close();
   });
@@ -1893,6 +1897,68 @@ describe('openPr', () => {
     );
 
     expect(result.pr.status).toBe('MERGED');
+    sqlite.close();
+  });
+
+  it('reconciles OPEN to DRAFT and preserves review states', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    let draft = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/pulls/7')) {
+          return new Response(
+            JSON.stringify({
+              number: 7,
+              html_url: 'https://github.com/acme/payments/pull/7',
+              state: 'open',
+              base: { ref: 'main' },
+              draft,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return forgeResponse(7);
+      }),
+    );
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const local = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+      draft: false,
+    });
+    expect(local.status).toBe('OPEN');
+
+    const result = await publishForgePr(
+      db,
+      events,
+      local,
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+    expect(result.pr.status).toBe('DRAFT');
+
+    db.update(pullRequests)
+      .set({ status: 'APPROVED' })
+      .where(eq(pullRequests.id, local.id))
+      .run();
+    draft = false;
+    const approved = await publishForgePr(
+      db,
+      events,
+      local,
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+    expect(approved.pr.status).toBe('APPROVED');
     sqlite.close();
   });
 

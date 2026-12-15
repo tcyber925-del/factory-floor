@@ -665,16 +665,12 @@ function reconcileVerifiedForge(
       .run();
     writeAudit(tx, {
       actorUserId: null,
-      action: 'pull_request.updated',
+      action: statusChanged ? 'pull_request.status_changed' : 'pull_request.updated',
       subjectType: 'pull_request',
       subjectId: pr.id,
-      detail: {
-        uid: pr.uid,
-        branch: pr.branch,
-        from: row.status,
-        to: nextStatus,
-        reason: 'forge link re-verified',
-      },
+      detail: statusChanged
+        ? { uid: pr.uid, branch: pr.branch, from: row.status, to: nextStatus, reason: 'forge link re-verified' }
+        : { uid: pr.uid, branch: pr.branch, reason: 'forge link re-verified' },
     });
   });
   if (!changed) return { pr: getPr(db, pr.id) ?? pr, changed: false };
