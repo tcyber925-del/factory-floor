@@ -24,6 +24,7 @@ import {
   forgePrEnabled,
   openForgePr,
   type ForgePr,
+  type ForgePrState,
 } from './live/forge';
 import { redact } from './live/http';
 import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
@@ -413,6 +414,7 @@ async function publishForgePrInner(
   if (isBenchmarkWorkItem(workItem?.sourceRef)) return { pr, published: false };
 
   const token = forge.githubToken!;
+  const secrets = [token, repository.cloneUrl];
   if (pr.url !== null) {
     const expectedPrefix = `https://github.com/${repository.owner}/${repository.name}/pull/`;
     if (!pr.url.toLowerCase().startsWith(expectedPrefix.toLowerCase())) {
@@ -420,15 +422,41 @@ async function publishForgePrInner(
     }
     const number = pullRequestNumberFromUrl(pr.url);
     if (number === null) return { pr, published: false };
-    const state = await fetchForgePr({
-      owner: repository.owner,
-      repo: repository.name,
-      number,
-      token,
-      baseUrl: forge.baseUrl,
-    });
-    if (state?.state === 'open' && (state.baseRef === null || state.baseRef === pr.baseBranch)) {
-      return { pr, published: false };
+    let state: ForgePrState | null;
+    try {
+      state = await fetchForgePr({
+        owner: repository.owner,
+        repo: repository.name,
+        number,
+        token,
+        baseUrl: forge.baseUrl,
+      });
+    } catch (error) {
+      return {
+        pr: recordForgeFailure(
+          db,
+          events,
+          pr,
+          `stored pull request lookup failed: ${errorMessage(error)}`,
+          secrets,
+        ),
+        published: true,
+      };
+    }
+    if (state?.state === 'open') {
+      if (state.baseRef === null || state.baseRef === pr.baseBranch) {
+        return { pr, published: false };
+      }
+      return {
+        pr: recordForgeFailure(
+          db,
+          events,
+          pr,
+          `stored pull request #${number} targets ${state.baseRef}, not ${pr.baseBranch}`,
+          secrets,
+        ),
+        published: true,
+      };
     }
     pr = clearStaleForgeLink(db, events, pr, {
       number,
@@ -436,7 +464,6 @@ async function publishForgePrInner(
       baseRef: state?.baseRef ?? null,
     });
   }
-  const secrets = [token, repository.cloneUrl];
   if (!forge.repoDir) {
     return {
       pr: recordForgeFailure(
@@ -527,7 +554,6 @@ function clearStaleForgeLink(
     tx.update(pullRequests)
       .set({
         url: null,
-        status: 'DRAFT',
         checks: JSON.stringify([
           ...checks,
           {

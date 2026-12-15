@@ -800,8 +800,9 @@ export class OpenHandsHarness implements Harness {
         `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number,isDraft,baseRefName`,
       );
       if (prList.exitCode !== 0) {
+        const stderr = redact(prList.stderr.trim(), secrets).slice(0, MAX_ERROR_BODY_CHARS);
         throw new Error(
-          `gh pr list exited ${prList.exitCode ?? 'unknown'}${prList.stderr.trim() === '' ? '' : `: ${prList.stderr.trim().slice(0, MAX_ERROR_BODY_CHARS)}`}`,
+          `gh pr list exited ${prList.exitCode ?? 'unknown'}${stderr === '' ? '' : `: ${stderr}`}`,
         );
       }
       const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
