@@ -797,8 +797,13 @@ export class OpenHandsHarness implements Harness {
     let forgePrNote = '';
     try {
       const prList = await bash(
-        `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number,isDraft,baseRefName 2>/dev/null || true`,
+        `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number,isDraft,baseRefName`,
       );
+      if (prList.exitCode !== 0) {
+        throw new Error(
+          `gh pr list exited ${prList.exitCode ?? 'unknown'}${prList.stderr.trim() === '' ? '' : `: ${prList.stderr.trim().slice(0, MAX_ERROR_BODY_CHARS)}`}`,
+        );
+      }
       const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
       const candidates = Array.isArray(parsed) ? parsed : [];
       const ignoredBase: string[] = [];
@@ -847,8 +852,9 @@ export class OpenHandsHarness implements Harness {
       if (!forgePr && ignored.length > 0) {
         forgePrNote = `pull request: ${ignored.join('; ')}`;
       }
-    } catch {
-      forgePrNote = 'pull request: could not be read';
+    } catch (error) {
+      const detail = redact(errorMessage(error), secrets).slice(0, MAX_ERROR_BODY_CHARS);
+      forgePrNote = `pull request: could not be read (${detail})`;
     }
 
     const commitFailure =

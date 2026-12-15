@@ -218,6 +218,62 @@ function toForgePr(value: unknown): ForgePrCandidate | null {
   };
 }
 
+export interface FetchForgePrInput {
+  owner: string;
+  repo: string;
+  number: number;
+  token: string;
+  /** Test seam: override the GitHub API origin. */
+  baseUrl?: string;
+}
+
+export interface ForgePrState {
+  number: number;
+  url: string;
+  state: string | null;
+  baseRef: string | null;
+  draft: boolean | null;
+}
+
+/**
+ * Reads one pull request so a caller can tell whether a stored URL still points
+ * at an open PR. A missing PR is `null`; a provider or payload failure is a
+ * redacted 502, never a fabricated "closed" state.
+ */
+export async function fetchForgePr(input: FetchForgePrInput): Promise<ForgePrState | null> {
+  const baseUrl = (input.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
+  try {
+    const response = await liveRequest({
+      url: `${baseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.number}`,
+      method: 'GET',
+      headers: githubHeaders(input.token),
+    });
+    if (response.status === 404) return null;
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(
+        `GitHub rejected the pull request lookup with status ${response.status}${describeGithubError(response.body)}`,
+      );
+    }
+    const candidate = toForgePr(readJson<unknown>(response.body));
+    if (!candidate) {
+      throw new AppError(
+        'resource_unavailable',
+        'GitHub returned an unexpected pull request payload',
+        502,
+      );
+    }
+    return {
+      number: candidate.number,
+      url: candidate.url,
+      state: candidate.state,
+      baseRef: candidate.baseRef,
+      draft: candidate.draft,
+    };
+  } catch (error) {
+    throw redactedFailure(error, input.token);
+  }
+}
+
 /** A GitHub check run normalized to the stored `checks` entry shape. */
 export interface ForgeCheck {
   /** Prefixed so a refresh can replace provider entries without touching local ones. */

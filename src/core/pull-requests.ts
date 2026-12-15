@@ -18,7 +18,13 @@ import { writeAudit } from './audit';
 import { assertPushableBranch, canonicalGithubRemote, pushBranch } from './git';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
-import { fetchForgeChecks, forgePrEnabled, openForgePr, type ForgePr } from './live/forge';
+import {
+  fetchForgeChecks,
+  fetchForgePr,
+  forgePrEnabled,
+  openForgePr,
+  type ForgePr,
+} from './live/forge';
 import { redact } from './live/http';
 import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
 import type { EventPublisher } from './work-items';
@@ -387,7 +393,6 @@ async function publishForgePrInner(
   pr: PullRequestDto,
   forge: ForgeSettings,
 ): Promise<ForgePublication> {
-  if (pr.url !== null) return { pr, published: false };
   const repository = db
     .select()
     .from(repositories)
@@ -408,6 +413,29 @@ async function publishForgePrInner(
   if (isBenchmarkWorkItem(workItem?.sourceRef)) return { pr, published: false };
 
   const token = forge.githubToken!;
+  if (pr.url !== null) {
+    const expectedPrefix = `https://github.com/${repository.owner}/${repository.name}/pull/`;
+    if (!pr.url.toLowerCase().startsWith(expectedPrefix.toLowerCase())) {
+      return { pr, published: false };
+    }
+    const number = pullRequestNumberFromUrl(pr.url);
+    if (number === null) return { pr, published: false };
+    const state = await fetchForgePr({
+      owner: repository.owner,
+      repo: repository.name,
+      number,
+      token,
+      baseUrl: forge.baseUrl,
+    });
+    if (state?.state === 'open' && (state.baseRef === null || state.baseRef === pr.baseBranch)) {
+      return { pr, published: false };
+    }
+    pr = clearStaleForgeLink(db, events, pr, {
+      number,
+      state: state?.state ?? 'missing',
+      baseRef: state?.baseRef ?? null,
+    });
+  }
   const secrets = [token, repository.cloneUrl];
   if (!forge.repoDir) {
     return {
@@ -477,6 +505,56 @@ async function publishForgePrInner(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function pullRequestNumberFromUrl(url: string): number | null {
+  const match = /\/pull\/(\d+)(?:$|[/?#])/i.exec(url);
+  if (!match) return null;
+  const number = Number(match[1]);
+  return Number.isInteger(number) && number > 0 ? number : null;
+}
+
+function clearStaleForgeLink(
+  db: Db,
+  events: EventPublisher,
+  pr: PullRequestDto,
+  stale: { number: number; state: string; baseRef: string | null },
+): PullRequestDto {
+  db.transaction((tx) => {
+    const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
+    if (!row) return;
+    const checks = withoutForgeCheck(parseJson<unknown[]>(row.checks, []));
+    tx.update(pullRequests)
+      .set({
+        url: null,
+        status: 'DRAFT',
+        checks: JSON.stringify([
+          ...checks,
+          {
+            name: 'forge',
+            status: 'failure',
+            summary: `stale PR #${stale.number} is ${stale.state}`,
+          },
+        ]),
+      })
+      .where(eq(pullRequests.id, pr.id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'pull_request.forge_link_stale',
+      subjectType: 'pull_request',
+      subjectId: pr.id,
+      detail: {
+        uid: pr.uid,
+        branch: pr.branch,
+        number: stale.number,
+        state: stale.state,
+        baseRef: stale.baseRef,
+        previousUrl: pr.url,
+      },
+    });
+  });
+  return publishRefreshed(db, events, pr);
 }
 
 function recordForgeFailure(
