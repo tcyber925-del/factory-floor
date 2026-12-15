@@ -415,6 +415,7 @@ async function publishForgePrInner(
 
   const token = forge.githubToken!;
   const secrets = [token, repository.cloneUrl];
+  let staleCleared = false;
   if (pr.url !== null) {
     const expectedPrefix = `https://github.com/${repository.owner}/${repository.name}/pull/`;
     if (!pr.url.toLowerCase().startsWith(expectedPrefix.toLowerCase())) {
@@ -463,6 +464,7 @@ async function publishForgePrInner(
       state: state?.state ?? 'missing',
       baseRef: state?.baseRef ?? null,
     });
+    staleCleared = true;
   }
   if (!forge.repoDir) {
     return {
@@ -472,6 +474,7 @@ async function publishForgePrInner(
         pr,
         'the local repository checkout is not available',
         secrets,
+        staleCleared,
       ),
       published: true,
     };
@@ -486,6 +489,7 @@ async function publishForgePrInner(
         pr,
         'the repository clone URL does not match its owner and name',
         secrets,
+        staleCleared,
       ),
       published: true,
     };
@@ -496,7 +500,14 @@ async function publishForgePrInner(
     await pushBranch(forge.repoDir, pr.branch, { remoteUrl, token });
   } catch (error) {
     return {
-      pr: recordForgeFailure(db, events, pr, `push failed: ${errorMessage(error)}`, secrets),
+      pr: recordForgeFailure(
+        db,
+        events,
+        pr,
+        `push failed: ${errorMessage(error)}`,
+        secrets,
+        staleCleared,
+      ),
       published: true,
     };
   }
@@ -522,6 +533,7 @@ async function publishForgePrInner(
         pr,
         `pull request creation failed: ${errorMessage(error)}`,
         secrets,
+        staleCleared,
       ),
       published: true,
     };
@@ -535,9 +547,16 @@ function errorMessage(error: unknown): string {
 }
 
 function pullRequestNumberFromUrl(url: string): number | null {
-  const match = /\/pull\/(\d+)(?:$|[/?#])/i.exec(url);
-  if (!match) return null;
-  const number = Number(match[1]);
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    return null;
+  }
+  const match = /^\/[^/]+\/[^/]+\/pull\/(\d+)(?:\/|$)/i.exec(pathname);
+  const raw = match?.[1];
+  if (raw === undefined) return null;
+  const number = Number(raw);
   return Number.isInteger(number) && number > 0 ? number : null;
 }
 
@@ -589,6 +608,7 @@ function recordForgeFailure(
   pr: PullRequestDto,
   reason: string,
   secrets: Array<string | undefined | null>,
+  preserveStatus = false,
 ): PullRequestDto {
   const message = redact(reason, secrets);
   db.transaction((tx) => {
@@ -600,7 +620,7 @@ function recordForgeFailure(
     };
     // openLocalPr flips a reused DRAFT row to OPEN. A failed forge must leave
     // it DRAFT again, or criterion 5 no longer holds on the second stage.
-    if (row.status === 'OPEN' && row.url === null) update.status = 'DRAFT';
+    if (!preserveStatus && row.status === 'OPEN' && row.url === null) update.status = 'DRAFT';
     tx.update(pullRequests).set(update).where(eq(pullRequests.id, pr.id)).run();
     writeAudit(tx, {
       actorUserId: null,
