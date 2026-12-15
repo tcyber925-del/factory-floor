@@ -569,7 +569,7 @@ function clearStaleForgeLink(
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
     if (!row) return;
-    const checks = withoutForgeCheck(parseJson<unknown[]>(row.checks, []));
+    const checks = withoutGithubChecks(withoutForgeCheck(parseJson<unknown[]>(row.checks, [])));
     tx.update(pullRequests)
       .set({
         url: null,
@@ -650,7 +650,7 @@ function recordForgeSuccess(
 ): PullRequestDto {
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
-    const checks = withoutForgeCheck(parseJson<unknown[]>(row?.checks ?? '[]', []));
+    const checks = withoutGithubChecks(withoutForgeCheck(parseJson<unknown[]>(row?.checks ?? '[]', [])));
     const siblings = tx
       .select({ id: pullRequests.id, number: pullRequests.number })
       .from(pullRequests)
@@ -791,11 +791,6 @@ export async function refreshForgeChecks(
 
 function forgePrNumber(url: string | null): number | null {
   if (typeof url !== 'string' || url === '') return null;
-  try {
-    new URL(url);
-  } catch {
-    return null;
-  }
   return pullRequestNumberFromUrl(url);
 }
 

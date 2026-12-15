@@ -1858,7 +1858,12 @@ describe('openPr', () => {
     });
     const draft = openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
     db.update(pullRequests)
-      .set({ number: 16, url: 'https://github.com/acme/payments/pull/16', status: 'OPEN' })
+      .set({
+        number: 16,
+        url: 'https://github.com/acme/payments/pull/16',
+        status: 'OPEN',
+        checks: JSON.stringify([{ name: 'github:old', status: 'completed' }]),
+      })
       .where(eq(pullRequests.id, draft.id))
       .run();
 
@@ -1870,6 +1875,9 @@ describe('openPr', () => {
     );
 
     expect(updated.status).toBe('OPEN');
+    expect(updated.checks).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'github:old' })]),
+    );
     expect(posted).toHaveLength(1);
     const [first] = posted;
     expect(JSON.parse(String(first?.body))).toMatchObject({ draft: false });
