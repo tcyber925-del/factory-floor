@@ -30,6 +30,21 @@ test('live mode shows an email and password form instead of demo accounts', asyn
   await page.getByLabel('Password').fill('factory');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/$/);
+
+  await page.goto('/');
+  await expect(page.getByText('Local demo — data stays on this machine.')).toHaveCount(0);
+});
+
+test('shows a retryable error when the sign-in mode cannot be loaded', async ({ page }) => {
+  await page.route('**/api/app/config', (route) =>
+    route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'boom' } } }),
+  );
+  await page.goto('/login');
+
+  await expect(page.getByText('Could not load sign-in options.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await expect(page.getByLabel('Email')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Ada Lovelace/ })).toHaveCount(0);
 });
 
 test('Vic sees the viewer role', async ({ page }) => {

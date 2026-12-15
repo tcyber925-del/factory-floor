@@ -17,6 +17,15 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const demoMode = config.data?.demoMode === true;
+  const modeLabel =
+    config.isPending || config.isError ? 'Sign in' : demoMode ? 'Local demo' : 'Factory Floor';
+  const description = config.isError
+    ? 'Sign-in options could not be loaded.'
+    : config.isPending
+      ? 'Checking the sign-in options for this deployment.'
+      : demoMode
+        ? 'Choose a demo account to test permissions. Password: '
+        : 'Use your operator email and password.';
 
   const login = useMutation({
     mutationFn: (credentials: Credentials) =>
@@ -42,20 +51,36 @@ export default function Login() {
   return (
     <div className="min-h-screen">
       <DemoBanner />
-      <main className="dot-grid grid min-h-[calc(100vh_-_37px)] place-items-center p-6">
+      <main
+        className={`dot-grid grid ${demoMode ? 'min-h-[calc(100vh_-_37px)]' : 'min-h-screen'} place-items-center p-6`}
+      >
         <section className="w-full max-w-lg rounded-2xl border border-[var(--hairline)] bg-[var(--panel)] p-8 shadow-sm">
           <p className="mono text-xs uppercase tracking-[0.2em] text-[var(--muted)]">
-            {demoMode ? 'Local demo' : 'Factory Floor'}
+            {modeLabel}
           </p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight">Sign in to Factory</h1>
           <p className="mt-2 text-sm text-[var(--muted)]">
-            {demoMode
-              ? 'Choose a demo account to test permissions. Password: '
-              : 'Use your operator email and password.'}
-            {demoMode && <span className="mono">factory</span>}
+            {description}
+            {demoMode && !config.isPending && !config.isError && (
+              <span className="mono">factory</span>
+            )}
           </p>
 
-          {config.isPending ? (
+          {config.isError ? (
+            <div className="mt-6 rounded-xl border border-[var(--hairline)] bg-[var(--canvas)] p-4">
+              <p className="text-sm text-[var(--danger)]">Could not load sign-in options.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  void config.refetch();
+                }}
+                disabled={config.isFetching}
+                className="mt-3 rounded-xl border border-[var(--hairline)] px-4 py-2 text-sm font-medium disabled:opacity-60"
+              >
+                {config.isFetching ? 'Retrying…' : 'Retry'}
+              </button>
+            </div>
+          ) : config.isPending ? (
             <p className="mt-6 text-sm text-[var(--muted)]">Loading sign-in options…</p>
           ) : demoMode ? (
             <div className="mt-6 grid gap-2">

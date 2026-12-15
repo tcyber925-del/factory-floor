@@ -12,6 +12,7 @@ export function useAppConfig() {
   return useQuery({
     queryKey: appConfigQueryKey,
     queryFn: () => api<AppConfig>('/api/app/config'),
+    // The server's mode is fixed for the process lifetime.
     staleTime: Infinity,
   });
 }

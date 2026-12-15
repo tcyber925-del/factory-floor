@@ -4,7 +4,7 @@ import type { Db } from '../../db/client';
 import { deleteSession, login, validateSession } from '../../core/auth';
 import { writeAudit } from '../../core/audit';
 import { createRateLimiter } from '../../core/rate-limit';
-import type { RuntimeConfig } from '../../shared/config';
+import { secureSessionCookie, type RuntimeConfig } from '../../shared/config';
 import { AppError } from '../../shared/errors';
 import { getSessionToken } from '../plugins/auth';
 
@@ -17,6 +17,8 @@ export function createAuthRoutes(deps: { db: Db; config: RuntimeConfig }) {
   const limiter = createRateLimiter({ limit: 5, windowMs: 60_000 });
 
   return async function authRoutes(app: FastifyInstance): Promise<void> {
+    // Public by design: the login page needs the mode before a session exists.
+    // The response is intentionally limited to the non-secret demo flag.
     app.get('/api/app/config', async () => ({ demoMode: deps.config.demoMode }));
 
     app.post('/api/app/login', async (request, reply) => {
@@ -49,7 +51,7 @@ export function createAuthRoutes(deps: { db: Db; config: RuntimeConfig }) {
         signed: true,
         httpOnly: true,
         sameSite: 'lax',
-        secure: deps.config.appUrl.startsWith('https://'),
+        secure: secureSessionCookie(deps.config),
         path: '/',
         maxAge: 7 * 24 * 60 * 60,
       });

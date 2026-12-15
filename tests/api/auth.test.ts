@@ -47,6 +47,33 @@ describe('auth API', () => {
     expect(trusted.statusCode).toBe(200);
   });
 
+  it('rejects a null origin even when a trusted origin is configured', async () => {
+    const ctx = await makeApp({ env: { TRUSTED_ORIGINS: 'https://public.example' } });
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: { cookie, origin: 'null' },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('marks the session cookie Secure when a trusted origin is HTTPS', async () => {
+    const ctx = await makeApp({ env: { TRUSTED_ORIGINS: 'https://public.example' } });
+    apps.push(ctx);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(response.statusCode).toBe(200);
+    const setCookie = response.headers['set-cookie'];
+    const cookie = Array.isArray(setCookie) ? setCookie.join(';') : String(setCookie ?? '');
+    expect(cookie).toMatch(/; Secure/i);
+  });
+
   it('logs in with a demo user and returns the current user', async () => {
     const ctx = await makeApp();
     apps.push(ctx);

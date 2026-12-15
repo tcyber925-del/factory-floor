@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadEnvFile } from 'node:process';
-import { ensureRuntimeSecrets, loadConfig } from '../shared/config';
+import { ensureRuntimeSecrets, loadConfig, loopbackAppUrlWarning } from '../shared/config';
 import { createDb } from '../db/client';
 import { migrate } from '../db/migrate';
 import { deriveKey } from '../core/crypto';
@@ -44,17 +44,9 @@ async function main() {
     schedulerLastTickAt: () => scheduler?.lastTickAt() ?? null,
   });
 
-  const appHost = new URL(config.appUrl).hostname;
-  if (
-    config.isProduction &&
-    !config.demoMode &&
-    ['localhost', '127.0.0.1', '::1', '[::1]'].includes(appHost) &&
-    config.trustedOrigins.length === 0
-  ) {
-    app.log.warn(
-      { appUrl: config.appUrl },
-      'APP_URL is loopback in a production live deployment; browser mutations from the public host will be rejected. Set APP_URL or TRUSTED_ORIGINS.',
-    );
+  const appUrlWarning = loopbackAppUrlWarning(config);
+  if (appUrlWarning) {
+    app.log.warn({ appUrl: config.appUrl }, appUrlWarning);
   }
 
   // §9.1: fail runs left INPROGRESS by a previous crash before claiming new work.

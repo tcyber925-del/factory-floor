@@ -6,7 +6,9 @@ export function registerSecurity(
   appUrl: string,
   trustedOrigins: string[] = [],
 ): void {
-  const allowed = new Set([originOf(appUrl), ...trustedOrigins.map(originOf)]);
+  const allowed = new Set(
+    [originOf(appUrl), ...trustedOrigins.map(originOf)].filter((origin) => origin !== ''),
+  );
   app.addHook('onRequest', async (request) => {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return;
     if (!request.cookies?.wf_session) return;
@@ -26,8 +28,10 @@ export function registerSecurity(
 
 function originOf(value: string): string {
   try {
-    return new URL(value).origin;
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    return url.origin;
   } catch {
-    return value.replace(/\/+$/, '');
+    return '';
   }
 }

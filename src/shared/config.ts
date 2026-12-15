@@ -166,7 +166,55 @@ function resolveDataDir(dbPath: string): string {
 
 function parseTrustedOrigins(value: string | undefined): string[] {
   if (!value) return [];
-  return [...new Set(value.split(',').map((entry) => entry.trim()).filter(Boolean).map((entry) => new URL(entry).origin))];
+  const origins = value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const url = new URL(entry);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        throw new Error('TRUSTED_ORIGINS entries must use http or https');
+      }
+      if (url.username !== '' || url.password !== '') {
+        throw new Error('TRUSTED_ORIGINS entries must not contain credentials');
+      }
+      if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+        throw new Error('TRUSTED_ORIGINS entries must be origins without a path');
+      }
+      return url.origin;
+    });
+  return [...new Set(origins)];
+}
+
+/** Cookies are secure when any configured browser origin is HTTPS. */
+export function secureSessionCookie(
+  config: Pick<Config, 'appUrl' | 'trustedOrigins'>,
+): boolean {
+  return [config.appUrl, ...config.trustedOrigins].some((value) => {
+    try {
+      return new URL(value).protocol === 'https:';
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * A production live server with a loopback APP_URL cannot accept mutations
+ * from the public host unless the operator adds a trusted origin.
+ */
+export function loopbackAppUrlWarning(
+  config: Pick<Config, 'isProduction' | 'demoMode' | 'appUrl' | 'trustedOrigins'>,
+): string | null {
+  if (!config.isProduction || config.demoMode || config.trustedOrigins.length > 0) return null;
+  let hostname: string;
+  try {
+    hostname = new URL(config.appUrl).hostname;
+  } catch {
+    return null;
+  }
+  if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname)) return null;
+  return 'APP_URL is loopback in a production live deployment; browser mutations from the public host will be rejected. Set APP_URL or TRUSTED_ORIGINS.';
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
