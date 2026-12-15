@@ -124,6 +124,21 @@ describe('auth API', () => {
     expect(local).not.toMatch(/; Secure/i);
   });
 
+  it('does not mark the cookie Secure for an HTTP trusted origin when APP_URL is HTTPS', async () => {
+    const ctx = await makeApp({
+      env: { APP_URL: 'https://public.example', TRUSTED_ORIGINS: 'http://localhost:3000' },
+    });
+    apps.push(ctx);
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'localhost:3000', origin: 'http://localhost:3000' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(String(response.headers['set-cookie'] ?? '')).not.toMatch(/; Secure/i);
+  });
+
   it('logs in with a demo user and returns the current user', async () => {
     const ctx = await makeApp();
     apps.push(ctx);

@@ -31,7 +31,6 @@ export function secureSessionCookie(
   request: Pick<FastifyRequest, 'protocol' | 'headers'>,
 ): boolean {
   if (request.protocol === 'https') return true;
-  if (normalizedOrigin(config.appUrl)?.startsWith('https://')) return true;
   const allowed = new Set(
     [config.appUrl, ...config.trustedOrigins]
       .map(normalizedOrigin)
@@ -42,6 +41,7 @@ export function secureSessionCookie(
     const normalized = normalizedOrigin(origin);
     return normalized?.startsWith('https://') === true && allowed.has(normalized);
   }
+  if (normalizedOrigin(config.appUrl)?.startsWith('https://')) return true;
   const host = request.headers.host;
   if (typeof host !== 'string') return false;
   const normalizedHost = hostOrigin(host);

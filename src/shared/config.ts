@@ -212,7 +212,7 @@ export function loopbackAppUrlWarning(
     hostname === '[::1]' ||
     /^127\.\d+\.\d+\.\d+$/.test(hostname);
   if (!loopback) return null;
-  return 'APP_URL is loopback in a production deployment; verify TRUSTED_ORIGINS matches the public host or set APP_URL to that origin.';
+  return 'APP_URL is loopback in a production deployment; set APP_URL to the public origin. TRUSTED_ORIGINS does not clear this warning.';
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
