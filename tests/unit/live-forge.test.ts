@@ -753,6 +753,27 @@ describe('refreshForgeChecks', () => {
     }
   });
 
+  it('does not refresh checks from a pull request URL on another host', async () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const pr = localPr(db, events, item.id, 'https://evil.example/acme/payments/pull/42');
+    try {
+      await expect(
+        refreshForgeChecks(db, events, pr, {
+          liveMode: true,
+          githubToken: 'ghp-test',
+        }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it('does not read a pull request number from a query string', async () => {
     const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {

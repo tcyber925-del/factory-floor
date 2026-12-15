@@ -468,10 +468,8 @@ async function publishForgePrInner(
     }
     if (state?.state === 'open') {
       if (state.baseRef === pr.baseBranch) {
-        return {
-          pr: clearForgeCheck(db, events, pr, 'forge link re-verified'),
-          published: false,
-        };
+        const cleared = clearForgeCheck(db, events, pr, 'forge link re-verified');
+        return { pr: cleared.pr, published: cleared.changed };
       }
       return {
         pr: recordForgeFailure(
@@ -632,13 +630,21 @@ function clearForgeCheck(
   events: EventPublisher,
   pr: PullRequestDto,
   reason: string,
-): PullRequestDto {
+): { pr: PullRequestDto; changed: boolean } {
+  let changed = false;
   db.transaction((tx) => {
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
     if (!row) return;
     const current = parseJson<unknown[]>(row.checks, []);
-    const checks = withoutForgeCheck(current);
+    const checks = current.filter(
+      (entry) =>
+        typeof entry !== 'object' ||
+        entry === null ||
+        (entry as { name?: unknown }).name !== 'forge' ||
+        (entry as { status?: unknown }).status !== 'failure',
+    );
     if (checks.length === current.length) return;
+    changed = true;
     tx.update(pullRequests)
       .set({ checks: JSON.stringify(checks) })
       .where(eq(pullRequests.id, pr.id))
@@ -651,7 +657,8 @@ function clearForgeCheck(
       detail: { uid: pr.uid, branch: pr.branch, reason },
     });
   });
-  return publishRefreshed(db, events, pr);
+  if (!changed) return { pr, changed: false };
+  return { pr: publishRefreshed(db, events, pr), changed: true };
 }
 
 function recordForgeFailure(
@@ -809,7 +816,7 @@ export async function refreshForgeChecks(
       409,
     );
   }
-  const number = forgePrNumber(pr.url);
+  const number = forgePrNumber(pr.url, repository);
   if (number === null) {
     throw new AppError('conflict', 'This pull request has no forge URL', 409);
   }
@@ -841,8 +848,15 @@ export async function refreshForgeChecks(
   return publishRefreshed(db, events, pr);
 }
 
-function forgePrNumber(url: string | null): number | null {
+function forgePrNumber(
+  url: string | null,
+  repository?: { owner: string; name: string },
+): number | null {
   if (typeof url !== 'string' || url === '') return null;
+  if (repository) {
+    const prefix = `https://github.com/${repository.owner}/${repository.name}/pull/`;
+    if (!url.toLowerCase().startsWith(prefix.toLowerCase())) return null;
+  }
   return pullRequestNumberFromUrl(url);
 }
 
