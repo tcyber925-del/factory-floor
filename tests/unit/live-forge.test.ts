@@ -633,7 +633,12 @@ describe('fetchForgeChecks', () => {
 });
 
 describe('refreshForgeChecks', () => {
-  function localPr(db: ReturnType<typeof fixture>['db'], events: EventBus, itemId: string) {
+  function localPr(
+    db: ReturnType<typeof fixture>['db'],
+    events: EventBus,
+    itemId: string,
+    url = 'https://github.com/acme/payments/pull/42',
+  ) {
     const pr = openLocalPr(db, events, {
       factoryId: 'fac_1',
       workItemId: itemId,
@@ -642,7 +647,7 @@ describe('refreshForgeChecks', () => {
       title: 'Add refunds',
       branch: 'factory/refunds',
       baseBranch: 'main',
-      url: 'https://github.com/acme/payments/pull/42',
+      url,
       number: 42,
       draft: false,
     });
@@ -712,6 +717,36 @@ describe('refreshForgeChecks', () => {
       expect(audit).toHaveLength(1);
       expect(JSON.parse(audit[0]!.detail!)).toMatchObject({ number: 42, checks: 1 });
       expect(audit[0]!.subjectId).toBe(pr.id);
+    } finally {
+      await server.close();
+      sqlite.close();
+    }
+  });
+
+  it('accepts a pull request URL with a suffix', async () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const pr = localPr(
+      db,
+      events,
+      item.id,
+      'https://github.com/acme/payments/pull/42/files?diff=split',
+    );
+    const server = await checkServer();
+    try {
+      const updated = await refreshForgeChecks(db, events, pr, {
+        liveMode: true,
+        githubToken: 'ghp-test',
+        baseUrl: server.baseUrl,
+      });
+      expect(updated.checks).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'github:build' })]),
+      );
     } finally {
       await server.close();
       sqlite.close();
@@ -1858,6 +1893,20 @@ describe('openPr', () => {
       .filter((row) => row.action === 'pull_request.forge_failed');
     expect(failed).toHaveLength(1);
     sqlite.close();
+  });
+
+  it('rejects a pull request payload without a valid state', async () => {
+    const fetchStub = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ number: 16, html_url: 'https://github.com/acme/payments/pull/16' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchStub);
+
+    await expect(
+      fetchForgePr({ owner: 'acme', repo: 'payments', number: 16, token: 'ghp-test' }),
+    ).rejects.toMatchObject({ statusCode: 502 });
   });
 
   it('treats a 404 as missing only when the repository is readable', async () => {

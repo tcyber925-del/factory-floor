@@ -772,12 +772,11 @@ export async function refreshForgeChecks(
 function forgePrNumber(url: string | null): number | null {
   if (typeof url !== 'string' || url === '') return null;
   try {
-    const match = /\/pull\/(\d+)\/?$/.exec(new URL(url).pathname);
-    const number = match ? Number(match[1]) : NaN;
-    return Number.isInteger(number) && number > 0 ? number : null;
+    new URL(url);
   } catch {
     return null;
   }
+  return pullRequestNumberFromUrl(url);
 }
 
 function withoutGithubChecks(checks: unknown[]): unknown[] {

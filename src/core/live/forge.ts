@@ -285,6 +285,13 @@ export async function fetchForgePr(input: FetchForgePrInput): Promise<ForgePrSta
         502,
       );
     }
+    if (candidate.state !== 'open' && candidate.state !== 'closed') {
+      throw new AppError(
+        'resource_unavailable',
+        'GitHub returned an unexpected pull request state',
+        502,
+      );
+    }
     return {
       number: candidate.number,
       url: candidate.url,
