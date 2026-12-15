@@ -1992,6 +1992,25 @@ describe('openPr', () => {
     ).rejects.toMatchObject({ statusCode: 502 });
   });
 
+  it('rejects an open pull request payload with an empty base branch', async () => {
+    const fetchStub = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          number: 16,
+          html_url: 'https://github.com/acme/payments/pull/16',
+          state: 'open',
+          base: { ref: '' },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchStub);
+
+    await expect(
+      fetchForgePr({ owner: 'acme', repo: 'payments', number: 16, token: 'ghp-test' }),
+    ).rejects.toMatchObject({ statusCode: 502 });
+  });
+
   it('rejects an open pull request payload without a base branch', async () => {
     const fetchStub = vi.fn().mockResolvedValue(
       new Response(

@@ -213,7 +213,7 @@ function toForgePr(value: unknown): ForgePrCandidate | null {
     number,
     url,
     state: typeof state === 'string' ? state : null,
-    baseRef: typeof base?.ref === 'string' ? base.ref : null,
+    baseRef: typeof base?.ref === 'string' && base.ref !== '' ? base.ref : null,
     draft: typeof draft === 'boolean' ? draft : null,
   };
 }

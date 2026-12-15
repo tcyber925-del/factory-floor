@@ -207,7 +207,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           : existing.status;
       const checks = input.url
         ? JSON.stringify([
-            ...withoutForgeCheck(parseJson<unknown[]>(existing.checks, [])),
+            ...withoutGithubChecks(withoutForgeCheck(parseJson<unknown[]>(existing.checks, []))),
             {
               name: 'forge',
               status: 'success',
