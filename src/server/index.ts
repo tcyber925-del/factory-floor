@@ -46,7 +46,7 @@ async function main() {
 
   const appUrlWarning = loopbackAppUrlWarning(config);
   if (appUrlWarning) {
-    app.log.warn({ appUrl: config.appUrl }, appUrlWarning);
+    app.log.warn({ appUrlHost: new URL(config.appUrl).hostname }, appUrlWarning);
   }
 
   // §9.1: fail runs left INPROGRESS by a previous crash before claiming new work.

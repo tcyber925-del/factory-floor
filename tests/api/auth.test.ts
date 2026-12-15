@@ -103,6 +103,15 @@ describe('auth API', () => {
     expect(trailingDotLogin.statusCode).toBe(200);
     expect(String(trailingDotLogin.headers['set-cookie'] ?? '')).toMatch(/; Secure/i);
 
+    const httpOriginLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'public.example', origin: 'http://public.example' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(httpOriginLogin.statusCode).toBe(200);
+    expect(String(httpOriginLogin.headers['set-cookie'] ?? '')).not.toMatch(/; Secure/i);
+
     const localLogin = await ctx.app.inject({
       method: 'POST',
       url: '/api/app/login',

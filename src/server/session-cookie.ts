@@ -40,7 +40,7 @@ export function secureSessionCookie(
   const origin = request.headers.origin;
   if (typeof origin === 'string') {
     const normalized = normalizedOrigin(origin);
-    if (normalized?.startsWith('https://') && allowed.has(normalized)) return true;
+    return normalized?.startsWith('https://') === true && allowed.has(normalized);
   }
   const host = request.headers.host;
   if (typeof host !== 'string') return false;

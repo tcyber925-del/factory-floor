@@ -65,6 +65,15 @@ describe('loadConfig', () => {
     };
     expect(loopbackAppUrlWarning(loadConfig(production))).toContain('APP_URL is loopback');
     expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'http://localhost.:3000' })),
+    ).toContain('APP_URL is loopback');
+    expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'http://0.0.0.0:3000' })),
+    ).toContain('APP_URL is loopback');
+    expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'http://127.0.0.2:3000' })),
+    ).toContain('APP_URL is loopback');
+    expect(
       loopbackAppUrlWarning(
         loadConfig({ ...production, TRUSTED_ORIGINS: 'https://public.example' }),
       ),

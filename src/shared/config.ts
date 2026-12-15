@@ -192,8 +192,8 @@ function parseTrustedOrigins(value: string | undefined): string[] {
 }
 
 /**
- * A production live server with a loopback APP_URL needs TRUSTED_ORIGINS to
- * match the public host before browser mutations can pass the origin check.
+ * A production server with demo mode off and a loopback APP_URL needs
+ * TRUSTED_ORIGINS to match the public host before browser mutations pass.
  */
 export function loopbackAppUrlWarning(
   config: Pick<Config, 'isProduction' | 'demoMode' | 'appUrl'>,
@@ -201,12 +201,18 @@ export function loopbackAppUrlWarning(
   if (!config.isProduction || config.demoMode) return null;
   let hostname: string;
   try {
-    hostname = new URL(config.appUrl).hostname;
+    hostname = new URL(config.appUrl).hostname.replace(/\.$/, '').toLowerCase();
   } catch {
     return null;
   }
-  if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname)) return null;
-  return 'APP_URL is loopback in a production live deployment; verify TRUSTED_ORIGINS matches the public host or set APP_URL to that origin.';
+  const loopback =
+    hostname === 'localhost' ||
+    hostname === '0.0.0.0' ||
+    hostname === '::1' ||
+    hostname === '[::1]' ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname);
+  if (!loopback) return null;
+  return 'APP_URL is loopback in a production deployment; verify TRUSTED_ORIGINS matches the public host or set APP_URL to that origin.';
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
