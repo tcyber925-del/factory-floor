@@ -468,8 +468,8 @@ async function publishForgePrInner(
     }
     if (state?.state === 'open') {
       if (state.baseRef === pr.baseBranch) {
-        const cleared = clearForgeCheck(db, events, pr, 'forge link re-verified');
-        return { pr: cleared.pr, published: cleared.changed };
+        const reconciled = reconcileVerifiedForge(db, events, pr, state);
+        return { pr: reconciled.pr, published: reconciled.changed };
       }
       return {
         pr: recordForgeFailure(
@@ -625,11 +625,11 @@ function clearStaleForgeLink(
   return publishRefreshed(db, events, pr);
 }
 
-function clearForgeCheck(
+function reconcileVerifiedForge(
   db: Db,
   events: EventPublisher,
   pr: PullRequestDto,
-  reason: string,
+  state: ForgePrState,
 ): { pr: PullRequestDto; changed: boolean } {
   let changed = false;
   db.transaction((tx) => {
@@ -643,10 +643,13 @@ function clearForgeCheck(
         (entry as { name?: unknown }).name !== 'forge' ||
         (entry as { status?: unknown }).status !== 'failure',
     );
-    if (checks.length === current.length) return;
+    const nextStatus =
+      state.draft === true ? 'DRAFT' : state.draft === false ? 'OPEN' : row.status;
+    const statusChanged = nextStatus !== row.status;
+    if (checks.length === current.length && !statusChanged) return;
     changed = true;
     tx.update(pullRequests)
-      .set({ checks: JSON.stringify(checks) })
+      .set({ checks: JSON.stringify(checks), ...(statusChanged ? { status: nextStatus } : {}) })
       .where(eq(pullRequests.id, pr.id))
       .run();
     writeAudit(tx, {
@@ -654,7 +657,13 @@ function clearForgeCheck(
       action: 'pull_request.updated',
       subjectType: 'pull_request',
       subjectId: pr.id,
-      detail: { uid: pr.uid, branch: pr.branch, reason },
+      detail: {
+        uid: pr.uid,
+        branch: pr.branch,
+        from: row.status,
+        to: nextStatus,
+        reason: 'forge link re-verified',
+      },
     });
   });
   if (!changed) return { pr, changed: false };
