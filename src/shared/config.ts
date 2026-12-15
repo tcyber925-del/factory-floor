@@ -171,7 +171,12 @@ function parseTrustedOrigins(value: string | undefined): string[] {
     .map((entry) => entry.trim())
     .filter(Boolean)
     .map((entry) => {
-      const url = new URL(entry);
+      let url: URL;
+      try {
+        url = new URL(entry);
+      } catch {
+        throw new Error('TRUSTED_ORIGINS entries must be valid http(s) origins');
+      }
       if (url.protocol !== 'http:' && url.protocol !== 'https:') {
         throw new Error('TRUSTED_ORIGINS entries must use http or https');
       }

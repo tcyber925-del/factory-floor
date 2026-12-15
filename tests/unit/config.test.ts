@@ -46,7 +46,7 @@ describe('loadConfig', () => {
       'https://public.example',
       'https://second.example',
     ]);
-    expect(() => loadConfig({ TRUSTED_ORIGINS: 'not a url' })).toThrow();
+    expect(() => loadConfig({ TRUSTED_ORIGINS: 'not a url' })).toThrow(/TRUSTED_ORIGINS/);
     expect(() => loadConfig({ TRUSTED_ORIGINS: 'file:///tmp/app' })).toThrow(/http or https/);
     expect(() => loadConfig({ TRUSTED_ORIGINS: 'https://public.example/app' })).toThrow(
       /without a path/,

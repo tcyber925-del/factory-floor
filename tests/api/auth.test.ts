@@ -75,6 +75,34 @@ describe('auth API', () => {
     const cookie = Array.isArray(setCookie) ? setCookie.join(';') : String(setCookie ?? '');
     expect(cookie).toMatch(/; Secure/i);
 
+    const proxiedLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'internal:3000', origin: 'https://public.example' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(proxiedLogin.statusCode).toBe(200);
+    const proxiedCookie = proxiedLogin.headers['set-cookie'];
+    expect(String(proxiedCookie ?? '')).toMatch(/; Secure/i);
+
+    const defaultPortLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'public.example:443' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(defaultPortLogin.statusCode).toBe(200);
+    expect(String(defaultPortLogin.headers['set-cookie'] ?? '')).toMatch(/; Secure/i);
+
+    const trailingDotLogin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/login',
+      headers: { host: 'public.example.' },
+      payload: { email: 'ada@acme.dev', password: 'factory' },
+    });
+    expect(trailingDotLogin.statusCode).toBe(200);
+    expect(String(trailingDotLogin.headers['set-cookie'] ?? '')).toMatch(/; Secure/i);
+
     const localLogin = await ctx.app.inject({
       method: 'POST',
       url: '/api/app/login',
