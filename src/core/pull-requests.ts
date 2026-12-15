@@ -445,7 +445,7 @@ async function publishForgePrInner(
       };
     }
     if (state?.state === 'open') {
-      if (state.baseRef === null || state.baseRef === pr.baseBranch) {
+      if (state.baseRef === pr.baseBranch) {
         return { pr, published: false };
       }
       return {
@@ -453,7 +453,7 @@ async function publishForgePrInner(
           db,
           events,
           pr,
-          `stored pull request #${number} targets ${state.baseRef}, not ${pr.baseBranch}`,
+          `stored pull request #${number} targets ${state.baseRef ?? 'an unknown base'}, not ${pr.baseBranch}`,
           secrets,
         ),
         published: true,

@@ -292,6 +292,13 @@ export async function fetchForgePr(input: FetchForgePrInput): Promise<ForgePrSta
         502,
       );
     }
+    if (candidate.state === 'open' && candidate.baseRef === null) {
+      throw new AppError(
+        'resource_unavailable',
+        'GitHub returned an open pull request without a base branch',
+        502,
+      );
+    }
     return {
       number: candidate.number,
       url: candidate.url,
