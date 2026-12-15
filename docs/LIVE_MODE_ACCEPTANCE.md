@@ -416,6 +416,55 @@ codes and counts are the measured output, not a summary from an earlier phase.
 repository's own `playwright.config.ts`; the browser was installed with
 `npx playwright install chromium` (Chromium 1254) for this run.
 
+### F1a merged-build rerun (2026-12-15, issue #196)
+
+This is the final F1a run. It is recorded in
+[docs/evidence/f1a-rerun/merged-15c7416/](evidence/f1a-rerun/merged-15c7416/README.md) and is
+acceptance-ready.
+
+- Factory Floor: `15c7416` (`main`, merge of PR #212).
+- Target: `tcyber925-del/pm-pilot-todo`, `main`
+  `bd7047861e528dc65931ee7634012aaa7560a543`.
+- Work item: `cf813c3a-96d2-4cd8-997d-2c63225ca128`, source `MANUAL`, factory
+  `e7779062-47b0-4d36-bf85-6d4c36b474d4`.
+- Task prompt: add a `--version` flag to the `pm-pilot-todo` CLI that prints the package name and
+  version, add a focused test, and keep existing commands and behavior unchanged.
+- Human SPEC approval: `srev_01M9XDF70J8FQSYRQQ1BPMDVHK`, `APPROVED`, requested and resolved by
+  `usr_01M9WBN0NFJSCMT394K770BBV4` (`Live Operator 196`, `is_synthetic=0`) at
+  `2026-12-15T17:57:14.185Z`. The approval was a real human click in the live UI.
+- SPEC PR: #26, created as a draft, then closed and its branch deleted before implementation.
+- IMPLEMENT: run `4a8adf0c-cd16-479f-a29a-fd9fa123b82b`, harness `openhands`, `SUCCEEDED`,
+  `2026-12-15T17:57:14.430Z` to `17:59:24.208Z`, commit
+  `d7c06df063cd629c3b2da3e104925909dcfa6e08`, conversation
+  `48ebc509a0db4e0793466fda5225debc`.
+- Pull request: #27, `OPEN`, `isDraft=false`, `MERGEABLE`, head `d7c06df`, base `main`, unmerged.
+- Local PR row: `e1bc1672-7f85-43eb-9ecf-57ee59f3a59d`, number 27, `status=OPEN`, check
+  `adopted #27`.
+- Stale-link audit: `pull_request.forge_link_stale` for closed #26, then
+  `pull_request.forge_opened` for #27 with `adopted: true`, `from: DRAFT`, `to: OPEN`.
+- Artifacts: DIFF `art_01M9XDQTTPNRNS6PBC0E16QGFS` (sha256
+  `866c3b7f6ffbd24353865acc67a1abcfb2c332d645d64443187468e2687c6d63`), TEST_OUTPUT
+  `art_01M9XDQTTX3Z657FAEE0N74W60` (sha256
+  `734f3c4df601f8ccffc1b3111b9e7cec7a1582dd11fb1365ac5b6afe80a1d358`; records
+  `57 passed in 0.26s` and the manual `--version` checks), LOG
+  `art_01M9XDQTV21Q24Q5H4H9G5CR98` (sha256
+  `61651fc8bacce72a967423859117004ab10b6508b95f2be7afd63427369d75bb`), and the second DIFF
+  `art_01M9XDQTW1A6R2M1W696BA37MD`.
+- Independent verification: target baseline `bd70478` -> `56 passed`; fresh clone at `d7c06df` ->
+  `57 passed`; `pm-pilot-todo --version` -> `pm-pilot-todo 0.1.0`, exit 0. The independent diff
+  SHA-256 matches the DIFF artifact.
+- Negative path: work item `c9312901-1328-4345-a438-bebb047693c7` in factory
+  `63e4a47d-c4b7-4a76-b91f-e64a746ecee5`; run
+  `f1f55306-4e86-48f1-a798-8b8cfb046cb2`, harness `openai`, `FAILED` with
+  `OPENAI_API_KEY is not set; configure it to run the OpenAI-compatible harness.` No commit, no PR,
+  no demo fallback.
+- Gate on `15c7416`: typecheck 0, lint 0, `npm test` 102 files / 1532 tests passed, build 0.
+- Limitations: TRIAGE/SPEC/REVIEW are demo stages; REVIEW runs no test command (#205); the demo SPEC
+  still lists unrelated affected files (#206); the OpenHands harness log still says
+  `pull request: none` (#203), while the server-side adoption records #27; the adopted row has
+  `first_review_at=null` (#213); target #27 is left open and unmerged; the human SPEC approval is a
+  real human action but not a third-party check of the target PR, so PR-02 remains Partial.
+
 ### 2026-12-09 follow-up gates
 
 After the OpenHands live run and the three fixes above, the same commands were run again:

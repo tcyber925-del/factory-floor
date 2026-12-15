@@ -136,6 +136,16 @@ shape. The PR-03 work is pre-F4 evidence and does not complete F4.
 | Reviewer | `tcyber925-del`, repository owner, in a comment on target PR #21 created 2026-12-13T20:28:57Z: "Inspected; acceptable as PR-02 evidence at target commit a9fe7733." ([comment 7679793667](https://github.com/tcyber925-del/pm-pilot-todo/pull/21#issuecomment-7679793667)), retained as [pr21-owner-inspection.json](evidence/live-186/pr21-owner-inspection.json). The comment reports `author_association: OWNER`, but the same account operates this agent, so its provenance is not independently established. The target PR remains open and unmerged as evidence. |
 | Known limitations / follow-up | The remaining gap is a third-party or human-distinguishable check. The named-human check is retained but not independently distinguishable: the comment is from `tcyber925-del` (`author_association: OWNER`), and the same account operates this agent. The run is a single live `openhands` run; the other four harnesses and the model-backed judge remain unexercised. The target PR is private, and the committed run evidence was produced by the same worker. The target diff adds the `stats --json` flag and a `return 0` exit path, a production behavior change despite the no-production-change prompt; the only new target test covers `list --json`, and the target has no CI, so the added behavior is unverified. The base syntax failure is a post-run reproduction, not a run artifact, and the run's own pre-change log is not committed. The 2026-12-13 TEST_OUTPUT is the run's own artifact. REVIEW ran no test command and is a workflow stage, not verification. The target PR check surface is only partly readable, so GitHub CI is not corroboration. |
 
+A later F1a rerun on 2026-12-15 used Factory Floor `15c7416` and target `bd70478`; it produced
+target PR #27, head `d7c06df`, with a real human SPEC approval recorded by the product
+(`srev_01M9XDF70J8FQSYRQQ1BPMDVHK`, `resolved_by` a non-synthetic operator user). The local PR row
+is #27 `OPEN`, the closed spec PR #26 was cleared, and the target diff and tests match the recorded
+head. See
+[docs/LIVE_MODE_ACCEPTANCE.md](LIVE_MODE_ACCEPTANCE.md#f1a-merged-build-rerun-2026-12-15-issue-196)
+and [docs/evidence/f1a-rerun/merged-15c7416/](evidence/f1a-rerun/merged-15c7416/README.md).
+PR-02 remains Partial: the human approval is a SPEC gate, not a third-party check of the target PR,
+and the run evidence is still produced by the same worker.
+
 ## PR-03 evidence record
 
 | Field | Value |

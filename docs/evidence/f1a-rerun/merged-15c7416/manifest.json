@@ -1,0 +1,49 @@
+{
+  "generatedAt": "2026-12-15T18:08:25.533Z",
+  "factoryFloor": "15c7416",
+  "targetMain": "bd7047861e528dc65931ee7634012aaa7560a543",
+  "targetPr": 27,
+  "targetHead": "d7c06df063cd629c3b2da3e104925909dcfa6e08",
+  "files": [
+    {
+      "name": "README.md",
+      "bytes": 4230,
+      "sha256": "54d2f61049b5f6242428ccc9a61e2f4b20cec923db180d0372445ef1d6d4a2f2"
+    },
+    {
+      "name": "db-rows.json",
+      "bytes": 20527,
+      "sha256": "e2f184e35e48b2e03ad0b9d5cdfdfdabd0515cb0507394f397e209fea4030980"
+    },
+    {
+      "name": "diff.patch",
+      "bytes": 2073,
+      "sha256": "866c3b7f6ffbd24353865acc67a1abcfb2c332d645d64443187468e2687c6d63"
+    },
+    {
+      "name": "implement-run.json",
+      "bytes": 5085,
+      "sha256": "bec548c42e0b5138fcf691f18384680f7d481e53f0d169681b9d94320921c00e"
+    },
+    {
+      "name": "independent-verification.txt",
+      "bytes": 995,
+      "sha256": "25fe34e9d8d6f9a36d3b0b1020b08ff5d28a34ed6c83f6bfff8a248d206d3a2f"
+    },
+    {
+      "name": "negative-run.json",
+      "bytes": 3129,
+      "sha256": "dd937ef66677ee3a0708319ddf25d244bcf7e5a374e6ec02d2f1ca414ea4cae9"
+    },
+    {
+      "name": "target-pr-27.json",
+      "bytes": 555,
+      "sha256": "0e15ac24b92c726523de81a666057044bb850162faf74a89cde8c98f0ab1e94a"
+    },
+    {
+      "name": "test-output.txt",
+      "bytes": 1299,
+      "sha256": "734f3c4df601f8ccffc1b3111b9e7cec7a1582dd11fb1365ac5b6afe80a1d358"
+    }
+  ]
+}

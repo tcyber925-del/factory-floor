@@ -1,0 +1,169 @@
+{
+  "run": {
+    "id": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+    "uid": "4a8adf0c-cd16-479f-a29a-fd9fa123b82b",
+    "factoryId": "fac_01M9WBNMVGNMYHTHENN209AQH8",
+    "workItemId": "wi_01M9XDF2ZB6BX0YYD23TF1729P",
+    "parentRunId": null,
+    "agentId": "agt_01M9WBNMVK008MBMA3BRJ083GW",
+    "title": "Add a --version flag to the pm-pilot-todo CLI (merged fix rerun)",
+    "prompt": "Add a `--version` flag to the `pm-pilot-todo` CLI that prints the package name and version, and add a focused test for it. Keep the existing commands and behavior unchanged.",
+    "stage": "IMPLEMENT",
+    "status": "SUCCEEDED",
+    "source": "MANUAL",
+    "createdByUserId": "usr_01M9WBN0NFJSCMT394K770BBV4",
+    "harness": "openhands",
+    "model": null,
+    "workerHost": null,
+    "branch": "factory/cf813c3a-add-a-version-flag-to-the-pm-pilot-todo",
+    "baseBranch": "main",
+    "commitSha": "d7c06df063cd629c3b2da3e104925909dcfa6e08",
+    "pullRequestId": "pr_01M9XDF3XMD9HH2MBC9CG1G112",
+    "inputTokens": null,
+    "outputTokens": null,
+    "costCents": null,
+    "error": null,
+    "queuedAt": "2026-12-15T17:57:14.191Z",
+    "cancelRequested": false,
+    "timeoutAt": "2026-12-15T18:57:14.434Z",
+    "startedAt": "2026-12-15T17:57:14.430Z",
+    "finishedAt": "2026-12-15T17:59:24.208Z",
+    "metadata": {},
+    "createdAt": "2026-12-15T17:57:14.191Z",
+    "updatedAt": "2026-12-15T17:59:24.208Z"
+  },
+  "events": [
+    {
+      "id": "rev_01M9XDKXAJVP6ADFEVGQP3E274",
+      "runId": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+      "seq": 1,
+      "type": "created",
+      "title": "Run queued for IMPLEMENT",
+      "detail": "",
+      "payload": {
+        "stage": "IMPLEMENT",
+        "source": "MANUAL"
+      },
+      "createdAt": "2026-12-15T17:57:14.195Z"
+    },
+    {
+      "id": "rev_01M9XDKXJ479S3N13ZEHC4M3YT",
+      "runId": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+      "seq": 2,
+      "type": "run.started",
+      "title": "Run started (IMPLEMENT)",
+      "detail": "",
+      "payload": {
+        "harness": "openhands",
+        "stage": "IMPLEMENT"
+      },
+      "createdAt": "2026-12-15T17:57:14.437Z"
+    },
+    {
+      "id": "rev_01M9XDKXWVRH7X2032RWJA2JPH",
+      "runId": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+      "seq": 3,
+      "type": "message",
+      "title": "OpenHands conversation requested",
+      "detail": "",
+      "payload": {
+        "harness": "openhands"
+      },
+      "createdAt": "2026-12-15T17:57:14.780Z"
+    },
+    {
+      "id": "rev_01M9XDQTTKAKPAHDVQNG29HDMN",
+      "runId": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+      "seq": 4,
+      "type": "message",
+      "title": "OpenHands conversation finished",
+      "detail": "",
+      "payload": {
+        "harness": "openhands"
+      },
+      "createdAt": "2026-12-15T17:59:22.707Z"
+    },
+    {
+      "id": "rev_01M9XDQTTT5EF0XTJH8M52M3PY",
+      "runId": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+      "seq": 5,
+      "type": "artifact",
+      "title": "Artifact diff.patch",
+      "detail": "",
+      "payload": {
+        "kind": "DIFF"
+      },
+      "createdAt": "2026-12-15T17:59:22.714Z"
+    },
+    {
+      "id": "rev_01M9XDQTV0V4M1S49GMSQ0H98W",
+      "runId": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+      "seq": 6,
+      "type": "artifact",
+      "title": "Artifact test-output.txt",
+      "detail": "",
+      "payload": {
+        "kind": "TEST_OUTPUT"
+      },
+      "createdAt": "2026-12-15T17:59:22.720Z"
+    },
+    {
+      "id": "rev_01M9XDQTV73HM8GCTFNNWSSJWM",
+      "runId": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+      "seq": 7,
+      "type": "artifact",
+      "title": "Artifact agent.log",
+      "detail": "",
+      "payload": {
+        "kind": "LOG"
+      },
+      "createdAt": "2026-12-15T17:59:22.728Z"
+    },
+    {
+      "id": "rev_01M9XDQW9K5TKC4SVPF6C54CA8",
+      "runId": "run_01M9XDKXAFVAQQKXT9Q6Q9GT1V",
+      "seq": 8,
+      "type": "run.finished",
+      "title": "Run succeeded",
+      "detail": "",
+      "payload": {
+        "status": "SUCCEEDED"
+      },
+      "createdAt": "2026-12-15T17:59:24.211Z"
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "art_01M9XDQTTPNRNS6PBC0E16QGFS",
+      "uid": "717a2cb7-50b1-4d63-b47e-41535b111962",
+      "kind": "DIFF",
+      "name": "diff.patch",
+      "sha256": "866c3b7f6ffbd24353865acc67a1abcfb2c332d645d64443187468e2687c6d63",
+      "bytes": 2073
+    },
+    {
+      "id": "art_01M9XDQTTX3Z657FAEE0N74W60",
+      "uid": "0c9cb639-8c22-403c-bcea-041c3f75e9f8",
+      "kind": "TEST_OUTPUT",
+      "name": "test-output.txt",
+      "sha256": "734f3c4df601f8ccffc1b3111b9e7cec7a1582dd11fb1365ac5b6afe80a1d358",
+      "bytes": 1299
+    },
+    {
+      "id": "art_01M9XDQTV21Q24Q5H4H9G5CR98",
+      "uid": "fa009472-12d8-4d08-9005-b41662faf8ed",
+      "kind": "LOG",
+      "name": "agent.log",
+      "sha256": "61651fc8bacce72a967423859117004ab10b6508b95f2be7afd63427369d75bb",
+      "bytes": 20539
+    },
+    {
+      "id": "art_01M9XDQTW1A6R2M1W696BA37MD",
+      "uid": "a0f0a361-6ca9-424a-9f47-66bead931ab5",
+      "kind": "DIFF",
+      "name": "diff.patch",
+      "sha256": "866c3b7f6ffbd24353865acc67a1abcfb2c332d645d64443187468e2687c6d63",
+      "bytes": 2073
+    }
+  ]
+}

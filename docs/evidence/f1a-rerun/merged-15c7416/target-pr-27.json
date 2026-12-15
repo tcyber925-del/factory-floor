@@ -1,0 +1,16 @@
+{
+  "number": 27,
+  "title": "Add a --version flag to the CLI",
+  "state": "open",
+  "isDraft": false,
+  "headSha": "d7c06df063cd629c3b2da3e104925909dcfa6e08",
+  "headRef": "factory/cf813c3a-add-a-version-flag-to-the-pm-pilot-todo",
+  "baseRef": "main",
+  "mergeable": true,
+  "url": "https://github.com/tcyber925-del/pm-pilot-todo/pull/27",
+  "createdAt": "2026-12-15T17:58:57Z",
+  "updatedAt": "2026-12-15T17:59:28Z",
+  "author": "tcyber925-del",
+  "bodySha256": "7a3bf1db3ab457aa94ddc7e51ca68701eaa0f1b7be94fe81143a7d25b09ba4a0",
+  "bodyBytes": 3421
+}
