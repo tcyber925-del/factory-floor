@@ -12,6 +12,41 @@ afterEach(async () => {
 });
 
 describe('auth API', () => {
+  it('publishes the demo-mode flag for the unauthenticated login page', async () => {
+    const demo = await makeApp();
+    apps.push(demo);
+    const demoConfig = await demo.app.inject({ method: 'GET', url: '/api/app/config' });
+    expect(demoConfig.statusCode).toBe(200);
+    expect(demoConfig.json()).toEqual({ demoMode: true });
+
+    const live = await makeApp({ demoMode: false, liveMode: true });
+    apps.push(live);
+    const liveConfig = await live.app.inject({ method: 'GET', url: '/api/app/config' });
+    expect(liveConfig.statusCode).toBe(200);
+    expect(liveConfig.json()).toEqual({ demoMode: false });
+  });
+
+  it('accepts a configured trusted origin for session mutations', async () => {
+    const ctx = await makeApp({ env: { TRUSTED_ORIGINS: 'https://public.example' } });
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const foreign = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: { cookie, origin: 'https://evil.example' },
+    });
+    expect(foreign.statusCode).toBe(403);
+    expect(foreign.json().error.message).toBe('Cross-origin request rejected');
+
+    const trusted = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: { cookie, origin: 'https://public.example' },
+    });
+    expect(trusted.statusCode).toBe(200);
+  });
+
   it('logs in with a demo user and returns the current user', async () => {
     const ctx = await makeApp();
     apps.push(ctx);

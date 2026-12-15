@@ -38,6 +38,17 @@ describe('loadConfig', () => {
     expect(config.appUrl).toBe('http://localhost:3000');
   });
 
+  it('normalizes trusted origins and rejects invalid ones', () => {
+    const config = loadConfig({
+      TRUSTED_ORIGINS: 'https://public.example, https://second.example/',
+    });
+    expect(config.trustedOrigins).toEqual([
+      'https://public.example',
+      'https://second.example',
+    ]);
+    expect(() => loadConfig({ TRUSTED_ORIGINS: 'not a url' })).toThrow();
+  });
+
   it('parses booleans explicitly', () => {
     expect(loadConfig({ DEMO_MODE: 'false', SESSION_SECRET: 'x'.repeat(16), FACTORY_SECRET_KEY: testKey }).demoMode).toBe(false);
     expect(loadConfig({ DEMO_MODE: 'true' }).demoMode).toBe(true);

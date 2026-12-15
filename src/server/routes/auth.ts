@@ -17,6 +17,8 @@ export function createAuthRoutes(deps: { db: Db; config: RuntimeConfig }) {
   const limiter = createRateLimiter({ limit: 5, windowMs: 60_000 });
 
   return async function authRoutes(app: FastifyInstance): Promise<void> {
+    app.get('/api/app/config', async () => ({ demoMode: deps.config.demoMode }));
+
     app.post('/api/app/login', async (request, reply) => {
       const body = LoginBody.parse(request.body);
       const key = `${request.ip}:${body.email.toLowerCase()}`;

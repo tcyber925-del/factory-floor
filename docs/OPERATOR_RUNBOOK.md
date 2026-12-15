@@ -127,6 +127,7 @@ deployment's environment, not in a committed file.
 | `DATABASE_URL` | SQLite file URL; defaults to `file:./data/factory.db`. Back up and restore this file. The commands below write it as `<configured-db-path>` |
 | `PORT` / `HOST` | Listener. Defaults: `3000` in production, `127.0.0.1`. Do not widen `HOST` as part of this runbook. |
 | `APP_URL` | Origin used in generated links and cookies. It must match the origin the operator serves. |
+| `TRUSTED_ORIGINS` | Optional comma-separated extra origins allowed to mutate a session, for a proxy or alternate host. A production live server with a loopback `APP_URL` logs a startup warning. |
 | `DEMO_MODE` | `true` by default, so an unset value runs demo mode. A real deployment must set it explicitly to `false`. |
 | `SESSION_SECRET` | Required when `DEMO_MODE=false`; at least 16 characters. |
 | `FACTORY_SECRET_KEY` | Required when `DEMO_MODE=false`; must decode to exactly 32 bytes, as 64 hex characters or base64. Used to encrypt stored agent secrets. |

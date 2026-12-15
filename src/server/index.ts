@@ -44,6 +44,19 @@ async function main() {
     schedulerLastTickAt: () => scheduler?.lastTickAt() ?? null,
   });
 
+  const appHost = new URL(config.appUrl).hostname;
+  if (
+    config.isProduction &&
+    !config.demoMode &&
+    ['localhost', '127.0.0.1', '::1', '[::1]'].includes(appHost) &&
+    config.trustedOrigins.length === 0
+  ) {
+    app.log.warn(
+      { appUrl: config.appUrl },
+      'APP_URL is loopback in a production live deployment; browser mutations from the public host will be rejected. Set APP_URL or TRUSTED_ORIGINS.',
+    );
+  }
+
   // §9.1: fail runs left INPROGRESS by a previous crash before claiming new work.
   recoverStaleRuns(db, app.domainEvents, { timeoutMs: config.runTimeoutMs });
   // Use the shared builder so the live settings cannot drift from the routes.

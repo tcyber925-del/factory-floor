@@ -172,6 +172,7 @@ table names the code that reads each one.
 | Variable | Default | Read by |
 |---|---|---|
 | `APP_URL` | `http://localhost:5173` dev, `http://localhost:3000` prod | Generated links and cookies |
+| `TRUSTED_ORIGINS` | empty | Extra comma-separated origins allowed to mutate a session |
 | `PORT` | `3001` dev, `3000` prod | API listener |
 | `HOST` | `127.0.0.1` | API listener |
 | `DATABASE_URL` | `file:./data/factory.db` | SQLite connection |

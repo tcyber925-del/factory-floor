@@ -29,6 +29,7 @@ const EnvSchema = z.object({
   PORT: optionalPort,
   HOST: optionalString,
   APP_URL: optionalUrl,
+  TRUSTED_ORIGINS: optionalString,
   DATABASE_URL: databaseUrl,
   SESSION_SECRET: optionalString,
   FACTORY_SECRET_KEY: optionalString,
@@ -71,6 +72,8 @@ export interface Config {
   port: number;
   host: string;
   appUrl: string;
+  /** Additional browser origins allowed to mutate a session (proxy/alternate host). */
+  trustedOrigins: string[];
   dbPath: string;
   dataDir: string;
   demoMode: boolean;
@@ -161,6 +164,11 @@ function resolveDataDir(dbPath: string): string {
   return dir === '.' ? resolve('./data') : resolve(dir);
 }
 
+function parseTrustedOrigins(value: string | undefined): string[] {
+  if (!value) return [];
+  return [...new Set(value.split(',').map((entry) => entry.trim()).filter(Boolean).map((entry) => new URL(entry).origin))];
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = EnvSchema.parse(env);
   const isProduction = parsed.NODE_ENV === 'production';
@@ -168,6 +176,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // The API is local-first: it binds to loopback unless HOST says otherwise.
   const host = parsed.HOST ?? '127.0.0.1';
   const appUrl = parsed.APP_URL ?? (isProduction ? 'http://localhost:3000' : 'http://localhost:5173');
+  const trustedOrigins = parseTrustedOrigins(parsed.TRUSTED_ORIGINS);
   const dbPath = parsed.DATABASE_URL.replace(/^file:/, '') || './data/factory.db';
   const dataDir = resolveDataDir(dbPath);
 
@@ -186,6 +195,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     host,
     appUrl,
+    trustedOrigins,
     dbPath,
     dataDir,
     demoMode: parsed.DEMO_MODE,

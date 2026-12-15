@@ -14,6 +14,24 @@ test('Ada can log in, see factories, and log out', async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/);
 });
 
+test('live mode shows an email and password form instead of demo accounts', async ({ page }) => {
+  await page.route('**/api/app/config', (route) =>
+    route.fulfill({ json: { demoMode: false } }),
+  );
+  await page.goto('/login');
+
+  await expect(page.getByLabel('Email')).toBeVisible();
+  await expect(page.getByLabel('Password')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByText('Local demo — data stays on this machine.')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Ada Lovelace/ })).toHaveCount(0);
+
+  await page.getByLabel('Email').fill('ada@acme.dev');
+  await page.getByLabel('Password').fill('factory');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(/\/$/);
+});
+
 test('Vic sees the viewer role', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('button', { name: /Vic Owen/ }).click();
