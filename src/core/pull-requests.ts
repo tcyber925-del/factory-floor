@@ -643,13 +643,24 @@ function reconcileVerifiedForge(
         (entry as { name?: unknown }).name !== 'forge' ||
         (entry as { status?: unknown }).status !== 'failure',
     );
+    const canReconcile = row.status === 'DRAFT' || row.status === 'OPEN';
     const nextStatus =
-      state.draft === true ? 'DRAFT' : state.draft === false ? 'OPEN' : row.status;
+      canReconcile && state.draft === true
+        ? 'DRAFT'
+        : canReconcile && state.draft === false
+          ? 'OPEN'
+          : row.status;
     const statusChanged = nextStatus !== row.status;
     if (checks.length === current.length && !statusChanged) return;
     changed = true;
+    const firstReviewAt =
+      statusChanged && nextStatus === 'OPEN' ? (row.firstReviewAt ?? new Date().toISOString()) : null;
     tx.update(pullRequests)
-      .set({ checks: JSON.stringify(checks), ...(statusChanged ? { status: nextStatus } : {}) })
+      .set({
+        checks: JSON.stringify(checks),
+        ...(statusChanged ? { status: nextStatus } : {}),
+        ...(firstReviewAt ? { firstReviewAt } : {}),
+      })
       .where(eq(pullRequests.id, pr.id))
       .run();
     writeAudit(tx, {
@@ -666,7 +677,7 @@ function reconcileVerifiedForge(
       },
     });
   });
-  if (!changed) return { pr, changed: false };
+  if (!changed) return { pr: getPr(db, pr.id) ?? pr, changed: false };
   return { pr: publishRefreshed(db, events, pr), changed: true };
 }
 
