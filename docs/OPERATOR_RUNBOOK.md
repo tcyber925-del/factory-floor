@@ -126,8 +126,9 @@ deployment's environment, not in a committed file.
 | `NODE_ENV` | `production` for a deployment. `npm start` sets it to `production` for the server process. Do not export it into the install/build shell; if it is already exported, use `npm ci --include=dev` |
 | `DATABASE_URL` | SQLite file URL; defaults to `file:./data/factory.db`. Back up and restore this file. The commands below write it as `<configured-db-path>` |
 | `PORT` / `HOST` | Listener. Defaults: `3000` in production, `127.0.0.1`. Do not widen `HOST` as part of this runbook. |
-| `APP_URL` | Origin used in generated links and cookies. It must match the origin the operator serves. |
-| `TRUSTED_ORIGINS` | Optional comma-separated http(s) origins (no paths) allowed to mutate a session, for a proxy or alternate host. A production server with demo mode off and a loopback `APP_URL` logs a startup warning on every boot; set `APP_URL` to the public HTTPS origin to clear it. `TRUSTED_ORIGINS` relaxes the origin check and can make the session cookie `Secure` for an HTTPS trusted origin. |
+| `APP_URL` | Origin used in generated links and cookies. It must match the origin the operator serves. A production server with a loopback `APP_URL` answers a browser mutation from another origin with a `500` naming `APP_URL` instead of a generic `403`, and logs a startup warning when demo mode is off. |
+| `TRUSTED_ORIGINS` | Optional comma-separated http(s) origins (no paths) allowed to mutate a session, for a proxy or alternate host. `TRUSTED_ORIGINS` relaxes the origin check and can make the session cookie `Secure` for an HTTPS trusted origin. |
+| `TRUST_PROXY` | `false` by default. When `true`, the API trusts `X-Forwarded-For` for the client address and `X-Forwarded-Proto`/`-Host`/`-Port` for the browser origin check. Enable it only behind a proxy that overwrites those headers; a directly reachable API would let a caller name its own origin. |
 | `DEMO_MODE` | `true` by default, so an unset value runs demo mode. A real deployment must set it explicitly to `false`. |
 | `SESSION_SECRET` | Required when `DEMO_MODE=false`; at least 16 characters. |
 | `FACTORY_SECRET_KEY` | Required when `DEMO_MODE=false`; must decode to exactly 32 bytes, as 64 hex characters or base64. Used to encrypt stored agent secrets. |

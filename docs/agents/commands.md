@@ -162,6 +162,12 @@ Defaults come from `src/shared/config.ts`:
 require `PORT`/`APP_URL` to be set, but in production the two must describe the same origin or
 generated links and cookies will point at the wrong host.
 
+A production deployment with a loopback `APP_URL` answers a browser mutation from any other origin
+with a `500` naming `APP_URL` rather than a generic `403`, and logs a startup warning when demo
+mode is off. Set `APP_URL` to the public origin; use `TRUSTED_ORIGINS` for an alternate public
+host, or `TRUST_PROXY=true` behind a proxy that reports the public host in
+`X-Forwarded-Proto`/`-Host`.
+
 `HOST` defaults to `127.0.0.1` (local-first). Set `HOST=0.0.0.0` to expose the API.
 
 ## Environment variables
@@ -171,7 +177,7 @@ table names the code that reads each one.
 
 | Variable | Default | Read by |
 |---|---|---|
-| `APP_URL` | `http://localhost:5173` dev, `http://localhost:3000` prod | Generated links and cookies |
+| `APP_URL` | `http://localhost:5173` dev, `http://localhost:3000` prod | Generated links and cookies; a production deployment with demo mode off warns at startup when it is loopback, and a rejected browser mutation reports the misconfiguration instead of a generic 403 |
 | `TRUSTED_ORIGINS` | empty | Extra comma-separated http(s) origins (no paths) allowed to mutate a session |
 | `PORT` | `3001` dev, `3000` prod | API listener |
 | `HOST` | `127.0.0.1` | API listener |
@@ -180,7 +186,7 @@ table names the code that reads each one.
 | `SESSION_SECRET` | demo-generated | Session cookies; required outside demo mode (>= 16 chars) |
 | `FACTORY_SECRET_KEY` | demo-generated | Secret encryption; required outside demo mode |
 | `DEMO_MODE` | `true` | Seeds the demo data and generates the two local secrets |
-| `TRUST_PROXY` | `false` | Whether `X-Forwarded-For` is trusted when resolving the client address |
+| `TRUST_PROXY` | `false` | `X-Forwarded-For` when resolving the client address, and `X-Forwarded-Proto`/`-Host`/`-Port` when matching a browser `Origin`; only behind a proxy that overwrites them |
 | `ALLOW_AGENT_COMMANDS` | `true` | `run_command` in the HTTP tool loop and the `claude-code`/`codex` harnesses; `false` makes `run_command` refuse and stops the CLI harnesses from running |
 | `HARNESS_DEMO_SPEED` | `1` | Demo harness step-delay multiplier |
 | `KEEP_WORKSPACES` | `false` | Keeps a run workspace after the run |

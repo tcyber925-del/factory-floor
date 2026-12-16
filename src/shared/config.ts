@@ -78,9 +78,11 @@ export interface Config {
   dataDir: string;
   demoMode: boolean;
   /**
-   * Whether the API trusts `X-Forwarded-For` when it resolves the client
-   * address. Off by default: a trusted proxy header is client-supplied
-   * otherwise, and the client address feeds the login rate limit.
+   * Whether the API trusts the proxy headers: `X-Forwarded-For` when it
+   * resolves the client address, and `X-Forwarded-Proto`/`-Host`/`-Port` when it
+   * matches a browser `Origin`. Off by default: those headers are
+   * client-supplied otherwise, and the client address feeds the login rate
+   * limit. Enable it only behind a proxy that overwrites the headers.
    */
   trustProxy: boolean;
   allowAgentCommands: boolean;
@@ -192,16 +194,35 @@ function parseTrustedOrigins(value: string | undefined): string[] {
 }
 
 /**
- * A production server with demo mode off and a loopback APP_URL needs
- * TRUSTED_ORIGINS to match the public host before browser mutations pass.
+ * A production server with demo mode off and a loopback APP_URL cannot match the
+ * public browser origin. TRUSTED_ORIGINS or TRUST_PROXY can unblock mutations,
+ * but the value is still wrong for generated links, so the warning stands.
  */
 export function loopbackAppUrlWarning(
   config: Pick<Config, 'isProduction' | 'demoMode' | 'appUrl'>,
 ): string | null {
-  if (!config.isProduction || config.demoMode) return null;
+  // A local `npm start` smoke run is demo mode on loopback by design; the
+  // warning is for a deployment that is supposed to be reachable.
+  if (config.demoMode) return null;
+  return loopbackAppUrlError(config);
+}
+
+/**
+ * A production server whose APP_URL is loopback cannot match the browser origin
+ * of a hosted deployment, in demo mode or not.
+ */
+export function loopbackAppUrlError(
+  config: Pick<Config, 'isProduction' | 'appUrl'>,
+): string | null {
+  if (!config.isProduction || loopbackAppUrlHost(config.appUrl) === null) return null;
+  return 'APP_URL is loopback in a production deployment; set APP_URL to the public origin. TRUSTED_ORIGINS and TRUST_PROXY do not clear this warning.';
+}
+
+/** The hostname when `appUrl` names a loopback address, else null. */
+export function loopbackAppUrlHost(appUrl: string): string | null {
   let hostname: string;
   try {
-    hostname = new URL(config.appUrl).hostname.replace(/\.$/, '').toLowerCase();
+    hostname = new URL(appUrl).hostname.replace(/\.$/, '').toLowerCase();
   } catch {
     return null;
   }
@@ -211,8 +232,7 @@ export function loopbackAppUrlWarning(
     hostname === '::1' ||
     hostname === '[::1]' ||
     /^127\.\d+\.\d+\.\d+$/.test(hostname);
-  if (!loopback) return null;
-  return 'APP_URL is loopback in a production deployment; set APP_URL to the public origin. TRUSTED_ORIGINS does not clear this warning.';
+  return loopback ? hostname : null;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

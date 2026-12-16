@@ -108,7 +108,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await app.register(cookie, { secret: deps.config.sessionSecret });
   registerErrorHandling(app);
-  registerSecurity(app, deps.config.appUrl, deps.config.trustedOrigins);
+  registerSecurity(app, deps.config);
   registerAuth(app, deps.db);
 
   await app.register(
