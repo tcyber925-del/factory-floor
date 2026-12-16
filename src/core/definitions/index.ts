@@ -8,7 +8,7 @@ export {
   MAX_DEFINITION_TOTAL_BYTES,
   type DefinitionLimitIssue,
 } from './limits';
-export { buildDefinitionFiles, isManagedPath, treeDigest } from './build';
+export { buildDefinitionFiles, isManagedPath, officialHarness, treeDigest } from './build';
 export {
   applyDefinition,
   applyDefinitionTx,

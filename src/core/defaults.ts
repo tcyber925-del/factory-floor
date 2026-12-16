@@ -46,6 +46,11 @@ export function harnessFilterValues(value: string): string[] {
   ];
 }
 
+export function normalizeModelOrHarness(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
 export function assertModelOrHarness(model: string | null | undefined, harness: string | null | undefined, routerNames: string[]): void {
   if (model && harness) throw new AppError('invalid_request', 'model and harness are mutually exclusive', 400);
   if (model && ![...BUILTIN_MODELS, ...routerNames].includes(model)) {

@@ -13,6 +13,7 @@ import type {
 import { AppError } from '../shared/errors';
 import { writeAudit } from './audit';
 import { createAttention } from './attention';
+import { normalizeModelOrHarness } from './defaults';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
 import { recordRunEvent } from './run-events';
@@ -216,7 +217,7 @@ export function toRunDto(row: typeof runs.$inferSelect): RunDto {
     status: row.status as RunStatus,
     source: row.source as RunSource,
     createdByUserId: row.createdByUserId,
-    harness: row.harness,
+    harness: normalizeModelOrHarness(row.harness) ?? 'demo',
     model: row.model,
     workerHost: row.workerHost,
     branch: row.branch,
@@ -355,7 +356,7 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
   const id = newId.run();
   const uid = uuid();
   const timestamp = new Date().toISOString();
-  const harness = input.harness ?? agent.harness ?? 'demo';
+  const harness = normalizeModelOrHarness(input.harness) ?? normalizeModelOrHarness(agent.harness) ?? 'demo';
   db.transaction((tx) => {
     tx.insert(runs)
       .values({

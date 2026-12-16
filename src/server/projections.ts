@@ -5,6 +5,7 @@ import type {
 import {
   agents, environments, integrations, mcpServers, repositories, routers, runners, skills,
 } from '../db/schema';
+import { normalizeModelOrHarness } from '../core/defaults';
 import { parseJson } from '../core/json';
 
 export function toRepositoryDto(row: typeof repositories.$inferSelect): RepositoryDto {
@@ -33,6 +34,8 @@ export function toAgentDto(
 ): AgentDto {
   return {
     ...row,
+    model: normalizeModelOrHarness(row.model),
+    harness: normalizeModelOrHarness(row.harness),
     agentType: row.agentType as AgentDto['agentType'],
     runnerName,
     environmentName,
