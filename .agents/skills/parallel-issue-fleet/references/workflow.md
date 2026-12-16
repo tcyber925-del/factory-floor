@@ -5,6 +5,9 @@ exists; this file is the order and the hand-off points. Run the commands below f
 directory (`.agents/skills/parallel-issue-fleet/`); `python3 scripts/fleet.py` is the canonical
 form.
 
+On Devin, follow `references/devin.md` with `scripts/devin_fleet.py` instead; the approval gate,
+review, and integration rules below still apply.
+
 ## 0. Preflight
 
 - `OPENHANDS_API_KEY` is set in the coordinator.
