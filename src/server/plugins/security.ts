@@ -31,12 +31,19 @@ export function registerSecurity(app: FastifyInstance, config: SecurityConfig): 
     const normalized = originOf(origin);
     if (normalized !== '' && isAllowed(normalized, allowed, config.trustProxy, request)) return;
     if (misconfigured) {
-      const received = normalized === '' ? 'an unparsable Origin header' : normalized;
+      if (normalized === '') {
+        throw new AppError(
+          'internal_error',
+          'APP_URL is loopback in a production deployment and the request carried an invalid Origin header, so no origin can match. Set APP_URL to the public origin.',
+          500,
+          { appUrl: config.appUrl },
+        );
+      }
       throw new AppError(
         'internal_error',
-        `APP_URL is loopback in a production deployment, so a browser origin other than ${originOf(config.appUrl)} is rejected. Set APP_URL to the public origin or add the browser origin to TRUSTED_ORIGINS. Received ${received}.`,
+        `APP_URL is loopback in a production deployment, so a browser origin other than ${originOf(config.appUrl)} is rejected. Set APP_URL to the public origin or add the browser origin to TRUSTED_ORIGINS. Received ${normalized}.`,
         500,
-        { appUrl: config.appUrl, origin: received },
+        { appUrl: config.appUrl, origin: normalized },
       );
     }
     throw new AppError('not_authorized', 'Cross-origin request rejected', 403);

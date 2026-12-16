@@ -21,6 +21,7 @@ function productionConfig(env: Record<string, string> = {}) {
   return loadConfig({
     NODE_ENV: 'production',
     DEMO_MODE: 'false',
+    DATABASE_URL: 'file::memory:',
     SESSION_SECRET: 'x'.repeat(16),
     FACTORY_SECRET_KEY: testKey,
     ...env,
@@ -55,6 +56,22 @@ describe('cross-origin guard', () => {
       appUrl: 'http://localhost:3000',
       origin: 'https://work-1.example',
     });
+  });
+
+  it('does not suggest TRUSTED_ORIGINS for an invalid Origin header', async () => {
+    const app = await build();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/mutate',
+      headers: { cookie: sessionCookie, origin: 'null' },
+    });
+
+    expect(response.statusCode).toBe(500);
+    const body = response.json();
+    expect(body.error.code).toBe('internal_error');
+    expect(body.error.message).toContain('invalid Origin header');
+    expect(body.error.message).not.toContain('TRUSTED_ORIGINS');
+    expect(body.error.details).toEqual({ appUrl: 'http://localhost:3000' });
   });
 
   it('accepts the configured loopback origin on the same misconfigured deployment', async () => {
