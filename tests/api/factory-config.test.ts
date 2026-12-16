@@ -1,7 +1,8 @@
 // tests/api/factory-config.test.ts
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agents, factories, repositories } from '../../src/db/schema';
+import { syncFactoryFiles } from '../../src/core/definitions';
+import { agents, factories, factoryFiles, repositories } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp } from './helpers';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -363,6 +364,262 @@ describe('factory configuration API', () => {
       payload: { agentType: 'CUSTOM' },
     });
     expect(demoted.statusCode).toBe(409);
+    await closeApp(ctx);
+  });
+
+  it('switches an agent between model and harness with one-sided PATCH payloads', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/agents',
+      headers: { cookie },
+      payload: { name: 'model-harness', agentType: 'CUSTOM', model: 'gpt-5' },
+    });
+    expect(created.statusCode).toBe(201);
+    const agentId = created.json().agent.id;
+
+    const blankModel = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { model: '   ' },
+    });
+    expect(blankModel.statusCode).toBe(200);
+    expect(blankModel.json().agent).toMatchObject({ model: null, harness: null });
+
+    const modelAgain = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { model: 'gpt-5' },
+    });
+    expect(modelAgain.statusCode).toBe(200);
+    expect(modelAgain.json().agent).toMatchObject({ model: 'gpt-5', harness: null });
+
+    // The web client sends only the selected side.
+    const toHarness = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { harness: 'openhands' },
+    });
+    expect(toHarness.statusCode).toBe(200);
+    expect(toHarness.json().agent).toMatchObject({ model: null, harness: 'openhands' });
+
+    const blankHarness = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { harness: '   ' },
+    });
+    expect(blankHarness.statusCode).toBe(200);
+    expect(blankHarness.json().agent).toMatchObject({ model: null, harness: null });
+
+    const harnessAgain = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { harness: 'openhands' },
+    });
+    expect(harnessAgain.statusCode).toBe(200);
+    expect(harnessAgain.json().agent).toMatchObject({ model: null, harness: 'openhands' });
+
+    const toModel = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { model: 'gpt-5' },
+    });
+    expect(toModel.statusCode).toBe(200);
+    expect(toModel.json().agent).toMatchObject({ model: 'gpt-5', harness: null });
+
+    const whitespace = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { model: '   ', harness: 'openhands' },
+    });
+    expect(whitespace.statusCode).toBe(200);
+    expect(whitespace.json().agent).toMatchObject({ model: null, harness: 'openhands' });
+
+    const both = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { model: 'gpt-5', harness: 'openhands' },
+    });
+    expect(both.statusCode).toBe(400);
+    expect(both.json().error.message).toMatch(/mutually exclusive/);
+
+    const inherited = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/agents',
+      headers: { cookie },
+      payload: { name: 'inherited-defaults', agentType: 'CUSTOM' },
+    });
+    expect(inherited.statusCode).toBe(201);
+    const inheritedId = inherited.json().agent.id;
+    const unrelated = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${inheritedId}`,
+      headers: { cookie },
+      payload: { displayName: 'Inherited defaults' },
+    });
+    expect(unrelated.statusCode).toBe(200);
+    expect(unrelated.json().agent).toMatchObject({ model: null, harness: null });
+
+    const emptyModelKeepsHarness = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { model: '' },
+    });
+    expect(emptyModelKeepsHarness.statusCode).toBe(200);
+    expect(emptyModelKeepsHarness.json().agent).toMatchObject({ model: null, harness: 'openhands' });
+
+    ctx.sqlite.prepare("update agents set model='', harness=null where id=?").run(agentId);
+    const legacyModel = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+    });
+    expect(legacyModel.statusCode).toBe(200);
+    expect(legacyModel.json().agent.model).toBeNull();
+    await closeApp(ctx);
+  });
+
+  it('normalizes whitespace and rejects both sides on create', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const blank = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/agents',
+      headers: { cookie },
+      payload: { name: 'blank-model', agentType: 'CUSTOM', model: '   ' },
+    });
+    expect(blank.statusCode).toBe(201);
+    expect(blank.json().agent).toMatchObject({ model: null, harness: null });
+
+    const both = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/agents',
+      headers: { cookie },
+      payload: { name: 'both-sides', agentType: 'CUSTOM', model: 'gpt-5', harness: 'openhands' },
+    });
+    expect(both.statusCode).toBe(400);
+    expect(both.json().error.message).toMatch(/mutually exclusive/);
+    await closeApp(ctx);
+  });
+
+  it('clears a stale definition harness setting when switching to a model', async () => {
+    const ctx = await makeApp();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/agents',
+      headers: { cookie },
+      payload: {
+        name: 'definition-harness',
+        agentType: 'CUSTOM',
+        harness: 'demo',
+        settings: { harness: { type: 'oz' } },
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const agentId = created.json().agent.id;
+
+    const switched = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { model: 'gpt-5' },
+    });
+    expect(switched.statusCode).toBe(200);
+    expect(switched.json().agent).toMatchObject({ model: 'gpt-5', harness: null });
+
+    const file = ctx.db
+      .select()
+      .from(factoryFiles)
+      .where(eq(factoryFiles.path, 'agents/definition-harness/agent.md'))
+      .all()
+      .find((row) => row.factoryId === 'fac_demo_payments');
+    expect(file?.content).toContain('model: gpt-5');
+    expect(file?.content).not.toContain('harness:');
+
+    const toHarness = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${agentId}`,
+      headers: { cookie },
+      payload: { harness: 'anthropic' },
+    });
+    expect(toHarness.statusCode).toBe(200);
+    const harnessFile = ctx.db
+      .select()
+      .from(factoryFiles)
+      .where(eq(factoryFiles.path, 'agents/definition-harness/agent.md'))
+      .all()
+      .find((row) => row.factoryId === 'fac_demo_payments');
+    expect(harnessFile?.content).toContain('type: claude');
+    expect(harnessFile?.content).not.toContain('model:');
+
+    const staleModel = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/factories/demo-payments/agents',
+      headers: { cookie },
+      payload: {
+        name: 'stale-model-setting',
+        agentType: 'CUSTOM',
+        model: 'gpt-5',
+        settings: { harness: { type: 'oz' } },
+      },
+    });
+    expect(staleModel.statusCode).toBe(201);
+    const staleFile = ctx.db
+      .select()
+      .from(factoryFiles)
+      .where(eq(factoryFiles.path, 'agents/stale-model-setting/agent.md'))
+      .all()
+      .find((row) => row.factoryId === 'fac_demo_payments');
+    expect(staleFile?.content).not.toContain('harness:');
+
+    const unrelated = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/app/factories/demo-payments/agents/${staleModel.json().agent.id}`,
+      headers: { cookie },
+      payload: { displayName: 'Stale model setting' },
+    });
+    expect(unrelated.statusCode).toBe(200);
+    const staleFileAfter = ctx.db
+      .select()
+      .from(factoryFiles)
+      .where(eq(factoryFiles.path, 'agents/stale-model-setting/agent.md'))
+      .all()
+      .find((row) => row.factoryId === 'fac_demo_payments');
+    expect(staleFileAfter?.content).not.toContain('harness:');
+
+    ctx.sqlite.prepare("update agents set model=null, harness=' openhands ', settings='{}' where id=?").run(agentId);
+    ctx.db.transaction((tx) => syncFactoryFiles(tx, 'fac_demo_payments'));
+    const legacyHarnessFile = ctx.db
+      .select()
+      .from(factoryFiles)
+      .where(eq(factoryFiles.path, 'agents/definition-harness/agent.md'))
+      .all()
+      .find((row) => row.factoryId === 'fac_demo_payments');
+    expect(legacyHarnessFile?.content).toContain('type: oz');
+
+    ctx.sqlite
+      .prepare("update agents set model='gpt-5', harness=null, settings='{\"harness\":{\"type\":\"oz\"}}' where id=?")
+      .run(staleModel.json().agent.id);
+    ctx.db.transaction((tx) => syncFactoryFiles(tx, 'fac_demo_payments'));
+    const legacyModelFile = ctx.db
+      .select()
+      .from(factoryFiles)
+      .where(eq(factoryFiles.path, 'agents/stale-model-setting/agent.md'))
+      .all()
+      .find((row) => row.factoryId === 'fac_demo_payments');
+    expect(legacyModelFile?.content).toContain('model: gpt-5');
+    expect(legacyModelFile?.content).not.toContain('harness:');
     await closeApp(ctx);
   });
 

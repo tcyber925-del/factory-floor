@@ -3,8 +3,14 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createSession, validateSession } from '../../core/auth';
 import { writeAudit } from '../../core/audit';
-import { assertModelOrHarness, createDefaultAgents, DEFAULT_AGENT_TYPES } from '../../core/defaults';
-import { syncFactoryFiles } from '../../core/definitions';
+import {
+  assertModelOrHarness,
+  createDefaultAgents,
+  DEFAULT_AGENT_TYPES,
+  normalizeModelOrHarness,
+} from '../../core/defaults';
+import { officialHarness, syncFactoryFiles } from '../../core/definitions';
+import { isRecord } from '../../core/normalizers/shared';
 import { newId, uuid } from '../../core/ids';
 import { atLeast, parseRole } from '../../core/rbac';
 import type { Db } from '../../db/client';
@@ -72,8 +78,8 @@ const AgentBody = z.object({
   agentType: z.enum(AGENT_TYPES).default('CUSTOM'),
   description: z.string().max(2000).optional(),
   instructions: z.string().max(20000).optional(),
-  model: z.string().optional(),
-  harness: z.string().optional(),
+  model: z.string().nullable().optional(),
+  harness: z.string().nullable().optional(),
   runnerId: z.string().optional(),
   environmentId: z.string().optional(),
   enabled: z.boolean().default(true),
@@ -177,6 +183,16 @@ function pickKeys(source: Record<string, unknown>, keys: readonly string[]): Rec
   const out: Record<string, unknown> = {};
   for (const key of keys) if (key in source) out[key] = source[key];
   return out;
+}
+
+function syncHarnessSetting(settings: Record<string, unknown>, model: string | null, harness: string | null): void {
+  if (model || !harness) {
+    delete settings.harness;
+    return;
+  }
+  const type = officialHarness(harness);
+  const current = isRecord(settings.harness) ? settings.harness : null;
+  if (!current || current.type !== type) settings.harness = { type };
 }
 
 export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig }) {
@@ -594,7 +610,11 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
         const user = requireUser(request);
         const ctx = await scoped(request, request.params.uid, 'EDITOR');
         const body = AgentBody.parse(request.body);
-        assertModelOrHarness(body.model, body.harness, routerNames(ctx.id));
+        const model = normalizeModelOrHarness(body.model);
+        const harness = normalizeModelOrHarness(body.harness);
+        assertModelOrHarness(model, harness, routerNames(ctx.id));
+        const settings = pickKeys(body.settings ?? {}, AGENT_SETTING_KEYS);
+        syncHarnessSetting(settings, model, harness);
         assertBelongsToFactory(ctx.id, body.runnerId, body.environmentId);
         assertForemanRule(ctx.id, body.agentType);
         assertUnique(
@@ -615,13 +635,13 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
               agentType: body.agentType,
               description: body.description ?? '',
               instructions: body.instructions ?? '',
-              model: body.model ?? null,
-              harness: body.harness ?? null,
+              model,
+              harness,
               runnerId: body.runnerId ?? null,
               environmentId: body.environmentId ?? null,
               enabled: body.enabled,
               isDefault: body.isDefault,
-              settings: JSON.stringify(pickKeys(body.settings ?? {}, AGENT_SETTING_KEYS)),
+              settings: JSON.stringify(settings),
               metadata: '{}',
               createdAt: now,
               updatedAt: now,
@@ -671,14 +691,22 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
           .get();
         if (!current) throw new AppError('resource_not_found', 'Agent not found', 404);
 
-        const model = body.model ?? current.model ?? undefined;
-        const harness = body.harness ?? current.harness ?? undefined;
+        let model = body.model === undefined ? normalizeModelOrHarness(current.model) : normalizeModelOrHarness(body.model);
+        let harness = body.harness === undefined ? normalizeModelOrHarness(current.harness) : normalizeModelOrHarness(body.harness);
+        // A non-empty single side clears the other, so the web client can switch modes without sending both keys.
+        if (body.model !== undefined && body.harness === undefined && model) harness = null;
+        if (body.harness !== undefined && body.model === undefined && harness) model = null;
         assertModelOrHarness(model, harness, routerNames(ctx.id));
         assertBelongsToFactory(ctx.id, body.runnerId, body.environmentId);
         if (body.agentType) assertForemanRule(ctx.id, body.agentType, current.id);
         if (current.agentType === 'FOREMAN' && body.agentType && body.agentType !== 'FOREMAN') {
           throw new AppError('conflict', 'A factory must keep its Foreman; assign another agent first', 409);
         }
+
+        const settings = body.settings
+          ? pickKeys(body.settings, AGENT_SETTING_KEYS)
+          : (JSON.parse(current.settings) as Record<string, unknown>);
+        syncHarnessSetting(settings, model, harness);
 
         const now = new Date().toISOString();
         const row = db.transaction((tx) => {
@@ -688,15 +716,13 @@ export function createFactoryConfigRoutes(deps: { db: Db; config: RuntimeConfig 
               agentType: body.agentType ?? current.agentType,
               description: body.description ?? current.description,
               instructions: body.instructions ?? current.instructions,
-              model: body.model === undefined ? current.model : body.model,
-              harness: body.harness === undefined ? current.harness : body.harness,
+              model,
+              harness,
               runnerId: body.runnerId === undefined ? current.runnerId : body.runnerId,
               environmentId: body.environmentId === undefined ? current.environmentId : body.environmentId,
               enabled: body.enabled ?? current.enabled,
               isDefault: body.isDefault ?? current.isDefault,
-              settings: body.settings
-                ? JSON.stringify(pickKeys(body.settings, AGENT_SETTING_KEYS))
-                : current.settings,
+              settings: JSON.stringify(settings),
               updatedAt: now,
             })
             .where(eq(agents.id, current.id))

@@ -12,6 +12,7 @@ import type {
 } from '../../shared/types';
 import { AppError } from '../../shared/errors';
 import { deriveKey } from '../crypto';
+import { normalizeModelOrHarness } from '../defaults';
 import { parseJson } from '../json';
 import { createArtifact } from '../artifacts';
 import { createWorktree, diffAgainstBase, removeWorktree } from '../git';
@@ -70,6 +71,8 @@ export function buildWorkerDeps(input: {
 function toAgentDto(row: typeof agents.$inferSelect): AgentDto {
   return {
     ...row,
+    model: normalizeModelOrHarness(row.model),
+    harness: normalizeModelOrHarness(row.harness),
     agentType: row.agentType as AgentDto['agentType'],
     runnerName: null,
     environmentName: null,
@@ -319,7 +322,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     emit,
   } = input;
 
-  const harness = getHarness(run.harness ?? agent.harness, {
+  const harness = getHarness(normalizeModelOrHarness(run.harness) ?? normalizeModelOrHarness(agent.harness) ?? 'demo', {
     liveMode,
     config: deps.config,
   });

@@ -1,6 +1,7 @@
 import type { Db } from '../../db/client';
 import { agents } from '../../db/schema';
 import type { AgentDto, AgentType, Checkpoint, RunStage, WorkItemStage } from '../../shared/types';
+import { normalizeModelOrHarness } from '../defaults';
 import { parseJson } from '../json';
 
 const STAGE_FOR_RUN: Record<RunStage, WorkItemStage> = {
@@ -19,6 +20,8 @@ export interface Dispatch {
 function toAgentDto(row: typeof agents.$inferSelect): AgentDto {
   return {
     ...row,
+    model: normalizeModelOrHarness(row.model),
+    harness: normalizeModelOrHarness(row.harness),
     agentType: row.agentType as AgentType,
     runnerName: null,
     environmentName: null,

@@ -7,6 +7,7 @@ import {
   agentMcpServers, agents, factories, integrations, mcpServers,
   repositories, routers, runners, secrets, skills, agentSecrets,
 } from '../../db/schema';
+import { normalizeModelOrHarness } from '../defaults';
 import type { DefinitionFile } from './types';
 
 export type DbLike = Pick<Db, 'select'>;
@@ -38,7 +39,7 @@ function yaml(data: unknown): string {
   return `${stringifyYaml(data, { lineWidth: 0 }).trimEnd()}\n`;
 }
 
-function officialHarness(harness: string | null): string | null {
+export function officialHarness(harness: string | null): string | null {
   if (!harness) return null;
   const map: Record<string, string> = {
     demo: 'oz',
@@ -149,6 +150,8 @@ export function buildDefinitionFiles(
   for (const agent of agentRows) {
     const runnerName = runnerRows.find((runner) => runner.id === agent.runnerId)?.name;
     const settings = JSON.parse(agent.settings) as Record<string, unknown>;
+    const agentModel = normalizeModelOrHarness(agent.model);
+    const agentHarness = normalizeModelOrHarness(agent.harness);
     const attachedMcp = attachments
       .filter((row) => row.agentId === agent.id)
       .map((row) => mcpRows.find((server) => server.id === row.mcpServerId)?.name)
@@ -164,8 +167,10 @@ export function buildDefinitionFiles(
         {
           description: agent.description || undefined,
           agentType: agent.agentType,
-          model: agent.model ?? undefined,
-          harness: settings.harness ?? (agent.harness ? { type: officialHarness(agent.harness) } : undefined),
+          model: agentModel ?? undefined,
+          harness: agentModel
+            ? undefined
+            : (settings.harness ?? (agentHarness ? { type: officialHarness(agentHarness) } : undefined)),
           runner: runnerName ?? undefined,
           environmentId: settings.environmentId ?? undefined,
           secrets: attachedSecrets.length ? attachedSecrets : undefined,
