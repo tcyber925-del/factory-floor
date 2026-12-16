@@ -8,6 +8,9 @@ export type SecurityConfig = Pick<
 >;
 
 const DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443' };
+const HOSTNAME = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?$/;
+const IPV6_HOST = /^\[[0-9A-Fa-f:.]+\](?::\d{1,5})?$/;
+const PORT = /^\d{1,5}$/;
 
 export function registerSecurity(app: FastifyInstance, config: SecurityConfig): void {
   const allowed = new Set(
@@ -18,7 +21,7 @@ export function registerSecurity(app: FastifyInstance, config: SecurityConfig): 
   // A production deployment that kept the loopback default cannot pass the
   // origin check from a browser, so a rejected mutation reports the
   // misconfiguration instead of a bare 403.
-  const misconfiguration = loopbackAppUrlError(config);
+  const misconfigured = loopbackAppUrlError(config) !== null;
 
   app.addHook('onRequest', async (request) => {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return;
@@ -27,12 +30,13 @@ export function registerSecurity(app: FastifyInstance, config: SecurityConfig): 
     if (!origin) return;
     const normalized = originOf(origin);
     if (normalized !== '' && isAllowed(normalized, allowed, config.trustProxy, request)) return;
-    if (misconfiguration) {
+    if (misconfigured) {
+      const received = normalized === '' ? 'an unparsable Origin header' : normalized;
       throw new AppError(
         'internal_error',
-        `${misconfiguration} The browser sent Origin ${origin}.`,
+        `APP_URL is loopback in a production deployment, so a browser origin other than ${originOf(config.appUrl)} is rejected. Set APP_URL to the public origin or add the browser origin to TRUSTED_ORIGINS. Received ${received}.`,
         500,
-        { appUrl: config.appUrl, origin },
+        { appUrl: config.appUrl, origin: received },
       );
     }
     throw new AppError('not_authorized', 'Cross-origin request rejected', 403);
@@ -59,25 +63,40 @@ function isAllowed(
 /**
  * The public origin a reverse proxy reports. Only read when `TRUST_PROXY` is on:
  * the headers are client-supplied otherwise, so honouring them would let any
- * caller name its own origin.
+ * caller name its own origin. A proxy that overwrites these headers sends one
+ * value, so a list means the value crossed an untrusted hop and is refused.
  */
 function forwardedOrigin(headers: FastifyRequest['headers']): string | null {
-  const proto = firstHeader(headers['x-forwarded-proto']).toLowerCase();
-  const host = firstHeader(headers['x-forwarded-host']);
-  if ((proto !== 'http' && proto !== 'https') || host === '' || /[\s/@\\]/.test(host)) {
+  const rawProto = singleHeader(headers['x-forwarded-proto']);
+  const host = singleHeader(headers['x-forwarded-host']);
+  const port = singleHeader(headers['x-forwarded-port']);
+  if (rawProto === null || host === null || port === null) return null;
+  const proto = rawProto?.toLowerCase();
+  if ((proto !== 'http' && proto !== 'https') || host === undefined) return null;
+  if (!HOSTNAME.test(host) && !IPV6_HOST.test(host)) return null;
+  if (port !== undefined && (!PORT.test(port) || Number(port) < 1 || Number(port) > 65535)) {
     return null;
   }
-  const port = firstHeader(headers['x-forwarded-port']);
   const authority =
-    port !== '' && port !== DEFAULT_PORTS[proto] && !hostHasPort(host) ? `${host}:${port}` : host;
+    port !== undefined && port !== DEFAULT_PORTS[proto] && !hostHasPort(host)
+      ? `${host}:${port}`
+      : host;
   const origin = originOf(`${proto}://${authority}`);
   return origin === '' ? null : origin;
 }
 
-/** Proxies append, so the first entry is the client-facing value. */
-function firstHeader(value: string | string[] | undefined): string {
-  const raw = Array.isArray(value) ? value[0] : value;
-  return (raw ?? '').split(',')[0]?.trim() ?? '';
+/**
+ * `undefined` when the header is absent, `null` when it carries more than one
+ * value: the two cases mean different things to the caller.
+ */
+function singleHeader(value: string | string[] | undefined): string | null | undefined {
+  const raw = Array.isArray(value) ? value.join(',') : value;
+  if (raw === undefined) return undefined;
+  const parts = raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  return parts.length === 1 ? parts[0] : null;
 }
 
 function hostHasPort(host: string): boolean {

@@ -186,7 +186,7 @@ table names the code that reads each one.
 | `SESSION_SECRET` | demo-generated | Session cookies; required outside demo mode (>= 16 chars) |
 | `FACTORY_SECRET_KEY` | demo-generated | Secret encryption; required outside demo mode |
 | `DEMO_MODE` | `true` | Seeds the demo data and generates the two local secrets |
-| `TRUST_PROXY` | `false` | `X-Forwarded-For` when resolving the client address, and `X-Forwarded-Proto`/`-Host`/`-Port` when matching a browser `Origin`; only behind a proxy that overwrites them |
+| `TRUST_PROXY` | `false` | `X-Forwarded-For` when resolving the client address, and `X-Forwarded-Proto`/`-Host`/`-Port` when matching a browser `Origin`; only behind a proxy that overwrites them, since a multi-valued header is refused |
 | `ALLOW_AGENT_COMMANDS` | `true` | `run_command` in the HTTP tool loop and the `claude-code`/`codex` harnesses; `false` makes `run_command` refuse and stops the CLI harnesses from running |
 | `HARNESS_DEMO_SPEED` | `1` | Demo harness step-delay multiplier |
 | `KEEP_WORKSPACES` | `false` | Keeps a run workspace after the run |

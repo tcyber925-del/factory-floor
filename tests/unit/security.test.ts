@@ -105,6 +105,53 @@ describe('cross-origin guard', () => {
     expect(response.statusCode).toBe(200);
   });
 
+  it('rejects a forwarded port that would forge another origin', async () => {
+    const app = await build({ APP_URL: 'https://public.example', TRUST_PROXY: 'true' });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/mutate',
+      headers: {
+        cookie: sessionCookie,
+        origin: 'https://evil.example',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'work-1.example',
+        'x-forwarded-port': '80@evil.example',
+      },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('refuses multi-valued forwarded headers', async () => {
+    const app = await build({ APP_URL: 'https://public.example', TRUST_PROXY: 'true' });
+    const cases = [
+      {
+        origin: 'https://evil.example',
+        headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'evil.example, work-1.example' },
+      },
+      {
+        origin: 'https://work-1.example',
+        headers: { 'x-forwarded-proto': 'https, http', 'x-forwarded-host': 'work-1.example' },
+      },
+      {
+        origin: 'https://work-1.example',
+        headers: {
+          'x-forwarded-proto': 'https',
+          'x-forwarded-host': 'work-1.example',
+          'x-forwarded-port': '443, 8443',
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mutate',
+        headers: { cookie: sessionCookie, origin: testCase.origin, ...testCase.headers },
+      });
+      expect(response.statusCode, JSON.stringify(testCase)).toBe(403);
+    }
+  });
+
   it('ignores forwarded headers that do not describe the browser origin', async () => {
     const app = await build({ APP_URL: 'https://public.example', TRUST_PROXY: 'true' });
     const cases = [
