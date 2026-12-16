@@ -1,0 +1,27 @@
+Target repository: tcyber925-del/pm-pilot-todo
+Target main: bd7047861e528dc65931ee7634012aaa7560a543 (unchanged)
+PR head: d7c06df063cd629c3b2da3e104925909dcfa6e08
+PR diff: 2 files, +25/-0
+
+Baseline on bd70478:
+  $ python3 -m venv /tmp/f1a-target-venv
+  $ /tmp/f1a-target-venv/bin/pip install -q -e . pytest
+  $ /tmp/f1a-target-venv/bin/python -m pytest -q
+  56 passed in 0.30s
+
+PR head in a fresh clone:
+  $ gh repo clone tcyber925-del/pm-pilot-todo /tmp/f1a-pr27
+  $ git fetch origin pull/27/head:pr27
+  $ git checkout pr27
+  $ python3 -m venv /tmp/f1a-pr27-venv
+  $ /tmp/f1a-pr27-venv/bin/pip install -q -e . pytest
+  $ /tmp/f1a-pr27-venv/bin/python -m pytest -q
+  57 passed in 0.32s
+  $ /tmp/f1a-pr27-venv/bin/pm-pilot-todo --version
+  pm-pilot-todo 0.1.0
+  $ echo $?
+  0
+
+Diff hash comparison:
+  independent git diff SHA-256: 866c3b7f6ffbd24353865acc67a1abcfb2c332d645d64443187468e2687c6d63
+  IMPLEMENT DIFF artifact SHA-256: 866c3b7f6ffbd24353865acc67a1abcfb2c332d645d64443187468e2687c6d63

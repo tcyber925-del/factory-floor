@@ -1,0 +1,61 @@
+diff --git a/src/pm_pilot_todo/cli.py b/src/pm_pilot_todo/cli.py
+index cf1ff3d..8b72ecc 100644
+--- a/src/pm_pilot_todo/cli.py
++++ b/src/pm_pilot_todo/cli.py
+@@ -29,6 +29,7 @@ import json
+ import sys
+ from pathlib import Path
+ 
++from . import __version__
+ from .store import add_task as store_add, clear_tasks as store_clear
+ from .store import done_task as store_done, list_tasks as store_list
+ from .store import rm_task as store_rm
+@@ -50,6 +51,12 @@ def _build_parser() -> argparse.ArgumentParser:
+         prog="pm-pilot-todo",
+         description="Manage project pilot todos.",
+     )
++    parser.add_argument(
++        "--version",
++        action="version",
++        version=f"%(prog)s {__version__}",
++        help="Show the package name and version, then exit",
++    )
+     subparsers = parser.add_subparsers(dest="command", required=True)
+ 
+     # add
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 13e1cb6..bb8dd1a 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -36,6 +36,7 @@ from pathlib import Path
+ 
+ import pytest
+ 
++from pm_pilot_todo import __version__
+ from pm_pilot_todo.cli import run
+ 
+ 
+@@ -482,6 +483,23 @@ def test_clear_help_lists_flags(capsys: pytest.CaptureFixture) -> None:
+     assert "--json" in captured.out
+ 
+ 
++# ---------------------------------------------------------------------------
++# Tests — version flag
++# ---------------------------------------------------------------------------
++
++
++def test_version_flag_prints_name_and_version(
++    tmp_store: Path, capsys: pytest.CaptureFixture
++) -> None:
++    """--version prints the package name and version, then exits 0."""
++    exit_code = run(["--version"], store_path=tmp_store)
++    assert exit_code == 0
++    captured = capsys.readouterr()
++    assert captured.out == f"pm-pilot-todo {__version__}\n"
++    assert captured.err == ""
++    assert not tmp_store.exists()
++
++
+ # ---------------------------------------------------------------------------
+ # Tests — error paths
+ # ---------------------------------------------------------------------------
