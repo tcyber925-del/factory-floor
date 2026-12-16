@@ -301,6 +301,32 @@ describe('orchestrator worker', () => {
     expect(row.status).toBe('FAILED');
   });
 
+  it('fails with an actionable error when the repository cache is missing', async () => {
+    rmSync(f.repoDir, { recursive: true, force: true });
+    const item = makeItem();
+    f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const run = await runOnce(f.deps);
+    expect(run!.status).toBe('FAILED');
+    expect(run!.error).toContain(`repository not cloned at ${f.repoDir}`);
+    expect(run!.error).toContain('git clone');
+    expect(run!.error).not.toContain('ENOENT');
+    const error = f.db
+      .select()
+      .from(runEvents)
+      .all()
+      .find((row) => row.runId === run!.id && row.type === 'error');
+    expect(error?.title).toBe('Repository not cloned');
+    expect(error?.detail).toContain(f.repoDir);
+  });
+
   it('an unavailable live harness fails with an error event instead of throwing out of the worker', async () => {
     const item = makeItem();
     f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
