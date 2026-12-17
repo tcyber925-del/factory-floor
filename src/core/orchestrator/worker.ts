@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import { agents, factories, repositories, runs, skills, workItems } from '../../db/schema';
@@ -332,6 +334,15 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     return finishRun(deps.db, deps.events, runId, {
       status: 'FAILED',
       error: availability.reason ?? 'harness unavailable',
+    });
+  }
+
+  if (repoDir && usesWs && !existsSync(join(repoDir, '.git'))) {
+    const detail = `repository not cloned at ${repoDir}; clone it before running, for example: git clone <repository-url> ${repoDir}`;
+    await emit({ type: 'error', title: 'Repository not cloned', detail });
+    return finishRun(deps.db, deps.events, runId, {
+      status: 'FAILED',
+      error: detail,
     });
   }
 
