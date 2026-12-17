@@ -7,7 +7,7 @@ export interface FileHit {
   score: number;
 }
 
-const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.md', '.json', '.sql', '.css'];
+const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.py', '.md', '.json', '.sql', '.css'];
 const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', 'test-results']);
 
 /** Lists repository files relative to `root`, skipping build and vendor dirs. */

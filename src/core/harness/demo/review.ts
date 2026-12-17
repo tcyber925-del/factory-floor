@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { diffAgainstBase } from '../../git';
-import { readFactoryConfig } from '../factory-config';
+import { parseFactoryConfig, type FactoryConfig } from '../factory-config';
 import type { Finding, HarnessContext, HarnessResult } from '../types';
 import { runCommand } from './fixtures';
 
@@ -14,6 +15,23 @@ function isTestFile(path: string): boolean {
   return (
     TEST_PATTERN.test(path) || TEST_FILE_PATTERN.test(path) || PYTHON_TEST_FILE_PATTERN.test(path)
   );
+}
+
+/**
+ * The review config comes from the base ref, never the branch under review:
+ * otherwise the change could add or edit `testCommand` to weaken verification.
+ */
+function readBaseFactoryConfig(root: string, base: string): FactoryConfig {
+  try {
+    const raw = execFileSync('git', ['show', `${base}:factory.config.json`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return parseFactoryConfig(raw);
+  } catch {
+    return {};
+  }
 }
 
 interface AddedLine {
@@ -100,7 +118,7 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
     }
   }
 
-  const config = readFactoryConfig(ctx.workspace);
+  const config = readBaseFactoryConfig(ctx.workspace, base);
   const testCommand = config.testCommand?.trim() ?? '';
   let testOutput: string;
   let verification: string;
