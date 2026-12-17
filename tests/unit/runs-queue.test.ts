@@ -15,7 +15,7 @@ import { createSpecReview } from '../../src/core/orchestrator/gates';
 import { createWorkItem } from '../../src/core/work-items';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
-import { attentionItems, auditLog, runEvents, runs as runsTable, workItems } from '../../src/db/schema';
+import { agents, attentionItems, auditLog, runEvents, runs as runsTable, workItems } from '../../src/db/schema';
 import { AppError } from '../../src/shared/errors';
 import { EventBus } from '../../src/server/events';
 import { eq } from 'drizzle-orm';
@@ -530,6 +530,30 @@ describe('run retry', () => {
     const retry = retryRun(db, events, { run: failed, actorUserId: 'usr_1' });
 
     expect(retry.branch).toBe('factory/keep-this-branch');
+    sqlite.close();
+  });
+
+  it('refuses a retry whose agent is disabled', () => {
+    const { sqlite, db, events } = fixture();
+    const { failed } = failedRun(db, events);
+    db.update(agents).set({ enabled: false }).where(eq(agents.id, 'agt_impl_1')).run();
+
+    expect(retryBlockReason(db, failed)).toMatch(/Agent is disabled; enable it before retrying/);
+    expect(() => retryRun(db, events, { run: failed, actorUserId: 'usr_1' })).toThrowError(
+      /Agent is disabled/,
+    );
+    sqlite.close();
+  });
+
+  it('refuses a retry whose agent no longer exists', () => {
+    const { sqlite, db, events } = fixture();
+    const { failed } = failedRun(db, events);
+    const orphaned = { ...failed, agentId: 'agt_missing' };
+
+    expect(retryBlockReason(db, orphaned)).toMatch(/Agent not found/);
+    expect(() => retryRun(db, events, { run: orphaned, actorUserId: 'usr_1' })).toThrowError(
+      /Agent not found/,
+    );
     sqlite.close();
   });
 

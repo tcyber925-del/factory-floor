@@ -432,6 +432,11 @@ export function retryBlockReason(db: Db, run: RunDto): string | null {
   if (run.source === 'VERIFY') {
     return 'A VERIFY run is a review sub-run, so it cannot be retried';
   }
+  // The dispatcher only routes through enabled agents, so a retry must not
+  // hand new work to an agent that a definition update retired.
+  const agent = db.select().from(agents).where(eq(agents.id, run.agentId)).get();
+  if (!agent) return 'Agent not found; the retry has no agent to run it';
+  if (!agent.enabled) return 'Agent is disabled; enable it before retrying';
   const item = db.select().from(workItems).where(eq(workItems.id, run.workItemId)).get();
   if (!item) throw new AppError('resource_not_found', 'Work item not found', 404);
   if (item.status === 'COMPLETE' || item.status === 'CANCELLED') {
