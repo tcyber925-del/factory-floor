@@ -1514,6 +1514,59 @@ describe('openhands harness', () => {
     expect(testOutput?.content).toContain('tests-ok');
   });
 
+  it('matches a configured command that includes a working-directory change', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'cd packages/api && npm test', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'cd packages/api && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ cd packages/api && npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('matches a configured command that includes an environment prefix', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [{ command: 'CI=1 npm test', exit_code: 0, stdout: 'tests-ok' }]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'CI=1 npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ CI=1 npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('does not split a chained setup command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm run lint && npm test', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+  });
+
   it('matches a configured test command inside a subshell', async () => {
     stubFetch(
       successfulRunReplies('[]', [

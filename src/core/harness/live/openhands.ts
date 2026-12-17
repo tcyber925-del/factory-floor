@@ -284,15 +284,38 @@ function stripCommandPrefixes(command: string): string {
 }
 
 /**
- * Matches the configured command after stripping balanced outer parentheses,
- * `cd ... &&`, and environment/timeout prefixes. Extra arguments are allowed.
+ * Normalizes both the configured and observed command through the same
+ * pipeline: outer parentheses, leading `cd ... &&`, then env/timeout prefixes.
+ * Chained setup is a known gap: configuring `npm test` does not match
+ * `npm run lint && npm test`.
  */
+function commandForms(command: string): string[] {
+  const forms = new Set<string>();
+  const add = (value: string): void => {
+    const form = normalizeCommand(value);
+    if (form !== '') forms.add(form);
+  };
+  let current = normalizeCommand(command);
+  add(current);
+  for (let pass = 0; pass < 3; pass += 1) {
+    const withoutParens = stripOuterParentheses(current);
+    add(withoutParens);
+    const withoutCd = stripWorkingDirectory(withoutParens);
+    add(withoutCd);
+    const withoutPrefixes = stripCommandPrefixes(withoutCd);
+    add(withoutPrefixes);
+    if (withoutPrefixes === current) break;
+    current = withoutPrefixes;
+  }
+  return [...forms];
+}
+
 function matchConfiguredTestCommand(command: string, configured: string): boolean {
-  const target = normalizeCommand(configured);
-  if (target === '') return false;
-  const withoutCd = stripWorkingDirectory(stripOuterParentheses(command));
-  const candidate = stripCommandPrefixes(stripOuterParentheses(withoutCd));
-  return candidate === target || candidate.startsWith(`${target} `);
+  const targets = commandForms(configured);
+  if (targets.length === 0) return false;
+  return commandForms(command).some((candidate) =>
+    targets.some((target) => candidate === target || candidate.startsWith(`${target} `)),
+  );
 }
 
 function referencesMemory(command: string): boolean {
