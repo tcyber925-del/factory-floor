@@ -320,6 +320,7 @@ export interface EnqueueRunInput {
   createdByUserId?: string | null;
   harness?: string;
   metadata?: Record<string, unknown>;
+  branch?: string | null;
   baseBranch?: string | null;
 }
 
@@ -375,6 +376,7 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
         source,
         createdByUserId: input.createdByUserId ?? null,
         harness,
+        branch: input.branch ?? null,
         baseBranch: input.baseBranch ?? null,
         queuedAt: timestamp,
         metadata: JSON.stringify(input.metadata ?? {}),
@@ -475,6 +477,7 @@ export function retryRun(db: Db, events: EventPublisher, input: RetryRunInput): 
     parentRunId: input.run.id,
     createdByUserId: input.actorUserId,
     harness: input.run.harness,
+    branch: input.run.branch,
     baseBranch: input.run.baseBranch,
     metadata: { retryOf: input.run.uid },
   });

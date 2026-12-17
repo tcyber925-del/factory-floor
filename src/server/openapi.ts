@@ -562,7 +562,7 @@ const paths = {
       summary: 'Retry a failed run',
       operationId: 'retryRun',
       description:
-        'Re-dispatches a failed run as a `RETRY` child of that run, copying its title, prompt, agent and harness unchanged. A retry never renames the work item and never adds a `Follow-up on …` title. Only a `FAILED` run whose work item is still in the same stage can be retried; a seeded demo run, a run in any other state, a VERIFY sub-run, a finished work item, a work item that has moved on, a work item waiting on a human checkpoint, an IMPLEMENT work item without an approved spec, and a benchmark trial run are refused. The retry relationship is recorded on the new run (`parent_run_id` and `metadata.retryOf`) and in the event log of both runs.',
+        'Re-dispatches a failed run as a `RETRY` child of that run, copying its title, prompt, agent, harness and branch unchanged. A retry never renames the work item and never adds a `Follow-up on …` title. Only a `FAILED` run whose work item is still in the same stage can be retried; a seeded demo run, a run in any other state, a VERIFY sub-run, a finished work item, a work item that has moved on, a work item waiting on a human checkpoint, an IMPLEMENT work item without an approved spec, and a benchmark trial run are refused. The retry relationship is recorded on the new run (`parent_run_id` and `metadata.retryOf`) and in the event log of both runs.',
       parameters: [parameterRef('RunId')],
       responses: {
         201: jsonResponse(

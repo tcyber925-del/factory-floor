@@ -468,6 +468,7 @@ describe('run retry', () => {
       stage?: 'IMPLEMENT' | 'VERIFY';
       agentId?: string;
       specApproved?: boolean;
+      branch?: string;
     } = {},
   ) {
     const item = makeItem(db);
@@ -488,6 +489,7 @@ describe('run retry', () => {
       prompt: 'do it',
       source: overrides.source,
       harness: 'openai',
+      branch: overrides.branch,
       baseBranch: 'develop',
     });
     const failed = finishRun(db, events, run.id, {
@@ -517,6 +519,17 @@ describe('run retry', () => {
     expect(stored.title).toBe('t');
     expect(stored.stage).toBe('IMPLEMENT');
     expect(stored.status).toBe('FAILED');
+    sqlite.close();
+  });
+
+  it('keeps the failed run branch instead of recomputing it', () => {
+    const { sqlite, db, events } = fixture();
+    const { failed } = failedRun(db, events, { branch: 'factory/keep-this-branch' });
+    expect(failed.branch).toBe('factory/keep-this-branch');
+
+    const retry = retryRun(db, events, { run: failed, actorUserId: 'usr_1' });
+
+    expect(retry.branch).toBe('factory/keep-this-branch');
     sqlite.close();
   });
 
