@@ -1277,6 +1277,28 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('stamps first_review_at when a reused DRAFT row enters OPEN locally', () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const draft = openLocalPr(db, events, { ...prInput('factory/refunds'), workItemId: item.id });
+    expect(draft.status).toBe('DRAFT');
+    expect(draft.firstReviewAt).toBeNull();
+
+    const reopened = openLocalPr(db, events, {
+      ...prInput('factory/refunds'),
+      workItemId: item.id,
+    });
+
+    expect(reopened.status).toBe('OPEN');
+    expect(reopened.firstReviewAt).not.toBeNull();
+    sqlite.close();
+  });
+
   it('stamps first_review_at when a reused DRAFT row is published as a non-draft PR', async () => {
     const source = sourceRepo();
     const remote = bareRemote();

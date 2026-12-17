@@ -239,18 +239,11 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           body: input.body ?? existing.body,
           status,
           url: input.url ?? existing.url,
-          // A local DRAFT -> OPEN is provisional: the forge may still fail and
-          // recordForgeFailure puts the row back to DRAFT. Only an adopted PR
-          // (URL present) or a row already OPEN has really entered review;
-          // recordForgeSuccess stamps the confirmed local case.
-          firstReviewAt:
-            input.url || existing.status === 'OPEN'
-              ? firstReviewAtOnOpen(
-                  status as PullRequestStatus,
-                  existing.firstReviewAt,
-                  timestamp,
-                )
-              : existing.firstReviewAt,
+          firstReviewAt: firstReviewAtOnOpen(
+            status as PullRequestStatus,
+            existing.firstReviewAt,
+            timestamp,
+          ),
           ...(input.url ? { forgeDraftIntent: false } : {}),
           checks,
           runId: input.runId ?? existing.runId,
@@ -726,12 +719,17 @@ function recordForgeFailure(
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
     if (!row) return;
     const checks = withoutForgeCheck(parseJson<unknown[]>(row.checks, []));
-    const update: { status?: 'DRAFT'; checks: string } = {
+    const update: { status?: 'DRAFT'; firstReviewAt?: null; checks: string } = {
       checks: JSON.stringify([...checks, { name: 'forge', status: 'failure', summary: message }]),
     };
     // openLocalPr flips a reused DRAFT row to OPEN. A failed forge must leave
-    // it DRAFT again, or criterion 5 no longer holds on the second stage.
-    if (!preserveStatus && row.status === 'OPEN' && row.url === null) update.status = 'DRAFT';
+    // it DRAFT again, or criterion 5 no longer holds on the second stage. The
+    // provisional OPEN never reached a real forge, so it must not feed the
+    // review-stage medians.
+    if (!preserveStatus && row.status === 'OPEN' && row.url === null) {
+      update.status = 'DRAFT';
+      update.firstReviewAt = null;
+    }
     tx.update(pullRequests).set(update).where(eq(pullRequests.id, pr.id)).run();
     writeAudit(tx, {
       actorUserId: null,
@@ -776,19 +774,16 @@ function recordForgeSuccess(
     const from = row?.status ?? null;
     const status =
       opened.draft === true ? 'DRAFT' : opened.draft === false ? 'OPEN' : undefined;
-    // The provider reports no draft flag on a plain create, so an already-OPEN
-    // row is the confirmed local DRAFT -> OPEN that openLocalPr left unstamped.
-    const nextStatus = status ?? (row?.status === 'OPEN' ? 'OPEN' : undefined);
     const timestamp = new Date().toISOString();
     tx.update(pullRequests)
       .set({
         number,
         url: opened.url,
-        ...(nextStatus
+        ...(status
           ? {
-              status: nextStatus,
+              status,
               firstReviewAt: firstReviewAtOnOpen(
-                nextStatus,
+                status,
                 row?.firstReviewAt ?? null,
                 timestamp,
               ),
