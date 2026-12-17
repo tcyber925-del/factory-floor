@@ -213,6 +213,16 @@ function pullRequestNumber(url: string): number | null {
 
 const NOT_CONFIGURED_TEST_OUTPUT = 'No test command configured.\n';
 
+function configuredTestCommand(ctx: HarnessContext): string {
+  const configured = readFactoryConfig(ctx.workspace).testCommand;
+  return typeof configured === 'string' ? configured.trim() : '';
+}
+
+/** Keeps a repo-provided command from breaking the prompt's inline code span. */
+function promptCommand(command: string): string {
+  return command.replace(/`/g, "'").replace(/\s+/g, ' ').trim();
+}
+
 function normalizeCommand(command: string): string {
   return command.replace(/\s+/g, ' ').trim();
 }
@@ -227,11 +237,24 @@ function stripWorkingDirectory(command: string): string {
   return candidate;
 }
 
+function stripSubshellWrappers(command: string): string {
+  let candidate = normalizeCommand(command);
+  while (candidate.startsWith('(') && candidate.endsWith(')')) {
+    candidate = candidate.slice(1, -1).trim();
+  }
+  return candidate.replace(/^\(+/, '').replace(/\)+$/, '').trim();
+}
+
 function stripCommandPrefixes(command: string): string {
   let candidate = normalizeCommand(command);
-  candidate = candidate.replace(/^env\s+/, '');
-  candidate = candidate.replace(ENV_ASSIGNMENT, '');
-  candidate = candidate.replace(/^timeout\s+\S+\s+/, '');
+  let previous = '';
+  while (candidate !== previous) {
+    previous = candidate;
+    candidate = candidate.replace(/^(?:sudo|nohup|command)\s+/, '');
+    candidate = candidate.replace(/^env\s+/, '');
+    candidate = candidate.replace(ENV_ASSIGNMENT, '');
+    candidate = candidate.replace(/^timeout\s+\S+\s+/, '');
+  }
   return candidate;
 }
 
@@ -278,6 +301,11 @@ function splitShellCommand(command: string): string[] | null {
       index += 1;
       continue;
     }
+    if (char === '|') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
     current += char;
   }
   segments.push(current);
@@ -285,38 +313,56 @@ function splitShellCommand(command: string): string[] | null {
 }
 
 /**
- * A configured command may be chained after a `cd`, prefixed with environment
- * assignments, or run with extra arguments. Candidates cover the whole command
- * and each unquoted segment, so quoted text is never mistaken for a command.
+ * A configured command may be chained after a `cd`, wrapped in a subshell,
+ * prefixed with environment assignments, or run with extra arguments.
+ * Candidates cover the whole command and each unquoted segment, so quoted text
+ * is never mistaken for a command. Returns the matching candidate.
  */
-function matchesConfiguredTestCommand(command: string, configured: string): boolean {
+function matchConfiguredTestCommand(command: string, configured: string): string | null {
   const target = normalizeCommand(configured);
-  if (target === '') return false;
+  if (target === '') return null;
   const candidates = new Set<string>();
   const addCandidate = (value: string): void => {
     const candidate = normalizeCommand(value);
     if (candidate !== '') candidates.add(candidate);
   };
-  const withoutCd = stripWorkingDirectory(command);
-  addCandidate(command);
-  addCandidate(withoutCd);
-  addCandidate(stripCommandPrefixes(withoutCd));
-  for (const segment of splitShellCommand(command) ?? []) {
-    const segmentWithoutCd = stripWorkingDirectory(segment);
-    addCandidate(segment);
-    addCandidate(segmentWithoutCd);
-    addCandidate(stripCommandPrefixes(segmentWithoutCd));
+  const addCommand = (value: string): void => {
+    const withoutWrapper = stripSubshellWrappers(value);
+    const withoutPrefix = stripCommandPrefixes(withoutWrapper);
+    const withoutCd = stripWorkingDirectory(withoutPrefix);
+    addCandidate(value);
+    addCandidate(withoutWrapper);
+    addCandidate(withoutPrefix);
+    addCandidate(withoutCd);
+    addCandidate(stripCommandPrefixes(withoutCd));
+  };
+  addCommand(command);
+  for (const segment of splitShellCommand(command) ?? []) addCommand(segment);
+  for (const candidate of candidates) {
+    if (isMemoryWrite(candidate)) continue;
+    if (candidate === target || candidate.startsWith(`${target} `)) return candidate;
   }
-  return [...candidates].some(
-    (candidate) => candidate === target || candidate.startsWith(`${target} `),
+  return null;
+}
+
+const MEMORY_PATH = /(?:^|[\s/])\.openhands\/memory\/|(?:^|[\s/])MEMORY\.md\b/;
+
+/** A matched command that redirects its output into memory is not test evidence. */
+function isMemoryWrite(command: string): boolean {
+  return (
+    /(?:>>?|\btee\b|\bcp\b|\bmv\b|\brm\b|\bsed\s+-i\b)[^;&|]*/.test(command) &&
+    MEMORY_PATH.test(command)
   );
 }
 
-/** A command that touches memory is skipped: its combined output is not test evidence. */
-function isMemoryWrite(command: string): boolean {
-  return (
-    /(?:^|[\s/])\.openhands\/memory\//.test(command) ||
-    /(?:>>?|\btee\b|\bcp\b|\bmv\b|\brm\b|\bsed\s+-i\b)[^;&|]*\bMEMORY\.md\b/.test(command)
+/** A command that also prints memory would mix memory content into the output. */
+function readsMemory(command: string): boolean {
+  return (splitShellCommand(command) ?? [command]).some(
+    (segment) =>
+      MEMORY_PATH.test(segment) &&
+      /(?:^|[;&|]\s*)(?:cat|less|more|head|tail|grep|rg|awk|sed)\b/.test(segment) &&
+      !/^cat\s+>>?/.test(segment) &&
+      !/^sed\s+-i\b/.test(segment),
   );
 }
 
@@ -350,7 +396,6 @@ function configuredTestOutput(events: JsonRecord[], configured: string): string 
       legacyStdout.trim() === '' ? textContent(observation.output) : legacyStdout;
     const stderr = textContent(observation.stderr);
     const output = contentText.trim() === '' ? legacyOutput : contentText;
-    if (output.trim() === '' && stderr.trim() === '') continue;
     const actionId = textField(event, 'action_id');
     const toolCallId = textField(event, 'tool_call_id');
     const action =
@@ -359,11 +404,16 @@ function configuredTestOutput(events: JsonRecord[], configured: string): string 
       event;
     const command =
       eventCommand(action) ?? eventCommand(event) ?? textField(observation, 'command');
-    if (command === undefined || isMemoryWrite(command)) continue;
-    if (!matchesConfiguredTestCommand(command, configured)) continue;
+    if (command === undefined) continue;
+    const matched = matchConfiguredTestCommand(command, configured);
+    if (matched === null || isMemoryWrite(matched) || readsMemory(command)) continue;
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
-    return `$ ${command}\n${output}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
+    const body =
+      output.trim() === '' && stderr.trim() === ''
+        ? '[no output]'
+        : `${output}${stderr === '' ? '' : `\n${stderr}`}`;
+    return `$ ${command}\n${body}${exitNote}`;
   }
   return null;
 }
@@ -499,14 +549,12 @@ function conversationPrompt(
   requireCommit: boolean,
   requireWorkerBranch: boolean,
 ): string {
-  const configuredTestCommand = readFactoryConfig(ctx.workspace).testCommand;
-  const testCommand =
-    typeof configuredTestCommand === 'string' ? configuredTestCommand.trim() : '';
+  const testCommand = configuredTestCommand(ctx);
   const guidance = requireCommit
     ? `Make the change, ${
         testCommand === ''
           ? 'run the relevant tests'
-          : `run the configured test command \`${testCommand}\``
+          : `run the configured test command \`${promptCommand(testCommand)}\``
       }, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.`
     : 'Inspect the repository on the worker branch and produce the stage output. Do not commit or open a pull request.';
   const fetchWorker = `  git fetch ${shellQuote(repositoryUrl)} ${shellQuote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)}`;
@@ -1050,9 +1098,7 @@ export class OpenHandsHarness implements Harness {
       eventsError = `The conversation events could not be read: ${redact(errorMessage(error), secrets)}`;
     }
 
-    const configuredTestCommand = readFactoryConfig(ctx.workspace).testCommand;
-    const testCommand =
-      typeof configuredTestCommand === 'string' ? configuredTestCommand.trim() : '';
+    const testCommand = configuredTestCommand(ctx);
     const testOutput = testCommand === '' ? null : configuredTestOutput(events, testCommand);
     const testOutputText =
       testOutput ??
