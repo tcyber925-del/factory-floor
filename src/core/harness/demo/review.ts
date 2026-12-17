@@ -1,6 +1,7 @@
 import { diffAgainstBase } from '../../git';
+import { readFactoryConfig } from '../factory-config';
 import type { Finding, HarnessContext, HarnessResult } from '../types';
-import { readFactoryConfig, runCommand } from './fixtures';
+import { runCommand } from './fixtures';
 
 const TEST_PATTERN = /(^|\/)(tests?|__tests__)\//;
 const TEST_FILE_PATTERN = /\.(test|spec)\.(ts|tsx|js|jsx)$/;

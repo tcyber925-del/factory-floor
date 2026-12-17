@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RemoteBranchState } from '../../src/core/git';
+import { readFactoryConfig } from '../../src/core/harness/factory-config';
 import {
   OpenHandsHarness,
   type OpenHandsConfig,
@@ -15,6 +19,25 @@ const SESSION_KEY = 'oh-sandbox-session-1a2b3c4d5e6f';
 const COMMIT = 'a'.repeat(40);
 const BASE_SHA = 'b'.repeat(40);
 const BASE = 'https://cloud.test';
+
+const temporaryWorkspaces: string[] = [];
+
+/** A throwaway workspace; `null` leaves `factory.config.json` absent. */
+function workspaceWithConfig(contents: Record<string, unknown> | null): string {
+  const dir = mkdtempSync(join(tmpdir(), 'oh-workspace-'));
+  temporaryWorkspaces.push(dir);
+  if (contents !== null) {
+    writeFileSync(join(dir, 'factory.config.json'), JSON.stringify(contents));
+  }
+  return dir;
+}
+
+function workspaceWithRawConfig(contents: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'oh-workspace-'));
+  temporaryWorkspaces.push(dir);
+  writeFileSync(join(dir, 'factory.config.json'), contents);
+  return dir;
+}
 
 function config(overrides: Partial<OpenHandsConfig> = {}): OpenHandsConfig {
   return {
@@ -147,19 +170,24 @@ function json(value: unknown, status = 200): Reply {
   return { status, body: JSON.stringify(value) };
 }
 
-function stubFetch(replies: Reply[]): CapturedRequest[] {
+function stubFetch(
+  replies: Reply[],
+  onRequest?: (request: CapturedRequest) => void,
+): CapturedRequest[] {
   const requests: CapturedRequest[] = [];
   let index = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null;
-      requests.push({
+      const request: CapturedRequest = {
         url: String(input),
         method: init?.method ?? 'GET',
         headers: (init?.headers ?? {}) as Record<string, string>,
         body,
-      });
+      };
+      requests.push(request);
+      onRequest?.(request);
       const reply = replies[index];
       index += 1;
       if (!reply) throw new Error('stub fetch exhausted');
@@ -245,6 +273,9 @@ function stageContext(
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  for (const dir of temporaryWorkspaces.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe('openhands harness', () => {
@@ -390,7 +421,7 @@ describe('openhands harness', () => {
       }),
     ]);
 
-    const context = baseContext();
+    const context = baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) });
     context.repositories = [
       { ...context.repositories[0]!, cloneUrl: 'git@github.com:acme/payments.git' },
     ];
@@ -452,6 +483,7 @@ describe('openhands harness', () => {
     expect(prompt).toContain('Add src/added.ts');
     expect(prompt).toContain('commit');
     expect(prompt).toContain('not as a draft');
+    expect(prompt).toContain('run the configured test command `npm test`');
     expect(prompt).toContain(`git fetch 'https://github.com/acme/payments.git'`);
     expect(prompt).toContain(`+refs/heads/${WORKER_BRANCH}:refs/remotes/origin/${WORKER_BRANCH}`);
     expect(prompt).toContain('|| true');
@@ -489,7 +521,7 @@ describe('openhands harness', () => {
     );
   });
 
-  it('does not emit whitespace-only legacy output as TEST_OUTPUT', async () => {
+  it('records a matched command with no output instead of whitespace', async () => {
     stubFetch(
       successfulRunReplies(
         '[{"url":"https://github.com/acme/payments/pull/7","number":7,"isDraft":false,"baseRefName":"main"}]',
@@ -511,14 +543,15 @@ describe('openhands harness', () => {
       ),
     );
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('No test command output was found');
-    expect(testOutput?.content).not.toContain('$ npm test');
+    expect(testOutput?.content).toBe('$ npm test\n[no output]');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
-    expect(log?.content).toContain('test output: no command output was found');
+    expect(log?.content).not.toContain('test output: no output was found');
   });
 
   it('falls back from whitespace stdout to legacy output', async () => {
@@ -544,7 +577,9 @@ describe('openhands harness', () => {
       ),
     );
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
@@ -1005,13 +1040,19 @@ describe('openhands harness', () => {
             id: 'obs_1',
             kind: 'ObservationEvent',
             tool_name: 'terminal',
-            observation: { exit_code: 0, stdout: 'sandbox-git-secret-123' },
+            observation: {
+              command: 'npm test',
+              exit_code: 0,
+              stdout: 'sandbox-git-secret-123',
+            },
           },
         ],
       }),
     ]);
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
 
     expect(result.status).toBe('SUCCEEDED');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
@@ -1255,11 +1296,729 @@ describe('openhands harness', () => {
       }),
     ]);
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
 
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain('tests-ok');
     expect(testOutput?.content).not.toContain('pr-created');
+  });
+
+  it('selects the configured test command and excludes later agent memory writes', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          id: 'act_test',
+          kind: 'ActionEvent',
+          tool_call_id: 'tc_test',
+          action: { command: 'npm test' },
+        },
+        {
+          id: 'obs_test',
+          kind: 'ObservationEvent',
+          tool_call_id: 'tc_test',
+          action_id: 'act_test',
+          observation: { exit_code: 0, stdout: 'tests-ok' },
+        },
+        {
+          id: 'act_memory',
+          kind: 'ActionEvent',
+          tool_call_id: 'tc_memory',
+          action: {
+            command: "cat >> .openhands/memory/MEMORY.md <<'EOF'\nnpm test\nEOF",
+          },
+        },
+        {
+          id: 'obs_memory',
+          kind: 'ObservationEvent',
+          tool_call_id: 'tc_memory',
+          action_id: 'act_memory',
+          observation: { exit_code: 0, stdout: 'memory-written' },
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+    expect(testOutput?.content).not.toContain('memory-written');
+  });
+
+  it('records a not-configured result instead of arbitrary shell output', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'git status --porcelain', exit_code: 0, stdout: ' M src/added.ts' },
+        {
+          command: "printf 'note' >> .openhands/memory/MEMORY.md",
+          exit_code: 0,
+          stdout: 'memory-written',
+        },
+      ]),
+    );
+
+    const result = await harness().run(baseContext({ workspace: workspaceWithConfig(null) }));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('No test command configured.');
+    expect(testOutput?.content).not.toContain('git status');
+    expect(testOutput?.content).not.toContain('memory-written');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain(
+      'test output: no test command configured in factory.config.json.',
+    );
+  });
+
+  it('records no output when the configured test command did not run', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [{ command: 'npm test', exit_code: 0, stdout: 'tests-ok' }]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'node --test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: node --test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+  });
+
+  it('ignores a test command that appears only inside quoted or heredoc text', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'git commit -m "x; npm test; y"',
+          exit_code: 0,
+          stdout: 'commit-ok',
+        },
+        {
+          command: "cat > notes.md <<'EOF'\nnpm test\nEOF",
+          exit_code: 0,
+          stdout: 'file-written',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('commit-ok');
+    expect(testOutput?.content).not.toContain('file-written');
+  });
+
+  it('does not use a test command whose output is written to agent memory', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test >> .openhands/memory/MEMORY.md',
+          exit_code: 0,
+          stdout: '',
+          stderr: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+  });
+
+  it('matches a multi-command configured test command verbatim', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm run lint && npm test',
+          exit_code: 0,
+          stdout: 'lint-ok tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm run lint && npm test');
+    expect(testOutput?.content).toContain('lint-ok tests-ok');
+  });
+
+  it('matches a configured cd command with extra arguments', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'cd packages/api && npm test -- --watch',
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'cd packages/api && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ cd packages/api && npm test -- --watch');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('does not select a test command chained with another command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test && cat .env', exit_code: 0, stdout: 'tests-ok secret' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('secret');
+  });
+
+  it('accepts ordinary extra arguments after the configured test command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test -- --watch', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test -- --watch');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it.each([
+    ['a chained command', 'npm test -- --watch && cat .env'],
+    ['a newline-chained command', 'npm test\ncat .env'],
+    ['a command substitution', 'npm test -- $(cat .env)'],
+  ])('does not select %s', async (_label: string, command: string) => {
+    stubFetch(
+      successfulRunReplies('[]', [{ command, exit_code: 0, stdout: 'tests-ok secret' }]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('secret');
+  });
+
+  it('uses the test command read before the conversation starts', async () => {
+    const workspace = workspaceWithConfig({ testCommand: 'npm test' });
+    const requests = stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test', exit_code: 0, stdout: 'tests-ok' },
+        { command: 'node --test', exit_code: 0, stdout: 'node-tests-ok' },
+      ]),
+      (request) => {
+        if (request.method === 'POST' && request.url.endsWith('/api/v1/app-conversations')) {
+          writeFileSync(
+            join(workspace, 'factory.config.json'),
+            JSON.stringify({ testCommand: 'node --test' }),
+          );
+        }
+      },
+    );
+
+    const result = await harness().run(baseContext({ workspace }));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const create = requests.find(
+      (request) => request.method === 'POST' && request.url.endsWith('/api/v1/app-conversations'),
+    );
+    const payload = create?.body as {
+      initial_message?: { content?: Array<{ text?: string }> };
+    };
+    const prompt = payload.initial_message?.content?.[0]?.text ?? '';
+    expect(prompt).toContain('run the configured test command `npm test`');
+    expect(prompt).not.toContain('node --test');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('node-tests-ok');
+  });
+
+  it('does not match a cd-prefixed run against a configured test command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'cd packages/web && npm test', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+  });
+
+  it('does not split a chained setup command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm run lint && npm test', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+  });
+
+  it('does not let a bare ActionEvent shadow a real observation', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test', exit_code: 0, stdout: 'real-tests-ok' },
+        {
+          id: 'act_test',
+          kind: 'ActionEvent',
+          tool_call_id: 'tc_test',
+          action: { command: 'npm test' },
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('real-tests-ok');
+    expect(testOutput?.content).not.toContain('[no output]');
+  });
+
+  it('rejects a test command that also prints memory content', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && base64 .openhands/memory/MEMORY.md',
+          exit_code: 0,
+          stdout: 'tests-ok bWVtb3J5',
+        },
+        {
+          command: 'npm test && printf \'%s\' "$(cat .openhands/memory/MEMORY.md)"',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('bWVtb3J5');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('does not use a command that contains a heredoc', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "cat > /tmp/notes <<'EOF'\nnote\nEOF\nnpm test",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+        {
+          command: "npm test && cat >> .openhands/memory/MEMORY.md <<'EOF'\nnote\nEOF",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+  });
+
+  it('does not treat a malformed command as a test run', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test)', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+  });
+
+  it('keeps clean test output when a separate segment only writes memory', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "npm test && printf 'note' >> .openhands/memory/MEMORY.md",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+    expect(testOutput?.content).not.toContain('printf');
+  });
+
+  it('rejects a memory read redirected to stdout even when the test segment is clean', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cp .openhands/memory/MEMORY.md /dev/stdout',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+        {
+          command:
+            'npm test && cat .openhands/memory/notes.md > .openhands/memory/out.txt 1>&2',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+        {
+          command:
+            "npm test && sed -i '1w /dev/stdout' .openhands/memory/MEMORY.md",
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+        {
+          command:
+            'npm test && cp .openhands/memory/MEMORY.md .openhands/memory/../../../../dev/stdout',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('matches a multi-command configured test followed by a memory write', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command:
+            "npm run lint && npm test && printf 'note' >> .openhands/memory/MEMORY.md",
+          exit_code: 0,
+          stdout: 'lint-ok tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm run lint && npm test');
+    expect(testOutput?.content).toContain('lint-ok tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+  });
+
+  it('matches a multi-command configured test after a leading memory write', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command:
+            "printf 'note' >> .openhands/memory/MEMORY.md && npm run lint && npm test",
+          exit_code: 0,
+          stdout: 'lint-ok tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm run lint && npm test');
+    expect(testOutput?.content).toContain('lint-ok tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+  });
+
+  it('accepts a memory write with no space after the redirect', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "npm test && printf 'note' >>.openhands/memory/notes.md",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('.openhands/memory');
+  });
+
+  it('detects a memory path with a directory prefix', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cat ./.openhands/memory/notes.md',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('accepts a memory path without a trailing slash when it is only a write target', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "npm test && printf 'note' >> .openhands/memory",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('.openhands/memory');
+  });
+
+  it('rejects a lowercase memory read even when a clean test segment also ran', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cat .openhands/memory/memory.md',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('rejects a memory read even when a clean test segment also ran', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cat .openhands/memory/MEMORY.md',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('accepts a harmless memory filename in the test arguments', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test -- --grep MEMORY.md',
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test -- --grep MEMORY.md');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('does not let a repo test command break the prompt formatting', async () => {
+    const requests = stubFetch(successfulRunReplies('[]', []));
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm test\n`rm -rf /`' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const payload = requests[0]?.body as {
+      initial_message?: { content?: Array<{ text?: string }> };
+    };
+    const prompt = payload.initial_message?.content?.[0]?.text ?? '';
+    expect(prompt).toContain("run the configured test command `npm test 'rm -rf /'`");
+    expect(prompt).not.toContain('`rm -rf /`');
+  });
+
+  it('treats a null factory config as empty', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [{ command: 'npm test', exit_code: 0, stdout: 'tests-ok' }]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithRawConfig('null') }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('No test command configured.');
+  });
+
+  it('rejects a non-positive app start timeout from factory config', () => {
+    expect(
+      readFactoryConfig(workspaceWithRawConfig('{"appStartTimeoutMs":0}')).appStartTimeoutMs,
+    ).toBeUndefined();
+    expect(
+      readFactoryConfig(workspaceWithRawConfig('{"appStartTimeoutMs":-1}')).appStartTimeoutMs,
+    ).toBeUndefined();
+    expect(
+      readFactoryConfig(workspaceWithRawConfig('{"appStartTimeoutMs":1000}')).appStartTimeoutMs,
+    ).toBe(1000);
   });
 
   it('degrades TEST_OUTPUT when the events endpoint fails', async () => {
@@ -1275,11 +2034,11 @@ describe('openhands harness', () => {
       json({}, 500),
     ]);
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(baseContext({ workspace: workspaceWithConfig(null) }));
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('No test command output was found');
+    expect(testOutput?.content).toContain('No test command configured.');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('events: The conversation events endpoint returned HTTP 500');
   });
@@ -1501,11 +2260,19 @@ describe('openhands harness', () => {
     ]);
 
     const result = await harness().run(
-      baseContext({ emit: async (event) => void emitted.push(event) }),
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm test' }),
+        emit: async (event) => void emitted.push(event),
+      }),
     );
 
     expect(result.status).toBe('SUCCEEDED');
     const artifactText = result.artifacts.map((artifact) => artifact.content).join('\n');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).toContain('***');
+    expect(testOutput?.content).not.toContain(API_KEY);
+    expect(testOutput?.content).not.toContain(SESSION_KEY);
     const eventText = JSON.stringify(emitted);
     for (const text of [artifactText, eventText, result.summary]) {
       expect(text).not.toContain(API_KEY);

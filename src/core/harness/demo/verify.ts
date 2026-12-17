@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { readFactoryConfig } from '../factory-config';
 import type { HarnessContext, HarnessResult } from '../types';
-import { readFactoryConfig } from './fixtures';
 
 const CHROMIUM_BINARIES = [
   process.env.PLAYWRIGHT_CHROMIUM_PATH ?? '',

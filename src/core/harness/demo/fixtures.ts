@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface FileHit {
@@ -103,31 +103,5 @@ export function runCommand(
   } catch (error) {
     const err = error as { stdout?: string; stderr?: string; message?: string };
     return { ok: false, output: `${err.stdout ?? ''}${err.stderr ?? ''}${err.message ?? ''}` };
-  }
-}
-
-export function readFactoryConfig(root: string): {
-  testCommand?: string;
-  lintCommand?: string;
-  buildCommand?: string;
-  startCommand?: string;
-  appUrl?: string;
-  verifySelector?: string;
-  appStartTimeoutMs?: number;
-} {
-  const path = join(root, 'factory.config.json');
-  if (!existsSync(path)) return {};
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as {
-      testCommand?: string;
-      lintCommand?: string;
-      buildCommand?: string;
-      startCommand?: string;
-      appUrl?: string;
-      verifySelector?: string;
-      appStartTimeoutMs?: number;
-    };
-  } catch {
-    return {};
   }
 }
