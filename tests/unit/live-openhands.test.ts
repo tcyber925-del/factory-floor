@@ -1762,6 +1762,18 @@ describe('openhands harness', () => {
           exit_code: 0,
           stdout: 'tests-ok memory-note',
         },
+        {
+          command:
+            "npm test && sed -i '1w /dev/stdout' .openhands/memory/MEMORY.md",
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+        {
+          command:
+            'npm test && cp .openhands/memory/MEMORY.md .openhands/memory/../../../../dev/stdout',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
       ]),
     );
 
@@ -1801,6 +1813,53 @@ describe('openhands harness', () => {
     expect(testOutput?.content).toContain('$ npm run lint && npm test');
     expect(testOutput?.content).toContain('lint-ok tests-ok');
     expect(testOutput?.content).not.toContain('MEMORY.md');
+  });
+
+  it('matches a multi-command configured test after a leading memory write', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command:
+            "printf 'note' >> .openhands/memory/MEMORY.md && npm run lint && npm test",
+          exit_code: 0,
+          stdout: 'lint-ok tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm run lint && npm test');
+    expect(testOutput?.content).toContain('lint-ok tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+  });
+
+  it('accepts a memory write with no space after the redirect', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "npm test && printf 'note' >>.openhands/memory/notes.md",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('.openhands/memory');
   });
 
   it('detects a memory path with a directory prefix', async () => {

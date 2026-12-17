@@ -240,7 +240,7 @@ function matchesConfiguredTestCommand(command: string, configured: string): bool
 
 function referencesMemory(command: string): boolean {
   return (
-    /(?:^|[\s"'=/])\.openhands\/memory(?:\/|\b)/i.test(command) ||
+    /(?:^|[\s"'=/<>(])\.openhands\/memory(?:\/|\b)/i.test(command) ||
     /\bMEMORY\.md\b/i.test(command)
   );
 }
@@ -304,25 +304,36 @@ function splitCommandSegments(command: string): string[] | null {
  * stdout. Reads, `tee`, command substitution, and arbitrary commands can mix
  * memory content into the observation output.
  */
+function unquote(value: string): string {
+  return value.replace(/^["']|["']$/g, '');
+}
+
+function isSafeMemoryTarget(target: string): boolean {
+  const value = unquote(target);
+  if (value === '/dev/null') return true;
+  if (value.includes('..')) return false;
+  if (/^\/dev\/(?:stdout|stderr)$/.test(value)) return false;
+  return referencesMemory(value);
+}
+
 function isPureMemoryWrite(segment: string): boolean {
   if (!referencesMemory(segment)) return false;
   if (segment.includes('`') || segment.includes('$(')) return false;
   if (/\btee\b/i.test(segment)) return false;
   if (/(?:^|\s)(?:1?>&2)\b/.test(segment)) return false;
+  if (/(?:^|\s)(?:-v|--verbose)\b/i.test(segment)) return false;
   if (/^(?:printf|echo)\b/i.test(segment)) {
     const targets = [
       ...segment.matchAll(/(?:^|\s)[12]?(?:>>?)\s*("[^"]*"|'[^']*'|[^\s;&|]+)/g),
     ].map((match) => match[1] ?? '');
-    return (
-      targets.length > 0 &&
-      targets.every((target) => referencesMemory(target) || target === '/dev/null')
-    );
+    return targets.length > 0 && targets.every(isSafeMemoryTarget);
   }
   if (/^(?:cp|mv)\b/i.test(segment)) {
     const tokens = segment.split(/\s+/);
-    return referencesMemory(tokens[tokens.length - 1] ?? '');
+    const destination = tokens[tokens.length - 1] ?? '';
+    return isSafeMemoryTarget(destination);
   }
-  return /^(?:rm|sed\s+-i)\b/i.test(segment);
+  return /^rm\b/i.test(segment);
 }
 
 /**
@@ -339,26 +350,12 @@ function matchedTestCommand(command: string, configured: string): string | null 
     return matchesConfiguredTestCommand(command, configured) ? command : null;
   }
   if (command.includes('<<')) return null;
-  const target = normalizeCommand(configured);
-  const normalized = normalizeCommand(command);
-  if (target !== '' && normalized.startsWith(target)) {
-    const remainder = normalized.slice(target.length);
-    if (/^\s*(?:&&|\|\||;)/.test(remainder)) {
-      const tail = splitCommandSegments(remainder);
-      if (tail !== null && tail.length > 0 && tail.every(isPureMemoryWrite)) return target;
-    }
-  }
   const segments = splitCommandSegments(command);
   if (segments === null) return null;
-  const matches = segments
-    .map((segment, index) => ({ segment, index }))
-    .filter(({ segment }) => matchesConfiguredTestCommand(segment, configured));
-  const match = matches[0];
-  if (!match || matches.length !== 1) return null;
-  if (!segments.every((segment, index) => index === match.index || isPureMemoryWrite(segment))) {
-    return null;
-  }
-  return match.segment;
+  const remaining = segments.filter((segment) => !isPureMemoryWrite(segment));
+  if (remaining.length === 0) return null;
+  const candidate = remaining.join(' && ');
+  return matchesConfiguredTestCommand(candidate, configured) ? candidate : null;
 }
 
 const OBSERVATION_FIELDS = ['exit_code', 'stdout', 'stderr', 'output', 'content'] as const;
