@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { runs } from '../../src/db/schema';
+import { runs, workItems } from '../../src/db/schema';
 import { createWorkItem } from '../../src/core/work-items';
 import { enqueueRun, finishRun } from '../../src/core/runs';
 import { recordRunEvent } from '../../src/core/run-events';
 import { buildWorkerDeps } from '../../src/core/orchestrator/worker';
+import { createSpecReview } from '../../src/core/orchestrator/gates';
 import { runOnce } from '../../src/core/orchestrator';
 import { closeApp, loginAs, makeApp, testConfig, type TestContext } from './helpers';
 
@@ -56,6 +57,9 @@ function seedFailedRun(): { workItemUid: string; runUid: string; runId: string }
   const { workItemUid, runUid } = seedRun();
   // A run only moves the item whose stage it owns, so align the fixture.
   ctx.sqlite.prepare("update work_items set stage='IMPLEMENT' where uid=?").run(workItemUid);
+  const item = ctx.db.select().from(workItems).where(eq(workItems.uid, workItemUid)).get()!;
+  // A retry of IMPLEMENT passes the same §8.4 gate as a fresh dispatch.
+  createSpecReview(ctx.db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_sam' });
   const row = ctx.db.select().from(runs).where(eq(runs.uid, runUid)).get()!;
   finishRun(ctx.db, ctx.events, row.id, { status: 'FAILED', error: 'workspace setup failed' });
   return { workItemUid, runUid, runId: row.id };

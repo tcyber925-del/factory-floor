@@ -11,10 +11,12 @@ import {
   startRun,
 } from '../../src/core/runs';
 import { openLocalPr } from '../../src/core/pull-requests';
+import { createSpecReview } from '../../src/core/orchestrator/gates';
 import { createWorkItem } from '../../src/core/work-items';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { attentionItems, auditLog, runEvents, runs as runsTable, workItems } from '../../src/db/schema';
+import { AppError } from '../../src/shared/errors';
 import { EventBus } from '../../src/server/events';
 import { eq } from 'drizzle-orm';
 
@@ -461,13 +463,22 @@ describe('run retry', () => {
   function failedRun(
     db: ReturnType<typeof fixture>['db'],
     events: ReturnType<typeof fixture>['events'],
-    overrides: { source?: 'MANUAL' | 'VERIFY' | 'FOREMAN'; stage?: 'IMPLEMENT' | 'VERIFY'; agentId?: string } = {},
+    overrides: {
+      source?: 'MANUAL' | 'VERIFY' | 'FOREMAN';
+      stage?: 'IMPLEMENT' | 'VERIFY';
+      agentId?: string;
+      specApproved?: boolean;
+    } = {},
   ) {
     const item = makeItem(db);
     db.update(workItems)
       .set({ stage: overrides.stage === 'VERIFY' ? 'REVIEW' : 'IMPLEMENT' })
       .where(eq(workItems.id, item.id))
       .run();
+    // A retry of IMPLEMENT passes the same §8.4 gate as a fresh dispatch.
+    if ((overrides.stage ?? 'IMPLEMENT') === 'IMPLEMENT' && overrides.specApproved !== false) {
+      createSpecReview(db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_1' });
+    }
     const run = enqueueRun(db, events, {
       factoryId: 'fac_1',
       workItemId: item.id,
@@ -645,6 +656,74 @@ describe('run retry', () => {
     const failed = finishRun(db, events, run.id, { status: 'FAILED', error: 'boom' });
 
     expect(retryBlockReason(db, failed)).toMatch(/Benchmark trial runs cannot be retried/);
+    sqlite.close();
+  });
+
+  it('refuses to retry a seeded demo run', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    db.update(workItems).set({ stage: 'IMPLEMENT' }).where(eq(workItems.id, item.id)).run();
+    createSpecReview(db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_1' });
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: 'do it',
+      metadata: { seeded: true },
+    });
+    const failed = finishRun(db, events, run.id, { status: 'FAILED', error: 'boom' });
+
+    expect(retryBlockReason(db, failed)).toMatch(/Seeded demo runs cannot be retried/);
+    expect(() => retryRun(db, events, { run: failed, actorUserId: 'usr_1' })).toThrowError(
+      /Seeded demo runs cannot be retried/,
+    );
+    sqlite.close();
+  });
+
+  it('refuses a retry while a human checkpoint is open', () => {
+    const { sqlite, db, events } = fixture();
+    const { item, failed } = failedRun(db, events);
+    db.update(workItems)
+      .set({ status: 'WAITING_ON_HUMAN', checkpoint: 'SPEC_APPROVAL' })
+      .where(eq(workItems.id, item.id))
+      .run();
+
+    expect(retryBlockReason(db, failed)).toMatch(/waiting on a human checkpoint/);
+    expect(() => retryRun(db, events, { run: failed, actorUserId: 'usr_1' })).toThrowError(
+      /waiting on a human checkpoint/,
+    );
+    sqlite.close();
+  });
+
+  it('refuses an IMPLEMENT retry without an approved spec', () => {
+    const { sqlite, db, events } = fixture();
+    const { failed } = failedRun(db, events, { specApproved: false });
+
+    expect(retryBlockReason(db, failed)).toMatch(/no approved spec/);
+    expect(() => retryRun(db, events, { run: failed, actorUserId: 'usr_1' })).toThrowError(
+      /no approved spec/,
+    );
+    sqlite.close();
+  });
+
+  it('reports a missing work item as a 404, not a conflict', () => {
+    const { sqlite, db, events } = fixture();
+    const { failed } = failedRun(db, events);
+    const orphaned = { ...failed, workItemId: 'wi_missing' };
+
+    let caught: unknown;
+    try {
+      retryBlockReason(db, orphaned);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AppError);
+    expect(caught).toMatchObject({ code: 'resource_not_found', statusCode: 404 });
+    expect(() => retryRun(db, events, { run: orphaned, actorUserId: 'usr_1' })).toThrowError(
+      'Work item not found',
+    );
     sqlite.close();
   });
 });

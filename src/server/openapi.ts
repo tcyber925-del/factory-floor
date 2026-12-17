@@ -562,7 +562,7 @@ const paths = {
       summary: 'Retry a failed run',
       operationId: 'retryRun',
       description:
-        'Re-dispatches a failed run as a `RETRY` child of that run, copying its title, prompt, agent and harness unchanged. A retry never renames the work item and never adds a `Follow-up on …` title. Only a `FAILED` run whose work item is still in the same stage can be retried; a run in any other state, a VERIFY sub-run, a finished work item, a work item that has moved on, and a benchmark trial run are refused. The retry relationship is recorded on the new run (`parent_run_id` and `metadata.retryOf`) and in the event log of both runs.',
+        'Re-dispatches a failed run as a `RETRY` child of that run, copying its title, prompt, agent and harness unchanged. A retry never renames the work item and never adds a `Follow-up on …` title. Only a `FAILED` run whose work item is still in the same stage can be retried; a seeded demo run, a run in any other state, a VERIFY sub-run, a finished work item, a work item that has moved on, a work item waiting on a human checkpoint, an IMPLEMENT work item without an approved spec, and a benchmark trial run are refused. The retry relationship is recorded on the new run (`parent_run_id` and `metadata.retryOf`) and in the event log of both runs.',
       parameters: [parameterRef('RunId')],
       responses: {
         201: jsonResponse(
@@ -579,7 +579,7 @@ const paths = {
           'The run or its work item does not exist or is not visible. Code `resource_not_found`.',
         ),
         409: errorResponse(
-          'The run is not FAILED or is a VERIFY sub-run, the work item is finished, the work item has moved to another stage, or the run is a benchmark trial. Code `conflict`.',
+          'The run is seeded, not FAILED, or is a VERIFY sub-run; the work item is finished, has moved to another stage, is waiting on a human checkpoint, or has no approved spec for IMPLEMENT; or the run is a benchmark trial. Code `conflict`.',
         ),
       },
     },

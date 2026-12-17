@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FILTERABLE_HARNESSES } from '../../src/core/defaults';
 import { uuid } from '../../src/core/ids';
+import { finishRun } from '../../src/core/runs';
 import { buildWorkerDeps, startWorker, stopWorker } from '../../src/core/orchestrator/worker';
 import { agents, environments, factories, runEvents, runs, teams, workItems } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, testConfig, type TestContext } from './helpers';
@@ -391,15 +392,11 @@ describe('v1 agent runs', () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
     const created = await createRun(ctx, cookie, { title: 'Retry the health check' });
-    ctx.db
-      .update(runs)
-      .set({
-        status: 'FAILED',
-        error: 'workspace setup failed',
-        finishedAt: new Date().toISOString(),
-      })
-      .where(eq(runs.id, created.run.id))
-      .run();
+    // Fail through the lifecycle so the work item reaches FAILED in place.
+    finishRun(ctx.db, ctx.events, created.run.id, {
+      status: 'FAILED',
+      error: 'workspace setup failed',
+    });
 
     const retry = await ctx.app.inject({
       method: 'POST',
