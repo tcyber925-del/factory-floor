@@ -284,10 +284,11 @@ function stripCommandPrefixes(command: string): string {
 }
 
 /**
- * Normalizes both the configured and observed command through the same
- * pipeline: outer parentheses, leading `cd ... &&`, then env/timeout prefixes.
- * Chained setup is a known gap: configuring `npm test` does not match
- * `npm run lint && npm test`.
+ * Normalizes the observed command through outer parentheses, a leading
+ * `cd ... &&`, and env/timeout prefixes. The configured command is not
+ * stripped, so `cd packages/api && npm test` does not match a run in
+ * `cd packages/web && npm test`. Chained setup is a known gap: configuring
+ * `npm test` does not match `npm run lint && npm test`.
  */
 function commandForms(command: string): string[] {
   const forms = new Set<string>();
@@ -311,10 +312,10 @@ function commandForms(command: string): string[] {
 }
 
 function matchConfiguredTestCommand(command: string, configured: string): boolean {
-  const targets = commandForms(configured);
-  if (targets.length === 0) return false;
-  return commandForms(command).some((candidate) =>
-    targets.some((target) => candidate === target || candidate.startsWith(`${target} `)),
+  const target = normalizeCommand(configured);
+  if (target === '') return false;
+  return commandForms(command).some(
+    (candidate) => candidate === target || candidate.startsWith(`${target} `),
   );
 }
 

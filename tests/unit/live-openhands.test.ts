@@ -1533,6 +1533,27 @@ describe('openhands harness', () => {
     expect(testOutput?.content).toContain('tests-ok');
   });
 
+  it('does not match a configured working directory against a different one', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'cd packages/web && npm test', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'cd packages/api && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: cd packages/api && npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+  });
+
   it('matches a configured command that includes an environment prefix', async () => {
     stubFetch(
       successfulRunReplies('[]', [{ command: 'CI=1 npm test', exit_code: 0, stdout: 'tests-ok' }]),
