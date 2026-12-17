@@ -173,6 +173,9 @@ describe('openapi document', () => {
     expect(codes('/api/v1/agent/runs/{runId}/followups', 'post')).toEqual(
       expect.arrayContaining([201, 400, 401, 403, 404, 409]),
     );
+    expect(codes('/api/v1/agent/runs/{runId}/retry', 'post')).toEqual(
+      expect.arrayContaining([201, 401, 403, 404, 409]),
+    );
     expect(codes('/api/v1/agent/schedules', 'post')).toEqual(
       expect.arrayContaining([201, 400, 401, 403, 404, 409]),
     );

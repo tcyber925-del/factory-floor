@@ -9,6 +9,7 @@ import {
   getRunByUid,
   isTerminalRunStatus,
   requestRunCancel,
+  retryRun,
 } from '../../core/runs';
 import { isBenchmarkWorkItem } from '../../core/orchestrator/lifecycle';
 import { abortRun } from '../../core/orchestrator/worker';
@@ -160,6 +161,20 @@ export function createRunRoutes(deps: { db: Db; events: EventBus }) {
         });
         reply.code(201);
         return { run: followup };
+      },
+    );
+
+    app.post<{ Params: { uid: string } }>(
+      '/api/app/runs/:uid/retry',
+      { preHandler: app.authenticate },
+      async (request, reply) => {
+        const { user, run, access } = loadVisible(request, request.params.uid);
+        requireFactoryAccess(access, 'FACTORY_USER');
+        // A retry re-dispatches the failed run itself: same title, same prompt,
+        // same agent and harness, with the failed run as its parent.
+        const retry = retryRun(db, events, { run, actorUserId: user.id });
+        reply.code(201);
+        return { run: retry };
       },
     );
 

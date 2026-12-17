@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FILTERABLE_HARNESSES } from '../../src/core/defaults';
 import { uuid } from '../../src/core/ids';
+import { finishRun } from '../../src/core/runs';
 import { buildWorkerDeps, startWorker, stopWorker } from '../../src/core/orchestrator/worker';
 import { agents, environments, factories, runEvents, runs, teams, workItems } from '../../src/db/schema';
 import { closeApp, loginAs, makeApp, testConfig, type TestContext } from './helpers';
@@ -387,6 +388,45 @@ describe('v1 agent runs', () => {
     expect(followupBody.run.status).toBe('QUEUED');
   });
 
+  it('retries a failed run with its original title and records the parent', async () => {
+    const ctx = await setup();
+    const cookie = await loginAs(ctx.app, 'lin@acme.dev');
+    const created = await createRun(ctx, cookie, { title: 'Retry the health check' });
+    // Fail through the lifecycle so the work item reaches FAILED in place.
+    finishRun(ctx.db, ctx.events, created.run.id, {
+      status: 'FAILED',
+      error: 'workspace setup failed',
+    });
+
+    const retry = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/runs/${created.run.uid}/retry`,
+      headers: { cookie },
+    });
+    expect(retry.statusCode).toBe(201);
+    const body = retry.json() as {
+      run: { uid: string; source: string; status: string; title: string; parentRunId: string | null };
+    };
+    expect(body.run.source).toBe('RETRY');
+    expect(body.run.status).toBe('QUEUED');
+    // The title is copied, not prefixed the way a follow-up title is.
+    expect(body.run.title).toBe('Retry the health check');
+    expect(body.run.parentRunId).toBe(created.run.id);
+
+    const refused = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/agent/runs/${body.run.uid}/retry`,
+      headers: { cookie },
+    });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({
+      error: {
+        code: 'conflict',
+        message: expect.stringContaining('only a FAILED run can be retried'),
+      },
+    });
+  });
+
   it('cancels and interrupts runs through the same core paths', async () => {
     const ctx = await setup();
     const cookie = await loginAs(ctx.app, 'lin@acme.dev');
@@ -629,7 +669,7 @@ describe('v1 agent runs', () => {
     expect(create.statusCode).toBe(403);
     expect(create.json()).toMatchObject({ error: { code: 'not_authorized' } });
 
-    for (const action of ['followups', 'interrupt', 'cancel'] as const) {
+    for (const action of ['followups', 'retry', 'interrupt', 'cancel'] as const) {
       const response = await ctx.app.inject({
         method: 'POST',
         url: `/api/v1/agent/runs/${created.run.uid}/${action}`,

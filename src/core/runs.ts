@@ -16,6 +16,8 @@ import { createAttention } from './attention';
 import { normalizeModelOrHarness } from './defaults';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
+import { requireSpecApproval } from './orchestrator/gates';
+import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
 import { recordRunEvent } from './run-events';
 import { isTerminalStage, transitionWorkItem, type EventPublisher } from './work-items';
 
@@ -318,6 +320,7 @@ export interface EnqueueRunInput {
   createdByUserId?: string | null;
   harness?: string;
   metadata?: Record<string, unknown>;
+  branch?: string | null;
   baseBranch?: string | null;
 }
 
@@ -373,6 +376,7 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
         source,
         createdByUserId: input.createdByUserId ?? null,
         harness,
+        branch: input.branch ?? null,
         baseBranch: input.baseBranch ?? null,
         queuedAt: timestamp,
         metadata: JSON.stringify(input.metadata ?? {}),
@@ -408,6 +412,101 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
     events,
   );
   return getRun(db, id)!;
+}
+
+/**
+ * Why a run cannot be retried, or `null` when it can. A retry re-dispatches the
+ * same stage, so it needs a FAILED run that still owns its item's stage: a live
+ * run already holds the stage, a stopped run was ended by a person, and a
+ * VERIFY child reports against REVIEW without owning it. The dispatcher's human
+ * and spec gates apply to a retry too, so a retry cannot jump a checkpoint.
+ */
+export function retryBlockReason(db: Db, run: RunDto): string | null {
+  const row = db.select().from(runs).where(eq(runs.id, run.id)).get();
+  if (row && isSeededRunRow(row)) {
+    return 'Seeded demo runs cannot be retried';
+  }
+  if (run.status !== 'FAILED') {
+    return `Run is ${run.status}; only a FAILED run can be retried`;
+  }
+  if (run.source === 'VERIFY') {
+    return 'A VERIFY run is a review sub-run, so it cannot be retried';
+  }
+  // The dispatcher only routes through enabled agents, so a retry must not
+  // hand new work to an agent that a definition update retired.
+  const agent = db.select().from(agents).where(eq(agents.id, run.agentId)).get();
+  if (!agent) return 'Agent not found; the retry has no agent to run it';
+  if (!agent.enabled) return 'Agent is disabled; enable it before retrying';
+  const item = db.select().from(workItems).where(eq(workItems.id, run.workItemId)).get();
+  if (!item) throw new AppError('resource_not_found', 'Work item not found', 404);
+  if (item.status === 'COMPLETE' || item.status === 'CANCELLED') {
+    return `Work item is already ${item.status}`;
+  }
+  if (item.stage !== run.stage) {
+    return `Work item has moved to ${item.stage}; a retry of ${run.stage} would not apply`;
+  }
+  if (isBenchmarkWorkItem(item.sourceRef)) {
+    return 'Benchmark trial runs cannot be retried';
+  }
+  if (item.status === 'WAITING_ON_HUMAN' && item.checkpoint !== 'NONE') {
+    return 'Work item is waiting on a human checkpoint; resolve it before retrying';
+  }
+  if (item.stage === 'IMPLEMENT' && requireSpecApproval(db, item.id)) {
+    return 'Work item has no approved spec; approve the spec before retrying IMPLEMENT';
+  }
+  return null;
+}
+
+export interface RetryRunInput {
+  run: RunDto;
+  actorUserId: string | null;
+}
+
+/**
+ * Re-dispatches a failed run as a RETRY child of that run. The title and prompt
+ * are copied unchanged, so recovery never renames the work item or stacks a
+ * `Follow-up on …` prefix the way a follow-up does. The parent link and the
+ * events on both runs carry the relationship.
+ */
+export function retryRun(db: Db, events: EventPublisher, input: RetryRunInput): RunDto {
+  const blocker = retryBlockReason(db, input.run);
+  if (blocker) throw new AppError('conflict', blocker, 409);
+  const retry = enqueueRun(db, events, {
+    factoryId: input.run.factoryId,
+    workItemId: input.run.workItemId,
+    agentId: input.run.agentId,
+    stage: input.run.stage,
+    title: input.run.title,
+    prompt: input.run.prompt,
+    source: 'RETRY',
+    parentRunId: input.run.id,
+    createdByUserId: input.actorUserId,
+    harness: input.run.harness,
+    branch: input.run.branch,
+    baseBranch: input.run.baseBranch,
+    metadata: { retryOf: input.run.uid },
+  });
+  recordRunEvent(
+    db,
+    input.run.id,
+    {
+      type: 'retry',
+      title: 'Retry queued',
+      payload: { runUid: retry.uid },
+    },
+    events,
+  );
+  recordRunEvent(
+    db,
+    retry.id,
+    {
+      type: 'retry',
+      title: 'Retry of a failed run',
+      payload: { parentRunUid: input.run.uid },
+    },
+    events,
+  );
+  return retry;
 }
 
 function countActive(db: Db, factoryId?: string): number {

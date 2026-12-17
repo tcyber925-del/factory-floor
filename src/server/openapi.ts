@@ -556,6 +556,34 @@ const paths = {
       },
     },
   },
+  '/api/v1/agent/runs/{runId}/retry': {
+    post: {
+      tags: ['Runs'],
+      summary: 'Retry a failed run',
+      operationId: 'retryRun',
+      description:
+        'Re-dispatches a failed run as a `RETRY` child of that run, copying its title, prompt, agent, harness and branch unchanged. A retry never renames the work item and never adds a `Follow-up on …` title. Only a `FAILED` run whose work item is still in the same stage can be retried; a seeded demo run, a run in any other state, a VERIFY sub-run, a run whose agent is missing or disabled, a finished work item, a work item that has moved on, a work item waiting on a human checkpoint, an IMPLEMENT work item without an approved spec, and a benchmark trial run are refused. The retry relationship is recorded on the new run (`parent_run_id` and `metadata.retryOf`) and in the event log of both runs.',
+      parameters: [parameterRef('RunId')],
+      responses: {
+        201: jsonResponse(
+          {
+            type: 'object',
+            required: ['run'],
+            properties: { run: schemaRef('Run') },
+          },
+          'The queued retry run.',
+        ),
+        401: UNAUTHORIZED,
+        403: ROLE_TOO_LOW,
+        404: errorResponse(
+          'The run or its work item does not exist or is not visible. Code `resource_not_found`.',
+        ),
+        409: errorResponse(
+          'The run is seeded, not FAILED, or is a VERIFY sub-run; its agent is missing or disabled; the work item is finished, has moved to another stage, is waiting on a human checkpoint, or has no approved spec for IMPLEMENT; or the run is a benchmark trial. Code `conflict`.',
+        ),
+      },
+    },
+  },
   '/api/v1/agent/runs/{runId}/cancel': {
     post: {
       tags: ['Runs'],
@@ -1811,7 +1839,7 @@ export const openApiDocument = {
   tags: [
     { name: 'Factories', description: 'Factories the caller can see, and their pull requests.' },
     { name: 'Tasks', description: 'Work items: create, read, update, cancel and dispatch.' },
-    { name: 'Runs', description: 'Agent runs, their timeline, follow-ups, cancels and interrupts.' },
+    { name: 'Runs', description: 'Agent runs, their timeline, follow-ups, retries, cancels and interrupts.' },
     { name: 'Schedules', description: 'Cron schedules over automations.' },
     { name: 'Measurement', description: 'Metrics, per-PR cost and scorers.' },
     { name: 'Inbox', description: 'Attention items addressed to the caller.' },

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { runs } from '../../src/db/schema';
+import { runs, workItems } from '../../src/db/schema';
 import { createWorkItem } from '../../src/core/work-items';
 import { enqueueRun, finishRun } from '../../src/core/runs';
 import { recordRunEvent } from '../../src/core/run-events';
 import { buildWorkerDeps } from '../../src/core/orchestrator/worker';
+import { createSpecReview } from '../../src/core/orchestrator/gates';
 import { runOnce } from '../../src/core/orchestrator';
 import { closeApp, loginAs, makeApp, testConfig, type TestContext } from './helpers';
 
@@ -49,6 +50,19 @@ function seedRun(factoryId = PAYMENTS): { workItemUid: string; runUid: string } 
   recordRunEvent(ctx.db, run.id, { type: 'note', title: 'Started' });
   recordRunEvent(ctx.db, run.id, { type: 'note', title: 'Working' });
   return { workItemUid: item.uid, runUid: run.uid };
+}
+
+/** The same fixture, failed through `finishRun` so the item is FAILED in place. */
+function seedFailedRun(): { workItemUid: string; runUid: string; runId: string } {
+  const { workItemUid, runUid } = seedRun();
+  // A run only moves the item whose stage it owns, so align the fixture.
+  ctx.sqlite.prepare("update work_items set stage='IMPLEMENT' where uid=?").run(workItemUid);
+  const item = ctx.db.select().from(workItems).where(eq(workItems.uid, workItemUid)).get()!;
+  // A retry of IMPLEMENT passes the same §8.4 gate as a fresh dispatch.
+  createSpecReview(ctx.db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_sam' });
+  const row = ctx.db.select().from(runs).where(eq(runs.uid, runUid)).get()!;
+  finishRun(ctx.db, ctx.events, row.id, { status: 'FAILED', error: 'workspace setup failed' });
+  return { workItemUid, runUid, runId: row.id };
 }
 
 describe('run routes', () => {
@@ -253,6 +267,131 @@ describe('run routes', () => {
       payload: { prompt: 'try again' },
     });
     expect(response.statusCode).toBe(409);
+  });
+
+  it('retries a failed run without renaming the work item', async () => {
+    const { workItemUid, runUid, runId } = seedFailedRun();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/runs/${runUid}/retry`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json() as {
+      run: {
+        uid: string;
+        title: string;
+        prompt: string;
+        source: string;
+        status: string;
+        parentRunId: string | null;
+        metadata: Record<string, unknown>;
+      };
+    };
+    expect(body.run.source).toBe('RETRY');
+    expect(body.run.status).toBe('QUEUED');
+    // A retry copies the failed run instead of stacking a follow-up title.
+    expect(body.run.title).toBe('Implement');
+    expect(body.run.prompt).toBe('Add a health endpoint');
+    expect(body.run.parentRunId).toBe(runId);
+    expect(body.run.metadata.retryOf).toBe(runUid);
+
+    const item = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/work-items/${workItemUid}`,
+      headers: { cookie },
+    });
+    const workItem = (item.json() as { workItem: { title: string; stage: string } }).workItem;
+    expect(workItem.title).toBe('Health endpoint');
+    expect(workItem.stage).toBe('IMPLEMENT');
+  });
+
+  it('records a retry in both event logs and audits the retry run', async () => {
+    const { runUid } = seedFailedRun();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/runs/${runUid}/retry`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(201);
+    const retry = (response.json() as { run: { uid: string; id: string } }).run;
+
+    const original = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/runs/${runUid}/events`,
+      headers: { cookie },
+    });
+    expect(original.json().events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'retry', payload: { runUid: retry.uid } }),
+      ]),
+    );
+    const retried = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/app/runs/${retry.uid}/events`,
+      headers: { cookie },
+    });
+    expect(retried.json().events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'retry', payload: { parentRunUid: runUid } }),
+      ]),
+    );
+    const audit = ctx.sqlite
+      .prepare("select actor_user_id, detail from audit_log where action='run.created' and subject_id=?")
+      .get(retry.id) as { actor_user_id: string; detail: string } | undefined;
+    expect(audit?.actor_user_id).toBe('usr_sam');
+    expect(JSON.parse(audit?.detail ?? '{}')).toMatchObject({
+      stage: 'IMPLEMENT',
+      source: 'RETRY',
+    });
+  });
+
+  it('refuses to retry a run that has not failed, with a clear message', async () => {
+    const { runUid } = seedRun();
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/runs/${runUid}/retry`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({
+      error: {
+        code: 'conflict',
+        message: expect.stringContaining('only a FAILED run can be retried'),
+      },
+    });
+  });
+
+  it('refuses a retry once the work item has moved on', async () => {
+    const { workItemUid, runUid } = seedFailedRun();
+    ctx.sqlite.prepare("update work_items set stage='REVIEW' where uid=?").run(workItemUid);
+    const cookie = await loginAs(ctx.app, 'sam@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/runs/${runUid}/retry`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({
+      error: {
+        code: 'conflict',
+        message: expect.stringContaining('moved to REVIEW'),
+      },
+    });
+  });
+
+  it('forbids a viewer from retrying a run', async () => {
+    const { runUid } = seedFailedRun();
+    const cookie = await loginAs(ctx.app, 'vic@acme.dev');
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/app/runs/${runUid}/retry`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(403);
   });
 
   it('fails a run whose live harness is unavailable with an error event, not a thrown exception', async () => {
