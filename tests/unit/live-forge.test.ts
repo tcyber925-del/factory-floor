@@ -1009,6 +1009,67 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('stamps first_review_at when a 422 adoption takes a DRAFT row to OPEN', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const fetchStub = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            message: 'Validation Failed',
+            errors: [
+              {
+                resource: 'PullRequest',
+                code: 'custom',
+                field: 'head',
+                message: 'A pull request already exists for acme:feature.',
+              },
+            ],
+          }),
+          { status: 422, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              number: 9,
+              html_url: 'https://github.com/acme/payments/pull/9',
+              state: 'open',
+              base: { ref: 'main' },
+              draft: false,
+            },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('OPEN');
+    expect(pr.number).toBe(9);
+    expect(pr.firstReviewAt).not.toBeNull();
+    expect(Number.isNaN(Date.parse(pr.firstReviewAt!))).toBe(false);
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()!;
+    expect(row.firstReviewAt).toBe(pr.firstReviewAt);
+    sqlite.close();
+  });
+
   it('keeps provider checks when re-adopting the same PR URL', () => {
     const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {
