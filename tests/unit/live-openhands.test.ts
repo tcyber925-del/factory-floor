@@ -31,6 +31,13 @@ function workspaceWithConfig(contents: Record<string, unknown> | null): string {
   return dir;
 }
 
+function workspaceWithRawConfig(contents: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'oh-workspace-'));
+  temporaryWorkspaces.push(dir);
+  writeFileSync(join(dir, 'factory.config.json'), contents);
+  return dir;
+}
+
 function config(overrides: Partial<OpenHandsConfig> = {}): OpenHandsConfig {
   return {
     liveMode: true,
@@ -1412,6 +1419,118 @@ describe('openhands harness', () => {
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain('$ cd packages/api && node --test --test-reporter=spec');
     expect(testOutput?.content).toContain('ok 3 - works');
+  });
+
+  it('ignores a test command that appears only inside quoted or heredoc text', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'git commit -m "x; npm test; y"',
+          exit_code: 0,
+          stdout: 'commit-ok',
+        },
+        {
+          command: "cat > notes.md <<'EOF'\nnpm test\nEOF",
+          exit_code: 0,
+          stdout: 'file-written',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('commit-ok');
+    expect(testOutput?.content).not.toContain('file-written');
+  });
+
+  it('does not use a test command whose output is written to agent memory', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test >> .openhands/memory/MEMORY.md',
+          exit_code: 0,
+          stdout: '',
+          stderr: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+  });
+
+  it('matches a multi-command configured test command verbatim', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'cd packages/api && npm run lint && npm test',
+          exit_code: 0,
+          stdout: 'lint-ok tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ cd packages/api && npm run lint && npm test');
+    expect(testOutput?.content).toContain('lint-ok tests-ok');
+  });
+
+  it('matches a configured test command with environment and timeout prefixes', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'CI=1 timeout 300 npm test -- --runInBand',
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ CI=1 timeout 300 npm test -- --runInBand');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('treats a null factory config as empty', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [{ command: 'npm test', exit_code: 0, stdout: 'tests-ok' }]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithRawConfig('null') }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('No test command configured.');
   });
 
   it('degrades TEST_OUTPUT when the events endpoint fails', async () => {

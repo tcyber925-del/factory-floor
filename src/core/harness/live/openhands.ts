@@ -217,24 +217,107 @@ function normalizeCommand(command: string): string {
   return command.replace(/\s+/g, ' ').trim();
 }
 
-function commandSegments(command: string): string[] {
-  return command
-    .split(/\s*(?:&&|\|\||;|\n)\s*/)
-    .map(normalizeCommand)
-    .filter((segment) => segment !== '');
+const CD_PREFIX = /^cd\s+(?:'[^']*'|"[^"]*"|[^\s;&|]+)\s*&&\s*/;
+const ENV_ASSIGNMENT =
+  /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]*)\s+)+/;
+
+function stripWorkingDirectory(command: string): string {
+  let candidate = normalizeCommand(command);
+  while (CD_PREFIX.test(candidate)) candidate = candidate.replace(CD_PREFIX, '');
+  return candidate;
 }
 
-/** The configured command may be chained after a `cd` or run with extra arguments. */
+function stripCommandPrefixes(command: string): string {
+  let candidate = normalizeCommand(command);
+  candidate = candidate.replace(/^env\s+/, '');
+  candidate = candidate.replace(ENV_ASSIGNMENT, '');
+  candidate = candidate.replace(/^timeout\s+\S+\s+/, '');
+  return candidate;
+}
+
+/**
+ * Splits a command on unquoted `;`, `&&`, `||`, and newlines. Returns `null`
+ * for heredocs, where splitting raw text would treat the body as commands.
+ */
+function splitShellCommand(command: string): string[] | null {
+  const segments: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (escaped) {
+      current += char;
+      escaped = false;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      current += char;
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      current += char;
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      current += char;
+      quote = char;
+      continue;
+    }
+    if (char === '<' && command[index + 1] === '<') return null;
+    if (char === ';' || char === '\n') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    if ((char === '&' || char === '|') && command[index + 1] === char) {
+      segments.push(current);
+      current = '';
+      index += 1;
+      continue;
+    }
+    current += char;
+  }
+  segments.push(current);
+  return segments.map(normalizeCommand).filter((segment) => segment !== '');
+}
+
+/**
+ * A configured command may be chained after a `cd`, prefixed with environment
+ * assignments, or run with extra arguments. Candidates cover the whole command
+ * and each unquoted segment, so quoted text is never mistaken for a command.
+ */
 function matchesConfiguredTestCommand(command: string, configured: string): boolean {
   const target = normalizeCommand(configured);
   if (target === '') return false;
-  return commandSegments(command).some(
-    (segment) => segment === target || segment.startsWith(`${target} `),
+  const candidates = new Set<string>();
+  const addCandidate = (value: string): void => {
+    const candidate = normalizeCommand(value);
+    if (candidate !== '') candidates.add(candidate);
+  };
+  const withoutCd = stripWorkingDirectory(command);
+  addCandidate(command);
+  addCandidate(withoutCd);
+  addCandidate(stripCommandPrefixes(withoutCd));
+  for (const segment of splitShellCommand(command) ?? []) {
+    const segmentWithoutCd = stripWorkingDirectory(segment);
+    addCandidate(segment);
+    addCandidate(segmentWithoutCd);
+    addCandidate(stripCommandPrefixes(segmentWithoutCd));
+  }
+  return [...candidates].some(
+    (candidate) => candidate === target || candidate.startsWith(`${target} `),
   );
 }
 
+/** A command that touches memory is skipped: its combined output is not test evidence. */
 function isMemoryWrite(command: string): boolean {
-  return /(?:^|[\s/])\.openhands\/memory\/|MEMORY\.md\b/.test(command);
+  return (
+    /(?:^|[\s/])\.openhands\/memory\//.test(command) ||
+    /(?:>>?|\btee\b|\bcp\b|\bmv\b|\brm\b|\bsed\s+-i\b)[^;&|]*\bMEMORY\.md\b/.test(command)
+  );
 }
 
 /**
