@@ -5,12 +5,15 @@ import { runCommand } from './fixtures';
 
 const TEST_PATTERN = /(^|\/)(tests?|__tests__)\//;
 const TEST_FILE_PATTERN = /\.(test|spec)\.(ts|tsx|js|jsx)$/;
-const SOURCE_PATTERN = /\.(ts|tsx|js|jsx)$/;
+const PYTHON_TEST_FILE_PATTERN = /(^|\/)(test_[^/]*|[^/]*_test)\.py$/;
+const SOURCE_PATTERN = /\.(ts|tsx|js|jsx|py)$/;
 const SECRET_PATTERN = /(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{8,}['"]/i;
 const UNSAFE_SHELL_PATTERN = /child_process\.(exec|execSync)\s*\(/;
 
 function isTestFile(path: string): boolean {
-  return TEST_PATTERN.test(path) || TEST_FILE_PATTERN.test(path);
+  return (
+    TEST_PATTERN.test(path) || TEST_FILE_PATTERN.test(path) || PYTHON_TEST_FILE_PATTERN.test(path)
+  );
 }
 
 interface AddedLine {
@@ -98,11 +101,34 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
   }
 
   const config = readFactoryConfig(ctx.workspace);
-  let testOutput = 'No test command configured.';
-  if (config.testCommand && ctx.allowCommands) {
-    const result = runCommand(ctx.workspace, config.testCommand);
-    testOutput = `$ ${config.testCommand}\n${result.output}`;
-    if (!result.ok) {
+  const testCommand = config.testCommand?.trim() ?? '';
+  let testOutput: string;
+  let verification: string;
+  if (!testCommand) {
+    testOutput = 'No test command configured.';
+    verification = 'Not run — no test command is configured, so verification was not possible.';
+    findings.push({
+      path: '(tests)',
+      line: null,
+      severity: 'blocking',
+      message: 'Verification was not possible: no test command is configured.',
+    });
+  } else if (!ctx.allowCommands) {
+    testOutput = `$ ${testCommand}\nVerification not run: command execution is disabled.`;
+    verification = `Not run — command execution is disabled (\`${testCommand}\`).`;
+    findings.push({
+      path: '(tests)',
+      line: null,
+      severity: 'blocking',
+      message: 'Verification was not run: command execution is disabled.',
+    });
+  } else {
+    const result = runCommand(ctx.workspace, testCommand);
+    testOutput = `$ ${testCommand}\n${result.output}`;
+    if (result.ok) {
+      verification = `Passed \`${testCommand}\`.`;
+    } else {
+      verification = `Failed \`${testCommand}\`.`;
       findings.push({
         path: '(tests)',
         line: null,
@@ -117,6 +143,9 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
     `# Review for ${ctx.workItem.title}`,
     '',
     `Changed files: ${filesChanged}`,
+    '',
+    '## Verification',
+    verification,
     '',
     '## Findings',
     ...(findings.length
