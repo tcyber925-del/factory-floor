@@ -237,12 +237,38 @@ function stripWorkingDirectory(command: string): string {
   return candidate;
 }
 
-function stripSubshellWrappers(command: string): string {
+function stripOuterParentheses(command: string): string {
   let candidate = normalizeCommand(command);
   while (candidate.startsWith('(') && candidate.endsWith(')')) {
+    let depth = 0;
+    let closesAtEnd = false;
+    for (let index = 0; index < candidate.length; index += 1) {
+      const char = candidate[index];
+      if (char === '(') depth += 1;
+      else if (char === ')') {
+        depth -= 1;
+        if (depth === 0) {
+          closesAtEnd = index === candidate.length - 1;
+          break;
+        }
+      }
+    }
+    if (!closesAtEnd || depth !== 0) break;
     candidate = candidate.slice(1, -1).trim();
   }
-  return candidate.replace(/^\(+/, '').replace(/\)+$/, '').trim();
+  return candidate;
+}
+
+function stripTimeout(command: string): string {
+  const prefix = /^timeout\s+/.exec(command);
+  if (!prefix) return command;
+  let rest = command.slice(prefix[0].length);
+  while (/^--?[A-Za-z]/.test(rest)) {
+    const option = /^--?[A-Za-z][\w-]*(?:=\S+)?\s+/.exec(rest);
+    if (!option) break;
+    rest = rest.slice(option[0].length);
+  }
+  return rest.replace(/^\d+(?:\.\d+)?[smhd]?\s+/, '');
 }
 
 function stripCommandPrefixes(command: string): string {
@@ -250,120 +276,27 @@ function stripCommandPrefixes(command: string): string {
   let previous = '';
   while (candidate !== previous) {
     previous = candidate;
-    candidate = candidate.replace(/^(?:sudo|nohup|command)\s+/, '');
     candidate = candidate.replace(/^env\s+/, '');
     candidate = candidate.replace(ENV_ASSIGNMENT, '');
-    candidate = candidate.replace(/^timeout\s+\S+\s+/, '');
+    candidate = stripTimeout(candidate);
   }
   return candidate;
 }
 
 /**
- * Splits a command on unquoted `;`, `&&`, `||`, and newlines. Returns `null`
- * for heredocs, where splitting raw text would treat the body as commands.
+ * Matches the configured command after stripping balanced outer parentheses,
+ * `cd ... &&`, and environment/timeout prefixes. Extra arguments are allowed.
  */
-function splitShellCommand(command: string): string[] | null {
-  const segments: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | null = null;
-  let escaped = false;
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index]!;
-    if (escaped) {
-      current += char;
-      escaped = false;
-      continue;
-    }
-    if (char === '\\' && quote !== "'") {
-      current += char;
-      escaped = true;
-      continue;
-    }
-    if (quote !== null) {
-      current += char;
-      if (char === quote) quote = null;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      current += char;
-      quote = char;
-      continue;
-    }
-    if (char === '<' && command[index + 1] === '<') return null;
-    if (char === ';' || char === '\n') {
-      segments.push(current);
-      current = '';
-      continue;
-    }
-    if ((char === '&' || char === '|') && command[index + 1] === char) {
-      segments.push(current);
-      current = '';
-      index += 1;
-      continue;
-    }
-    if (char === '|') {
-      segments.push(current);
-      current = '';
-      continue;
-    }
-    current += char;
-  }
-  segments.push(current);
-  return segments.map(normalizeCommand).filter((segment) => segment !== '');
-}
-
-/**
- * A configured command may be chained after a `cd`, wrapped in a subshell,
- * prefixed with environment assignments, or run with extra arguments.
- * Candidates cover the whole command and each unquoted segment, so quoted text
- * is never mistaken for a command. Returns the matching candidate.
- */
-function matchConfiguredTestCommand(command: string, configured: string): string | null {
+function matchConfiguredTestCommand(command: string, configured: string): boolean {
   const target = normalizeCommand(configured);
-  if (target === '') return null;
-  const candidates = new Set<string>();
-  const addCandidate = (value: string): void => {
-    const candidate = normalizeCommand(value);
-    if (candidate !== '') candidates.add(candidate);
-  };
-  const addCommand = (value: string): void => {
-    const withoutWrapper = stripSubshellWrappers(value);
-    const withoutPrefix = stripCommandPrefixes(withoutWrapper);
-    const withoutCd = stripWorkingDirectory(withoutPrefix);
-    addCandidate(value);
-    addCandidate(withoutWrapper);
-    addCandidate(withoutPrefix);
-    addCandidate(withoutCd);
-    addCandidate(stripCommandPrefixes(withoutCd));
-  };
-  addCommand(command);
-  for (const segment of splitShellCommand(command) ?? []) addCommand(segment);
-  for (const candidate of candidates) {
-    if (isMemoryWrite(candidate)) continue;
-    if (candidate === target || candidate.startsWith(`${target} `)) return candidate;
-  }
-  return null;
+  if (target === '') return false;
+  const withoutCd = stripWorkingDirectory(stripOuterParentheses(command));
+  const candidate = stripCommandPrefixes(stripOuterParentheses(withoutCd));
+  return candidate === target || candidate.startsWith(`${target} `);
 }
 
-const MEMORY_PATH = /(?:^|[\s/])\.openhands\/memory\/|(?:^|[\s/])MEMORY\.md\b/;
-
-/** A matched command that redirects its output into memory is not test evidence. */
-function isMemoryWrite(command: string): boolean {
-  return (
-    /(?:>>?|\btee\b|\bcp\b|\bmv\b|\brm\b|\bsed\s+-i\b)[^;&|]*/.test(command) &&
-    MEMORY_PATH.test(command)
-  );
-}
-
-/** A command that also prints memory would mix memory content into the output. */
-function readsMemory(command: string): boolean {
-  return (splitShellCommand(command) ?? [command]).some(
-    (segment) =>
-      MEMORY_PATH.test(segment) &&
-      /(?:^|[;&|]\s*)(?:cat|less|more|head|tail|grep|rg|awk|sed)\b/.test(segment) &&
-      !/^cat\s+>>?/.test(segment) &&
-      !/^sed\s+-i\b/.test(segment),
-  );
+function referencesMemory(command: string): boolean {
+  return command.includes('.openhands/memory/') || /\bMEMORY\.md\b/.test(command);
 }
 
 /**
@@ -405,8 +338,8 @@ function configuredTestOutput(events: JsonRecord[], configured: string): string 
     const command =
       eventCommand(action) ?? eventCommand(event) ?? textField(observation, 'command');
     if (command === undefined) continue;
-    const matched = matchConfiguredTestCommand(command, configured);
-    if (matched === null || isMemoryWrite(matched) || readsMemory(command)) continue;
+    if (referencesMemory(command) || command.includes('<<')) continue;
+    if (!matchConfiguredTestCommand(command, configured)) continue;
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
     const body =
