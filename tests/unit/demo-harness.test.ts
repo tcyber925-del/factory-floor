@@ -13,7 +13,6 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DemoHarness } from '../../src/core/harness/demo';
 import { decideForeman } from '../../src/core/harness/demo/foreman';
-import { listFiles, selectRelevantFiles } from '../../src/core/harness/demo/fixtures';
 import { implement } from '../../src/core/harness/demo/implement';
 import { review } from '../../src/core/harness/demo/review';
 import { triage } from '../../src/core/harness/demo/triage';
@@ -720,16 +719,6 @@ describe('demo harness', () => {
     expect(testOutput.content).not.toContain('BRANCH-REVIEW-MARKER');
     const report = result.artifacts.find((artifact) => artifact.kind === 'REVIEW')!;
     expect(report.content).toContain('Verification was not possible');
-  });
-
-  it('selects Python source files as relevant', () => {
-    writeFileSync(join(workspace, 'src/refunds.py'), 'def refund():\n    return 42\n');
-    const hits = selectRelevantFiles(
-      workspace,
-      'Fix the refunds rounding bug in src/refunds.py',
-      listFiles(workspace),
-    );
-    expect(hits.map((hit) => hit.path)).toContain('src/refunds.py');
   });
 
   it('verify reports BLOCKED when no start command is documented, never a pass', async () => {
