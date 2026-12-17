@@ -171,6 +171,13 @@ messages, and fails closed when an agent secret cannot be decrypted for redactio
 
 Known limits:
 
+- The browser E2E suite runs only the demo API, so it has no true live-mode login. Live mode
+  needs `DEMO_MODE=false`, both runtime secrets, and an operator created by `operator:create`; the
+  E2E server has none of them. The live login, the session cookie's `Secure` flag, trusted origins,
+  and the loopback `APP_URL` startup warning are covered by `tests/api/auth.test.ts`,
+  `tests/unit/security.test.ts`, and `tests/unit/config.test.ts`, not by Playwright. This is a
+  documented limitation, not a missing assertion: a real live login E2E needs a second API process
+  and a provisioned operator.
 - The `openhands` harness has two recorded live runs: 2026-12-09 and the 2026-12-13
   release-candidate run that produced `tcyber925-del/pm-pilot-todo` PR #21. PR-02 is Partial in
   `docs/PRIVATE_RELEASE_EVIDENCE.md`. The 2026-12-13 run is recorded and the owner inspection comment

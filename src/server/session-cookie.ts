@@ -1,25 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import type { RuntimeConfig } from '../shared/config';
-
-function normalizedOrigin(value: string): string | null {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    return url.origin;
-  } catch {
-    return null;
-  }
-}
-
-function hostOrigin(value: string): string | null {
-  try {
-    const url = new URL(`https://${value}`);
-    const hostname = url.hostname.replace(/\.$/, '');
-    return `${url.protocol}//${hostname}${url.port === '' ? '' : `:${url.port}`}`;
-  } catch {
-    return null;
-  }
-}
+import { normalizeHostOrigin, normalizeOrigin } from '../shared/origin';
 
 /**
  * `Secure` follows the request protocol or an HTTPS origin the request proves
@@ -33,17 +14,17 @@ export function secureSessionCookie(
   if (request.protocol === 'https') return true;
   const allowed = new Set(
     [config.appUrl, ...config.trustedOrigins]
-      .map(normalizedOrigin)
+      .map(normalizeOrigin)
       .filter((origin): origin is string => origin !== null),
   );
   const origin = request.headers.origin;
   if (typeof origin === 'string') {
-    const normalized = normalizedOrigin(origin);
+    const normalized = normalizeOrigin(origin);
     return normalized?.startsWith('https://') === true && allowed.has(normalized);
   }
-  if (normalizedOrigin(config.appUrl)?.startsWith('https://')) return true;
+  if (normalizeOrigin(config.appUrl)?.startsWith('https://')) return true;
   const host = request.headers.host;
   if (typeof host !== 'string') return false;
-  const normalizedHost = hostOrigin(host);
+  const normalizedHost = normalizeHostOrigin(host);
   return normalizedHost !== null && allowed.has(normalizedHost);
 }
