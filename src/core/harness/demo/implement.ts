@@ -2,8 +2,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { commitAll } from '../../git';
 import { branchNameFor } from '../../workspaces';
+import { readFactoryConfig } from '../factory-config';
 import type { HarnessContext, HarnessResult } from '../types';
-import { listFiles, readFactoryConfig, runCommand, selectRelevantFiles } from './fixtures';
+import { listFiles, runCommand, selectRelevantFiles } from './fixtures';
 
 const DOCS_KEYWORDS = ['readme', 'docs', 'documentation', 'changelog', 'typo'];
 const BUG_KEYWORDS = ['bug', 'fix', 'broken', 'error', 'crash', 'fail', 'regression'];

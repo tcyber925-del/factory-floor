@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RemoteBranchState } from '../../src/core/git';
 import {
@@ -15,6 +18,18 @@ const SESSION_KEY = 'oh-sandbox-session-1a2b3c4d5e6f';
 const COMMIT = 'a'.repeat(40);
 const BASE_SHA = 'b'.repeat(40);
 const BASE = 'https://cloud.test';
+
+const temporaryWorkspaces: string[] = [];
+
+/** A throwaway workspace; `null` leaves `factory.config.json` absent. */
+function workspaceWithConfig(contents: Record<string, unknown> | null): string {
+  const dir = mkdtempSync(join(tmpdir(), 'oh-workspace-'));
+  temporaryWorkspaces.push(dir);
+  if (contents !== null) {
+    writeFileSync(join(dir, 'factory.config.json'), JSON.stringify(contents));
+  }
+  return dir;
+}
 
 function config(overrides: Partial<OpenHandsConfig> = {}): OpenHandsConfig {
   return {
@@ -245,6 +260,9 @@ function stageContext(
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  for (const dir of temporaryWorkspaces.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe('openhands harness', () => {
@@ -390,7 +408,7 @@ describe('openhands harness', () => {
       }),
     ]);
 
-    const context = baseContext();
+    const context = baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) });
     context.repositories = [
       { ...context.repositories[0]!, cloneUrl: 'git@github.com:acme/payments.git' },
     ];
@@ -452,6 +470,7 @@ describe('openhands harness', () => {
     expect(prompt).toContain('Add src/added.ts');
     expect(prompt).toContain('commit');
     expect(prompt).toContain('not as a draft');
+    expect(prompt).toContain('run the configured test command `npm test`');
     expect(prompt).toContain(`git fetch 'https://github.com/acme/payments.git'`);
     expect(prompt).toContain(`+refs/heads/${WORKER_BRANCH}:refs/remotes/origin/${WORKER_BRANCH}`);
     expect(prompt).toContain('|| true');
@@ -511,14 +530,20 @@ describe('openhands harness', () => {
       ),
     );
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('No test command output was found');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command',
+    );
     expect(testOutput?.content).not.toContain('$ npm test');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
-    expect(log?.content).toContain('test output: no command output was found');
+    expect(log?.content).toContain(
+      'test output: no output was found for the configured test command',
+    );
   });
 
   it('falls back from whitespace stdout to legacy output', async () => {
@@ -544,7 +569,9 @@ describe('openhands harness', () => {
       ),
     );
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
@@ -1005,13 +1032,19 @@ describe('openhands harness', () => {
             id: 'obs_1',
             kind: 'ObservationEvent',
             tool_name: 'terminal',
-            observation: { exit_code: 0, stdout: 'sandbox-git-secret-123' },
+            observation: {
+              command: 'npm test',
+              exit_code: 0,
+              stdout: 'sandbox-git-secret-123',
+            },
           },
         ],
       }),
     ]);
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
 
     expect(result.status).toBe('SUCCEEDED');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
@@ -1255,11 +1288,130 @@ describe('openhands harness', () => {
       }),
     ]);
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
 
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain('tests-ok');
     expect(testOutput?.content).not.toContain('pr-created');
+  });
+
+  it('selects the configured test command and excludes later agent memory writes', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          id: 'act_test',
+          kind: 'ActionEvent',
+          tool_call_id: 'tc_test',
+          action: { command: 'npm test' },
+        },
+        {
+          id: 'obs_test',
+          kind: 'ObservationEvent',
+          tool_call_id: 'tc_test',
+          action_id: 'act_test',
+          observation: { exit_code: 0, stdout: 'tests-ok' },
+        },
+        {
+          id: 'act_memory',
+          kind: 'ActionEvent',
+          tool_call_id: 'tc_memory',
+          action: {
+            command: "cat >> .openhands/memory/MEMORY.md <<'EOF'\nnpm test\nEOF",
+          },
+        },
+        {
+          id: 'obs_memory',
+          kind: 'ObservationEvent',
+          tool_call_id: 'tc_memory',
+          action_id: 'act_memory',
+          observation: { exit_code: 0, stdout: 'memory-written' },
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+    expect(testOutput?.content).not.toContain('memory-written');
+  });
+
+  it('records a not-configured result instead of arbitrary shell output', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'git status --porcelain', exit_code: 0, stdout: ' M src/added.ts' },
+        {
+          command: "printf 'note' >> .openhands/memory/MEMORY.md",
+          exit_code: 0,
+          stdout: 'memory-written',
+        },
+      ]),
+    );
+
+    const result = await harness().run(baseContext({ workspace: workspaceWithConfig(null) }));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('No test command configured.');
+    expect(testOutput?.content).not.toContain('git status');
+    expect(testOutput?.content).not.toContain('memory-written');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain(
+      'test output: no test command configured in factory.config.json.',
+    );
+  });
+
+  it('records no output when the configured test command did not run', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [{ command: 'npm test', exit_code: 0, stdout: 'tests-ok' }]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'node --test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: node --test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+  });
+
+  it('selects the configured command after a working-directory change and extra arguments', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          id: 'act_test',
+          kind: 'ActionEvent',
+          tool_call_id: 'tc_test',
+          action: { command: 'cd packages/api && node --test --test-reporter=spec' },
+        },
+        {
+          id: 'obs_test',
+          kind: 'ObservationEvent',
+          tool_call_id: 'tc_test',
+          action_id: 'act_test',
+          observation: { exit_code: 0, stdout: 'ok 3 - works' },
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'node --test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ cd packages/api && node --test --test-reporter=spec');
+    expect(testOutput?.content).toContain('ok 3 - works');
   });
 
   it('degrades TEST_OUTPUT when the events endpoint fails', async () => {
@@ -1275,11 +1427,11 @@ describe('openhands harness', () => {
       json({}, 500),
     ]);
 
-    const result = await harness().run(baseContext());
+    const result = await harness().run(baseContext({ workspace: workspaceWithConfig(null) }));
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('No test command output was found');
+    expect(testOutput?.content).toContain('No test command configured.');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('events: The conversation events endpoint returned HTTP 500');
   });
@@ -1501,11 +1653,19 @@ describe('openhands harness', () => {
     ]);
 
     const result = await harness().run(
-      baseContext({ emit: async (event) => void emitted.push(event) }),
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm test' }),
+        emit: async (event) => void emitted.push(event),
+      }),
     );
 
     expect(result.status).toBe('SUCCEEDED');
     const artifactText = result.artifacts.map((artifact) => artifact.content).join('\n');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).toContain('***');
+    expect(testOutput?.content).not.toContain(API_KEY);
+    expect(testOutput?.content).not.toContain(SESSION_KEY);
     const eventText = JSON.stringify(emitted);
     for (const text of [artifactText, eventText, result.summary]) {
       expect(text).not.toContain(API_KEY);

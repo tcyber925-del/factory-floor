@@ -13,6 +13,7 @@ import {
 import { liveRequest, readJson, redact } from '../../live/http';
 import { probeHarness } from '../../live/probe';
 import { branchNameFor, primaryRepository } from '../../workspaces';
+import { readFactoryConfig } from '../factory-config';
 import type {
   ArtifactInput,
   Harness,
@@ -193,18 +194,6 @@ function eventCommand(event: JsonRecord): string | null {
   return null;
 }
 
-/**
- * Cloud event search returns `ActionEvent` rows carrying `action.command` and
- * `ObservationEvent` rows carrying `observation.content` text blocks (or
- * `stdout`/`stderr` in older shapes). Older shapes flatten the command and
- * output onto one row; accept both.
- */
-function isTestCommand(command: string): boolean {
-  return /(^|[\s;&|])(npm (run )?test|npx vitest|pnpm test|yarn test|python -m pytest|pytest|go test|jest|npx playwright|playwright)\b/i.test(
-    command,
-  );
-}
-
 function textContent(value: unknown): string {
   if (typeof value === 'string') return value;
   if (isRecord(value)) return textField(value, 'text') ?? '';
@@ -222,7 +211,42 @@ function pullRequestNumber(url: string): number | null {
   return digits ? Number.parseInt(digits, 10) : null;
 }
 
-function lastCommandOutput(events: JsonRecord[]): string | null {
+const NOT_CONFIGURED_TEST_OUTPUT = 'No test command configured.\n';
+
+function normalizeCommand(command: string): string {
+  return command.replace(/\s+/g, ' ').trim();
+}
+
+function commandSegments(command: string): string[] {
+  return command
+    .split(/\s*(?:&&|\|\||;|\n)\s*/)
+    .map(normalizeCommand)
+    .filter((segment) => segment !== '');
+}
+
+/** The configured command may be chained after a `cd` or run with extra arguments. */
+function matchesConfiguredTestCommand(command: string, configured: string): boolean {
+  const target = normalizeCommand(configured);
+  if (target === '') return false;
+  return commandSegments(command).some(
+    (segment) => segment === target || segment.startsWith(`${target} `),
+  );
+}
+
+function isMemoryWrite(command: string): boolean {
+  return /(?:^|[\s/])\.openhands\/memory\/|MEMORY\.md\b/.test(command);
+}
+
+/**
+ * Selects the most recent observation whose command is the repository's
+ * configured `testCommand`. Cloud event search returns `ActionEvent` rows
+ * carrying `action.command` and `ObservationEvent` rows carrying
+ * `observation.content` text blocks (or `stdout`/`stderr` in older shapes);
+ * older shapes flatten the command and output onto one row. It never falls back
+ * to arbitrary shell output, so memory writes and setup commands cannot be
+ * labelled as test evidence.
+ */
+function configuredTestOutput(events: JsonRecord[], configured: string): string | null {
   const actionsById = new Map<string, JsonRecord>();
   const actionsByToolCall = new Map<string, JsonRecord>();
   for (const event of events) {
@@ -233,7 +257,6 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
     if (toolCallId) actionsByToolCall.set(toolCallId, event);
   }
 
-  let fallback: string | null = null;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (!event) continue;
@@ -252,17 +275,14 @@ function lastCommandOutput(events: JsonRecord[]): string | null {
       (toolCallId ? actionsByToolCall.get(toolCallId) : undefined) ??
       event;
     const command =
-      eventCommand(action) ??
-      eventCommand(event) ??
-      textField(observation, 'command') ??
-      '(command)';
+      eventCommand(action) ?? eventCommand(event) ?? textField(observation, 'command');
+    if (command === undefined || isMemoryWrite(command)) continue;
+    if (!matchesConfiguredTestCommand(command, configured)) continue;
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
-    const rendered = `$ ${command}\n${output}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
-    if (isTestCommand(command)) return rendered;
-    fallback ??= rendered;
+    return `$ ${command}\n${output}${stderr === '' ? '' : `\n${stderr}`}${exitNote}`;
   }
-  return fallback;
+  return null;
 }
 
 function startTaskStep(row: JsonRecord): PollStep {
@@ -396,8 +416,15 @@ function conversationPrompt(
   requireCommit: boolean,
   requireWorkerBranch: boolean,
 ): string {
+  const configuredTestCommand = readFactoryConfig(ctx.workspace).testCommand;
+  const testCommand =
+    typeof configuredTestCommand === 'string' ? configuredTestCommand.trim() : '';
   const guidance = requireCommit
-    ? 'Make the change, run the relevant tests, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.'
+    ? `Make the change, ${
+        testCommand === ''
+          ? 'run the relevant tests'
+          : `run the configured test command \`${testCommand}\``
+      }, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.`
     : 'Inspect the repository on the worker branch and produce the stage output. Do not commit or open a pull request.';
   const fetchWorker = `  git fetch ${shellQuote(repositoryUrl)} ${shellQuote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)}`;
   const optionalFetch = `${fetchWorker} || true`;
@@ -940,7 +967,15 @@ export class OpenHandsHarness implements Harness {
       eventsError = `The conversation events could not be read: ${redact(errorMessage(error), secrets)}`;
     }
 
-    const testOutput = lastCommandOutput(events);
+    const configuredTestCommand = readFactoryConfig(ctx.workspace).testCommand;
+    const testCommand =
+      typeof configuredTestCommand === 'string' ? configuredTestCommand.trim() : '';
+    const testOutput = testCommand === '' ? null : configuredTestOutput(events, testCommand);
+    const testOutputText =
+      testOutput ??
+      (testCommand === ''
+        ? NOT_CONFIGURED_TEST_OUTPUT
+        : `No output was found for the configured test command: ${testCommand}\n`);
     const notes = [
       `conversation: ${conversationId}`,
       `sandbox: ${sandboxId ?? 'unknown'}`,
@@ -955,7 +990,13 @@ export class OpenHandsHarness implements Harness {
         ? [`remote branch: ${adoptedRemote ? 'adopted' : 'not adopted'}`]
         : []),
       ...(eventsError ? [`events: ${eventsError}`] : []),
-      ...(testOutput ? [] : ['test output: no command output was found in the conversation events.']),
+      ...(testOutput
+        ? []
+        : [
+            testCommand === ''
+              ? 'test output: no test command configured in factory.config.json.'
+              : 'test output: no output was found for the configured test command.',
+          ]),
     ];
     const eventsJson =
       events.length > 0
@@ -1009,10 +1050,7 @@ export class OpenHandsHarness implements Harness {
     artifacts.push({
       kind: 'TEST_OUTPUT',
       name: 'test-output.txt',
-      content: redact(
-        testOutput ?? 'No test command output was found in the OpenHands conversation events.\n',
-        secrets,
-      ),
+      content: redact(testOutputText, secrets),
       mime: 'text/plain',
     });
     artifacts.push(logArtifact);
