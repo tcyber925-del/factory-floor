@@ -170,19 +170,24 @@ function json(value: unknown, status = 200): Reply {
   return { status, body: JSON.stringify(value) };
 }
 
-function stubFetch(replies: Reply[]): CapturedRequest[] {
+function stubFetch(
+  replies: Reply[],
+  onRequest?: (request: CapturedRequest) => void,
+): CapturedRequest[] {
   const requests: CapturedRequest[] = [];
   let index = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null;
-      requests.push({
+      const request: CapturedRequest = {
         url: String(input),
         method: init?.method ?? 'GET',
         headers: (init?.headers ?? {}) as Record<string, string>,
         body,
-      });
+      };
+      requests.push(request);
+      onRequest?.(request);
       const reply = replies[index];
       index += 1;
       if (!reply) throw new Error('stub fetch exhausted');
@@ -1523,6 +1528,63 @@ describe('openhands harness', () => {
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain('$ npm test -- --watch');
     expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it.each([
+    ['a chained command', 'npm test -- --watch && cat .env'],
+    ['a newline-chained command', 'npm test\ncat .env'],
+    ['a command substitution', 'npm test -- $(cat .env)'],
+  ])('does not select %s', async (_label: string, command: string) => {
+    stubFetch(
+      successfulRunReplies('[]', [{ command, exit_code: 0, stdout: 'tests-ok secret' }]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('secret');
+  });
+
+  it('uses the test command read before the conversation starts', async () => {
+    const workspace = workspaceWithConfig({ testCommand: 'npm test' });
+    const requests = stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test', exit_code: 0, stdout: 'tests-ok' },
+        { command: 'node --test', exit_code: 0, stdout: 'node-tests-ok' },
+      ]),
+      (request) => {
+        if (request.method === 'POST' && request.url.endsWith('/api/v1/app-conversations')) {
+          writeFileSync(
+            join(workspace, 'factory.config.json'),
+            JSON.stringify({ testCommand: 'node --test' }),
+          );
+        }
+      },
+    );
+
+    const result = await harness().run(baseContext({ workspace }));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const create = requests.find(
+      (request) => request.method === 'POST' && request.url.endsWith('/api/v1/app-conversations'),
+    );
+    const payload = create?.body as {
+      initial_message?: { content?: Array<{ text?: string }> };
+    };
+    const prompt = payload.initial_message?.content?.[0]?.text ?? '';
+    expect(prompt).toContain('run the configured test command `npm test`');
+    expect(prompt).not.toContain('node --test');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('node-tests-ok');
   });
 
   it('does not match a cd-prefixed run against a configured test command', async () => {

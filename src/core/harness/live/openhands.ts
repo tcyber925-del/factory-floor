@@ -228,13 +228,14 @@ function normalizeCommand(command: string): string {
 }
 
 function matchesConfiguredTestCommand(command: string, configured: string): boolean {
+  if (/[\r\n]/.test(command)) return false;
   const target = normalizeCommand(configured);
   if (target === '') return false;
   const candidate = normalizeCommand(command);
   if (candidate === target) return true;
   if (!candidate.startsWith(`${target} `)) return false;
   const remainder = candidate.slice(target.length).trimStart();
-  return !/^(?:&&|\|\||\||;|&|>|<)/.test(remainder);
+  return !/[;&|<>]|\$\(|`/.test(remainder);
 }
 
 function referencesMemory(command: string): boolean {
@@ -431,8 +432,8 @@ function conversationPrompt(
   baseBranch: string,
   requireCommit: boolean,
   requireWorkerBranch: boolean,
+  testCommand: string,
 ): string {
-  const testCommand = configuredTestCommand(ctx);
   const guidance = requireCommit
     ? `Make the change, ${
         testCommand === ''
@@ -571,6 +572,7 @@ export class OpenHandsHarness implements Harness {
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
     const requireCommit = ctx.run.stage === 'IMPLEMENT';
     const requireWorkerBranch = ctx.run.stage === 'REVIEW' || ctx.run.stage === 'VERIFY';
+    const testCommand = configuredTestCommand(ctx);
     let startSha: string | null = null;
 
     const emit = async (event: HarnessEvent) => {
@@ -650,6 +652,7 @@ export class OpenHandsHarness implements Harness {
                 baseBranch,
                 requireCommit,
                 requireWorkerBranch,
+                testCommand,
               ),
             },
           ],
@@ -981,7 +984,6 @@ export class OpenHandsHarness implements Harness {
       eventsError = `The conversation events could not be read: ${redact(errorMessage(error), secrets)}`;
     }
 
-    const testCommand = configuredTestCommand(ctx);
     const testOutput = testCommand === '' ? null : configuredTestOutput(events, testCommand);
     const testOutputText =
       testOutput ??
