@@ -102,6 +102,7 @@ describe('pull requests', () => {
       draft: false,
     });
     expect(pr.status).toBe('OPEN');
+    expect(pr.firstReviewAt).not.toBeNull();
     expect(pr.url).toBe('https://github.com/acme/payments/pull/16');
     expect(pr.number).toBe(16);
     expect(pr.checks).toContainEqual({
@@ -286,6 +287,74 @@ describe('pull requests', () => {
       to: 'OPEN',
       url: 'https://github.com/acme/payments/pull/16',
     });
+    sqlite.close();
+  });
+
+  it('stamps first_review_at when an adopted DRAFT row enters OPEN and keeps it', () => {
+    const { sqlite, db, events, item } = fixture();
+    const draft = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    expect(draft.firstReviewAt).toBeNull();
+
+    const adopted = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    });
+    expect(adopted.status).toBe('OPEN');
+    expect(adopted.firstReviewAt).not.toBeNull();
+    expect(Number.isNaN(Date.parse(adopted.firstReviewAt!))).toBe(false);
+
+    const again = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/17',
+      number: 17,
+      draft: false,
+    });
+    expect(again.status).toBe('OPEN');
+    expect(again.firstReviewAt).toBe(adopted.firstReviewAt);
+    sqlite.close();
+  });
+
+  it('keeps an existing first_review_at on a later OPEN status write', () => {
+    const { sqlite, db, events, item } = fixture();
+    const opened = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    });
+    expect(opened.firstReviewAt).not.toBeNull();
+
+    const reopened = updatePrStatus(db, events, opened.id, 'OPEN');
+
+    expect(reopened.firstReviewAt).toBe(opened.firstReviewAt);
     sqlite.close();
   });
 

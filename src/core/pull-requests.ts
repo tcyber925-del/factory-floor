@@ -154,6 +154,21 @@ export interface OpenLocalPrInput {
   draft?: boolean;
 }
 
+/**
+ * Stamps `first_review_at` the first time a row is written as `OPEN`. Every
+ * write path that can produce `OPEN` calls this, so a PR adopted from the forge
+ * is not skipped by the review-stage medians in `metrics.ts`. An existing stamp
+ * is never replaced.
+ */
+function firstReviewAtOnOpen(
+  next: PullRequestStatus,
+  current: string | null,
+  timestamp: string,
+): string | null {
+  if (current !== null) return current;
+  return next === 'OPEN' ? timestamp : null;
+}
+
 function nextPrNumber(
   siblings: Array<{ id: string; number: number }>,
   existingId: string | null,
@@ -224,6 +239,11 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           body: input.body ?? existing.body,
           status,
           url: input.url ?? existing.url,
+          firstReviewAt: firstReviewAtOnOpen(
+            status as PullRequestStatus,
+            existing.firstReviewAt,
+            timestamp,
+          ),
           ...(input.url ? { forgeDraftIntent: false } : {}),
           checks,
           runId: input.runId ?? existing.runId,
@@ -287,6 +307,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         baseBranch: input.baseBranch,
         status,
         url: input.url ?? null,
+        firstReviewAt: firstReviewAtOnOpen(status, null, timestamp),
         checks: input.url
           ? JSON.stringify([
               {
@@ -655,13 +676,19 @@ function reconcileVerifiedForge(
     const statusChanged = nextStatus !== row.status;
     if (checks.length === current.length && !statusChanged) return;
     changed = true;
-    const firstReviewAt =
-      statusChanged && nextStatus === 'OPEN' ? (row.firstReviewAt ?? new Date().toISOString()) : null;
     tx.update(pullRequests)
       .set({
         checks: JSON.stringify(checks),
-        ...(statusChanged ? { status: nextStatus } : {}),
-        ...(firstReviewAt ? { firstReviewAt } : {}),
+        ...(statusChanged
+          ? {
+              status: nextStatus,
+              firstReviewAt: firstReviewAtOnOpen(
+                nextStatus as PullRequestStatus,
+                row.firstReviewAt,
+                new Date().toISOString(),
+              ),
+            }
+          : {}),
       })
       .where(eq(pullRequests.id, pr.id))
       .run();
@@ -692,12 +719,17 @@ function recordForgeFailure(
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
     if (!row) return;
     const checks = withoutForgeCheck(parseJson<unknown[]>(row.checks, []));
-    const update: { status?: 'DRAFT'; checks: string } = {
+    const update: { status?: 'DRAFT'; firstReviewAt?: null; checks: string } = {
       checks: JSON.stringify([...checks, { name: 'forge', status: 'failure', summary: message }]),
     };
     // openLocalPr flips a reused DRAFT row to OPEN. A failed forge must leave
-    // it DRAFT again, or criterion 5 no longer holds on the second stage.
-    if (!preserveStatus && row.status === 'OPEN' && row.url === null) update.status = 'DRAFT';
+    // it DRAFT again, or criterion 5 no longer holds on the second stage. The
+    // provisional OPEN never reached a real forge, so it must not feed the
+    // review-stage medians.
+    if (!preserveStatus && row.status === 'OPEN' && row.url === null) {
+      update.status = 'DRAFT';
+      update.firstReviewAt = null;
+    }
     tx.update(pullRequests).set(update).where(eq(pullRequests.id, pr.id)).run();
     writeAudit(tx, {
       actorUserId: null,
@@ -742,11 +774,21 @@ function recordForgeSuccess(
     const from = row?.status ?? null;
     const status =
       opened.draft === true ? 'DRAFT' : opened.draft === false ? 'OPEN' : undefined;
+    const timestamp = new Date().toISOString();
     tx.update(pullRequests)
       .set({
         number,
         url: opened.url,
-        ...(status ? { status } : {}),
+        ...(status
+          ? {
+              status,
+              firstReviewAt: firstReviewAtOnOpen(
+                status,
+                row?.firstReviewAt ?? null,
+                timestamp,
+              ),
+            }
+          : {}),
         forgeDraftIntent: false,
         checks: JSON.stringify([
           ...checks,
@@ -903,7 +945,7 @@ export function updatePrStatus(
     tx.update(pullRequests)
       .set({
         status,
-        firstReviewAt: row.firstReviewAt ?? (status === 'OPEN' ? timestamp : null),
+        firstReviewAt: firstReviewAtOnOpen(status, row.firstReviewAt, timestamp),
         mergedAt: status === 'MERGED' ? timestamp : row.mergedAt,
         closedAt: status === 'CLOSED' ? timestamp : row.closedAt,
       })
