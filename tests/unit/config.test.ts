@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ensureRuntimeSecrets, loadConfig, loopbackAppUrlWarning } from '../../src/shared/config';
+import { ensureRuntimeSecrets, loadConfig, loopbackAppUrlError, loopbackAppUrlWarning } from '../../src/shared/config';
 
 const testKey = Buffer.alloc(32, 7).toString('base64');
 const dirs: string[] = [];
@@ -79,9 +79,20 @@ describe('loadConfig', () => {
       ),
     ).toContain('TRUSTED_ORIGINS');
     expect(
+      loopbackAppUrlWarning(loadConfig({ ...production, TRUST_PROXY: 'true' })),
+    ).toContain('TRUST_PROXY');
+    expect(
       loopbackAppUrlWarning(loadConfig({ ...production, APP_URL: 'https://public.example' })),
     ).toBeNull();
     expect(loopbackAppUrlWarning(loadConfig({ NODE_ENV: 'production' }))).toBeNull();
+  });
+
+  it('reports a loopback APP_URL in a production demo deployment as an error', () => {
+    const demo = { NODE_ENV: 'production', DEMO_MODE: 'true' };
+    expect(loopbackAppUrlWarning(loadConfig(demo))).toBeNull();
+    expect(loopbackAppUrlError(loadConfig(demo))).toContain('APP_URL is loopback');
+    expect(loopbackAppUrlError(loadConfig({ ...demo, APP_URL: 'https://public.example' }))).toBeNull();
+    expect(loopbackAppUrlError(loadConfig({ APP_URL: 'http://localhost:5173' }))).toBeNull();
   });
 
   it('parses booleans explicitly', () => {

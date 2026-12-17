@@ -60,6 +60,95 @@ describe('auth API', () => {
     expect(response.statusCode).toBe(403);
   });
 
+  it('accepts a same-origin mutation when APP_URL is the public origin', async () => {
+    const ctx = await makeApp({ env: { APP_URL: 'https://public.example' } });
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const sameOrigin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: { cookie, origin: 'https://public.example' },
+    });
+    expect(sameOrigin.statusCode).toBe(200);
+
+    const foreign = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: { cookie, origin: 'https://evil.example' },
+    });
+    expect(foreign.statusCode).toBe(403);
+  });
+
+  it('accepts the forwarded public origin only when TRUST_PROXY is on', async () => {
+    const proxied = await makeApp({ env: { APP_URL: 'http://localhost:3000', TRUST_PROXY: 'true' } });
+    apps.push(proxied);
+    const cookie = await loginAs(proxied.app, 'ada@acme.dev');
+    const accepted = await proxied.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: {
+        cookie,
+        origin: 'https://work-1.example',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'work-1.example',
+      },
+    });
+    expect(accepted.statusCode).toBe(200);
+
+    const direct = await makeApp({ env: { APP_URL: 'http://localhost:3000' } });
+    apps.push(direct);
+    const directCookie = await loginAs(direct.app, 'ada@acme.dev');
+    const rejected = await direct.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: {
+        cookie: directCookie,
+        origin: 'https://work-1.example',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'work-1.example',
+      },
+    });
+    expect(rejected.statusCode).toBe(403);
+  });
+
+  it('rejects a forwarded origin that differs from the browser origin', async () => {
+    const ctx = await makeApp({ env: { APP_URL: 'http://localhost:3000', TRUST_PROXY: 'true' } });
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: {
+        cookie,
+        origin: 'https://evil.example',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'work-1.example',
+      },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('uses X-Forwarded-Port when the forwarded host omits it', async () => {
+    const ctx = await makeApp({ env: { APP_URL: 'http://localhost:3000', TRUST_PROXY: 'true' } });
+    apps.push(ctx);
+    const cookie = await loginAs(ctx.app, 'ada@acme.dev');
+
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/app/logout',
+      headers: {
+        cookie,
+        origin: 'https://work-1.example:8443',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'work-1.example',
+        'x-forwarded-port': '8443',
+      },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
   it('marks the session cookie Secure for an HTTPS trusted host only', async () => {
     const ctx = await makeApp({ env: { TRUSTED_ORIGINS: 'https://public.example' } });
     apps.push(ctx);
