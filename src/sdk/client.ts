@@ -285,6 +285,7 @@ export interface FactoryClient {
     create(input: CreateRunInput): Promise<{ run: Run; work_item_uid: string }>;
     get(runId: string): Promise<{ run: Run; work_item_uid: string | null }>;
     followUp(runId: string, message: string): Promise<{ run: Run }>;
+    retry(runId: string): Promise<{ run: Run }>;
   };
   scorers: {
     list(factoryUid: string): Promise<Scorer[]>;
@@ -434,6 +435,8 @@ class HttpFactoryClient implements FactoryClient {
           `/api/v1/agent/runs/${encode(runId)}/followups`,
           { body: { prompt: message } },
         ),
+      retry: (runId) =>
+        this.request<{ run: Run }>('POST', `/api/v1/agent/runs/${encode(runId)}/retry`),
     };
 
     this.scorers = {

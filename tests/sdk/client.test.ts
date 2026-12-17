@@ -219,6 +219,18 @@ describe('createFactoryClient with fetchImpl', () => {
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ prompt: 'please continue' });
   });
 
+  it('posts a retry to the run path without a body', async () => {
+    const { calls, fetchImpl } = capturingFetch(() => jsonResponse({ run: { uid: 'run_1' } }, 201));
+    const client = createFactoryClient({ baseUrl: 'https://factory.example', fetchImpl });
+
+    const body = await client.runs.retry('run/with space');
+    expect(body).toEqual({ run: { uid: 'run_1' } });
+    expect(calls[0]?.url).toBe(
+      'https://factory.example/api/v1/agent/runs/run%2Fwith%20space/retry',
+    );
+    expect(calls[0]?.init?.body).toBeUndefined();
+  });
+
   it('converts a non-JSON body into internal_error, not SyntaxError', async () => {
     const { fetchImpl } = capturingFetch(
       () => new Response('<!doctype html><h1>gateway</h1>', { status: 200 }),

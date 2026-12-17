@@ -16,6 +16,7 @@ import {
   getRunByUid,
   isTerminalRunStatus,
   requestRunCancel,
+  retryRun,
   toRunListItem,
 } from '../../../core/runs';
 import { createWorkItem } from '../../../core/work-items';
@@ -322,6 +323,23 @@ export function createV1AgentRoutes(deps: {
         });
         reply.code(201);
         return { run: followup };
+      },
+    );
+
+    app.post<{ Params: { runId: string } }>(
+      '/api/v1/agent/runs/:runId/retry',
+      { preHandler: app.authenticate },
+      async (request, reply) => {
+        const { user, run } = await loadVisibleRun(
+          request,
+          request.params.runId,
+          'FACTORY_USER',
+        );
+        // The shared core path owns the retryability rules, so the app and v1
+        // routes cannot drift apart.
+        const retry = retryRun(db, events, { run, actorUserId: user.id });
+        reply.code(201);
+        return { run: retry };
       },
     );
 

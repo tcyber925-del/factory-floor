@@ -6,6 +6,8 @@ import {
   isStageAdvancing,
   recoverStaleRuns,
   recordRunEvent,
+  retryBlockReason,
+  retryRun,
   startRun,
 } from '../../src/core/runs';
 import { openLocalPr } from '../../src/core/pull-requests';
@@ -451,6 +453,198 @@ describe('run queue', () => {
       .all()
       .filter((row) => row.action === 'run.recovered' && row.subjectId === run.id);
     expect(recovered).toHaveLength(1);
+    sqlite.close();
+  });
+});
+
+describe('run retry', () => {
+  function failedRun(
+    db: ReturnType<typeof fixture>['db'],
+    events: ReturnType<typeof fixture>['events'],
+    overrides: { source?: 'MANUAL' | 'VERIFY' | 'FOREMAN'; stage?: 'IMPLEMENT' | 'VERIFY'; agentId?: string } = {},
+  ) {
+    const item = makeItem(db);
+    db.update(workItems)
+      .set({ stage: overrides.stage === 'VERIFY' ? 'REVIEW' : 'IMPLEMENT' })
+      .where(eq(workItems.id, item.id))
+      .run();
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: overrides.agentId ?? 'agt_impl_1',
+      stage: overrides.stage ?? 'IMPLEMENT',
+      title: 'Implement',
+      prompt: 'do it',
+      source: overrides.source,
+      harness: 'openai',
+      baseBranch: 'develop',
+    });
+    const failed = finishRun(db, events, run.id, {
+      status: 'FAILED',
+      error: 'workspace setup failed',
+    });
+    return { item, run, failed };
+  }
+
+  it('re-dispatches a failed run with its original title, prompt and configuration', () => {
+    const { sqlite, db, events } = fixture();
+    const { item, run, failed } = failedRun(db, events);
+
+    const retry = retryRun(db, events, { run: failed, actorUserId: 'usr_1' });
+
+    expect(retry.status).toBe('QUEUED');
+    expect(retry.source).toBe('RETRY');
+    expect(retry.parentRunId).toBe(run.id);
+    expect(retry.title).toBe('Implement');
+    expect(retry.prompt).toBe('do it');
+    expect(retry.harness).toBe('openai');
+    expect(retry.baseBranch).toBe('develop');
+    expect(retry.createdByUserId).toBe('usr_1');
+    expect(retry.metadata.retryOf).toBe(run.uid);
+    // The work item keeps the title it was created with.
+    const stored = db.select().from(workItems).where(eq(workItems.id, item.id)).get()!;
+    expect(stored.title).toBe('t');
+    expect(stored.stage).toBe('IMPLEMENT');
+    expect(stored.status).toBe('FAILED');
+    sqlite.close();
+  });
+
+  it('records the retry on both timelines and audits the new run as RETRY', () => {
+    const { sqlite, db, events } = fixture();
+    const { run, failed } = failedRun(db, events);
+
+    const retry = retryRun(db, events, { run: failed, actorUserId: 'usr_1' });
+
+    const originalEvents = db
+      .select()
+      .from(runEvents)
+      .all()
+      .filter((row) => row.runId === run.id);
+    expect(originalEvents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'retry',
+          payload: JSON.stringify({ runUid: retry.uid }),
+        }),
+      ]),
+    );
+    const retryEvents = db
+      .select()
+      .from(runEvents)
+      .all()
+      .filter((row) => row.runId === retry.id);
+    expect(retryEvents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'retry',
+          payload: JSON.stringify({ parentRunUid: run.uid }),
+        }),
+      ]),
+    );
+    const audited = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'run.created' && row.subjectId === retry.id);
+    expect(audited).toHaveLength(1);
+    expect(audited[0]?.actorUserId).toBe('usr_1');
+    expect(JSON.parse(audited[0]?.detail ?? '{}')).toMatchObject({
+      stage: 'IMPLEMENT',
+      source: 'RETRY',
+    });
+    sqlite.close();
+  });
+
+  it('allows a retry of a failed retry without changing the title', () => {
+    const { sqlite, db, events } = fixture();
+    const { run, failed } = failedRun(db, events);
+    const first = retryRun(db, events, { run: failed, actorUserId: 'usr_1' });
+    const failedFirst = finishRun(db, events, first.id, {
+      status: 'FAILED',
+      error: 'workspace setup failed',
+    });
+
+    const second = retryRun(db, events, { run: failedFirst, actorUserId: 'usr_1' });
+
+    expect(second.source).toBe('RETRY');
+    expect(second.parentRunId).toBe(first.id);
+    expect(second.title).toBe('Implement');
+    expect(retryBlockReason(db, failedFirst)).toBeNull();
+    expect(run.title).toBe('Implement');
+    sqlite.close();
+  });
+
+  it('refuses to retry a run that has not failed', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    db.update(workItems).set({ stage: 'IMPLEMENT' }).where(eq(workItems.id, item.id)).run();
+    const queued = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: 'do it',
+    });
+
+    expect(retryBlockReason(db, queued)).toMatch(/only a FAILED run can be retried/);
+    expect(() => retryRun(db, events, { run: queued, actorUserId: 'usr_1' })).toThrowError(
+      /only a FAILED run can be retried/,
+    );
+    sqlite.close();
+  });
+
+  it('refuses to retry a VERIFY run because it does not advance the stage', () => {
+    const { sqlite, db, events } = fixture();
+    const { failed } = failedRun(db, events, {
+      source: 'VERIFY',
+      stage: 'VERIFY',
+      agentId: 'agt_verify_1',
+    });
+
+    expect(retryBlockReason(db, failed)).toMatch(/VERIFY run is a review sub-run/);
+    expect(() => retryRun(db, events, { run: failed, actorUserId: 'usr_1' })).toThrowError(
+      /VERIFY run is a review sub-run/,
+    );
+    sqlite.close();
+  });
+
+  it('refuses a retry once the work item has moved on or finished', () => {
+    const { sqlite, db, events } = fixture();
+    const { item, failed } = failedRun(db, events);
+
+    db.update(workItems).set({ stage: 'REVIEW' }).where(eq(workItems.id, item.id)).run();
+    expect(retryBlockReason(db, failed)).toMatch(/moved to REVIEW/);
+
+    db.update(workItems)
+      .set({ stage: 'COMPLETE', status: 'COMPLETE' })
+      .where(eq(workItems.id, item.id))
+      .run();
+    expect(retryBlockReason(db, failed)).toMatch(/already COMPLETE/);
+    sqlite.close();
+  });
+
+  it('refuses to retry a benchmark trial run', () => {
+    const { sqlite, db, events } = fixture();
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Trial',
+      prompt: 'p',
+      sourceRef: { benchmarkRunId: 'br_1' },
+    });
+    db.update(workItems).set({ stage: 'IMPLEMENT' }).where(eq(workItems.id, item.id)).run();
+    const run = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Trial run',
+      prompt: 'p',
+    });
+    const failed = finishRun(db, events, run.id, { status: 'FAILED', error: 'boom' });
+
+    expect(retryBlockReason(db, failed)).toMatch(/Benchmark trial runs cannot be retried/);
     sqlite.close();
   });
 });

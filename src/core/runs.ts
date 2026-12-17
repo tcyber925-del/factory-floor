@@ -16,6 +16,7 @@ import { createAttention } from './attention';
 import { normalizeModelOrHarness } from './defaults';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
+import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
 import { recordRunEvent } from './run-events';
 import { isTerminalStage, transitionWorkItem, type EventPublisher } from './work-items';
 
@@ -408,6 +409,84 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
     events,
   );
   return getRun(db, id)!;
+}
+
+/**
+ * Why a run cannot be retried, or `null` when it can. A retry re-dispatches the
+ * same stage, so it needs a FAILED run that still owns its item's stage: a live
+ * run already holds the stage, a stopped run was ended by a person, and a
+ * VERIFY child reports against REVIEW without owning it.
+ */
+export function retryBlockReason(db: Db, run: RunDto): string | null {
+  if (run.status !== 'FAILED') {
+    return `Run is ${run.status}; only a FAILED run can be retried`;
+  }
+  if (run.source === 'VERIFY') {
+    return 'A VERIFY run is a review sub-run, so it cannot be retried';
+  }
+  const item = db.select().from(workItems).where(eq(workItems.id, run.workItemId)).get();
+  if (!item) return 'Work item not found';
+  if (item.status === 'COMPLETE' || item.status === 'CANCELLED') {
+    return `Work item is already ${item.status}`;
+  }
+  if (item.stage !== run.stage) {
+    return `Work item has moved to ${item.stage}; a retry of ${run.stage} would not apply`;
+  }
+  if (isBenchmarkWorkItem(item.sourceRef)) {
+    return 'Benchmark trial runs cannot be retried';
+  }
+  return null;
+}
+
+export interface RetryRunInput {
+  run: RunDto;
+  actorUserId: string | null;
+}
+
+/**
+ * Re-dispatches a failed run as a RETRY child of that run. The title and prompt
+ * are copied unchanged, so recovery never renames the work item or stacks a
+ * `Follow-up on …` prefix the way a follow-up does. The parent link and the
+ * events on both runs carry the relationship.
+ */
+export function retryRun(db: Db, events: EventPublisher, input: RetryRunInput): RunDto {
+  const blocker = retryBlockReason(db, input.run);
+  if (blocker) throw new AppError('conflict', blocker, 409);
+  const retry = enqueueRun(db, events, {
+    factoryId: input.run.factoryId,
+    workItemId: input.run.workItemId,
+    agentId: input.run.agentId,
+    stage: input.run.stage,
+    title: input.run.title,
+    prompt: input.run.prompt,
+    source: 'RETRY',
+    parentRunId: input.run.id,
+    createdByUserId: input.actorUserId,
+    harness: input.run.harness,
+    baseBranch: input.run.baseBranch,
+    metadata: { retryOf: input.run.uid },
+  });
+  recordRunEvent(
+    db,
+    input.run.id,
+    {
+      type: 'retry',
+      title: 'Retry queued',
+      payload: { runUid: retry.uid },
+    },
+    events,
+  );
+  recordRunEvent(
+    db,
+    retry.id,
+    {
+      type: 'retry',
+      title: 'Retry of a failed run',
+      payload: { parentRunUid: input.run.uid },
+    },
+    events,
+  );
+  return retry;
 }
 
 function countActive(db: Db, factoryId?: string): number {
