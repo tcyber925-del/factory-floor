@@ -240,7 +240,7 @@ function matchesConfiguredTestCommand(command: string, configured: string): bool
 
 function referencesMemory(command: string): boolean {
   return (
-    /(?:^|[\s"'=])\.openhands\/memory(?:\/|\b)/i.test(command) ||
+    /(?:^|[\s"'=/])\.openhands\/memory(?:\/|\b)/i.test(command) ||
     /\bMEMORY\.md\b/i.test(command)
   );
 }
@@ -308,12 +308,21 @@ function isPureMemoryWrite(segment: string): boolean {
   if (!referencesMemory(segment)) return false;
   if (segment.includes('`') || segment.includes('$(')) return false;
   if (/\btee\b/i.test(segment)) return false;
-  const redirect = /(?:^|\s)(?:>>?)\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)/.exec(segment);
-  if (redirect) {
-    const target = redirect[0].replace(/^\s*>>?\s*/, '');
-    return referencesMemory(target);
+  if (/(?:^|\s)(?:1?>&2)\b/.test(segment)) return false;
+  if (/^(?:printf|echo)\b/i.test(segment)) {
+    const targets = [
+      ...segment.matchAll(/(?:^|\s)[12]?(?:>>?)\s*("[^"]*"|'[^']*'|[^\s;&|]+)/g),
+    ].map((match) => match[1] ?? '');
+    return (
+      targets.length > 0 &&
+      targets.every((target) => referencesMemory(target) || target === '/dev/null')
+    );
   }
-  return /^(?:cp|mv|rm|sed\s+-i)\b/i.test(segment) && referencesMemory(segment);
+  if (/^(?:cp|mv)\b/i.test(segment)) {
+    const tokens = segment.split(/\s+/);
+    return referencesMemory(tokens[tokens.length - 1] ?? '');
+  }
+  return /^(?:rm|sed\s+-i)\b/i.test(segment);
 }
 
 /**
@@ -330,6 +339,15 @@ function matchedTestCommand(command: string, configured: string): string | null 
     return matchesConfiguredTestCommand(command, configured) ? command : null;
   }
   if (command.includes('<<')) return null;
+  const target = normalizeCommand(configured);
+  const normalized = normalizeCommand(command);
+  if (target !== '' && normalized.startsWith(target)) {
+    const remainder = normalized.slice(target.length);
+    if (/^\s*(?:&&|\|\||;)/.test(remainder)) {
+      const tail = splitCommandSegments(remainder);
+      if (tail !== null && tail.length > 0 && tail.every(isPureMemoryWrite)) return target;
+    }
+  }
   const segments = splitCommandSegments(command);
   if (segments === null) return null;
   const matches = segments

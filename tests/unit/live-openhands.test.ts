@@ -1748,6 +1748,85 @@ describe('openhands harness', () => {
     expect(testOutput?.content).not.toContain('printf');
   });
 
+  it('rejects a memory read redirected to stdout even when the test segment is clean', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cp .openhands/memory/MEMORY.md /dev/stdout',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+        {
+          command:
+            'npm test && cat .openhands/memory/notes.md > .openhands/memory/out.txt 1>&2',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('matches a multi-command configured test followed by a memory write', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command:
+            "npm run lint && npm test && printf 'note' >> .openhands/memory/MEMORY.md",
+          exit_code: 0,
+          stdout: 'lint-ok tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm run lint && npm test');
+    expect(testOutput?.content).toContain('lint-ok tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+  });
+
+  it('detects a memory path with a directory prefix', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cat ./.openhands/memory/notes.md',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
   it('accepts a memory path without a trailing slash when it is only a write target', async () => {
     stubFetch(
       successfulRunReplies('[]', [
