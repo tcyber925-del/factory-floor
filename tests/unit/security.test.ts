@@ -95,6 +95,16 @@ describe('cross-origin guard', () => {
     expect(response.json().error.message).toContain('APP_URL is loopback');
   });
 
+  it('matches a configured origin that has a trailing dot', async () => {
+    const app = await build({ APP_URL: 'https://public.example.' });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/mutate',
+      headers: { cookie: sessionCookie, origin: 'https://public.example' },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
   it('keeps a foreign origin a 403 when APP_URL names a public origin', async () => {
     const app = await build({ APP_URL: 'https://public.example' });
     const response = await app.inject({

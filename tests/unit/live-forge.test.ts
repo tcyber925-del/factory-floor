@@ -2044,6 +2044,85 @@ describe('openPr', () => {
     });
     sqlite.close();
   });
+  it('keeps a cleared stale DRAFT link draft on a failed replacement and a retry', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const posted: Array<Record<string, unknown>> = [];
+    const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/pulls/16') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'closed',
+            base: { ref: 'main' },
+            draft: true,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      posted.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({
+          number: 17,
+          html_url: 'https://github.com/acme/payments/pull/17',
+          draft: true,
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const draft = openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    db.update(pullRequests)
+      .set({
+        number: 16,
+        url: 'https://github.com/acme/payments/pull/16',
+        status: 'DRAFT',
+      })
+      .where(eq(pullRequests.id, draft.id))
+      .run();
+
+    const failed = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      {
+        liveMode: true,
+        githubToken: 'ghp-test',
+        repoDir: join(tempDir('wf-forge-missing-'), 'gone'),
+      },
+    );
+    expect(failed.status).toBe('DRAFT');
+    expect(failed.url).toBeNull();
+    const cleared = db.select().from(pullRequests).where(eq(pullRequests.id, draft.id)).get();
+    expect(cleared?.forgeDraftIntent).toBe(true);
+
+    const retried = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.draft).toBe(true);
+    expect(retried.status).toBe('DRAFT');
+    expect(retried.number).toBe(17);
+    expect(retried.url).toBe('https://github.com/acme/payments/pull/17');
+    const after = db.select().from(pullRequests).where(eq(pullRequests.id, draft.id)).get();
+    expect(after?.forgeDraftIntent).toBe(false);
+    sqlite.close();
+  });
+
   it('keeps an open PR link when its base differs and records the mismatch', async () => {
     const source = sourceRepo();
     const remote = bareRemote();

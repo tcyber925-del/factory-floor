@@ -481,6 +481,9 @@ export const pullRequests = sqliteTable(
     deletions: integer('deletions').notNull().default(0),
     filesChanged: integer('files_changed').notNull().default(0),
     checks: text('checks').notNull().default('[]'),
+    forgeDraftIntent: integer('forge_draft_intent', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     humanPushCount: integer('human_push_count').notNull().default(0),
     createdAt: text('created_at').notNull(),
     firstReviewAt: text('first_review_at'),

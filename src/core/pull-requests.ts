@@ -202,7 +202,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           : input.draft === false
             ? 'OPEN'
             : existing.status
-        : existing.status === 'DRAFT' && existing.url === null
+        : existing.status === 'DRAFT' && existing.url === null && !existing.forgeDraftIntent
           ? 'OPEN'
           : existing.status;
       const checks = input.url
@@ -224,6 +224,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           body: input.body ?? existing.body,
           status,
           url: input.url ?? existing.url,
+          ...(input.url ? { forgeDraftIntent: false } : {}),
           checks,
           runId: input.runId ?? existing.runId,
           diff: input.diff ?? existing.diff,
@@ -596,6 +597,7 @@ function clearStaleForgeLink(
     tx.update(pullRequests)
       .set({
         url: null,
+        forgeDraftIntent: row.status === 'DRAFT',
         checks: JSON.stringify([
           ...checks,
           {
@@ -745,6 +747,7 @@ function recordForgeSuccess(
         number,
         url: opened.url,
         ...(status ? { status } : {}),
+        forgeDraftIntent: false,
         checks: JSON.stringify([
           ...checks,
           {

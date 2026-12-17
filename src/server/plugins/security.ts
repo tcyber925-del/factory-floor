@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { loopbackAppUrlError, type Config } from '../../shared/config';
 import { AppError } from '../../shared/errors';
+import { normalizeOrigin } from '../../shared/origin';
 
 export type SecurityConfig = Pick<
   Config,
@@ -14,9 +15,9 @@ const PORT = /^\d{1,5}$/;
 
 export function registerSecurity(app: FastifyInstance, config: SecurityConfig): void {
   const allowed = new Set(
-    [originOf(config.appUrl), ...config.trustedOrigins.map(originOf)].filter(
-      (origin) => origin !== '',
-    ),
+    [config.appUrl, ...config.trustedOrigins]
+      .map((value) => normalizeOrigin(value) ?? '')
+      .filter((origin) => origin !== ''),
   );
   // A production deployment that kept the loopback default cannot pass the
   // origin check from a browser, so a rejected mutation reports the
@@ -28,7 +29,7 @@ export function registerSecurity(app: FastifyInstance, config: SecurityConfig): 
     if (!request.cookies?.wf_session) return;
     const origin = request.headers.origin;
     if (!origin) return;
-    const normalized = originOf(origin);
+    const normalized = normalizeOrigin(origin) ?? '';
     if (normalized !== '' && isAllowed(normalized, allowed, config.trustProxy, request)) return;
     if (misconfigured) {
       if (normalized === '') {
@@ -41,7 +42,7 @@ export function registerSecurity(app: FastifyInstance, config: SecurityConfig): 
       }
       throw new AppError(
         'internal_error',
-        `APP_URL is loopback in a production deployment, so a browser origin other than ${originOf(config.appUrl)} is rejected. Set APP_URL to the public origin or add the browser origin to TRUSTED_ORIGINS. Received ${normalized}.`,
+        `APP_URL is loopback in a production deployment, so a browser origin other than ${normalizeOrigin(config.appUrl) ?? config.appUrl} is rejected. Set APP_URL to the public origin or add the browser origin to TRUSTED_ORIGINS. Received ${normalized}.`,
         500,
         { appUrl: config.appUrl, origin: normalized },
       );
@@ -88,8 +89,7 @@ function forwardedOrigin(headers: FastifyRequest['headers']): string | null {
     port !== undefined && port !== DEFAULT_PORTS[proto] && !hostHasPort(host)
       ? `${host}:${port}`
       : host;
-  const origin = originOf(`${proto}://${authority}`);
-  return origin === '' ? null : origin;
+  return normalizeOrigin(`${proto}://${authority}`);
 }
 
 /**
@@ -108,14 +108,4 @@ function singleHeader(value: string | string[] | undefined): string | null | und
 
 function hostHasPort(host: string): boolean {
   return host.startsWith('[') ? /^\[[^\]]+\]:\d+$/.test(host) : /:\d+$/.test(host);
-}
-
-function originOf(value: string): string {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-    return url.origin;
-  } catch {
-    return '';
-  }
 }

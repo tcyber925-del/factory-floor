@@ -50,10 +50,11 @@ export default function Login() {
 
   return (
     <div className="min-h-screen">
-      <DemoBanner />
-      <main
-        className={`dot-grid grid ${demoMode ? 'min-h-[calc(100vh_-_37px)]' : 'min-h-screen'} place-items-center p-6`}
-      >
+      {/* The banner is fixed so its late appearance cannot move the centered card. */}
+      <div className="fixed inset-x-0 top-0 z-20">
+        <DemoBanner />
+      </div>
+      <main className="dot-grid grid min-h-screen place-items-center p-6">
         <section className="w-full max-w-lg rounded-2xl border border-[var(--hairline)] bg-[var(--panel)] p-8 shadow-sm">
           <p className="mono text-xs uppercase tracking-[0.2em] text-[var(--muted)]">
             {modeLabel}
