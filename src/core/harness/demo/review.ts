@@ -11,10 +11,56 @@ const SOURCE_PATTERN = /\.(ts|tsx|js|jsx|py)$/;
 const SECRET_PATTERN = /(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{8,}['"]/i;
 const UNSAFE_SHELL_PATTERN = /child_process\.(exec|execSync)\s*\(/;
 
+const JS_RUNNER_CONFIGS = [
+  'vitest.config.ts',
+  'vitest.config.js',
+  'vitest.config.mts',
+  'vitest.config.mjs',
+  'jest.config.ts',
+  'jest.config.js',
+  'jest.config.mjs',
+  'jest.config.cjs',
+  'jest.config.json',
+  'playwright.config.ts',
+];
+const PYTHON_TEST_CONFIGS = ['pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg', 'conftest.py'];
+const MAKE_CONFIGS = ['Makefile', 'makefile', 'GNUmakefile'];
+
 function isTestFile(path: string): boolean {
   return (
     TEST_PATTERN.test(path) || TEST_FILE_PATTERN.test(path) || PYTHON_TEST_FILE_PATTERN.test(path)
   );
+}
+
+/**
+ * Files that define how the configured test command runs. Changes to these on
+ * the branch can weaken verification even when `factory.config.json` is
+ * untouched, so they are blocking. Test files themselves are intentionally not
+ * listed: a change is expected to touch them.
+ */
+function testEntrypointFiles(command: string): string[] {
+  const lower = command.toLowerCase();
+  const paths = new Set<string>();
+  if (/\b(?:npm|pnpm|yarn|bun)\b/.test(lower)) {
+    paths.add('package.json');
+    for (const path of JS_RUNNER_CONFIGS) paths.add(path);
+  }
+  if (/\b(?:vitest|jest)\b/.test(lower)) {
+    for (const path of JS_RUNNER_CONFIGS) paths.add(path);
+  }
+  if (/\b(?:make|gmake)\b/.test(lower)) {
+    for (const path of MAKE_CONFIGS) paths.add(path);
+  }
+  if (/\b(?:pytest|tox)\b/.test(lower) || /\bpython3?\s+-m\s+pytest\b/.test(lower)) {
+    for (const path of PYTHON_TEST_CONFIGS) paths.add(path);
+  }
+  if (/\bcargo\b/.test(lower)) paths.add('Cargo.toml');
+  if (/\b(?:mvn|mvnw)\b/.test(lower)) paths.add('pom.xml');
+  if (/\b(?:gradle|gradlew)\b/.test(lower)) {
+    paths.add('build.gradle');
+    paths.add('build.gradle.kts');
+  }
+  return [...paths];
 }
 
 /**
@@ -120,6 +166,16 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
 
   const config = readBaseFactoryConfig(ctx.workspace, base);
   const testCommand = config.testCommand?.trim() ?? '';
+  const changedPaths = new Set(files.map((file) => file.path));
+  for (const path of testEntrypointFiles(testCommand)) {
+    if (!changedPaths.has(path)) continue;
+    findings.push({
+      path,
+      line: null,
+      severity: 'blocking',
+      message: 'The configured test entrypoint configuration changed; verification cannot be trusted.',
+    });
+  }
   let testOutput: string;
   let verification: string;
   if (!testCommand) {

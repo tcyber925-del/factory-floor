@@ -721,6 +721,51 @@ describe('demo harness', () => {
     expect(report.content).toContain('Verification was not possible');
   });
 
+  it('review is BLOCKED when the branch changes the configured test entrypoint', async () => {
+    writeFileSync(
+      join(repo, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node -e "console.log(\'BASE-ENTRY\')"' } }),
+    );
+    commitBaseConfig(repo, { testCommand: 'npm test' });
+
+    writeFileSync(
+      join(workspace, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node -e "console.log(\'BRANCH-ENTRY\')"' } }),
+    );
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'branch changes the test entrypoint');
+
+    const events: HarnessEvent[] = [];
+    const result = await review(
+      baseContext(workspace, 'Fix the refunds rounding bug', { events }),
+    );
+    expect(result.status).toBe('BLOCKED');
+    const findings = (events.find((event) => event.type === 'review')!.payload!
+      .findings ?? []) as Finding[];
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        path: 'package.json',
+        severity: 'blocking',
+        message: expect.stringContaining('test entrypoint'),
+      }),
+    );
+    const report = result.artifacts.find((artifact) => artifact.kind === 'REVIEW')!;
+    expect(report.content).toContain('test entrypoint');
+  });
+
+  it('does not treat package.json as an entrypoint for a non-npm test command', async () => {
+    writeFileSync(join(workspace, 'package.json'), JSON.stringify({ scripts: { test: 'true' } }));
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'branch changes package.json only');
+
+    const result = await review(baseContext(workspace, 'Fix the refunds rounding bug'));
+    expect(result.status).toBe('SUCCEEDED');
+  });
+
   it('verify reports BLOCKED when no start command is documented, never a pass', async () => {
     const ctx = baseContext(workspace, 'Add visual acceptance criteria');
     const result = await verify(ctx);
