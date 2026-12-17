@@ -12,6 +12,7 @@ import Button from '../components/ui/Button';
 import { FormField, inputClass } from '../components/ui/Field';
 import Skeleton from '../components/ui/Skeleton';
 import { useToast } from '../components/ui/Toast';
+import { draftFromAgent, modelSelectionPatch, type AgentDraft } from '../lib/agent-draft';
 import { ApiError, api, isUnauthorized } from '../lib/api';
 import { atLeast } from '../lib/permissions';
 import { invalidateFactory, useFactory, useFactoryResource } from '../lib/queries';
@@ -40,36 +41,6 @@ const AGENT_TYPE_LABELS: Record<AgentType, string> = {
 const MODEL_OPTIONS = ['auto', 'gpt-5', 'gpt-5-mini', 'o3', 'claude-4.5-sonnet', 'demo'];
 const HARNESS_OPTIONS = ['demo', 'openai', 'anthropic', 'openhands', 'claude-code', 'codex'];
 
-interface AgentDraft {
-  displayName: string;
-  agentType: AgentType;
-  description: string;
-  instructions: string;
-  mode: 'model' | 'harness';
-  model: string;
-  harness: string;
-  runnerId: string;
-  environmentId: string;
-  enabled: boolean;
-  isDefault: boolean;
-}
-
-function draftFrom(agent: Agent): AgentDraft {
-  return {
-    displayName: agent.displayName,
-    agentType: agent.agentType,
-    description: agent.description,
-    instructions: agent.instructions,
-    mode: agent.harness ? 'harness' : 'model',
-    model: agent.model ?? 'auto',
-    harness: agent.harness ?? 'demo',
-    runnerId: agent.runnerId ?? '',
-    environmentId: agent.environmentId ?? '',
-    enabled: agent.enabled,
-    isDefault: agent.isDefault,
-  };
-}
-
 export default function FactoryAgent() {
   const { uid, name } = useParams();
   const factory = useFactory(uid);
@@ -87,7 +58,7 @@ export default function FactoryAgent() {
   const [skillDialogOpen, setSkillDialogOpen] = useState(false);
 
   useEffect(() => {
-    if (agent) setDraft(draftFrom(agent));
+    if (agent) setDraft(draftFromAgent(agent));
   }, [agent?.id]);
 
   const update = <K extends keyof AgentDraft>(key: K, value: AgentDraft[K]) =>
@@ -103,7 +74,7 @@ export default function FactoryAgent() {
           agentType: draft.agentType,
           description: draft.description.trim() || undefined,
           instructions: draft.instructions,
-          ...(draft.mode === 'harness' ? { harness: draft.harness } : { model: draft.model }),
+          ...modelSelectionPatch(draft.mode, draft.model, draft.harness),
           runnerId: draft.runnerId || undefined,
           environmentId: draft.environmentId || undefined,
           enabled: draft.enabled,
@@ -244,7 +215,17 @@ export default function FactoryAgent() {
 
                   <fieldset className="grid gap-3">
                     <legend className="text-sm font-medium">Model or harness</legend>
-                    <div className="flex gap-4 text-sm">
+                    <div className="flex flex-wrap gap-4 text-sm">
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="detail-mode"
+                          checked={draft.mode === 'inherit'}
+                          disabled={!canEdit}
+                          onChange={() => update('mode', 'inherit')}
+                        />
+                        Inherit defaults
+                      </label>
                       <label className="flex items-center gap-2">
                         <input
                           type="radio"
@@ -266,7 +247,11 @@ export default function FactoryAgent() {
                         Harness
                       </label>
                     </div>
-                    {draft.mode === 'model' ? (
+                    {draft.mode === 'inherit' ? (
+                      <p className="text-sm text-[var(--muted)]">
+                        Uses the factory's default model or harness.
+                      </p>
+                    ) : draft.mode === 'model' ? (
                       <select
                         aria-label="Model"
                         className={inputClass}

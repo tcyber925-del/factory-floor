@@ -35,6 +35,37 @@ test('an editor creates an agent and edits its prompt', async ({ page }) => {
   await expect(page.getByText('Agent updated')).toBeVisible();
 });
 
+test('saving an inherited agent leaves model and harness unset', async ({ page }) => {
+  const suffix = Date.now().toString(36);
+  const name = `inherited-${suffix}`;
+  await loginAda(page);
+
+  // The create form always sends a model, so seed the inherited agent through
+  // the API, which accepts both sides null.
+  const created = await page.request.post('/api/app/factories/demo-payments/agents', {
+    data: {
+      name,
+      displayName: `Inherited ${suffix}`,
+      agentType: 'CUSTOM',
+      instructions: 'Follow the factory defaults.',
+    },
+  });
+  expect(created.status()).toBe(201);
+
+  await page.goto(`/factories/demo-payments/agents/${name}`);
+  await expect(page.getByLabel('Inherit defaults')).toBeChecked();
+  await page.getByRole('button', { name: 'Save agent' }).click();
+  await expect(page.getByText('Agent updated')).toBeVisible();
+
+  const listed = await page.request.get('/api/app/factories/demo-payments/agents');
+  const { agents } = (await listed.json()) as {
+    agents: { name: string; model: string | null; harness: string | null }[];
+  };
+  const saved = agents.find((entry) => entry.name === name);
+  expect(saved?.model).toBeNull();
+  expect(saved?.harness).toBeNull();
+});
+
 test('an editor creates a router, runner, environment, and skill', async ({ page }) => {
   const suffix = Date.now().toString(36);
   await loginAda(page);
