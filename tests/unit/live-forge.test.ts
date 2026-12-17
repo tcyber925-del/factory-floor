@@ -1262,6 +1262,7 @@ describe('openPr', () => {
 
     expect(pr.status).toBe('DRAFT');
     expect(pr.url).toBeNull();
+    expect(pr.firstReviewAt).toBeNull();
     expect(fetchStub).not.toHaveBeenCalled();
     const checks = pr.checks as Array<{ name: string; summary?: string }>;
     expect(checks.filter((check) => check.name === 'forge')).toHaveLength(1);
@@ -1273,6 +1274,34 @@ describe('openPr', () => {
       .all()
       .filter((row) => row.action === 'pull_request.forge_failed');
     expect(failures).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('stamps first_review_at when a reused DRAFT row is published as a non-draft PR', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal('fetch', vi.fn(async () => forgeResponse(7)));
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const draft = openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    expect(draft.firstReviewAt).toBeNull();
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('OPEN');
+    expect(pr.number).toBe(7);
+    expect(pr.firstReviewAt).not.toBeNull();
     sqlite.close();
   });
 

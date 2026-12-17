@@ -239,11 +239,18 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           body: input.body ?? existing.body,
           status,
           url: input.url ?? existing.url,
-          firstReviewAt: firstReviewAtOnOpen(
-            status as PullRequestStatus,
-            existing.firstReviewAt,
-            timestamp,
-          ),
+          // A local DRAFT -> OPEN is provisional: the forge may still fail and
+          // recordForgeFailure puts the row back to DRAFT. Only an adopted PR
+          // (URL present) or a row already OPEN has really entered review;
+          // recordForgeSuccess stamps the confirmed local case.
+          firstReviewAt:
+            input.url || existing.status === 'OPEN'
+              ? firstReviewAtOnOpen(
+                  status as PullRequestStatus,
+                  existing.firstReviewAt,
+                  timestamp,
+                )
+              : existing.firstReviewAt,
           ...(input.url ? { forgeDraftIntent: false } : {}),
           checks,
           runId: input.runId ?? existing.runId,
@@ -769,16 +776,19 @@ function recordForgeSuccess(
     const from = row?.status ?? null;
     const status =
       opened.draft === true ? 'DRAFT' : opened.draft === false ? 'OPEN' : undefined;
+    // The provider reports no draft flag on a plain create, so an already-OPEN
+    // row is the confirmed local DRAFT -> OPEN that openLocalPr left unstamped.
+    const nextStatus = status ?? (row?.status === 'OPEN' ? 'OPEN' : undefined);
     const timestamp = new Date().toISOString();
     tx.update(pullRequests)
       .set({
         number,
         url: opened.url,
-        ...(status
+        ...(nextStatus
           ? {
-              status,
+              status: nextStatus,
               firstReviewAt: firstReviewAtOnOpen(
-                status,
+                nextStatus,
                 row?.firstReviewAt ?? null,
                 timestamp,
               ),
