@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RemoteBranchState } from '../../src/core/git';
+import { readFactoryConfig } from '../../src/core/harness/factory-config';
 import {
   OpenHandsHarness,
   type OpenHandsConfig,
@@ -1487,6 +1488,43 @@ describe('openhands harness', () => {
     expect(testOutput?.content).toContain('tests-ok');
   });
 
+  it('does not select a test command chained with another command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test && cat .env', exit_code: 0, stdout: 'tests-ok secret' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('secret');
+  });
+
+  it('accepts ordinary extra arguments after the configured test command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test -- --watch', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test -- --watch');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
   it('does not match a cd-prefixed run against a configured test command', async () => {
     stubFetch(
       successfulRunReplies('[]', [
@@ -1678,6 +1716,18 @@ describe('openhands harness', () => {
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain('No test command configured.');
+  });
+
+  it('rejects a non-positive app start timeout from factory config', () => {
+    expect(
+      readFactoryConfig(workspaceWithRawConfig('{"appStartTimeoutMs":0}')).appStartTimeoutMs,
+    ).toBeUndefined();
+    expect(
+      readFactoryConfig(workspaceWithRawConfig('{"appStartTimeoutMs":-1}')).appStartTimeoutMs,
+    ).toBeUndefined();
+    expect(
+      readFactoryConfig(workspaceWithRawConfig('{"appStartTimeoutMs":1000}')).appStartTimeoutMs,
+    ).toBe(1000);
   });
 
   it('degrades TEST_OUTPUT when the events endpoint fails', async () => {

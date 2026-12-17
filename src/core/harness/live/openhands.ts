@@ -231,7 +231,10 @@ function matchesConfiguredTestCommand(command: string, configured: string): bool
   const target = normalizeCommand(configured);
   if (target === '') return false;
   const candidate = normalizeCommand(command);
-  return candidate === target || candidate.startsWith(`${target} `);
+  if (candidate === target) return true;
+  if (!candidate.startsWith(`${target} `)) return false;
+  const remainder = candidate.slice(target.length).trimStart();
+  return !/^(?:&&|\|\||\||;|&|>|<)/.test(remainder);
 }
 
 function referencesMemory(command: string): boolean {

@@ -34,7 +34,8 @@ export function readFactoryConfig(root: string): FactoryConfig {
     }
     if (
       typeof record.appStartTimeoutMs === 'number' &&
-      Number.isFinite(record.appStartTimeoutMs)
+      Number.isFinite(record.appStartTimeoutMs) &&
+      record.appStartTimeoutMs > 0
     ) {
       config.appStartTimeoutMs = record.appStartTimeoutMs;
     }
