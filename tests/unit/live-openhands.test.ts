@@ -1725,7 +1725,7 @@ describe('openhands harness', () => {
     expect(testOutput?.content).not.toContain('tests-ok');
   });
 
-  it('does not use a command that writes memory after the test', async () => {
+  it('keeps clean test output when a separate segment only writes memory', async () => {
     stubFetch(
       successfulRunReplies('[]', [
         {
@@ -1742,10 +1742,101 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('MEMORY.md');
+    expect(testOutput?.content).not.toContain('printf');
+  });
+
+  it('accepts a memory path without a trailing slash when it is only a write target', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "npm test && printf 'note' >> .openhands/memory",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('.openhands/memory');
+  });
+
+  it('rejects a lowercase memory read even when a clean test segment also ran', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cat .openhands/memory/memory.md',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain(
       'No output was found for the configured test command: npm test',
     );
     expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('rejects a memory read even when a clean test segment also ran', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cat .openhands/memory/MEMORY.md',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(
+      'No output was found for the configured test command: npm test',
+    );
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('accepts a harmless memory filename in the test arguments', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test -- --grep MEMORY.md',
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test -- --grep MEMORY.md');
+    expect(testOutput?.content).toContain('tests-ok');
   });
 
   it('does not let a repo test command break the prompt formatting', async () => {

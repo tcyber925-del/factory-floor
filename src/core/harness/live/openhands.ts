@@ -239,7 +239,108 @@ function matchesConfiguredTestCommand(command: string, configured: string): bool
 }
 
 function referencesMemory(command: string): boolean {
-  return command.includes('.openhands/memory/') || /\bMEMORY\.md\b/.test(command);
+  return (
+    /(?:^|[\s"'=])\.openhands\/memory(?:\/|\b)/i.test(command) ||
+    /\bMEMORY\.md\b/i.test(command)
+  );
+}
+
+/**
+ * Splits a command on unquoted `;`, `&&`, `||`, and `|`. Returns `null` for a
+ * heredoc, where splitting raw text would treat the body as commands.
+ */
+function splitCommandSegments(command: string): string[] | null {
+  const segments: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (escaped) {
+      current += char;
+      escaped = false;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      current += char;
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      current += char;
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      current += char;
+      quote = char;
+      continue;
+    }
+    if (char === '<' && command[index + 1] === '<') return null;
+    if (char === ';' || char === '\n') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    if ((char === '&' || char === '|') && command[index + 1] === char) {
+      segments.push(current);
+      current = '';
+      index += 1;
+      continue;
+    }
+    if (char === '|') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+  segments.push(current);
+  return segments.map(normalizeCommand).filter((segment) => segment !== '');
+}
+
+/**
+ * A memory segment is safe only when it writes the memory file and produces no
+ * stdout. Reads, `tee`, command substitution, and arbitrary commands can mix
+ * memory content into the observation output.
+ */
+function isPureMemoryWrite(segment: string): boolean {
+  if (!referencesMemory(segment)) return false;
+  if (segment.includes('`') || segment.includes('$(')) return false;
+  if (/\btee\b/i.test(segment)) return false;
+  const redirect = /(?:^|\s)(?:>>?)\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)/.exec(segment);
+  if (redirect) {
+    const target = redirect[0].replace(/^\s*>>?\s*/, '');
+    return referencesMemory(target);
+  }
+  return /^(?:cp|mv|rm|sed\s+-i)\b/i.test(segment) && referencesMemory(segment);
+}
+
+/**
+ * Returns the test command to render when the observation is safe. A command
+ * that only writes memory after (or before) a clean test run is accepted and
+ * renders just the test segment, so the memory command never enters
+ * TEST_OUTPUT. Any other memory segment can mix memory content into stdout and
+ * is rejected.
+ */
+function matchedTestCommand(command: string, configured: string): string | null {
+  if (/[\r\n]/.test(command)) return null;
+  if (!referencesMemory(command)) {
+    if (command.includes('<<')) return null;
+    return matchesConfiguredTestCommand(command, configured) ? command : null;
+  }
+  if (command.includes('<<')) return null;
+  const segments = splitCommandSegments(command);
+  if (segments === null) return null;
+  const matches = segments
+    .map((segment, index) => ({ segment, index }))
+    .filter(({ segment }) => matchesConfiguredTestCommand(segment, configured));
+  const match = matches[0];
+  if (!match || matches.length !== 1) return null;
+  if (!segments.every((segment, index) => index === match.index || isPureMemoryWrite(segment))) {
+    return null;
+  }
+  return match.segment;
 }
 
 const OBSERVATION_FIELDS = ['exit_code', 'stdout', 'stderr', 'output', 'content'] as const;
@@ -289,15 +390,15 @@ function configuredTestOutput(events: JsonRecord[], configured: string): string 
     const command =
       eventCommand(action) ?? eventCommand(event) ?? textField(observation, 'command');
     if (command === undefined) continue;
-    if (referencesMemory(command) || command.includes('<<')) continue;
-    if (!matchesConfiguredTestCommand(command, configured)) continue;
+    const matchedCommand = matchedTestCommand(command, configured);
+    if (matchedCommand === null) continue;
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
     const body =
       output.trim() === '' && stderr.trim() === ''
         ? '[no output]'
         : `${output}${stderr === '' ? '' : `\n${stderr}`}`;
-    return `$ ${command}\n${body}${exitNote}`;
+    return `$ ${matchedCommand}\n${body}${exitNote}`;
   }
   return null;
 }
