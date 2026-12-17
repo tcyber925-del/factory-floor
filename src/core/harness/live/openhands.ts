@@ -227,100 +227,22 @@ function normalizeCommand(command: string): string {
   return command.replace(/\s+/g, ' ').trim();
 }
 
-const CD_PREFIX = /^cd\s+(?:'[^']*'|"[^"]*"|[^\s;&|]+)\s*&&\s*/;
-const ENV_ASSIGNMENT =
-  /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]*)\s+)+/;
-
-function stripWorkingDirectory(command: string): string {
-  let candidate = normalizeCommand(command);
-  while (CD_PREFIX.test(candidate)) candidate = candidate.replace(CD_PREFIX, '');
-  return candidate;
-}
-
-function stripOuterParentheses(command: string): string {
-  let candidate = normalizeCommand(command);
-  while (candidate.startsWith('(') && candidate.endsWith(')')) {
-    let depth = 0;
-    let closesAtEnd = false;
-    for (let index = 0; index < candidate.length; index += 1) {
-      const char = candidate[index];
-      if (char === '(') depth += 1;
-      else if (char === ')') {
-        depth -= 1;
-        if (depth === 0) {
-          closesAtEnd = index === candidate.length - 1;
-          break;
-        }
-      }
-    }
-    if (!closesAtEnd || depth !== 0) break;
-    candidate = candidate.slice(1, -1).trim();
-  }
-  return candidate;
-}
-
-function stripTimeout(command: string): string {
-  const prefix = /^timeout\s+/.exec(command);
-  if (!prefix) return command;
-  let rest = command.slice(prefix[0].length);
-  while (/^--?[A-Za-z]/.test(rest)) {
-    const option = /^--?[A-Za-z][\w-]*(?:=\S+)?\s+/.exec(rest);
-    if (!option) break;
-    rest = rest.slice(option[0].length);
-  }
-  return rest.replace(/^\d+(?:\.\d+)?[smhd]?\s+/, '');
-}
-
-function stripCommandPrefixes(command: string): string {
-  let candidate = normalizeCommand(command);
-  let previous = '';
-  while (candidate !== previous) {
-    previous = candidate;
-    candidate = candidate.replace(/^env\s+/, '');
-    candidate = candidate.replace(ENV_ASSIGNMENT, '');
-    candidate = stripTimeout(candidate);
-  }
-  return candidate;
-}
-
-/**
- * Normalizes the observed command through outer parentheses, a leading
- * `cd ... &&`, and env/timeout prefixes. The configured command is not
- * stripped, so `cd packages/api && npm test` does not match a run in
- * `cd packages/web && npm test`. Chained setup is a known gap: configuring
- * `npm test` does not match `npm run lint && npm test`.
- */
-function commandForms(command: string): string[] {
-  const forms = new Set<string>();
-  const add = (value: string): void => {
-    const form = normalizeCommand(value);
-    if (form !== '') forms.add(form);
-  };
-  let current = normalizeCommand(command);
-  add(current);
-  for (let pass = 0; pass < 3; pass += 1) {
-    const withoutParens = stripOuterParentheses(current);
-    add(withoutParens);
-    const withoutCd = stripWorkingDirectory(withoutParens);
-    add(withoutCd);
-    const withoutPrefixes = stripCommandPrefixes(withoutCd);
-    add(withoutPrefixes);
-    if (withoutPrefixes === current) break;
-    current = withoutPrefixes;
-  }
-  return [...forms];
-}
-
-function matchConfiguredTestCommand(command: string, configured: string): boolean {
+function matchesConfiguredTestCommand(command: string, configured: string): boolean {
   const target = normalizeCommand(configured);
   if (target === '') return false;
-  return commandForms(command).some(
-    (candidate) => candidate === target || candidate.startsWith(`${target} `),
-  );
+  const candidate = normalizeCommand(command);
+  return candidate === target || candidate.startsWith(`${target} `);
 }
 
 function referencesMemory(command: string): boolean {
   return command.includes('.openhands/memory/') || /\bMEMORY\.md\b/.test(command);
+}
+
+const OBSERVATION_FIELDS = ['exit_code', 'stdout', 'stderr', 'output', 'content'] as const;
+
+function isObservationBearing(event: JsonRecord): boolean {
+  if (isRecord(event.observation)) return true;
+  return OBSERVATION_FIELDS.some((field) => field in event);
 }
 
 /**
@@ -346,6 +268,7 @@ function configuredTestOutput(events: JsonRecord[], configured: string): string 
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (!event) continue;
+    if (!isObservationBearing(event)) continue;
     const observation = isRecord(event.observation) ? event.observation : event;
     const contentText = textContent(observation.content);
     const legacyStdout = textContent(observation.stdout);
@@ -363,7 +286,7 @@ function configuredTestOutput(events: JsonRecord[], configured: string): string 
       eventCommand(action) ?? eventCommand(event) ?? textField(observation, 'command');
     if (command === undefined) continue;
     if (referencesMemory(command) || command.includes('<<')) continue;
-    if (!matchConfiguredTestCommand(command, configured)) continue;
+    if (!matchesConfiguredTestCommand(command, configured)) continue;
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
     const body =

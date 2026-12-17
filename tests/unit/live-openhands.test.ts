@@ -1387,35 +1387,6 @@ describe('openhands harness', () => {
     expect(testOutput?.content).not.toContain('tests-ok');
   });
 
-  it('selects the configured command after a working-directory change and extra arguments', async () => {
-    stubFetch(
-      successfulRunReplies('[]', [
-        {
-          id: 'act_test',
-          kind: 'ActionEvent',
-          tool_call_id: 'tc_test',
-          action: { command: 'cd packages/api && node --test --test-reporter=spec' },
-        },
-        {
-          id: 'obs_test',
-          kind: 'ObservationEvent',
-          tool_call_id: 'tc_test',
-          action_id: 'act_test',
-          observation: { exit_code: 0, stdout: 'ok 3 - works' },
-        },
-      ]),
-    );
-
-    const result = await harness().run(
-      baseContext({ workspace: workspaceWithConfig({ testCommand: 'node --test' }) }),
-    );
-
-    expect(result.status).toBe('SUCCEEDED');
-    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('$ cd packages/api && node --test --test-reporter=spec');
-    expect(testOutput?.content).toContain('ok 3 - works');
-  });
-
   it('ignores a test command that appears only inside quoted or heredoc text', async () => {
     stubFetch(
       successfulRunReplies('[]', [
@@ -1474,7 +1445,7 @@ describe('openhands harness', () => {
     stubFetch(
       successfulRunReplies('[]', [
         {
-          command: 'cd packages/api && npm run lint && npm test',
+          command: 'npm run lint && npm test',
           exit_code: 0,
           stdout: 'lint-ok tests-ok',
         },
@@ -1489,18 +1460,37 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('$ cd packages/api && npm run lint && npm test');
+    expect(testOutput?.content).toContain('$ npm run lint && npm test');
     expect(testOutput?.content).toContain('lint-ok tests-ok');
   });
 
-  it('matches a configured test command with environment and timeout prefixes', async () => {
+  it('matches a configured cd command with extra arguments', async () => {
     stubFetch(
       successfulRunReplies('[]', [
         {
-          command: 'timeout 300 CI=1 npm test -- --runInBand',
+          command: 'cd packages/api && npm test -- --watch',
           exit_code: 0,
           stdout: 'tests-ok',
         },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'cd packages/api && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ cd packages/api && npm test -- --watch');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('does not match a cd-prefixed run against a configured test command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'cd packages/web && npm test', exit_code: 0, stdout: 'tests-ok' },
       ]),
     );
 
@@ -1510,63 +1500,10 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('$ timeout 300 CI=1 npm test -- --runInBand');
-    expect(testOutput?.content).toContain('tests-ok');
-  });
-
-  it('matches a configured command that includes a working-directory change', async () => {
-    stubFetch(
-      successfulRunReplies('[]', [
-        { command: 'cd packages/api && npm test', exit_code: 0, stdout: 'tests-ok' },
-      ]),
-    );
-
-    const result = await harness().run(
-      baseContext({
-        workspace: workspaceWithConfig({ testCommand: 'cd packages/api && npm test' }),
-      }),
-    );
-
-    expect(result.status).toBe('SUCCEEDED');
-    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('$ cd packages/api && npm test');
-    expect(testOutput?.content).toContain('tests-ok');
-  });
-
-  it('does not match a configured working directory against a different one', async () => {
-    stubFetch(
-      successfulRunReplies('[]', [
-        { command: 'cd packages/web && npm test', exit_code: 0, stdout: 'tests-ok' },
-      ]),
-    );
-
-    const result = await harness().run(
-      baseContext({
-        workspace: workspaceWithConfig({ testCommand: 'cd packages/api && npm test' }),
-      }),
-    );
-
-    expect(result.status).toBe('SUCCEEDED');
-    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: cd packages/api && npm test',
+      'No output was found for the configured test command: npm test',
     );
     expect(testOutput?.content).not.toContain('tests-ok');
-  });
-
-  it('matches a configured command that includes an environment prefix', async () => {
-    stubFetch(
-      successfulRunReplies('[]', [{ command: 'CI=1 npm test', exit_code: 0, stdout: 'tests-ok' }]),
-    );
-
-    const result = await harness().run(
-      baseContext({ workspace: workspaceWithConfig({ testCommand: 'CI=1 npm test' }) }),
-    );
-
-    expect(result.status).toBe('SUCCEEDED');
-    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('$ CI=1 npm test');
-    expect(testOutput?.content).toContain('tests-ok');
   });
 
   it('does not split a chained setup command', async () => {
@@ -1588,13 +1525,15 @@ describe('openhands harness', () => {
     expect(testOutput?.content).not.toContain('tests-ok');
   });
 
-  it('matches a configured test command inside a subshell', async () => {
+  it('does not let a bare ActionEvent shadow a real observation', async () => {
     stubFetch(
       successfulRunReplies('[]', [
+        { command: 'npm test', exit_code: 0, stdout: 'real-tests-ok' },
         {
-          command: '(cd packages/api && npm test)',
-          exit_code: 0,
-          stdout: 'tests-ok',
+          id: 'act_test',
+          kind: 'ActionEvent',
+          tool_call_id: 'tc_test',
+          action: { command: 'npm test' },
         },
       ]),
     );
@@ -1605,8 +1544,9 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain('$ (cd packages/api && npm test)');
-    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('real-tests-ok');
+    expect(testOutput?.content).not.toContain('[no output]');
   });
 
   it('rejects a test command that also prints memory content', async () => {
