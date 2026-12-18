@@ -247,8 +247,8 @@ function parseGitHubApiPr(
     return { ignored: `ignored ${url} because its number could not be read` };
   }
   const base = isRecord(value.base) ? textField(value.base, 'ref') : undefined;
-  if (base !== undefined && base !== baseBranch) {
-    return { ignored: `ignored ${url} because its base is ${base}, not ${baseBranch}` };
+  if (base !== baseBranch) {
+    return { ignored: `ignored ${url} because its base is ${base ?? 'unknown'}, not ${baseBranch}` };
   }
   return {
     pr: {
@@ -1100,6 +1100,15 @@ export class OpenHandsHarness implements Harness {
           }
         }
       } catch (error) {
+        if (
+          ctx.signal.aborted ||
+          (typeof error === 'object' &&
+            error !== null &&
+            'code' in error &&
+            error.code === 'infrastructure_timeout')
+        ) {
+          throw error;
+        }
         apiError = redact(errorMessage(error), secrets).slice(0, MAX_ERROR_BODY_CHARS);
       }
       if (ghDiscoveryError) {

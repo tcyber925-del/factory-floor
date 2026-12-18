@@ -675,6 +675,35 @@ describe('openhands harness', () => {
     expect(log?.content).toContain('pull request: https://github.com/acme/payments/pull/7');
   });
 
+  it('ignores a forge API PR whose base cannot be read', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 12,
+          html_url: 'https://github.com/acme/payments/pull/12',
+          state: 'open',
+          draft: false,
+          head: { ref: WORKER_BRANCH },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its base is unknown, not main');
+  });
+
   it('ignores a forge API PR that is not open', async () => {
     stubFetch([
       ...conversationReplies(),
