@@ -139,7 +139,7 @@ jobs:
         run: |
           npm install --global opencode-ai@1.19.6 --allow-scripts=opencode-ai
           opencode --version
-          opencode github --help >/dev/null
+          opencode github run --help >/dev/null
       - name: Run OpenCode review
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
