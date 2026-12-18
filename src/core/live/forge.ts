@@ -48,7 +48,7 @@ export interface OpenForgePrInput {
 export interface ForgePr {
   number: number;
   url: string;
-  /** Provider draft state when a 422 lookup supplied it. */
+  /** Requested draft state on create, or provider draft state from a 422 lookup. */
   draft?: boolean | null;
   /** True when the 422 fallback adopted an existing PR. */
   adopted?: boolean;

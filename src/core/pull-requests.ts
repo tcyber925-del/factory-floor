@@ -441,7 +441,10 @@ async function publishForgePrInner(
     .from(repositories)
     .where(eq(repositories.id, pr.repositoryId))
     .get();
-  if (!repository) return { pr, published: false };
+  if (!repository) {
+    clearProvisionalMarker(db, pr);
+    return { pr, published: false };
+  }
   if (
     !forgePrEnabled({
       liveMode: forge.liveMode,
@@ -450,10 +453,14 @@ async function publishForgePrInner(
       codeForge: repository.codeForge,
     })
   ) {
+    clearProvisionalMarker(db, pr);
     return { pr, published: false };
   }
   const workItem = db.select().from(workItems).where(eq(workItems.id, pr.workItemId)).get();
-  if (isBenchmarkWorkItem(workItem?.sourceRef)) return { pr, published: false };
+  if (isBenchmarkWorkItem(workItem?.sourceRef)) {
+    clearProvisionalMarker(db, pr);
+    return { pr, published: false };
+  }
 
   const token = forge.githubToken!;
   const secrets = [token, repository.cloneUrl];
@@ -694,7 +701,7 @@ function reconcileVerifiedForge(
     const statusChanged = nextStatus !== row.status;
     const stampFirstReview = nextStatus === 'OPEN' && row.firstReviewAt === null;
     const clearProvisional = nextStatus === 'DRAFT' && row.firstReviewProvisional;
-    const verifyOpen = nextStatus === 'OPEN' && state.draft === false && row.firstReviewProvisional;
+    const verifyOpen = nextStatus === 'OPEN' && state.draft !== true && row.firstReviewProvisional;
     const clearMarker = clearProvisional || verifyOpen;
     if (checks.length === current.length && !statusChanged && !stampFirstReview && !clearMarker) {
       return;
@@ -794,6 +801,28 @@ function withoutForgeCheck(checks: unknown[]): unknown[] {
   );
 }
 
+function clearProvisionalMarker(db: Db, pr: PullRequestDto): void {
+  db.transaction((tx) => {
+    const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
+    if (!row?.firstReviewProvisional) return;
+    tx.update(pullRequests)
+      .set({ firstReviewProvisional: false })
+      .where(eq(pullRequests.id, pr.id))
+      .run();
+    writeAudit(tx, {
+      actorUserId: null,
+      action: 'pull_request.updated',
+      subjectType: 'pull_request',
+      subjectId: pr.id,
+      detail: {
+        uid: pr.uid,
+        branch: pr.branch,
+        reason: 'forge not attempted; local first review is final',
+      },
+    });
+  });
+}
+
 function recordForgeSuccess(
   db: Db,
   events: EventPublisher,
@@ -837,7 +866,7 @@ function recordForgeSuccess(
             }
           : {}),
         forgeDraftIntent: false,
-        firstReviewProvisional: opened.draft === undefined ? provisional : false,
+        firstReviewProvisional: false,
         checks: JSON.stringify([
           ...checks,
           {
