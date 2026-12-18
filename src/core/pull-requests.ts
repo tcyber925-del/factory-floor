@@ -224,7 +224,9 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         ? input.draft === true
           ? 'DRAFT'
           : input.draft === false
-            ? 'OPEN'
+            ? existing.status === 'DRAFT' || existing.status === 'OPEN'
+              ? 'OPEN'
+              : existing.status
             : existing.status
         : promotesToOpen
           ? 'OPEN'
@@ -260,10 +262,10 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
             ? false
             : input.url
               ? status === 'OPEN'
-                ? false
+                ? existing.status === 'DRAFT' && existing.firstReviewAt === null
                 : existing.firstReviewProvisional
               : promotesForgeDraft
-                ? true
+                ? existing.firstReviewAt === null
                 : opensLocally
                   ? existing.firstReviewAt === null
                   : existing.firstReviewProvisional,
@@ -315,7 +317,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
     const maxNumber = siblings.reduce((max, row) => Math.max(max, row.number), 0);
     const number = nextPrNumber(siblings, null, input.number, maxNumber + 1);
     const status = input.draft === false ? 'OPEN' : 'DRAFT';
-    const provisional = status === 'OPEN' && !input.url;
+    const provisional = status === 'OPEN';
     tx.insert(pullRequests)
       .values({
         id,
@@ -533,6 +535,13 @@ async function publishForgePrInner(
             });
             state = { ...state, draft: false };
           } catch (error) {
+            const row = db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
+            if (row && !row.firstReviewProvisional) {
+              db.update(pullRequests)
+                .set({ status: 'DRAFT' })
+                .where(eq(pullRequests.id, pr.id))
+                .run();
+            }
             return {
               pr: recordForgeFailure(
                 db,

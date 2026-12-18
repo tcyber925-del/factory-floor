@@ -2729,18 +2729,16 @@ describe('openPr', () => {
       title: 'Ship it',
       prompt: 'Ship the thing',
     });
-    openLocalPr(db, events, {
-      ...prInput('feature'),
-      workItemId: item.id,
-      url: 'https://github.com/acme/payments/pull/16',
-      number: 16,
-      draft: true,
-    });
-
     const updated = await openPr(
       db,
       events,
-      { ...prInput('feature'), workItemId: item.id, draft: false },
+      {
+        ...prInput('feature'),
+        workItemId: item.id,
+        url: 'https://github.com/acme/payments/pull/16',
+        number: 16,
+        draft: false,
+      },
       { liveMode: true, githubToken: 'ghp-test', repoDir: null },
     );
 

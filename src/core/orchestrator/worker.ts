@@ -169,9 +169,15 @@ function cleanup(
   if (!repoDir || !created || keep) return;
   try {
     removeWorktree(repoDir, workspace);
-    if (deleteRef) deleteBranch(repoDir, branch);
   } catch {
-    // A leftover worktree or branch is harmless; never fail a completed run on cleanup.
+    // A leftover worktree is harmless; never fail a completed run on cleanup.
+  }
+  if (deleteRef) {
+    try {
+      deleteBranch(repoDir, branch);
+    } catch {
+      // A leftover branch is harmless; never fail a completed run on cleanup.
+    }
   }
 }
 

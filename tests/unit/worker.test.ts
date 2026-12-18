@@ -199,6 +199,44 @@ describe('orchestrator worker', () => {
     expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).toBe('');
   });
 
+  it('keeps the spec branch and opens a draft PR when specPullRequest is enabled', async () => {
+    writeFileSync(
+      join(f.repoDir, 'factory.config.json'),
+      JSON.stringify({
+        testCommand: 'node -e "process.exit(0)"',
+        specPullRequest: true,
+      }),
+    );
+    git(f.repoDir, 'add', '-A');
+    git(
+      f.repoDir,
+      '-c',
+      'user.name=T',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-m',
+      'enable spec PR',
+    );
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    await runOnce(f.deps);
+    const specRun = await runOnce(f.deps);
+
+    expect(specRun!.status).toBe('SUCCEEDED');
+    expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).not.toBe('');
+    const prs = f.db.select().from(pullRequests).all();
+    expect(prs).toHaveLength(1);
+    expect(prs[0]!.status).toBe('DRAFT');
+  });
+
   it('blocks an incomplete SPEC without creating a spec review', async () => {
     writeFileSync(join(f.repoDir, 'src/cli.py'), 'def main():\n    return 0\n');
     writeFileSync(
