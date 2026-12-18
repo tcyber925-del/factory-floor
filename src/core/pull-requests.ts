@@ -694,7 +694,11 @@ function reconcileVerifiedForge(
     const statusChanged = nextStatus !== row.status;
     const stampFirstReview = nextStatus === 'OPEN' && row.firstReviewAt === null;
     const clearProvisional = nextStatus === 'DRAFT' && row.firstReviewProvisional;
-    if (checks.length === current.length && !statusChanged && !stampFirstReview) return;
+    const verifyOpen = nextStatus === 'OPEN' && state.draft === false && row.firstReviewProvisional;
+    const clearMarker = clearProvisional || verifyOpen;
+    if (checks.length === current.length && !statusChanged && !stampFirstReview && !clearMarker) {
+      return;
+    }
     changed = true;
     const timestamp = new Date().toISOString();
     tx.update(pullRequests)
@@ -714,7 +718,12 @@ function reconcileVerifiedForge(
             }
           : stampFirstReview
             ? { firstReviewAt: timestamp, firstReviewProvisional: false }
-            : {}),
+            : clearMarker
+              ? {
+                  firstReviewProvisional: false,
+                  ...(clearProvisional ? { firstReviewAt: null } : {}),
+                }
+              : {}),
       })
       .where(eq(pullRequests.id, pr.id))
       .run();

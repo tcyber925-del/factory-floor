@@ -136,7 +136,7 @@ export async function openForgePr(input: OpenForgePrInput): Promise<ForgePr> {
   if (typeof url !== 'string' || url === '') {
     throw new AppError('resource_unavailable', 'GitHub returned no pull request URL', 502);
   }
-  return { number, url };
+  return { number, url, draft: input.draft };
 }
 
 const ALREADY_EXISTS = 'a pull request already exists';

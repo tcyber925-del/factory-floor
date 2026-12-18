@@ -16,6 +16,7 @@ import {
   openPr,
   publishForgePr,
   refreshForgeChecks,
+  updatePrStatus,
 } from '../../src/core/pull-requests';
 import {
   fetchForgeChecks,
@@ -252,7 +253,7 @@ describe('openForgePr', () => {
         baseUrl: server.baseUrl,
       });
 
-      expect(opened).toEqual({ number: 7, url: 'https://github.com/acme/payments/pull/7' });
+      expect(opened).toEqual({ number: 7, url: 'https://github.com/acme/payments/pull/7', draft: true });
       expect(server.requests).toHaveLength(1);
       const request = server.requests[0]!;
       expect(request.method).toBe('POST');
@@ -2208,6 +2209,94 @@ describe('openPr', () => {
 
     expect(result.pr.status).toBe('DRAFT');
     expect(result.pr.firstReviewAt).toBeNull();
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, provisional.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
+    sqlite.close();
+  });
+
+  it('clears the marker after a normal non-draft publication and keeps the stamp on MERGED', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal('fetch', vi.fn(async () => forgeResponse(7)));
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    const provisional = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+    });
+    expect(provisional.status).toBe('OPEN');
+
+    const result = await publishForgePr(db, events, provisional, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('OPEN');
+    expect(result.pr.firstReviewAt).not.toBeNull();
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, provisional.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
+
+    const merged = updatePrStatus(db, events, provisional.id, 'MERGED');
+    expect(merged.firstReviewAt).toBe(result.pr.firstReviewAt);
+    sqlite.close();
+  });
+
+  it('clears the marker when an already-OPEN provisional row is re-verified', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/pulls/7')) {
+          return new Response(
+            JSON.stringify({
+              number: 7,
+              html_url: 'https://github.com/acme/payments/pull/7',
+              state: 'open',
+              base: { ref: 'main' },
+              draft: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return forgeResponse(7);
+      }),
+    );
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    const provisional = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+    });
+    const stamp = provisional.firstReviewAt;
+    db.update(pullRequests)
+      .set({ url: 'https://github.com/acme/payments/pull/7' })
+      .where(eq(pullRequests.id, provisional.id))
+      .run();
+
+    const result = await publishForgePr(db, events, getPr(db, provisional.id)!, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('OPEN');
+    expect(result.pr.firstReviewAt).toBe(stamp);
     const row = db.select().from(pullRequests).where(eq(pullRequests.id, provisional.id)).get()!;
     expect(row.firstReviewProvisional).toBe(false);
     sqlite.close();
