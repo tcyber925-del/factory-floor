@@ -123,13 +123,6 @@ jobs:
       pull-requests: write
       issues: write
     steps:
-      # Credentials must persist: `opencode github run` fetches the branch, and
-      # without persisted credentials its `git fetch origin <branch>` fails with
-      # "could not read Username for 'https://github.com'".
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: true
       - name: Install OpenCode
         # Pin the CLI. The composite action installed the latest release, and
         # 2.6.x rejects `opencode github run` with `Unexpected positional
@@ -140,6 +133,13 @@ jobs:
           npm install --global opencode-ai@1.19.6 --allow-scripts=opencode-ai
           opencode --version
           opencode github run --help >/dev/null
+      # Credentials must persist: `opencode github run` fetches the branch, and
+      # without persisted credentials its `git fetch origin <branch>` fails with
+      # "could not read Username for 'https://github.com'".
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: true
       - name: Run OpenCode review
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
