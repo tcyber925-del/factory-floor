@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { createWorkItem } from '../../src/core/work-items';
-import { openLocalPr, recordHumanPush, updatePrStatus } from '../../src/core/pull-requests';
-import { auditLog } from '../../src/db/schema';
+import {
+  openLocalPr,
+  publishForgePr,
+  recordHumanPush,
+  updatePrStatus,
+} from '../../src/core/pull-requests';
+import { auditLog, pullRequests } from '../../src/db/schema';
 import { EventBus } from '../../src/server/events';
 import type { DomainEvent } from '../../src/shared/types';
 
@@ -355,6 +360,115 @@ describe('pull requests', () => {
     const reopened = updatePrStatus(db, events, opened.id, 'OPEN');
 
     expect(reopened.firstReviewAt).toBe(opened.firstReviewAt);
+    sqlite.close();
+  });
+
+  it('clears a provisional stamp when updatePrStatus demotes the row', () => {
+    const { sqlite, db, events, item } = fixture();
+    openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    const provisional = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    expect(provisional.status).toBe('OPEN');
+    const before = db.select().from(pullRequests).all().find((row) => row.id === provisional.id)!;
+    expect(before.firstReviewProvisional).toBe(true);
+
+    const demoted = updatePrStatus(db, events, provisional.id, 'DRAFT');
+
+    expect(demoted.status).toBe('DRAFT');
+    expect(demoted.firstReviewAt).toBeNull();
+    const after = db.select().from(pullRequests).all().find((row) => row.id === provisional.id)!;
+    expect(after.firstReviewProvisional).toBe(false);
+    sqlite.close();
+  });
+
+  it('clears a provisional stamp when an adopted PR is a draft', () => {
+    const { sqlite, db, events, item } = fixture();
+    openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    const provisional = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    expect(provisional.status).toBe('OPEN');
+
+    const adopted = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: true,
+    });
+
+    expect(adopted.status).toBe('DRAFT');
+    expect(adopted.firstReviewAt).toBeNull();
+    const row = db.select().from(pullRequests).all().find((entry) => entry.id === adopted.id)!;
+    expect(row.firstReviewProvisional).toBe(false);
+    sqlite.close();
+  });
+
+  it('keeps a local first_review_at when a forge-skipped PR is merged', async () => {
+    const { sqlite, db, events, item } = fixture();
+    openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    const provisional = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    expect(provisional.status).toBe('OPEN');
+    const stamp = provisional.firstReviewAt;
+    const before = db.select().from(pullRequests).all().find((row) => row.id === provisional.id)!;
+    expect(before.firstReviewProvisional).toBe(true);
+
+    await publishForgePr(db, events, provisional, { liveMode: false, repoDir: null });
+
+    const after = db.select().from(pullRequests).all().find((row) => row.id === provisional.id)!;
+    expect(after.firstReviewProvisional).toBe(false);
+    const merged = updatePrStatus(db, events, provisional.id, 'MERGED');
+    expect(merged.firstReviewAt).toBe(stamp);
     sqlite.close();
   });
 

@@ -48,7 +48,7 @@ export interface OpenForgePrInput {
 export interface ForgePr {
   number: number;
   url: string;
-  /** Provider draft state when a 422 lookup supplied it. */
+  /** Requested draft state on create, or provider draft state from a 422 lookup. */
   draft?: boolean | null;
   /** True when the 422 fallback adopted an existing PR. */
   adopted?: boolean;
@@ -136,7 +136,7 @@ export async function openForgePr(input: OpenForgePrInput): Promise<ForgePr> {
   if (typeof url !== 'string' || url === '') {
     throw new AppError('resource_unavailable', 'GitHub returned no pull request URL', 502);
   }
-  return { number, url };
+  return { number, url, draft: input.draft };
 }
 
 const ALREADY_EXISTS = 'a pull request already exists';

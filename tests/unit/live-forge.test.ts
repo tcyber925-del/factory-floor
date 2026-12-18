@@ -16,6 +16,7 @@ import {
   openPr,
   publishForgePr,
   refreshForgeChecks,
+  updatePrStatus,
 } from '../../src/core/pull-requests';
 import {
   fetchForgeChecks,
@@ -252,7 +253,7 @@ describe('openForgePr', () => {
         baseUrl: server.baseUrl,
       });
 
-      expect(opened).toEqual({ number: 7, url: 'https://github.com/acme/payments/pull/7' });
+      expect(opened).toEqual({ number: 7, url: 'https://github.com/acme/payments/pull/7', draft: true });
       expect(server.requests).toHaveLength(1);
       const request = server.requests[0]!;
       expect(request.method).toBe('POST');
@@ -1067,6 +1068,141 @@ describe('openPr', () => {
     expect(Number.isNaN(Date.parse(pr.firstReviewAt!))).toBe(false);
     const row = db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()!;
     expect(row.firstReviewAt).toBe(pr.firstReviewAt);
+    sqlite.close();
+  });
+
+  it('backfills first_review_at when re-verifying an OPEN row that lacks a stamp', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/pulls/16')) {
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: false,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return forgeResponse(7);
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const opened = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    });
+    db.update(pullRequests)
+      .set({ firstReviewAt: null })
+      .where(eq(pullRequests.id, opened.id))
+      .run();
+
+    const result = await publishForgePr(db, events, getPr(db, opened.id)!, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('OPEN');
+    expect(result.pr.firstReviewAt).not.toBeNull();
+    sqlite.close();
+  });
+
+  it('preserves a legitimate first_review_at when a failed forge demotes an OPEN row', async () => {
+    const source = sourceRepo();
+    const missing = join(tempDir('wf-forge-missing-'), 'gone.git');
+    routeGithubTo(source.path, missing);
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const opened = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    });
+    expect(opened.firstReviewAt).not.toBeNull();
+    const stamp = opened.firstReviewAt;
+    db.update(pullRequests)
+      .set({ url: null, firstReviewProvisional: false })
+      .where(eq(pullRequests.id, opened.id))
+      .run();
+
+    const result = await publishForgePr(db, events, getPr(db, opened.id)!, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('DRAFT');
+    expect(result.pr.firstReviewAt).toBe(stamp);
+    sqlite.close();
+  });
+
+  it('does not re-mark a preserved stamp provisional when the draft is reused', async () => {
+    const source = sourceRepo();
+    const missing = join(tempDir('wf-forge-missing-'), 'gone.git');
+    routeGithubTo(source.path, missing);
+    vi.stubGlobal('fetch', vi.fn(async () => forgeResponse(7)));
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const opened = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    });
+    const stamp = opened.firstReviewAt;
+    db.update(pullRequests)
+      .set({ url: null, firstReviewProvisional: false })
+      .where(eq(pullRequests.id, opened.id))
+      .run();
+
+    const first = await publishForgePr(db, events, getPr(db, opened.id)!, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+    expect(first.pr.status).toBe('DRAFT');
+    expect(first.pr.firstReviewAt).toBe(stamp);
+
+    const second = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(second.status).toBe('DRAFT');
+    expect(second.firstReviewAt).toBe(stamp);
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, opened.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
     sqlite.close();
   });
 
@@ -2009,6 +2145,160 @@ describe('openPr', () => {
     );
 
     expect(result.pr.status).toBe('MERGED');
+    sqlite.close();
+  });
+
+  it('clears a provisional stamp when a 422 adoption returns a draft PR', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              message: 'Validation Failed',
+              errors: [
+                {
+                  resource: 'PullRequest',
+                  code: 'custom',
+                  field: 'head',
+                  message: 'A pull request already exists for acme:feature.',
+                },
+              ],
+            }),
+            { status: 422, headers: { 'content-type': 'application/json' } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify([
+              {
+                number: 7,
+                html_url: 'https://github.com/acme/payments/pull/7',
+                state: 'open',
+                base: { ref: 'main' },
+                draft: true,
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        ),
+    );
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    const provisional = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+    });
+    expect(provisional.status).toBe('OPEN');
+
+    const result = await publishForgePr(db, events, provisional, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('DRAFT');
+    expect(result.pr.firstReviewAt).toBeNull();
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, provisional.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
+    sqlite.close();
+  });
+
+  it('clears the marker after a normal non-draft publication and keeps the stamp on MERGED', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal('fetch', vi.fn(async () => forgeResponse(7)));
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    const provisional = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+    });
+    expect(provisional.status).toBe('OPEN');
+
+    const result = await publishForgePr(db, events, provisional, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('OPEN');
+    expect(result.pr.firstReviewAt).not.toBeNull();
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, provisional.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
+
+    const merged = updatePrStatus(db, events, provisional.id, 'MERGED');
+    expect(merged.firstReviewAt).toBe(result.pr.firstReviewAt);
+    sqlite.close();
+  });
+
+  it('clears the marker when an already-OPEN provisional row is re-verified', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/pulls/7')) {
+          return new Response(
+            JSON.stringify({
+              number: 7,
+              html_url: 'https://github.com/acme/payments/pull/7',
+              state: 'open',
+              base: { ref: 'main' },
+              draft: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return forgeResponse(7);
+      }),
+    );
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    const provisional = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+    });
+    const stamp = provisional.firstReviewAt;
+    db.update(pullRequests)
+      .set({ url: 'https://github.com/acme/payments/pull/7' })
+      .where(eq(pullRequests.id, provisional.id))
+      .run();
+
+    const result = await publishForgePr(db, events, getPr(db, provisional.id)!, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('OPEN');
+    expect(result.pr.firstReviewAt).toBe(stamp);
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, provisional.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
     sqlite.close();
   });
 
