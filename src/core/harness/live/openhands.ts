@@ -215,6 +215,7 @@ function parseGitHubApiPr(
   value: unknown,
   repository: string,
   baseBranch: string,
+  branch: string,
 ): { pr?: { url: string; number: number; draft?: boolean }; ignored?: string } {
   if (!isRecord(value)) return {};
   const url = textField(value, 'html_url') ?? textField(value, 'url');
@@ -222,6 +223,14 @@ function parseGitHubApiPr(
   const expectedUrlPrefix = `https://github.com/${repository}/pull/`.toLowerCase();
   if (!url.toLowerCase().startsWith(expectedUrlPrefix)) {
     return { ignored: `ignored ${url} because it is not a ${repository} pull request` };
+  }
+  const state = textField(value, 'state');
+  if (state !== undefined && state !== 'open') {
+    return { ignored: `ignored ${url} because its state is ${state}, not open` };
+  }
+  const head = isRecord(value.head) ? textField(value.head, 'ref') : undefined;
+  if (head !== undefined && head !== branch) {
+    return { ignored: `ignored ${url} because its head is ${head}, not ${branch}` };
   }
   const fieldNumber = numberField(value, 'number');
   const urlNumber = pullRequestNumber(url);
@@ -1057,7 +1066,7 @@ export class OpenHandsHarness implements Harness {
       let apiError = '';
       const apiPath =
         commitSha !== ''
-          ? `/commits/${commitSha}/pulls?per_page=10`
+          ? `/commits/${encodeURIComponent(commitSha)}/pulls?per_page=10`
           : `/pulls?state=open&head=${encodeURIComponent(`${primary.owner}:${branch}`)}&per_page=10`;
       const apiUrl = `https://api.github.com/repos/${repository}${apiPath}`;
       try {
@@ -1079,7 +1088,7 @@ export class OpenHandsHarness implements Harness {
           apiError = `HTTP ${response.status}${detail === '' ? '' : `: ${detail}`}`;
         } else {
           for (const candidate of rowsOf(readJson<unknown>(response.body))) {
-            const parsed = parseGitHubApiPr(candidate, repository, baseBranch);
+            const parsed = parseGitHubApiPr(candidate, repository, baseBranch, branch);
             if (parsed.pr) {
               forgePr = parsed.pr;
               break;
@@ -1099,7 +1108,8 @@ export class OpenHandsHarness implements Harness {
       }
     }
     if (!forgePr && ghIgnored.length > 0) {
-      forgePrNote = `pull request: ${ghIgnored.join('; ')}`;
+      const ignoredNote = `pull request: ${ghIgnored.join('; ')}`;
+      forgePrNote = forgePrNote === '' ? ignoredNote : `${forgePrNote}; ${ghIgnored.join('; ')}`;
     }
 
     const commitFailure =
