@@ -736,6 +736,38 @@ describe('openhands harness', () => {
     expect(log?.content).toContain('timed out');
   });
 
+  it('propagates overall budget exhaustion before the forge lookup', async () => {
+    let expired = false;
+    stubFetch(
+      [
+        ...conversationReplies(),
+        bashReply('/workspace/project\n/workspace/project/payments/\n'),
+        bashReply(`origin/main\n${BASE_SHA}\n`),
+        bashReply(' M src/added.ts\n'),
+        bashReply('1\n'),
+        bashReply(`${COMMIT}\n`),
+        bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+        bashReply('[]'),
+        json([]),
+        json({ items: [] }),
+      ],
+      (request) => {
+        const body = request.body as { command?: unknown } | null;
+        if (typeof body?.command === 'string' && body.command.includes('gh pr list')) {
+          expired = true;
+        }
+      },
+    );
+
+    const result = await harness({
+      maxDurationMs: 1_000,
+      now: () => (expired ? 10_000_000 : 0),
+    }).run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('time limit');
+  });
+
   it('rethrows an aborted forge lookup', async () => {
     const controller = new AbortController();
     const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
