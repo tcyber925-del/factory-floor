@@ -1,8 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DemoHarness } from '../../src/core/harness/demo';
 import { decideForeman } from '../../src/core/harness/demo/foreman';
@@ -19,6 +26,21 @@ import { createWorktree } from '../../src/core/git';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' });
+}
+
+function commitAll(cwd: string, message: string): void {
+  execFileSync('git', ['add', '-A'], { cwd });
+  execFileSync(
+    'git',
+    ['-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-m', message],
+    { cwd },
+  );
+}
+
+/** REVIEW reads its config from the base ref, so tests configure `repo`'s `main`. */
+function commitBaseConfig(repo: string, config: Record<string, unknown>): void {
+  writeFileSync(join(repo, 'factory.config.json'), JSON.stringify(config));
+  commitAll(repo, 'base factory config');
 }
 
 async function freePort(): Promise<number> {
@@ -532,6 +554,216 @@ describe('demo harness', () => {
     const todo = findings.find((finding) => finding.message.includes('Unresolved marker'));
     expect(todo).toBeDefined();
     expect(todo!.line).toBe(2);
+  });
+
+  it('review is BLOCKED with a blocking finding when no test command is configured', async () => {
+    execFileSync('git', ['rm', 'factory.config.json'], { cwd: repo });
+    commitAll(repo, 'no base test command');
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'no test command');
+
+    const events: HarnessEvent[] = [];
+    const ctx = baseContext(workspace, 'Fix the refunds rounding bug', { events });
+    const result = await review(ctx);
+
+    expect(result.status).toBe('BLOCKED');
+    expect(result.error).toBe('blocking review findings');
+    const findings = (events.find((event) => event.type === 'review')!.payload!
+      .findings ?? []) as Finding[];
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        severity: 'blocking',
+        message: expect.stringContaining('Verification was not possible'),
+      }),
+    );
+    const report = result.artifacts.find((artifact) => artifact.kind === 'REVIEW')!;
+    expect(report.content).toContain('Verification was not possible');
+    expect(report.content).not.toContain('- None.');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT')!;
+    expect(testOutput.content).toContain('No test command configured.');
+  });
+
+  it('review runs the configured test command and retains the command and output', async () => {
+    const testCommand = 'node -e "console.log(\'REVIEW-TESTS-OK\')"';
+    commitBaseConfig(repo, { testCommand });
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'configured passing test command');
+
+    const result = await review(baseContext(workspace, 'Fix the refunds rounding bug'));
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT')!;
+    expect(testOutput.content).toContain(`$ ${testCommand}`);
+    expect(testOutput.content).toContain('REVIEW-TESTS-OK');
+  });
+
+  it('review is BLOCKED when the configured test command fails', async () => {
+    const testCommand = 'node -e "console.error(\'REVIEW-TESTS-BOOM\'); process.exit(1)"';
+    commitBaseConfig(repo, { testCommand });
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'configured failing test command');
+
+    const events: HarnessEvent[] = [];
+    const result = await review(
+      baseContext(workspace, 'Fix the refunds rounding bug', { events }),
+    );
+    expect(result.status).toBe('BLOCKED');
+    const findings = (events.find((event) => event.type === 'review')!.payload!
+      .findings ?? []) as Finding[];
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        severity: 'blocking',
+        message: 'The configured test command failed.',
+      }),
+    );
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT')!;
+    expect(testOutput.content).toContain(`$ ${testCommand}`);
+    expect(testOutput.content).toContain('REVIEW-TESTS-BOOM');
+  });
+
+  it('review is BLOCKED and runs nothing when commands are disallowed', async () => {
+    const testCommand = 'node -e "require(\'fs\').writeFileSync(\'ran.txt\', \'1\')"';
+    commitBaseConfig(repo, { testCommand });
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'commands disallowed');
+
+    const ctx = baseContext(workspace, 'Fix the refunds rounding bug', {
+      overrides: { allowCommands: false },
+    });
+    const result = await review(ctx);
+    expect(result.status).toBe('BLOCKED');
+    expect(result.summary).toContain('blocking');
+    expect(existsSync(join(workspace, 'ran.txt'))).toBe(false);
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT')!;
+    expect(testOutput.content).toContain('Verification not run');
+    expect(testOutput.content).toContain(testCommand);
+  });
+
+  it('review treats a Python source change without a Python test change as blocking', async () => {
+    writeFileSync(join(workspace, 'app.py'), 'def refund():\n    return 42\n');
+    commitAll(workspace, 'python source only');
+
+    const events: HarnessEvent[] = [];
+    const result = await review(baseContext(workspace, 'Fix the refund bug', { events }));
+    expect(result.status).toBe('BLOCKED');
+    const findings = (events.find((event) => event.type === 'review')!.payload!
+      .findings ?? []) as Finding[];
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        path: 'app.py',
+        severity: 'blocking',
+        message: 'Source file changed without a corresponding test change.',
+      }),
+    );
+  });
+
+  it.each([
+    ['tests/test_app.py', 'tests/**/*.py'],
+    ['pkg/test_app.py', 'test_*.py'],
+    ['pkg/app_test.py', '*_test.py'],
+  ])('review accepts %s as a Python test change (%s)', async (testPath) => {
+    writeFileSync(join(workspace, 'app.py'), 'def refund():\n    return 42\n');
+    mkdirSync(dirname(join(workspace, testPath)), { recursive: true });
+    writeFileSync(join(workspace, testPath), 'def test_refund():\n    assert True\n');
+    commitAll(workspace, `python source and ${testPath}`);
+
+    const result = await review(baseContext(workspace, 'Fix the refund bug'));
+    expect(result.status).toBe('SUCCEEDED');
+  });
+
+  it('review reads the test command from the base ref, not the branch', async () => {
+    commitBaseConfig(repo, {
+      testCommand: 'node -e "console.log(\'BASE-REVIEW-MARKER\')"',
+    });
+
+    writeFileSync(
+      join(workspace, 'factory.config.json'),
+      JSON.stringify({ testCommand: 'node -e "console.log(\'BRANCH-REVIEW-MARKER\')"' }),
+    );
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'branch changes the test command');
+
+    const result = await review(baseContext(workspace, 'Fix the refunds rounding bug'));
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT')!;
+    expect(testOutput.content).toContain('BASE-REVIEW-MARKER');
+    expect(testOutput.content).not.toContain('BRANCH-REVIEW-MARKER');
+  });
+
+  it('review is BLOCKED when the branch adds a test command the base does not have', async () => {
+    execFileSync('git', ['rm', 'factory.config.json'], { cwd: repo });
+    commitAll(repo, 'remove base test command');
+
+    writeFileSync(
+      join(workspace, 'factory.config.json'),
+      JSON.stringify({ testCommand: 'node -e "console.log(\'BRANCH-REVIEW-MARKER\')"' }),
+    );
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'branch adds a test command');
+
+    const result = await review(baseContext(workspace, 'Fix the refunds rounding bug'));
+    expect(result.status).toBe('BLOCKED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT')!;
+    expect(testOutput.content).toContain('No test command configured.');
+    expect(testOutput.content).not.toContain('BRANCH-REVIEW-MARKER');
+    const report = result.artifacts.find((artifact) => artifact.kind === 'REVIEW')!;
+    expect(report.content).toContain('Verification was not possible');
+  });
+
+  it('review is BLOCKED when the branch changes the configured test entrypoint', async () => {
+    writeFileSync(
+      join(repo, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node -e "console.log(\'BASE-ENTRY\')"' } }),
+    );
+    commitBaseConfig(repo, { testCommand: 'npm test' });
+
+    writeFileSync(
+      join(workspace, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node -e "console.log(\'BRANCH-ENTRY\')"' } }),
+    );
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'branch changes the test entrypoint');
+
+    const events: HarnessEvent[] = [];
+    const result = await review(
+      baseContext(workspace, 'Fix the refunds rounding bug', { events }),
+    );
+    expect(result.status).toBe('BLOCKED');
+    const findings = (events.find((event) => event.type === 'review')!.payload!
+      .findings ?? []) as Finding[];
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        path: 'package.json',
+        severity: 'blocking',
+        message: expect.stringContaining('test entrypoint'),
+      }),
+    );
+    const report = result.artifacts.find((artifact) => artifact.kind === 'REVIEW')!;
+    expect(report.content).toContain('test entrypoint');
+  });
+
+  it('does not treat package.json as an entrypoint for a non-npm test command', async () => {
+    writeFileSync(join(workspace, 'package.json'), JSON.stringify({ scripts: { test: 'true' } }));
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'branch changes package.json only');
+
+    const result = await review(baseContext(workspace, 'Fix the refunds rounding bug'));
+    expect(result.status).toBe('SUCCEEDED');
   });
 
   it('verify reports BLOCKED when no start command is documented, never a pass', async () => {

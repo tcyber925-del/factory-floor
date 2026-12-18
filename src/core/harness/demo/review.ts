@@ -1,16 +1,88 @@
+import { execFileSync } from 'node:child_process';
 import { diffAgainstBase } from '../../git';
-import { readFactoryConfig } from '../factory-config';
+import { parseFactoryConfig, type FactoryConfig } from '../factory-config';
 import type { Finding, HarnessContext, HarnessResult } from '../types';
 import { runCommand } from './fixtures';
 
 const TEST_PATTERN = /(^|\/)(tests?|__tests__)\//;
 const TEST_FILE_PATTERN = /\.(test|spec)\.(ts|tsx|js|jsx)$/;
-const SOURCE_PATTERN = /\.(ts|tsx|js|jsx)$/;
+const PYTHON_TEST_FILE_PATTERN = /(^|\/)(test_[^/]*|[^/]*_test)\.py$/;
+const SOURCE_PATTERN = /\.(ts|tsx|js|jsx|py)$/;
 const SECRET_PATTERN = /(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{8,}['"]/i;
 const UNSAFE_SHELL_PATTERN = /child_process\.(exec|execSync)\s*\(/;
 
+const JS_RUNNER_CONFIG_NAMES = new Set([
+  'vitest.config.ts',
+  'vitest.config.js',
+  'vitest.config.mts',
+  'vitest.config.mjs',
+  'jest.config.ts',
+  'jest.config.js',
+  'jest.config.mjs',
+  'jest.config.cjs',
+  'jest.config.json',
+  'playwright.config.ts',
+]);
+const PYTHON_TEST_CONFIG_NAMES = new Set([
+  'pytest.ini',
+  'pyproject.toml',
+  'tox.ini',
+  'setup.cfg',
+  'conftest.py',
+]);
+const MAKE_CONFIG_NAMES = new Set(['Makefile', 'makefile', 'GNUmakefile']);
+
 function isTestFile(path: string): boolean {
-  return TEST_PATTERN.test(path) || TEST_FILE_PATTERN.test(path);
+  return (
+    TEST_PATTERN.test(path) || TEST_FILE_PATTERN.test(path) || PYTHON_TEST_FILE_PATTERN.test(path)
+  );
+}
+
+/**
+ * Files that define how the configured test command runs. Changes to these on
+ * the branch can weaken verification even when `factory.config.json` is
+ * untouched, so they are blocking. Test files themselves are intentionally not
+ * listed: a change is expected to touch them.
+ */
+function isTestEntrypoint(path: string, command: string): boolean {
+  const lower = command.toLowerCase();
+  const name = path.split('/').pop() ?? path;
+  if (
+    /\b(?:npm|pnpm|yarn|bun|vitest|jest)\b/.test(lower) &&
+    (name === 'package.json' || JS_RUNNER_CONFIG_NAMES.has(name))
+  ) {
+    return true;
+  }
+  if (/\b(?:make|gmake)\b/.test(lower) && MAKE_CONFIG_NAMES.has(name)) return true;
+  if (
+    (/\b(?:pytest|tox)\b/.test(lower) || /\bpython3?\s+-m\s+pytest\b/.test(lower)) &&
+    PYTHON_TEST_CONFIG_NAMES.has(name)
+  ) {
+    return true;
+  }
+  if (/\bcargo\b/.test(lower) && name === 'Cargo.toml') return true;
+  if (/\b(?:mvn|mvnw)\b/.test(lower) && name === 'pom.xml') return true;
+  if (/\b(?:gradle|gradlew)\b/.test(lower) && (name === 'build.gradle' || name === 'build.gradle.kts')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * The review config comes from the base ref, never the branch under review:
+ * otherwise the change could add or edit `testCommand` to weaken verification.
+ */
+function readBaseFactoryConfig(root: string, base: string): FactoryConfig {
+  try {
+    const raw = execFileSync('git', ['show', `${base}:factory.config.json`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return parseFactoryConfig(raw);
+  } catch {
+    return {};
+  }
 }
 
 interface AddedLine {
@@ -97,12 +169,45 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
     }
   }
 
-  const config = readFactoryConfig(ctx.workspace);
-  let testOutput = 'No test command configured.';
-  if (config.testCommand && ctx.allowCommands) {
-    const result = runCommand(ctx.workspace, config.testCommand);
-    testOutput = `$ ${config.testCommand}\n${result.output}`;
-    if (!result.ok) {
+  const config = readBaseFactoryConfig(ctx.workspace, base);
+  const testCommand = config.testCommand?.trim() ?? '';
+  for (const file of files) {
+    if (!isTestEntrypoint(file.path, testCommand)) continue;
+    findings.push({
+      path: file.path,
+      line: null,
+      severity: 'blocking',
+      message:
+        'The configured test entrypoint configuration changed; verification cannot be trusted.',
+    });
+  }
+  let testOutput: string;
+  let verification: string;
+  if (!testCommand) {
+    testOutput = 'No test command configured.';
+    verification = 'Not run — no test command is configured, so verification was not possible.';
+    findings.push({
+      path: '(tests)',
+      line: null,
+      severity: 'blocking',
+      message: 'Verification was not possible: no test command is configured.',
+    });
+  } else if (!ctx.allowCommands) {
+    testOutput = `$ ${testCommand}\nVerification not run: command execution is disabled.`;
+    verification = `Not run — command execution is disabled (\`${testCommand}\`).`;
+    findings.push({
+      path: '(tests)',
+      line: null,
+      severity: 'blocking',
+      message: 'Verification was not run: command execution is disabled.',
+    });
+  } else {
+    const result = runCommand(ctx.workspace, testCommand);
+    testOutput = `$ ${testCommand}\n${result.output}`;
+    if (result.ok) {
+      verification = `Passed \`${testCommand}\`.`;
+    } else {
+      verification = `Failed \`${testCommand}\`.`;
       findings.push({
         path: '(tests)',
         line: null,
@@ -117,6 +222,9 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
     `# Review for ${ctx.workItem.title}`,
     '',
     `Changed files: ${filesChanged}`,
+    '',
+    '## Verification',
+    verification,
     '',
     '## Findings',
     ...(findings.length
