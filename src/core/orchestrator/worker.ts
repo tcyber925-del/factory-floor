@@ -492,7 +492,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
 
   const allowSpecPr =
     run.stage !== 'SPEC' ||
-    (repoDir !== null && readFactoryConfig(repoDir).specPullRequest === true);
+    readFactoryConfig(workspace).specPullRequest === true;
 
   let finalized: RunDto;
   try {

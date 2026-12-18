@@ -218,7 +218,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         existing.url === null &&
         !existing.forgeDraftIntent;
       const promotesForgeDraft =
-        !input.url && input.draft === false && existing.status === 'DRAFT' && existing.url !== null;
+        !input.url && input.draft === false && existing.status === 'DRAFT';
       const promotesToOpen = opensLocally || promotesForgeDraft;
       const status = input.url
         ? input.draft === true
