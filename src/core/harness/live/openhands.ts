@@ -235,6 +235,18 @@ function parseGitHubApiPr(
   if (head !== branch) {
     return { ignored: `ignored ${url} because its head is ${head}, not ${branch}` };
   }
+  const headRepo =
+    isRecord(value.head) && isRecord(value.head.repo)
+      ? textField(value.head.repo, 'full_name')
+      : undefined;
+  if (headRepo === undefined) {
+    return { ignored: `ignored ${url} because its head repository could not be read` };
+  }
+  if (headRepo.toLowerCase() !== repository.toLowerCase()) {
+    return {
+      ignored: `ignored ${url} because its head repository is ${headRepo}, not ${repository}`,
+    };
+  }
   const fieldNumber = numberField(value, 'number');
   const urlNumber = pullRequestNumber(url);
   const number =
@@ -1067,13 +1079,13 @@ export class OpenHandsHarness implements Harness {
     // may be unauthenticated. Retry through the forge API using the head SHA.
     if (!forgePr) {
       let apiError = '';
+      const remaining = ensureBudget();
       const apiPath =
         commitSha !== ''
           ? `/commits/${encodeURIComponent(commitSha)}/pulls?per_page=10`
           : `/pulls?state=open&head=${encodeURIComponent(`${primary.owner}:${branch}`)}&per_page=10`;
       const apiUrl = `https://api.github.com/repos/${repository}${apiPath}`;
       try {
-        const remaining = ensureBudget();
         const response = await liveRequest({
           url: apiUrl,
           method: 'GET',
