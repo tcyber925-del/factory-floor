@@ -355,7 +355,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         forgeNumber: input.number ?? null,
         branch: input.branch,
         status,
-        draft: input.url ? (input.draft ?? null) : null,
+        draft: input.draft ?? null,
       },
     });
   });

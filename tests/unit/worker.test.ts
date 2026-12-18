@@ -196,6 +196,7 @@ describe('orchestrator worker', () => {
     expect(reviews[0]!.status).toBe('PENDING');
     const attention = f.db.select().from(attentionItems).all();
     expect(attention.some((row) => row.kind === 'SPEC_REVIEW')).toBe(true);
+    expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).toBe('');
   });
 
   it('blocks an incomplete SPEC without creating a spec review', async () => {

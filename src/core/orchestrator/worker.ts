@@ -18,6 +18,7 @@ import { normalizeModelOrHarness } from '../defaults';
 import { parseJson } from '../json';
 import { createArtifact } from '../artifacts';
 import { createWorktree, diffAgainstBase, removeWorktree } from '../git';
+import { readFactoryConfig } from '../harness/factory-config';
 import { getHarness } from '../harness/registry';
 import type { HarnessContext, HarnessEvent, HarnessResult } from '../harness/types';
 import { openPr } from '../pull-requests';
@@ -129,7 +130,7 @@ function branchForWorkItem(run: RunDto, workItem: WorkItemDto): string {
  * branch; running it in the repo's main checkout would diff an unchanged tree.
  */
 function usesWorktree(stage: RunStage): boolean {
-  return stage === 'SPEC' || stage === 'IMPLEMENT' || stage === 'REVIEW' || stage === 'VERIFY';
+  return stage === 'IMPLEMENT' || stage === 'REVIEW' || stage === 'VERIFY';
 }
 
 const FOREMAN_POLICY = [
@@ -225,7 +226,10 @@ export async function runOnce(deps: WorkerDeps): Promise<RunDto | null> {
   const repoDir = primaryRepo ? repoPathFor(primaryRepo, deps.dataDir) : null;
   const workspace = workspacePathFor(deps.dataDir, runId);
   const branch = branchForWorkItem(run, workItem);
-  const usesWs = usesWorktree(run.stage);
+  const usesWs =
+    run.stage === 'SPEC'
+      ? repoDir !== null && readFactoryConfig(repoDir).specPullRequest === true
+      : usesWorktree(run.stage);
 
   if (run.cancelRequested) {
     recordRunEvent(deps.db, runId, { type: 'cancelled', title: 'Run cancelled before start' });

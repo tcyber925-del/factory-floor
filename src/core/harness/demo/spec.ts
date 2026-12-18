@@ -22,6 +22,7 @@ export interface SpecValidation {
   testCommand: string;
   affectedFiles: string[];
   errors: string[];
+  specPullRequest: boolean;
 }
 
 function isCodeFile(path: string): boolean {
@@ -55,7 +56,8 @@ function promptPaths(prompt: string): string[] {
  */
 export function validateSpec(root: string, prompt: string): SpecValidation {
   const files = listFiles(root);
-  const testCommand = (readFactoryConfig(root).testCommand ?? '').trim();
+  const config = readFactoryConfig(root);
+  const testCommand = (config.testCommand ?? '').trim();
   const errors: string[] = [];
   const affectedFiles: string[] = [];
 
@@ -112,10 +114,10 @@ export function validateSpec(root: string, prompt: string): SpecValidation {
     );
   }
 
-  return { testCommand, affectedFiles, errors };
+  return { testCommand, affectedFiles, errors, specPullRequest: config.specPullRequest === true };
 }
 
-/** §10.2 Spec: write a spec document into the worktree and commit it. */
+/** §10.2 Spec: produce a spec artifact; commit and open a PR only when configured. */
 export async function spec(ctx: HarnessContext): Promise<HarnessResult> {
   const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
   const branch = branchNameFor(ctx.workItem.uid, slug || 'spec');
@@ -169,7 +171,7 @@ export async function spec(ctx: HarnessContext): Promise<HarnessResult> {
     };
   }
 
-  if (readFactoryConfig(ctx.workspace).specPullRequest !== true) {
+  if (!validation.specPullRequest) {
     return {
       summary: `Produced spec artifact for ${ctx.workItem.uid} without touching the target repository.`,
       artifacts: [{ kind: 'SPEC', name: 'spec.md', content, mime: 'text/markdown' }],

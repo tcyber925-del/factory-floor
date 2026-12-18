@@ -107,6 +107,12 @@ describe('pull requests', () => {
 
     expect(pr.status).toBe('OPEN');
     expect(pr.url).toBeNull();
+    const opened = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.opened' && row.subjectId === pr.id);
+    expect(JSON.parse(opened!.detail)).toMatchObject({ status: 'OPEN', draft: false });
     sqlite.close();
   });
 
@@ -201,10 +207,11 @@ describe('pull requests', () => {
       title: 'Ship it',
       branch: 'factory/ship-it',
       baseBranch: 'main',
+      draft: false,
     });
 
     expect(implementationPr.id).not.toBe(specPr.id);
-    expect(implementationPr.status).toBe('DRAFT');
+    expect(implementationPr.status).toBe('OPEN');
     expect(implementationPr.number).toBe(2);
     sqlite.close();
   });

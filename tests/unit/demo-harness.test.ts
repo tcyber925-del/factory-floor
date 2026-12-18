@@ -490,7 +490,10 @@ describe('demo harness', () => {
 
     it('is BLOCKED and states no test command is configured', async () => {
       writePythonCli();
-      writeFileSync(join(workspace, 'factory.config.json'), JSON.stringify({ testCommand: '  ' }));
+      writeFileSync(
+        join(workspace, 'factory.config.json'),
+        JSON.stringify({ testCommand: '  ', specPullRequest: true }),
+      );
       commitAll(workspace, 'blank test command');
 
       const result = await spec(
