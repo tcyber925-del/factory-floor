@@ -178,3 +178,4 @@ jobs:
             dependencies or run the test suite, typecheck, or lint: CI already
             gates those, and they consume the whole review budget. Prefer a few
             wide reads over many narrow greps.
+        run: opencode github run
