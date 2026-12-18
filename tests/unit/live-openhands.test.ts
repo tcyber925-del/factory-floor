@@ -268,15 +268,16 @@ function successfulRunReplies(prJson: string, events: unknown[] = []): Reply[] {
         if (typeof candidate !== 'object' || candidate === null) return false;
         const record = candidate as Record<string, unknown>;
         const url = typeof record.url === 'string' ? record.url : '';
-        const number =
-          typeof record.number === 'number'
+        const urlNumber = Number.parseInt(/\/pull\/(\d+)/i.exec(url)?.[1] ?? '', 10);
+        const fieldNumber =
+          typeof record.number === 'number' && Number.isInteger(record.number) && record.number > 0
             ? record.number
-            : Number.parseInt(/\/pull\/(\d+)/.exec(url)?.[1] ?? '', 10);
+            : urlNumber;
         const base = typeof record.baseRefName === 'string' ? record.baseRefName : 'main';
         return (
-          url.startsWith('https://github.com/acme/payments/pull/') &&
-          Number.isInteger(number) &&
-          number > 0 &&
+          url.toLowerCase().startsWith('https://github.com/acme/payments/pull/') &&
+          Number.isInteger(fieldNumber) &&
+          fieldNumber > 0 &&
           base === 'main'
         );
       });
@@ -649,8 +650,10 @@ describe('openhands harness', () => {
         {
           number: 7,
           html_url: 'https://github.com/acme/payments/pull/7',
+          state: 'open',
           draft: false,
           base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH },
         },
       ]),
       json({ items: [] }),
@@ -670,6 +673,68 @@ describe('openhands harness', () => {
     expect(apiRequest?.headers.authorization).toBe('Bearer gh-test');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('pull request: https://github.com/acme/payments/pull/7');
+  });
+
+  it('ignores a forge API PR that is not open', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 10,
+          html_url: 'https://github.com/acme/payments/pull/10',
+          state: 'closed',
+          draft: false,
+          base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its state is closed, not open');
+  });
+
+  it('keeps the gh error when the forge API returns only ignored candidates', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json([
+        {
+          number: 11,
+          html_url: 'https://github.com/acme/payments/pull/11',
+          state: 'open',
+          draft: false,
+          base: { ref: 'develop' },
+          head: { ref: WORKER_BRANCH },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: could not be read');
+    expect(log?.content).toContain('gh: not logged in');
+    expect(log?.content).toContain('base is develop, not main');
   });
 
   it('ignores a forge API PR whose head is a different branch', async () => {
@@ -749,8 +814,10 @@ describe('openhands harness', () => {
         {
           number: 7,
           html_url: 'https://github.com/acme/payments/pull/7',
+          state: 'open',
           draft: true,
           base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH },
         },
       ]),
       json({ items: [] }),

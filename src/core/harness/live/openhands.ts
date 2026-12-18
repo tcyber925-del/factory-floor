@@ -225,11 +225,14 @@ function parseGitHubApiPr(
     return { ignored: `ignored ${url} because it is not a ${repository} pull request` };
   }
   const state = textField(value, 'state');
-  if (state !== undefined && state !== 'open') {
-    return { ignored: `ignored ${url} because its state is ${state}, not open` };
+  if (state !== 'open') {
+    return { ignored: `ignored ${url} because its state is ${state ?? 'unknown'}, not open` };
   }
   const head = isRecord(value.head) ? textField(value.head, 'ref') : undefined;
-  if (head !== undefined && head !== branch) {
+  if (head === undefined) {
+    return { ignored: `ignored ${url} because its head branch could not be read` };
+  }
+  if (head !== branch) {
     return { ignored: `ignored ${url} because its head is ${head}, not ${branch}` };
   }
   const fieldNumber = numberField(value, 'number');
