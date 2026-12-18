@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { redact } from '../../live/http';
 import { binaryOnPath } from '../../live/probe';
 import { branchNameFor, primaryRepository, repoPathFor } from '../../workspaces';
+import { readFactoryConfig } from '../factory-config';
 import type { HarnessContext, PullRequestInput } from '../types';
 
 /** Spec §10.3: the tool loop is capped at 40 steps and 15 minutes per run. */
@@ -944,6 +945,11 @@ export function createLiveToolSession(
     if (ctx.run.stage === 'TRIAGE') {
       throw new ToolRefusal(
         'Mutating tools are disabled for TRIAGE runs, which share the primary repository checkout.',
+      );
+    }
+    if (ctx.run.stage === 'SPEC' && !readFactoryConfig(ctx.workspace).specPullRequest) {
+      throw new ToolRefusal(
+        'Mutating tools are disabled for artifact-only SPEC runs; set specPullRequest to true to commit and open a PR.',
       );
     }
     if (!ctx.allowCommands) {

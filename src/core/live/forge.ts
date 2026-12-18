@@ -60,6 +60,7 @@ interface PullRequestResponse {
   state?: unknown;
   base?: { ref?: unknown };
   draft?: unknown;
+  node_id?: unknown;
 }
 
 interface GithubErrorResponse {
@@ -202,11 +203,13 @@ interface ForgePrCandidate extends ForgePr {
   state: string | null;
   baseRef: string | null;
   draft: boolean | null;
+  nodeId: string | null;
 }
 
 function toForgePr(value: unknown): ForgePrCandidate | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { number, html_url: url, state, base, draft } = value as Partial<PullRequestResponse>;
+  const { number, html_url: url, state, base, draft, node_id: nodeId } =
+    value as Partial<PullRequestResponse>;
   if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return null;
   if (typeof url !== 'string' || url === '') return null;
   return {
@@ -215,6 +218,7 @@ function toForgePr(value: unknown): ForgePrCandidate | null {
     state: typeof state === 'string' ? state : null,
     baseRef: typeof base?.ref === 'string' && base.ref !== '' ? base.ref : null,
     draft: typeof draft === 'boolean' ? draft : null,
+    nodeId: typeof nodeId === 'string' && nodeId !== '' ? nodeId : null,
   };
 }
 
@@ -228,26 +232,37 @@ export interface FetchForgePrInput {
 }
 
 export interface MarkForgePrReadyInput {
-  owner: string;
-  repo: string;
   number: number;
+  nodeId: string;
   token: string;
   baseUrl?: string;
 }
 
-/** PATCHes a draft pull request to ready. Non-2xx responses throw. */
+/** Marks a draft pull request ready through GitHub's GraphQL mutation. */
 export async function markForgePrReady(input: MarkForgePrReadyInput): Promise<void> {
   const baseUrl = (input.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
   const response = await liveRequest({
-    url: `${baseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.number}`,
-    method: 'PATCH',
-    headers: { ...githubHeaders(input.token), 'content-type': 'application/json' },
-    body: JSON.stringify({ draft: false }),
+    url: `${baseUrl}/graphql`,
+    method: 'POST',
+    headers: githubHeaders(input.token, true),
+    body: JSON.stringify({
+      query:
+        'mutation MarkReady($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+      variables: { id: input.nodeId },
+    }),
   });
   if (response.status < 200 || response.status >= 300) {
     throw new Error(
       `GitHub rejected marking pull request #${input.number} ready with status ${response.status}${describeGithubError(response.body)}`,
     );
+  }
+  const payload = readJson<unknown>(response.body);
+  const errors =
+    typeof payload === 'object' && payload !== null
+      ? (payload as { errors?: unknown }).errors
+      : undefined;
+  if (Array.isArray(errors) && errors.length > 0) {
+    throw new Error(`GitHub rejected marking pull request #${input.number} ready`);
   }
 }
 
@@ -257,6 +272,7 @@ export interface ForgePrState {
   state: string | null;
   baseRef: string | null;
   draft: boolean | null;
+  nodeId: string | null;
 }
 
 /**
@@ -329,6 +345,7 @@ export async function fetchForgePr(input: FetchForgePrInput): Promise<ForgePrSta
       state: candidate.state,
       baseRef: candidate.baseRef,
       draft: candidate.draft,
+      nodeId: candidate.nodeId,
     };
   } catch (error) {
     throw redactedFailure(error, input.token);

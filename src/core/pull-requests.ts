@@ -262,10 +262,10 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
             ? false
             : input.url
               ? status === 'OPEN'
-                ? existing.status === 'DRAFT' && existing.firstReviewAt === null
+                ? true
                 : existing.firstReviewProvisional
               : promotesForgeDraft
-                ? existing.firstReviewAt === null
+                ? true
                 : opensLocally
                   ? existing.firstReviewAt === null
                   : existing.firstReviewProvisional,
@@ -525,23 +525,27 @@ async function publishForgePrInner(
     if (state?.state === 'open') {
       if (state.baseRef === pr.baseBranch) {
         if (pr.status === 'OPEN' && state.draft === true) {
+          if (state.nodeId === null) {
+            return {
+              pr: recordForgeFailure(
+                db,
+                events,
+                pr,
+                `pull request #${number} has no node id for a ready mutation`,
+                secrets,
+              ),
+              published: true,
+            };
+          }
           try {
             await markForgePrReady({
-              owner: repository.owner,
-              repo: repository.name,
               number,
+              nodeId: state.nodeId,
               token,
               baseUrl: forge.baseUrl,
             });
             state = { ...state, draft: false };
           } catch (error) {
-            const row = db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
-            if (row && !row.firstReviewProvisional) {
-              db.update(pullRequests)
-                .set({ status: 'DRAFT' })
-                .where(eq(pullRequests.id, pr.id))
-                .run();
-            }
             return {
               pr: recordForgeFailure(
                 db,

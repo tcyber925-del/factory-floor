@@ -1007,6 +1007,32 @@ describe('live tool set', () => {
     }
   });
 
+  it('refuses mutating tools for artifact-only SPEC runs', async () => {
+    const ctx = baseContext(workspace);
+    ctx.run.stage = 'SPEC';
+    const session = createSession(ctx);
+
+    for (const [name, input] of [
+      ['write_file', { path: 'x.txt', content: 'x' }],
+      ['commit', { message: 'x' }],
+      ['open_pull_request', { title: 'Spec', body: 'Spec' }],
+    ] as const) {
+      const result = await session.execute(name, input);
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain('artifact-only SPEC');
+    }
+  });
+
+  it('allows SPEC mutations when specPullRequest is enabled', async () => {
+    writeFileSync(join(workspace, 'factory.config.json'), '{"specPullRequest":true}');
+    const ctx = baseContext(workspace);
+    ctx.run.stage = 'SPEC';
+    const session = createSession(ctx);
+
+    const result = await session.execute('write_file', { path: 'x.txt', content: 'x' });
+    expect(result.ok).toBe(true);
+  });
+
   it('uses the run base branch rather than the repository default', () => {
     const ctx = baseContext(workspace);
     ctx.run.baseBranch = 'release/1.0';

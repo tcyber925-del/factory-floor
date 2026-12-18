@@ -2310,10 +2310,17 @@ describe('openPr', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/graphql')) {
+          return new Response(
+            JSON.stringify({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
         if (String(input).endsWith('/pulls/7')) {
           return new Response(
             JSON.stringify({
               number: 7,
+              node_id: 'PR_node7',
               html_url: 'https://github.com/acme/payments/pull/7',
               state: 'open',
               base: { ref: 'main' },
@@ -2657,14 +2664,18 @@ describe('openPr', () => {
   it('marks a discovered draft PR ready when implementation adopts it', async () => {
     let patched: unknown = null;
     const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/graphql')) {
+        patched = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
       if (String(input).endsWith('/pulls/16')) {
-        if (init?.method === 'PATCH') {
-          patched = JSON.parse(String(init.body));
-          return new Response('{}', { status: 200 });
-        }
         return new Response(
           JSON.stringify({
             number: 16,
+            node_id: 'PR_node16',
             html_url: 'https://github.com/acme/payments/pull/16',
             state: 'open',
             base: { ref: 'main' },
@@ -2698,19 +2709,20 @@ describe('openPr', () => {
     );
 
     expect(updated.status).toBe('OPEN');
-    expect(patched).toEqual({ draft: false });
+    expect(patched).toMatchObject({ variables: { id: 'PR_node16' } });
     sqlite.close();
   });
 
   it('reverts a failed draft-to-ready promotion to DRAFT without a review stamp', async () => {
-    const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/graphql')) {
+        return new Response('{"errors":[{"message":"boom"}]}', { status: 500 });
+      }
       if (String(input).endsWith('/pulls/16')) {
-        if (init?.method === 'PATCH') {
-          return new Response('{"message":"boom"}', { status: 500 });
-        }
         return new Response(
           JSON.stringify({
             number: 16,
+            node_id: 'PR_node16',
             html_url: 'https://github.com/acme/payments/pull/16',
             state: 'open',
             base: { ref: 'main' },
@@ -2759,23 +2771,18 @@ describe('openPr', () => {
   it('marks an existing draft PR ready when implementation promotes it', async () => {
     let patched: unknown = null;
     const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/graphql')) {
+        patched = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
       if (String(input).endsWith('/pulls/16')) {
-        if (init?.method === 'PATCH') {
-          patched = JSON.parse(String(init.body));
-          return new Response(
-            JSON.stringify({
-              number: 16,
-              html_url: 'https://github.com/acme/payments/pull/16',
-              state: 'open',
-              base: { ref: 'main' },
-              draft: false,
-            }),
-            { status: 200, headers: { 'content-type': 'application/json' } },
-          );
-        }
         return new Response(
           JSON.stringify({
             number: 16,
+            node_id: 'PR_node16',
             html_url: 'https://github.com/acme/payments/pull/16',
             state: 'open',
             base: { ref: 'main' },
@@ -2811,7 +2818,7 @@ describe('openPr', () => {
     );
 
     expect(updated.status).toBe('OPEN');
-    expect(patched).toEqual({ draft: false });
+    expect(patched).toMatchObject({ variables: { id: 'PR_node16' } });
     sqlite.close();
   });
 
