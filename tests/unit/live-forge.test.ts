@@ -2302,7 +2302,7 @@ describe('openPr', () => {
     sqlite.close();
   });
 
-  it('reconciles OPEN to DRAFT and preserves review states', async () => {
+  it('promotes a locally ready PR when the forge still has it draft and preserves review states', async () => {
     const source = sourceRepo();
     const remote = bareRemote();
     routeGithubTo(source.path, remote);
@@ -2340,6 +2340,7 @@ describe('openPr', () => {
       draft: false,
     });
     expect(local.status).toBe('OPEN');
+    const stamp = local.firstReviewAt;
 
     const result = await publishForgePr(
       db,
@@ -2347,7 +2348,8 @@ describe('openPr', () => {
       local,
       { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
     );
-    expect(result.pr.status).toBe('DRAFT');
+    expect(result.pr.status).toBe('OPEN');
+    expect(result.pr.firstReviewAt).toBe(stamp);
 
     db.update(pullRequests)
       .set({ status: 'APPROVED' })
@@ -2649,6 +2651,65 @@ describe('openPr', () => {
     expect(posted).toHaveLength(1);
     const [first] = posted;
     expect(JSON.parse(String(first?.body))).toMatchObject({ draft: false });
+    sqlite.close();
+  });
+
+  it('marks an existing draft PR ready when implementation promotes it', async () => {
+    let patched: unknown = null;
+    const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/pulls/16')) {
+        if (init?.method === 'PATCH') {
+          patched = JSON.parse(String(init.body));
+          return new Response(
+            JSON.stringify({
+              number: 16,
+              html_url: 'https://github.com/acme/payments/pull/16',
+              state: 'open',
+              base: { ref: 'main' },
+              draft: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: true,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const draft = openLocalPr(db, events, {
+      ...prInput('feature'),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: true,
+    });
+    expect(draft.status).toBe('DRAFT');
+
+    const updated = await openPr(
+      db,
+      events,
+      { ...prInput('feature'), workItemId: item.id, draft: false },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: null },
+    );
+
+    expect(updated.status).toBe('OPEN');
+    expect(patched).toEqual({ draft: false });
     sqlite.close();
   });
 

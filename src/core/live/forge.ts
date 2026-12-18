@@ -227,6 +227,30 @@ export interface FetchForgePrInput {
   baseUrl?: string;
 }
 
+export interface MarkForgePrReadyInput {
+  owner: string;
+  repo: string;
+  number: number;
+  token: string;
+  baseUrl?: string;
+}
+
+/** PATCHes a draft pull request to ready. Non-2xx responses throw. */
+export async function markForgePrReady(input: MarkForgePrReadyInput): Promise<void> {
+  const baseUrl = (input.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const response = await liveRequest({
+    url: `${baseUrl}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.number}`,
+    method: 'PATCH',
+    headers: { ...githubHeaders(input.token), 'content-type': 'application/json' },
+    body: JSON.stringify({ draft: false }),
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(
+      `GitHub rejected marking pull request #${input.number} ready with status ${response.status}${describeGithubError(response.body)}`,
+    );
+  }
+}
+
 export interface ForgePrState {
   number: number;
   url: string;

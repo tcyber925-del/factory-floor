@@ -22,6 +22,7 @@ import {
   fetchForgeChecks,
   fetchForgePr,
   forgePrEnabled,
+  markForgePrReady,
   openForgePr,
   type ForgePr,
   type ForgePrState,
@@ -222,9 +223,11 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           : input.draft === false
             ? 'OPEN'
             : existing.status
-        : opensLocally
+        : input.draft === false
           ? 'OPEN'
-          : existing.status;
+          : opensLocally
+            ? 'OPEN'
+            : existing.status;
       const clearingProvisional = existing.firstReviewProvisional && status !== 'OPEN';
       const checks = input.url
         ? JSON.stringify([
@@ -516,6 +519,29 @@ async function publishForgePrInner(
     }
     if (state?.state === 'open') {
       if (state.baseRef === pr.baseBranch) {
+        if (pr.status === 'OPEN' && state.draft === true) {
+          try {
+            await markForgePrReady({
+              owner: repository.owner,
+              repo: repository.name,
+              number,
+              token,
+              baseUrl: forge.baseUrl,
+            });
+            state = { ...state, draft: false };
+          } catch (error) {
+            return {
+              pr: recordForgeFailure(
+                db,
+                events,
+                pr,
+                `could not mark pull request #${number} ready: ${errorMessage(error)}`,
+                secrets,
+              ),
+              published: true,
+            };
+          }
+        }
         const reconciled = reconcileVerifiedForge(db, events, pr, state);
         return { pr: reconciled.pr, published: reconciled.changed };
       }
