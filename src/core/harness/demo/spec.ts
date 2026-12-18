@@ -157,6 +157,28 @@ export async function spec(ctx: HarnessContext): Promise<HarnessResult> {
       : []),
   ].join('\n');
 
+  if (validation.errors.length > 0) {
+    const error = `Spec incomplete: ${validation.errors.join(' ')}`;
+    return {
+      summary: error,
+      artifacts: [{ kind: 'SPEC', name: 'spec.md', content, mime: 'text/markdown' }],
+      branch,
+      baseBranch,
+      status: 'BLOCKED',
+      error,
+    };
+  }
+
+  if (readFactoryConfig(ctx.workspace).specPullRequest !== true) {
+    return {
+      summary: `Produced spec artifact for ${ctx.workItem.uid} without touching the target repository.`,
+      artifacts: [{ kind: 'SPEC', name: 'spec.md', content, mime: 'text/markdown' }],
+      branch,
+      baseBranch,
+      status: 'SUCCEEDED',
+    };
+  }
+
   await ctx.emit({ type: 'step', title: `Writing ${relPath}` });
   mkdirSync(dirname(join(ctx.workspace, relPath)), { recursive: true });
   writeFileSync(join(ctx.workspace, relPath), content);
@@ -164,19 +186,6 @@ export async function spec(ctx: HarnessContext): Promise<HarnessResult> {
     ctx.workspace,
     `docs: add spec for ${ctx.workItem.title}\n\nWork item ${ctx.workItem.uid}, run ${ctx.run.uid}.`,
   );
-
-  if (validation.errors.length > 0) {
-    const error = `Spec incomplete: ${validation.errors.join(' ')}`;
-    return {
-      summary: error,
-      artifacts: [{ kind: 'SPEC', name: relPath, content, mime: 'text/markdown', path: relPath }],
-      branch,
-      baseBranch,
-      commitSha,
-      status: 'BLOCKED',
-      error,
-    };
-  }
 
   return {
     summary: `Wrote ${relPath} and committed the spec.`,

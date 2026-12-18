@@ -458,11 +458,34 @@ describe('demo harness', () => {
 
       expect(result.status).toBe('SUCCEEDED');
       expect(result.error).toBeUndefined();
-      expect(result.pullRequest).toBeDefined();
+      expect(result.pullRequest).toBeUndefined();
+      expect(result.commitSha).toBeUndefined();
+      expect(existsSync(join(workspace, 'docs/factory'))).toBe(false);
       const content = specContent(result);
       expect(content).toContain('`python3 -m pytest -q` passes.');
       expect(content).toContain('src/pm_pilot_todo/cli.py');
       expect(content).toContain('tests/test_cli.py');
+    });
+
+    it('opens a spec PR only when specPullRequest is explicitly enabled', async () => {
+      writePythonCli();
+      writeFileSync(
+        join(workspace, 'factory.config.json'),
+        JSON.stringify({
+          testCommand: 'python3 -m pytest -q',
+          specPullRequest: true,
+        }),
+      );
+      commitAll(workspace, 'enable spec pull requests');
+
+      const result = await spec(
+        baseContext(workspace, 'Add a --version flag to the CLI', { stage: 'SPEC' }),
+      );
+
+      expect(result.status).toBe('SUCCEEDED');
+      expect(result.pullRequest).toBeDefined();
+      expect(result.commitSha).toMatch(/^[0-9a-f]{40}$/);
+      expect(existsSync(join(workspace, 'docs/factory'))).toBe(true);
     });
 
     it('is BLOCKED and states no test command is configured', async () => {
@@ -477,6 +500,8 @@ describe('demo harness', () => {
       expect(result.status).toBe('BLOCKED');
       expect(result.error).toMatch(/No test command is configured/);
       expect(result.pullRequest).toBeUndefined();
+      expect(result.commitSha).toBeUndefined();
+      expect(existsSync(join(workspace, 'docs/factory'))).toBe(false);
       const content = specContent(result);
       expect(content).not.toContain('The configured test command passes');
       expect(content).toContain('No test command is configured');

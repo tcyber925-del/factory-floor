@@ -162,6 +162,35 @@ describe('pull requests', () => {
     sqlite.close();
   });
 
+  it('does not reuse a CLOSED spec PR for the implementation branch', () => {
+    const { sqlite, db, events, item } = fixture();
+    const specPr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Spec: Ship it',
+      branch: 'factory/ship-it',
+      baseBranch: 'main',
+    });
+    updatePrStatus(db, events, specPr.id, 'CLOSED');
+
+    const implementationPr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Ship it',
+      branch: 'factory/ship-it',
+      baseBranch: 'main',
+    });
+
+    expect(implementationPr.id).not.toBe(specPr.id);
+    expect(implementationPr.status).toBe('DRAFT');
+    expect(implementationPr.number).toBe(2);
+    sqlite.close();
+  });
+
   it('keeps an adopted PR with an unknown draft state as DRAFT', () => {
     const { sqlite, db, events, item } = fixture();
     const pr = openLocalPr(db, events, {
