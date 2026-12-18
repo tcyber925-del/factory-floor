@@ -18,6 +18,7 @@ import { normalizeModelOrHarness } from '../defaults';
 import { parseJson } from '../json';
 import { createArtifact } from '../artifacts';
 import { branchExists, createWorktree, deleteBranch, diffAgainstBase, removeWorktree } from '../git';
+import { readFactoryConfig } from '../harness/factory-config';
 import { getHarness } from '../harness/registry';
 import type { HarnessContext, HarnessEvent, HarnessResult } from '../harness/types';
 import { openPr } from '../pull-requests';
@@ -489,6 +490,10 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   }
 
+  const allowSpecPr =
+    run.stage !== 'SPEC' ||
+    (repoDir !== null && readFactoryConfig(repoDir).specPullRequest === true);
+
   let finalized: RunDto;
   try {
     finalized = await finalizeSuccessfulRun(deps, {
@@ -503,6 +508,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
       usesWs,
       worktreeCreated,
       primaryRepo,
+      allowSpecPr,
       emit,
     });
   } catch (error) {
@@ -515,7 +521,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
   } finally {
     const deleteRef =
       deleteSpecBranch &&
-      (outcome.kind !== 'result' || outcome.value.pullRequest === undefined);
+      (outcome.kind !== 'result' || outcome.value.pullRequest === undefined || !allowSpecPr);
     cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces, branch, deleteRef);
   }
 
@@ -552,6 +558,7 @@ interface FinalizeSuccessfulInput {
   usesWs: boolean;
   worktreeCreated: boolean;
   primaryRepo: { id: string } | null;
+  allowSpecPr: boolean;
   emit(event: HarnessEvent): Promise<void>;
 }
 
@@ -602,7 +609,7 @@ async function finalizeSuccessfulRun(
   }
 
   let pullRequestId: string | null = null;
-  if (result.pullRequest && primaryRepo) {
+  if (result.pullRequest && primaryRepo && input.allowSpecPr) {
     const pr = await openPr(
       deps.db,
       deps.events,
@@ -641,6 +648,7 @@ async function finalizeSuccessfulRun(
     branch: result.branch ?? branch,
     baseBranch: result.baseBranch ?? baseBranch,
     pullRequestId,
+    allowSpecPr: input.allowSpecPr,
   });
 
 }
@@ -653,6 +661,7 @@ interface FinalizeInput {
   branch: string;
   baseBranch: string;
   pullRequestId: string | null;
+  allowSpecPr: boolean;
 }
 
 /**

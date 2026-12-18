@@ -262,7 +262,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
             ? false
             : input.url
               ? status === 'OPEN'
-                ? true
+                ? existing.status === 'DRAFT' && existing.firstReviewAt === null
                 : existing.firstReviewProvisional
               : promotesForgeDraft
                 ? true
