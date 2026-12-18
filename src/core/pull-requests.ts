@@ -308,7 +308,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
       .all();
     const maxNumber = siblings.reduce((max, row) => Math.max(max, row.number), 0);
     const number = nextPrNumber(siblings, null, input.number, maxNumber + 1);
-    const status = input.url && input.draft === false ? 'OPEN' : 'DRAFT';
+    const status = input.draft === false ? 'OPEN' : 'DRAFT';
     tx.insert(pullRequests)
       .values({
         id,

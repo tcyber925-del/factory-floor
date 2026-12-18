@@ -92,6 +92,24 @@ describe('pull requests', () => {
     sqlite.close();
   });
 
+  it('creates a non-draft local PR as OPEN', () => {
+    const { sqlite, db, events, item } = fixture();
+    const pr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      draft: false,
+    });
+
+    expect(pr.status).toBe('OPEN');
+    expect(pr.url).toBeNull();
+    sqlite.close();
+  });
+
   it('adopts a forge PR URL and number as an OPEN row', () => {
     const { sqlite, db, events, item } = fixture();
     const pr = openLocalPr(db, events, {
