@@ -211,6 +211,126 @@ function pullRequestNumber(url: string): number | null {
   return digits ? Number.parseInt(digits, 10) : null;
 }
 
+interface ForgePrMatch {
+  pr?: { url: string; number: number; draft?: boolean };
+  ignored?: string;
+}
+
+interface ForgePrCandidate {
+  url?: string;
+  number: number | null;
+  baseRef?: string;
+  state?: string;
+  headRef?: string;
+  headRepo?: string;
+  draft?: boolean;
+}
+
+function matchForgePr(
+  candidate: ForgePrCandidate,
+  repository: string,
+  baseBranch: string,
+  options: { branch?: string; requireScope?: boolean } = {},
+): ForgePrMatch {
+  const url = candidate.url;
+  if (!url) return {};
+  const expectedUrlPrefix = `https://github.com/${repository}/pull/`.toLowerCase();
+  if (!url.toLowerCase().startsWith(expectedUrlPrefix)) {
+    return { ignored: `ignored ${url} because it is not a ${repository} pull request` };
+  }
+  if (options.requireScope) {
+    if (candidate.state !== 'open') {
+      return {
+        ignored: `ignored ${url} because its state is ${candidate.state ?? 'unknown'}, not open`,
+      };
+    }
+    if (candidate.headRef === undefined) {
+      return { ignored: `ignored ${url} because its head branch could not be read` };
+    }
+    if (candidate.headRef !== options.branch) {
+      return {
+        ignored: `ignored ${url} because its head is ${candidate.headRef}, not ${options.branch}`,
+      };
+    }
+    if (candidate.headRepo === undefined) {
+      return { ignored: `ignored ${url} because its head repository could not be read` };
+    }
+    if (candidate.headRepo.toLowerCase() !== repository.toLowerCase()) {
+      return {
+        ignored: `ignored ${url} because its head repository is ${candidate.headRepo}, not ${repository}`,
+      };
+    }
+  }
+  const fieldNumber = candidate.number;
+  const urlNumber = pullRequestNumber(url);
+  if (urlNumber === null || !Number.isInteger(urlNumber) || urlNumber <= 0) {
+    return { ignored: `ignored ${url} because its number could not be read` };
+  }
+  const hasFieldNumber =
+    fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0;
+  if (hasFieldNumber && fieldNumber !== urlNumber) {
+    return { ignored: `ignored ${url} because its number does not match its URL` };
+  }
+  const number = hasFieldNumber ? fieldNumber : urlNumber;
+  if (candidate.baseRef !== baseBranch && (candidate.baseRef !== undefined || options.requireScope)) {
+    return {
+      ignored: `ignored ${url} because its base is ${candidate.baseRef ?? 'unknown'}, not ${baseBranch}`,
+    };
+  }
+  return {
+    pr: {
+      url,
+      number,
+      ...(candidate.draft === undefined ? {} : { draft: candidate.draft }),
+    },
+  };
+}
+
+/** The `gh pr list` JSON shape, shared with tests so stub alignment cannot drift. */
+export function parseGhPrCandidate(
+  value: unknown,
+  repository: string,
+  baseBranch: string,
+): ForgePrMatch {
+  if (!isRecord(value)) return {};
+  return matchForgePr(
+    {
+      url: textField(value, 'url'),
+      number: numberField(value, 'number'),
+      baseRef: textField(value, 'baseRefName'),
+      draft: typeof value.isDraft === 'boolean' ? value.isDraft : undefined,
+    },
+    repository,
+    baseBranch,
+  );
+}
+
+function parseGitHubApiPr(
+  value: unknown,
+  repository: string,
+  baseBranch: string,
+  branch: string,
+): ForgePrMatch {
+  if (!isRecord(value)) return {};
+  const base = isRecord(value.base) ? value.base : {};
+  const head = isRecord(value.head) ? value.head : {};
+  const headRepo = isRecord(head.repo) ? head.repo : {};
+  return matchForgePr(
+    {
+      url: textField(value, 'html_url') ?? textField(value, 'url'),
+      number: numberField(value, 'number'),
+      baseRef: textField(base, 'ref'),
+      state: textField(value, 'state'),
+      headRef: textField(head, 'ref'),
+      headRepo: textField(headRepo, 'full_name'),
+      draft: typeof value.draft === 'boolean' ? value.draft : undefined,
+    },
+    repository,
+    baseBranch,
+    { branch, requireScope: true },
+  );
+}
+
 const NOT_CONFIGURED_TEST_OUTPUT = 'No test command configured.\n';
 
 function configuredTestCommand(ctx: HarnessContext): string {
@@ -955,67 +1075,83 @@ export class OpenHandsHarness implements Harness {
 
     let forgePr: { url: string; number: number; draft?: boolean } | null = null;
     let forgePrNote = '';
+    let ghDiscoveryError = '';
+    const ghIgnored: string[] = [];
     try {
       const prList = await bash(
         `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number,isDraft,baseRefName`,
       );
       if (prList.exitCode !== 0) {
         const stderr = redact(prList.stderr.trim(), secrets).slice(0, MAX_ERROR_BODY_CHARS);
-        throw new Error(
-          `gh pr list exited ${prList.exitCode ?? 'unknown'}${stderr === '' ? '' : `: ${stderr}`}`,
-        );
-      }
-      const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
-      const candidates = Array.isArray(parsed) ? parsed : [];
-      const ignoredBase: string[] = [];
-      const ignoredNumber: string[] = [];
-      const ignoredRepository: string[] = [];
-      const expectedUrlPrefix = `https://github.com/${repository}/pull/`.toLowerCase();
-      for (const candidate of candidates) {
-        if (!isRecord(candidate)) continue;
-        const url = textField(candidate, 'url');
-        if (!url) continue;
-        if (!url.toLowerCase().startsWith(expectedUrlPrefix)) {
-          ignoredRepository.push(url);
-          continue;
+        ghDiscoveryError = `gh pr list exited ${prList.exitCode ?? 'unknown'}${stderr === '' ? '' : `: ${stderr}`}`;
+      } else {
+        const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
+        const candidates = Array.isArray(parsed) ? parsed : [];
+        for (const candidate of candidates) {
+          const match = parseGhPrCandidate(candidate, repository, baseBranch);
+          if (match.pr) {
+            forgePr = match.pr;
+            break;
+          }
+          if (match.ignored) ghIgnored.push(match.ignored);
         }
-        const fieldNumber = numberField(candidate, 'number');
-        const urlNumber = pullRequestNumber(url);
-        const number =
-          fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0
-            ? fieldNumber
-            : urlNumber !== null && Number.isInteger(urlNumber) && urlNumber > 0
-              ? urlNumber
-              : null;
-        const baseRef = textField(candidate, 'baseRefName');
-        if (baseRef !== undefined && baseRef !== baseBranch) {
-          ignoredBase.push(`${url} because its base is ${baseRef}, not ${baseBranch}`);
-          continue;
-        }
-        if (number === null) {
-          ignoredNumber.push(url);
-          continue;
-        }
-        forgePr = {
-          url,
-          number,
-          ...(typeof candidate.isDraft === 'boolean' ? { draft: candidate.isDraft } : {}),
-        };
-        break;
-      }
-      const ignored = [
-        ...ignoredRepository.map(
-          (url) => `ignored ${url} because it is not a ${repository} pull request`,
-        ),
-        ...ignoredBase.map((entry) => `ignored ${entry}`),
-        ...ignoredNumber.map((url) => `ignored ${url} because its number could not be read`),
-      ];
-      if (!forgePr && ignored.length > 0) {
-        forgePrNote = `pull request: ${ignored.join('; ')}`;
       }
     } catch (error) {
-      const detail = redact(errorMessage(error), secrets).slice(0, MAX_ERROR_BODY_CHARS);
-      forgePrNote = `pull request: could not be read (${detail})`;
+      ghDiscoveryError = redact(errorMessage(error), secrets).slice(0, MAX_ERROR_BODY_CHARS);
+    }
+
+    // The agent may open the PR after the run's last observable action, or `gh`
+    // may be unauthenticated. Retry through the forge API using the head SHA.
+    if (!forgePr) {
+      let apiError = '';
+      const remaining = ensureBudget();
+      const apiPath =
+        commitSha !== ''
+          ? `/commits/${encodeURIComponent(commitSha)}/pulls?per_page=10`
+          : `/pulls?state=open&head=${encodeURIComponent(`${primary.owner}:${branch}`)}&per_page=10`;
+      const apiRepository = repository.split('/').map(encodeURIComponent).join('/');
+      const apiUrl = `https://api.github.com/repos/${apiRepository}${apiPath}`;
+      try {
+        const response = await liveRequest({
+          url: apiUrl,
+          method: 'GET',
+          headers: {
+            accept: 'application/vnd.github+json',
+            'x-github-api-version': '2022-11-28',
+            'user-agent': 'factory-floor',
+            ...(config.githubToken ? { authorization: `Bearer ${config.githubToken}` } : {}),
+          },
+          timeoutMs: Math.min(remaining, DEFAULT_REQUEST_TIMEOUT_MS),
+          signal: ctx.signal,
+        });
+        if (response.status < 200 || response.status >= 300) {
+          const detail = redact(response.body, secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
+          apiError = `HTTP ${response.status}${detail === '' ? '' : `: ${detail}`}`;
+        } else {
+          for (const candidate of rowsOf(readJson<unknown>(response.body))) {
+            const parsed = parseGitHubApiPr(candidate, repository, baseBranch, branch);
+            if (parsed.pr) {
+              forgePr = parsed.pr;
+              break;
+            }
+            if (parsed.ignored) ghIgnored.push(parsed.ignored);
+          }
+        }
+      } catch (error) {
+        if (ctx.signal.aborted) throw error;
+        apiError = redact(errorMessage(error), secrets).slice(0, MAX_ERROR_BODY_CHARS);
+      }
+      if (ghDiscoveryError) {
+        forgePrNote = forgePr
+          ? `pull request: recovered by forge API after ${ghDiscoveryError}`
+          : `pull request: could not be read (${ghDiscoveryError}${apiError === '' ? '' : `; forge API ${apiError}`})`;
+      } else if (apiError !== '' && !forgePr) {
+        forgePrNote = `pull request: could not be read (forge API ${apiError})`;
+      }
+    }
+    if (!forgePr && ghIgnored.length > 0) {
+      const ignoredNote = `pull request: ${ghIgnored.join('; ')}`;
+      forgePrNote = forgePrNote === '' ? ignoredNote : `${forgePrNote}; ${ghIgnored.join('; ')}`;
     }
 
     const commitFailure =

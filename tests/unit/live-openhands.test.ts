@@ -6,6 +6,7 @@ import type { RemoteBranchState } from '../../src/core/git';
 import { readFactoryConfig } from '../../src/core/harness/factory-config';
 import {
   OpenHandsHarness,
+  parseGhPrCandidate,
   type OpenHandsConfig,
   type OpenHandsHarnessOptions,
 } from '../../src/core/harness/live/openhands';
@@ -157,6 +158,7 @@ function baseContext(overrides: Partial<HarnessContext> = {}): HarnessContext {
 interface Reply {
   status: number;
   body: string;
+  throws?: unknown;
 }
 
 interface CapturedRequest {
@@ -191,6 +193,7 @@ function stubFetch(
       const reply = replies[index];
       index += 1;
       if (!reply) throw new Error('stub fetch exhausted');
+      if (reply.throws !== undefined) throw reply.throws;
       return new Response(reply.body, {
         status: reply.status,
         headers: { 'content-type': 'application/json' },
@@ -249,7 +252,7 @@ function harness(options: OpenHandsHarnessOptions = {}) {
 const WORKER_BRANCH = 'factory/abcdef12-add-a-file';
 
 function successfulRunReplies(prJson: string, events: unknown[] = []): Reply[] {
-  return [
+  const replies: Reply[] = [
     ...conversationReplies(),
     bashReply('/workspace/project\n/workspace/project/payments/\n'),
     bashReply(`origin/main\n${BASE_SHA}\n`),
@@ -258,8 +261,24 @@ function successfulRunReplies(prJson: string, events: unknown[] = []): Reply[] {
     bashReply(`${COMMIT}\n`),
     bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
     bashReply(prJson),
-    json({ items: events }),
   ];
+  let usablePr = false;
+  try {
+    const parsed = JSON.parse(prJson) as unknown;
+    usablePr =
+      Array.isArray(parsed) &&
+      parsed.some(
+        (candidate) =>
+          typeof candidate === 'object' &&
+          candidate !== null &&
+          parseGhPrCandidate(candidate, 'acme/payments', 'main').pr !== undefined,
+      );
+  } catch {
+    usablePr = false;
+  }
+  if (!usablePr) replies.push(json([]));
+  replies.push(json({ items: events }));
+  return replies;
 }
 
 function stageContext(
@@ -596,6 +615,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -606,6 +626,478 @@ describe('openhands harness', () => {
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('pull request: could not be read');
     expect(log?.content).toContain('gh: not logged in');
+  });
+
+  it('finds the PR through the forge API when gh pr list is empty', async () => {
+    const requests = stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 7,
+          html_url: 'https://github.com/acme/payments/pull/7',
+          state: 'open',
+          draft: false,
+          base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH, repo: { full_name: 'acme/payments' } },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest).toMatchObject({
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+      draft: false,
+    });
+    const apiRequest = requests.find((request) =>
+      request.url.includes(`/commits/${COMMIT}/pulls`),
+    );
+    expect(apiRequest?.headers.authorization).toBe('Bearer gh-test');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: https://github.com/acme/payments/pull/7');
+  });
+
+  it('rejects a gh candidate whose URL has no PR number', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply(
+        '[{"url":"https://github.com/acme/payments/pull/not-a-number","number":7,"isDraft":false,"baseRefName":"main"}]',
+      ),
+      json([]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its number could not be read');
+  });
+
+  it('rejects a gh candidate whose number disagrees with its URL', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply(
+        '[{"url":"https://github.com/acme/payments/pull/8","number":7,"isDraft":false,"baseRefName":"main"}]',
+      ),
+      json([]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its number does not match its URL');
+  });
+
+  it('keeps the run alive when the forge lookup times out', async () => {
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      { status: 0, body: '', throws: timeout },
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('forge API');
+    expect(log?.content).toContain('timed out');
+  });
+
+  it('propagates overall budget exhaustion before the forge lookup', async () => {
+    let expired = false;
+    stubFetch(
+      [
+        ...conversationReplies(),
+        bashReply('/workspace/project\n/workspace/project/payments/\n'),
+        bashReply(`origin/main\n${BASE_SHA}\n`),
+        bashReply(' M src/added.ts\n'),
+        bashReply('1\n'),
+        bashReply(`${COMMIT}\n`),
+        bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+        bashReply('[]'),
+        json([]),
+        json({ items: [] }),
+      ],
+      (request) => {
+        const body = request.body as { command?: unknown } | null;
+        if (typeof body?.command === 'string' && body.command.includes('gh pr list')) {
+          expired = true;
+        }
+      },
+    );
+
+    const result = await harness({
+      maxDurationMs: 1_000,
+      now: () => (expired ? 10_000_000 : 0),
+    }).run(baseContext());
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('time limit');
+  });
+
+  it('rethrows an aborted forge lookup', async () => {
+    const controller = new AbortController();
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    stubFetch(
+      [
+        ...conversationReplies(),
+        bashReply('/workspace/project\n/workspace/project/payments/\n'),
+        bashReply(`origin/main\n${BASE_SHA}\n`),
+        bashReply(' M src/added.ts\n'),
+        bashReply('1\n'),
+        bashReply(`${COMMIT}\n`),
+        bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+        bashReply('[]'),
+        { status: 0, body: '', throws: timeout },
+        json({ items: [] }),
+      ],
+      (request) => {
+        if (request.url.includes('/commits/')) controller.abort();
+      },
+    );
+
+    const result = await harness().run(baseContext({ signal: controller.signal }));
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('aborted');
+  });
+
+  it('ignores a forge API PR whose head branch cannot be read', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 14,
+          html_url: 'https://github.com/acme/payments/pull/14',
+          state: 'open',
+          draft: false,
+          base: { ref: 'main' },
+          head: {},
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its head branch could not be read');
+  });
+
+  it('ignores a forge API PR whose head repository cannot be read', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 15,
+          html_url: 'https://github.com/acme/payments/pull/15',
+          state: 'open',
+          draft: false,
+          base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its head repository could not be read');
+  });
+
+  it('ignores a forge API PR from a fork', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 13,
+          html_url: 'https://github.com/acme/payments/pull/13',
+          state: 'open',
+          draft: false,
+          base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH, repo: { full_name: 'someone/payments' } },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its head repository is someone/payments');
+  });
+
+  it('ignores a forge API PR whose base cannot be read', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 12,
+          html_url: 'https://github.com/acme/payments/pull/12',
+          state: 'open',
+          draft: false,
+          head: { ref: WORKER_BRANCH, repo: { full_name: 'acme/payments' } },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its base is unknown, not main');
+  });
+
+  it('ignores a forge API PR that is not open', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 10,
+          html_url: 'https://github.com/acme/payments/pull/10',
+          state: 'closed',
+          draft: false,
+          base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH, repo: { full_name: 'acme/payments' } },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its state is closed, not open');
+  });
+
+  it('keeps the gh error when the forge API returns only ignored candidates', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json([
+        {
+          number: 11,
+          html_url: 'https://github.com/acme/payments/pull/11',
+          state: 'open',
+          draft: false,
+          base: { ref: 'develop' },
+          head: { ref: WORKER_BRANCH, repo: { full_name: 'acme/payments' } },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: could not be read');
+    expect(log?.content).toContain('gh: not logged in');
+    expect(log?.content).toContain('base is develop, not main');
+  });
+
+  it('ignores a forge API PR whose head is a different branch', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 8,
+          html_url: 'https://github.com/acme/payments/pull/8',
+          state: 'open',
+          draft: false,
+          base: { ref: 'main' },
+          head: { ref: 'factory/another-branch' },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its head is factory/another-branch');
+  });
+
+  it('falls back to the branch query when the run has no head SHA', async () => {
+    const requests = stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`${WORKER_BRANCH}\n`),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(''),
+      bashReply('0\n'),
+      bashReply('\n'),
+      bashReply(''),
+      bashReply('[]'),
+      json([
+        {
+          number: 9,
+          html_url: 'https://github.com/acme/payments/pull/9',
+          state: 'open',
+          draft: false,
+          base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH, repo: { full_name: 'acme/payments' } },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(stageContext('REVIEW'));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const apiRequest = requests.find((request) => request.url.includes('/pulls?state=open'));
+    expect(apiRequest?.url).toContain(`head=${encodeURIComponent(`acme:${WORKER_BRANCH}`)}`);
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: https://github.com/acme/payments/pull/9');
+  });
+
+  it('recovers through the forge API after gh reports an auth failure', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json([
+        {
+          number: 7,
+          html_url: 'https://github.com/acme/payments/pull/7',
+          state: 'open',
+          draft: true,
+          base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH, repo: { full_name: 'acme/payments' } },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest).toMatchObject({
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+      draft: true,
+    });
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('recovered by forge API after gh pr list exited 1');
+    expect(log?.content).toContain('gh: not logged in');
+  });
+
+  it('reports both gh and forge API errors when neither can find the PR', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json({ message: 'Bad credentials' }, 401),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: could not be read');
+    expect(log?.content).toContain('gh: not logged in');
+    expect(log?.content).toContain('forge API HTTP 401');
+    expect(log?.content).toContain('Bad credentials');
   });
 
   it('redacts gh pr list stderr before truncating it', async () => {
@@ -620,6 +1112,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       json({ exit_code: 1, stdout: '', stderr }),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -809,6 +1302,7 @@ describe('openhands harness', () => {
       bashReply(''),
       bashReply(''),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -829,6 +1323,7 @@ describe('openhands harness', () => {
       bashReply(''),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+uncommitted\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -849,6 +1344,7 @@ describe('openhands harness', () => {
       json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+uncommitted\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -890,6 +1386,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -923,6 +1420,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -953,6 +1451,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -1015,6 +1514,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -1034,6 +1534,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({
         items: [
           {
@@ -1089,6 +1590,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -1178,6 +1680,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -1200,6 +1703,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -1264,6 +1768,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({
         events: [
           {
@@ -2031,6 +2536,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({}, 500),
     ]);
 
@@ -2053,6 +2559,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -2108,6 +2615,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -2127,6 +2635,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -2147,6 +2656,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -2173,6 +2683,7 @@ describe('openhands harness', () => {
       bashReply(`${startSha}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -2248,6 +2759,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply(`diff --git a/src/added.ts b/src/added.ts\n+${API_KEY} ${SESSION_KEY}\n`),
       bashReply('[]'),
+      json([]),
       json({
         items: [
           {
