@@ -134,10 +134,12 @@ jobs:
         # Pin the CLI. The composite action installed the latest release, and
         # 2.6.x rejects `opencode github run` with `Unexpected positional
         # argument: "run"` (run 50212909779). 1.19.6 is the version that last
-        # produced a successful review.
+        # produced a successful review. Re-test when 2.6.x restores the command
+        # (#233).
         run: |
           npm install --global opencode-ai@1.19.6 --allow-scripts=opencode-ai
           opencode --version
+          opencode github --help >/dev/null
       - name: Run OpenCode review
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
