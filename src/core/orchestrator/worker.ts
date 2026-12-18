@@ -17,7 +17,14 @@ import { deriveKey } from '../crypto';
 import { normalizeModelOrHarness } from '../defaults';
 import { parseJson } from '../json';
 import { createArtifact } from '../artifacts';
-import { branchExists, createWorktree, deleteBranch, diffAgainstBase, removeWorktree } from '../git';
+import {
+  branchExists,
+  createWorktree,
+  deleteBranch,
+  detachWorktree,
+  diffAgainstBase,
+  removeWorktree,
+} from '../git';
 import { readFactoryConfig } from '../harness/factory-config';
 import { getHarness } from '../harness/registry';
 import type { HarnessContext, HarnessEvent, HarnessResult } from '../harness/types';
@@ -167,18 +174,31 @@ function cleanup(
   branch: string,
   deleteRef: boolean,
 ): void {
-  if (!repoDir || !created || keep) return;
-  try {
-    removeWorktree(repoDir, workspace);
-  } catch {
-    // A leftover worktree is harmless; never fail a completed run on cleanup.
-  }
-  if (deleteRef) {
+  if (!repoDir || !created) return;
+  let worktreePresent = existsSync(workspace);
+  if (!keep) {
     try {
-      deleteBranch(repoDir, branch);
+      removeWorktree(repoDir, workspace);
+      worktreePresent = false;
     } catch {
-      // A leftover branch is harmless; never fail a completed run on cleanup.
+      // A leftover worktree is harmless; never fail a completed run on cleanup.
     }
+  }
+  if (!deleteRef) return;
+  // A branch checked out in a surviving worktree cannot be deleted. Detach the
+  // worktree first so an artifact-only branch is removed even when the
+  // worktree is kept for debugging or removal failed.
+  if (worktreePresent) {
+    try {
+      detachWorktree(workspace);
+    } catch {
+      return;
+    }
+  }
+  try {
+    deleteBranch(repoDir, branch);
+  } catch {
+    // A leftover branch is harmless; never fail a completed run on cleanup.
   }
 }
 
@@ -519,9 +539,14 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     await emit({ type: 'error', title: 'Run finalization failed', detail: message });
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   } finally {
+    // Keep the spec branch only when this run will actually open a PR; without
+    // a primary repository finalizeSuccessfulRun cannot open one.
     const deleteRef =
       deleteSpecBranch &&
-      (outcome.kind !== 'result' || outcome.value.pullRequest === undefined || !allowSpecPr);
+      (primaryRepo === null ||
+        outcome.kind !== 'result' ||
+        outcome.value.pullRequest === undefined ||
+        !allowSpecPr);
     cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces, branch, deleteRef);
   }
 

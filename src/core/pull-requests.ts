@@ -184,6 +184,32 @@ function nextPrNumber(
   return number;
 }
 
+/** The one reusable row per repository/branch: closed and merged rows are history. */
+function findReusableRow(
+  db: Db,
+  repositoryId: string,
+  branch: string,
+): typeof pullRequests.$inferSelect | undefined {
+  return db
+    .select()
+    .from(pullRequests)
+    .where(eq(pullRequests.repositoryId, repositoryId))
+    .all()
+    .find((row) => row.branch === branch && row.status !== 'MERGED' && row.status !== 'CLOSED');
+}
+
+/**
+ * What the current write did to the row, so a failed forge call can undo only
+ * its own changes: a pre-existing review stamp is never cleared by a later
+ * promotion that fails.
+ */
+export interface ForgePromotion {
+  /** This call moved the row from DRAFT to OPEN. */
+  promoted: boolean;
+  /** This call created the first-review stamp; the row had none before. */
+  stampAdded: boolean;
+}
+
 export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrInput): PullRequestDto {
   const factory = db.select().from(factories).where(eq(factories.id, input.factoryId)).get();
   if (!factory) throw new AppError('resource_not_found', 'Factory not found', 404);
@@ -193,15 +219,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
   const id = newId.pullRequest();
   const uid = uuid();
   const timestamp = new Date().toISOString();
-  const existing = db
-    .select()
-    .from(pullRequests)
-    .where(eq(pullRequests.repositoryId, input.repositoryId))
-    .all()
-    .find(
-      (row) =>
-        row.branch === input.branch && row.status !== 'MERGED' && row.status !== 'CLOSED',
-    );
+  const existing = findReusableRow(db, input.repositoryId, input.branch);
 
   // Spec creates the draft PR; implement updates it. One open PR per branch.
   if (existing) {
@@ -265,7 +283,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
                 ? existing.status === 'DRAFT' && existing.firstReviewAt === null
                 : existing.firstReviewProvisional
               : promotesForgeDraft
-                ? true
+                ? existing.firstReviewAt === null
                 : opensLocally
                   ? existing.firstReviewAt === null
                   : existing.firstReviewProvisional,
@@ -405,8 +423,13 @@ export async function openPr(
   input: OpenLocalPrInput,
   forge: ForgeSettings,
 ): Promise<PullRequestDto> {
+  const before = findReusableRow(db, input.repositoryId, input.branch);
   const pr = openLocalPr(db, events, input);
-  const result = await publishForgePr(db, events, pr, forge);
+  const promotion: ForgePromotion = {
+    promoted: before?.status === 'DRAFT' && pr.status === 'OPEN',
+    stampAdded: (before?.firstReviewAt ?? null) === null && pr.firstReviewAt !== null,
+  };
+  const result = await publishForgePr(db, events, pr, forge, promotion);
   return result.pr;
 }
 
@@ -427,9 +450,10 @@ export async function publishForgePr(
   events: EventPublisher,
   pr: PullRequestDto,
   forge: ForgeSettings,
+  promotion?: ForgePromotion,
 ): Promise<ForgePublication> {
   try {
-    return await publishForgePrInner(db, events, pr, forge);
+    return await publishForgePrInner(db, events, pr, forge, promotion);
   } catch (error) {
     // The provider may have opened a PR; the unchanged row retries and adopts
     // it through the 422 path.
@@ -444,6 +468,7 @@ async function publishForgePrInner(
   events: EventPublisher,
   pr: PullRequestDto,
   forge: ForgeSettings,
+  promotion?: ForgePromotion,
 ): Promise<ForgePublication> {
   const repository = db
     .select()
@@ -473,31 +498,21 @@ async function publishForgePrInner(
 
   const token = forge.githubToken!;
   const secrets = [token, repository.cloneUrl];
+  const fail = (target: PullRequestDto, reason: string, preserve = false): PullRequestDto =>
+    recordForgeFailure(db, events, target, reason, secrets, preserve, promotion);
   let staleCleared = false;
   if (pr.url !== null) {
     const expectedPrefix = `https://github.com/${repository.owner}/${repository.name}/pull/`;
     if (!pr.url.toLowerCase().startsWith(expectedPrefix.toLowerCase())) {
       return {
-        pr: recordForgeFailure(
-          db,
-          events,
-          pr,
-          'the stored pull request URL does not belong to this repository',
-          secrets,
-        ),
+        pr: fail(pr, 'the stored pull request URL does not belong to this repository'),
         published: true,
       };
     }
     const number = pullRequestNumberFromUrl(pr.url);
     if (number === null) {
       return {
-        pr: recordForgeFailure(
-          db,
-          events,
-          pr,
-          'the stored pull request URL has no pull request number',
-          secrets,
-        ),
+        pr: fail(pr, 'the stored pull request URL has no pull request number'),
         published: true,
       };
     }
@@ -512,13 +527,7 @@ async function publishForgePrInner(
       });
     } catch (error) {
       return {
-        pr: recordForgeFailure(
-          db,
-          events,
-          pr,
-          `stored pull request lookup failed: ${errorMessage(error)}`,
-          secrets,
-        ),
+        pr: fail(pr, `stored pull request lookup failed: ${errorMessage(error)}`),
         published: true,
       };
     }
@@ -527,13 +536,7 @@ async function publishForgePrInner(
         if (pr.status === 'OPEN' && state.draft === true) {
           if (state.nodeId === null) {
             return {
-              pr: recordForgeFailure(
-                db,
-                events,
-                pr,
-                `pull request #${number} has no node id for a ready mutation`,
-                secrets,
-              ),
+              pr: fail(pr, `pull request #${number} has no node id for a ready mutation`),
               published: true,
             };
           }
@@ -547,12 +550,9 @@ async function publishForgePrInner(
             state = { ...state, draft: false };
           } catch (error) {
             return {
-              pr: recordForgeFailure(
-                db,
-                events,
+              pr: fail(
                 pr,
                 `could not mark pull request #${number} ready: ${errorMessage(error)}`,
-                secrets,
               ),
               published: true,
             };
@@ -562,12 +562,9 @@ async function publishForgePrInner(
         return { pr: reconciled.pr, published: reconciled.changed };
       }
       return {
-        pr: recordForgeFailure(
-          db,
-          events,
+        pr: fail(
           pr,
           `stored pull request #${number} targets ${state.baseRef ?? 'an unknown base'}, not ${pr.baseBranch}`,
-          secrets,
         ),
         published: true,
       };
@@ -581,14 +578,7 @@ async function publishForgePrInner(
   }
   if (!forge.repoDir) {
     return {
-      pr: recordForgeFailure(
-        db,
-        events,
-        pr,
-        'the local repository checkout is not available',
-        secrets,
-        staleCleared,
-      ),
+      pr: fail(pr, 'the local repository checkout is not available', staleCleared),
       published: true,
     };
   }
@@ -596,14 +586,7 @@ async function publishForgePrInner(
   const remoteUrl = canonicalGithubRemote(repository.cloneUrl!, repository.owner, repository.name);
   if (!remoteUrl) {
     return {
-      pr: recordForgeFailure(
-        db,
-        events,
-        pr,
-        'the repository clone URL does not match its owner and name',
-        secrets,
-        staleCleared,
-      ),
+      pr: fail(pr, 'the repository clone URL does not match its owner and name', staleCleared),
       published: true,
     };
   }
@@ -613,14 +596,7 @@ async function publishForgePrInner(
     await pushBranch(forge.repoDir, pr.branch, { remoteUrl, token });
   } catch (error) {
     return {
-      pr: recordForgeFailure(
-        db,
-        events,
-        pr,
-        `push failed: ${errorMessage(error)}`,
-        secrets,
-        staleCleared,
-      ),
+      pr: fail(pr, `push failed: ${errorMessage(error)}`, staleCleared),
       published: true,
     };
   }
@@ -640,14 +616,7 @@ async function publishForgePrInner(
     });
   } catch (error) {
     return {
-      pr: recordForgeFailure(
-        db,
-        events,
-        pr,
-        `pull request creation failed: ${errorMessage(error)}`,
-        secrets,
-        staleCleared,
-      ),
+      pr: fail(pr, `pull request creation failed: ${errorMessage(error)}`, staleCleared),
       published: true,
     };
   }
@@ -798,6 +767,7 @@ function recordForgeFailure(
   reason: string,
   secrets: Array<string | undefined | null>,
   preserveStatus = false,
+  promotion?: ForgePromotion,
 ): PullRequestDto {
   const message = redact(reason, secrets);
   db.transaction((tx) => {
@@ -814,15 +784,16 @@ function recordForgeFailure(
     };
     // openLocalPr flips a reused DRAFT row to OPEN. A failed forge must leave
     // it DRAFT again, or criterion 5 no longer holds on the second stage. Only
-    // a stamp from that provisional transition is cleared; an earlier
-    // legitimate review stamp survives the demotion.
-    if (
-      !preserveStatus &&
+    // a stamp this call created is cleared; an earlier legitimate review stamp
+    // survives the demotion. A promotion is rolled back even when a stale link
+    // was cleared first, because the OPEN status itself is still unverified.
+    const demote =
       row.status === 'OPEN' &&
-      (row.url === null || row.firstReviewProvisional)
-    ) {
+      (promotion?.promoted === true ||
+        (!preserveStatus && (row.url === null || row.firstReviewProvisional)));
+    if (demote) {
       update.status = 'DRAFT';
-      if (row.firstReviewProvisional) {
+      if (row.firstReviewProvisional || promotion?.stampAdded === true) {
         update.firstReviewAt = null;
         update.firstReviewProvisional = false;
       }

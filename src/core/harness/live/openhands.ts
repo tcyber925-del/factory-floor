@@ -338,6 +338,10 @@ function configuredTestCommand(ctx: HarnessContext): string {
   return typeof configured === 'string' ? configured.trim() : '';
 }
 
+function specPullRequestEnabled(ctx: HarnessContext): boolean {
+  return readFactoryConfig(ctx.workspace).specPullRequest === true;
+}
+
 /** Keeps a repo-provided command from breaking the prompt's inline code span. */
 function promptCommand(command: string): string {
   return command.replace(/`/g, "'").replace(/\s+/g, ' ').trim();
@@ -671,11 +675,13 @@ function conversationPrompt(
   testCommand: string,
 ): string {
   const guidance = requireCommit
-    ? `Make the change, ${
-        testCommand === ''
-          ? 'run the relevant tests'
-          : `run the configured test command \`${promptCommand(testCommand)}\``
-      }, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.`
+    ? ctx.run.stage === 'SPEC'
+      ? 'Write the spec into the repository, commit on this branch, and open a draft pull request against the base branch.'
+      : `Make the change, ${
+          testCommand === ''
+            ? 'run the relevant tests'
+            : `run the configured test command \`${promptCommand(testCommand)}\``
+        }, commit on this branch, and open a pull request against the base branch. Open it ready for review, not as a draft.`
     : 'Inspect the repository on the worker branch and produce the stage output. Do not commit or open a pull request.';
   const fetchWorker = `  git fetch ${shellQuote(repositoryUrl)} ${shellQuote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)}`;
   const optionalFetch = `${fetchWorker} || true`;
@@ -772,6 +778,12 @@ export class OpenHandsHarness implements Harness {
         'The OpenHands harness is not run when ALLOW_AGENT_COMMANDS is false: the delegated conversation cannot be held to a read-only run.',
       );
     }
+    const specPullRequest = specPullRequestEnabled(ctx);
+    if (ctx.run.stage === 'SPEC' && !specPullRequest) {
+      return failed(
+        'The OpenHands harness is not run for an artifact-only SPEC: the delegated conversation cannot be held read-only. Set specPullRequest to true in factory.config.json to commit the spec and open a pull request.',
+      );
+    }
 
     const primary = primaryRepository(ctx.repositories);
     if (!primary) {
@@ -806,7 +818,7 @@ export class OpenHandsHarness implements Harness {
         : null);
     const baseBranch = ctx.run.baseBranch || primary.defaultBranch || 'main';
     const branch = ctx.run.branch || branchNameFor(ctx.workItem.uid, slugFor(ctx.workItem.title));
-    const requireCommit = ctx.run.stage === 'IMPLEMENT';
+    const requireCommit = ctx.run.stage === 'IMPLEMENT' || (ctx.run.stage === 'SPEC' && specPullRequest);
     const requireWorkerBranch = ctx.run.stage === 'REVIEW' || ctx.run.stage === 'VERIFY';
     const testCommand = configuredTestCommand(ctx);
     let startSha: string | null = null;
@@ -1275,18 +1287,19 @@ export class OpenHandsHarness implements Harness {
       mime: 'text/plain',
     };
 
+    const commitStage = ctx.run.stage === 'IMPLEMENT' ? 'IMPLEMENT' : 'SPEC';
     if (commitFailure) {
       const message = baseRefError
         ? `The sandbox could not read the base ref ${diffBase}; the run cannot be evaluated.`
         : changedSinceStart
-          ? 'The OpenHands IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.'
-          : 'The OpenHands IMPLEMENT run left HEAD at its starting commit; a new commit is required.';
+          ? `The OpenHands ${commitStage} run finished without committing; a commit and a non-empty DIFF are required.`
+          : `The OpenHands ${commitStage} run left HEAD at its starting commit; a new commit is required.`;
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };
     }
 
     if (diffFailure) {
-      const message = 'The OpenHands IMPLEMENT run produced no diff against the base branch.';
+      const message = `The OpenHands ${commitStage} run produced no diff against the base branch.`;
       await emit({ type: 'error', title: 'OpenHands failed', detail: message });
       return { ...failed(message), artifacts: [logArtifact] };
     }

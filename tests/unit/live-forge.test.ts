@@ -22,6 +22,8 @@ import {
   fetchForgeChecks,
   fetchForgePr,
   forgePrEnabled,
+  graphqlEndpoint,
+  markForgePrReady,
   openForgePr,
 } from '../../src/core/live/forge';
 import { pushBranch } from '../../src/core/git';
@@ -506,6 +508,73 @@ describe('openForgePr', () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('markForgePrReady', () => {
+  function graphqlReply(body: unknown, status = 200): void {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    );
+  }
+
+  it('resolves the GraphQL endpoint for github.com and an Enterprise REST root', () => {
+    expect(graphqlEndpoint('https://github.com')).toBe('https://github.com/graphql');
+    expect(graphqlEndpoint('https://github.com/')).toBe('https://github.com/graphql');
+    expect(graphqlEndpoint('https://ghe.example.com/api/v3')).toBe(
+      'https://ghe.example.com/api/graphql',
+    );
+    expect(graphqlEndpoint('https://ghe.example.com/api/v3/')).toBe(
+      'https://ghe.example.com/api/graphql',
+    );
+  });
+
+  it('posts the ready mutation to an Enterprise GraphQL root', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        return new Response(
+          JSON.stringify({
+            data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }),
+    );
+
+    await markForgePrReady({
+      number: 16,
+      nodeId: 'PR_node16',
+      token: 'ghp-test',
+      baseUrl: 'https://ghe.example.com/api/v3',
+    });
+
+    expect(urls).toEqual(['https://ghe.example.com/api/graphql']);
+  });
+
+  it('rejects a 200 response that carries GraphQL errors', async () => {
+    graphqlReply({ errors: [{ message: 'boom' }], data: null });
+
+    await expect(
+      markForgePrReady({ number: 16, nodeId: 'PR_node16', token: 'ghp-test' }),
+    ).rejects.toThrow('GitHub rejected marking pull request #16 ready');
+  });
+
+  it('rejects a 200 response that does not confirm isDraft false', async () => {
+    graphqlReply({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: true } } } });
+
+    await expect(
+      markForgePrReady({ number: 16, nodeId: 'PR_node16', token: 'ghp-test' }),
+    ).rejects.toThrow('did not confirm pull request #16 as ready');
   });
 });
 
@@ -2765,6 +2834,203 @@ describe('openPr', () => {
         .all()
         .some((entry) => entry.action === 'pull_request.forge_failed' && entry.subjectId === updated.id),
     ).toBe(true);
+    sqlite.close();
+  });
+
+  it('keeps a pre-existing review stamp when a failed promotion rolls back', async () => {
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/graphql')) {
+        return new Response('{"errors":[{"message":"boom"}]}', { status: 500 });
+      }
+      if (String(input).endsWith('/pulls/16')) {
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            node_id: 'PR_node16',
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: true,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const draft = openLocalPr(db, events, {
+      ...prInput('feature'),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: true,
+    });
+    const stamp = '2026-01-02T00:00:00.000Z';
+    db.update(pullRequests)
+      .set({ firstReviewAt: stamp, firstReviewProvisional: false })
+      .where(eq(pullRequests.id, draft.id))
+      .run();
+
+    const updated = await openPr(
+      db,
+      events,
+      {
+        ...prInput('feature'),
+        workItemId: item.id,
+        url: 'https://github.com/acme/payments/pull/16',
+        number: 16,
+        draft: false,
+      },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: null },
+    );
+
+    expect(updated.status).toBe('DRAFT');
+    expect(updated.firstReviewAt).toBe(stamp);
+    sqlite.close();
+  });
+
+  it('rolls back a promotion when a 200 GraphQL response does not confirm ready', async () => {
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/graphql')) {
+        return new Response(
+          JSON.stringify({
+            data: { markPullRequestReadyForReview: { pullRequest: { isDraft: true } } },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (String(input).endsWith('/pulls/16')) {
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            node_id: 'PR_node16',
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: true,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const updated = await openPr(
+      db,
+      events,
+      {
+        ...prInput('feature'),
+        workItemId: item.id,
+        url: 'https://github.com/acme/payments/pull/16',
+        number: 16,
+        draft: false,
+      },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: null },
+    );
+
+    expect(updated.status).toBe('DRAFT');
+    expect(updated.firstReviewAt).toBeNull();
+    expect(updated.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'forge', summary: expect.stringContaining('did not confirm') }),
+      ]),
+    );
+    sqlite.close();
+  });
+
+  it('demotes a no-URL promotion that fails locally without clearing a prior stamp', async () => {
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const draft = openLocalPr(db, events, {
+      ...prInput('feature'),
+      workItemId: item.id,
+      draft: true,
+    });
+    const stamp = '2026-01-02T00:00:00.000Z';
+    db.update(pullRequests)
+      .set({ firstReviewAt: stamp, firstReviewProvisional: false })
+      .where(eq(pullRequests.id, draft.id))
+      .run();
+
+    const updated = await openPr(
+      db,
+      events,
+      { ...prInput('feature'), workItemId: item.id, draft: false },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: null },
+    );
+
+    expect(updated.status).toBe('DRAFT');
+    expect(updated.firstReviewAt).toBe(stamp);
+    sqlite.close();
+  });
+
+  it('demotes a promotion after a stale link is cleared even though status is preserved', async () => {
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/pulls/16')) {
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'closed',
+            base: { ref: 'main' },
+            draft: true,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    openLocalPr(db, events, {
+      ...prInput('feature'),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: true,
+    });
+
+    const updated = await openPr(
+      db,
+      events,
+      {
+        ...prInput('feature'),
+        workItemId: item.id,
+        url: 'https://github.com/acme/payments/pull/16',
+        number: 16,
+        draft: false,
+      },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: null },
+    );
+
+    expect(updated.status).toBe('DRAFT');
+    expect(updated.url).toBeNull();
     sqlite.close();
   });
 
