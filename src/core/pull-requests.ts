@@ -249,7 +249,13 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
             existing.firstReviewAt,
             timestamp,
           ),
-          firstReviewProvisional: opensLocally ? true : existing.firstReviewProvisional,
+          firstReviewProvisional: input.url
+            ? status === 'OPEN'
+              ? false
+              : existing.firstReviewProvisional
+            : opensLocally
+              ? existing.firstReviewAt === null
+              : existing.firstReviewProvisional,
           ...(input.url ? { forgeDraftIntent: false } : {}),
           checks,
           runId: input.runId ?? existing.runId,
@@ -682,6 +688,7 @@ function reconcileVerifiedForge(
           : row.status;
     const statusChanged = nextStatus !== row.status;
     const stampFirstReview = nextStatus === 'OPEN' && row.firstReviewAt === null;
+    const clearProvisional = nextStatus === 'DRAFT' && row.firstReviewProvisional;
     if (checks.length === current.length && !statusChanged && !stampFirstReview) return;
     changed = true;
     const timestamp = new Date().toISOString();
@@ -691,11 +698,13 @@ function reconcileVerifiedForge(
         ...(statusChanged
           ? {
               status: nextStatus,
-              firstReviewAt: firstReviewAtOnOpen(
-                nextStatus as PullRequestStatus,
-                row.firstReviewAt,
-                timestamp,
-              ),
+              firstReviewAt: clearProvisional
+                ? null
+                : firstReviewAtOnOpen(
+                    nextStatus as PullRequestStatus,
+                    row.firstReviewAt,
+                    timestamp,
+                  ),
               firstReviewProvisional: false,
             }
           : stampFirstReview
@@ -962,13 +971,17 @@ export function updatePrStatus(
   const row = db.select().from(pullRequests).where(eq(pullRequests.id, id)).get();
   if (!row) throw new AppError('resource_not_found', 'Pull request not found', 404);
   const timestamp = new Date().toISOString();
+  const stampedNow = status === 'OPEN' && row.firstReviewAt === null;
+  const clearProvisional = status !== 'OPEN' && row.firstReviewProvisional;
   db.transaction((tx) => {
     tx.update(pullRequests)
       .set({
         status,
-        firstReviewAt: firstReviewAtOnOpen(status, row.firstReviewAt, timestamp),
+        firstReviewAt: clearProvisional
+          ? null
+          : firstReviewAtOnOpen(status, row.firstReviewAt, timestamp),
         firstReviewProvisional:
-          status === 'OPEN' && row.firstReviewAt !== null ? row.firstReviewProvisional : false,
+          status === 'OPEN' && !stampedNow ? row.firstReviewProvisional : false,
         mergedAt: status === 'MERGED' ? timestamp : row.mergedAt,
         closedAt: status === 'CLOSED' ? timestamp : row.closedAt,
       })

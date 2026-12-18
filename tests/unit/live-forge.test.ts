@@ -1158,6 +1158,53 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('does not re-mark a preserved stamp provisional when the draft is reused', async () => {
+    const source = sourceRepo();
+    const missing = join(tempDir('wf-forge-missing-'), 'gone.git');
+    routeGithubTo(source.path, missing);
+    vi.stubGlobal('fetch', vi.fn(async () => forgeResponse(7)));
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const opened = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    });
+    const stamp = opened.firstReviewAt;
+    db.update(pullRequests)
+      .set({ url: null, firstReviewProvisional: false })
+      .where(eq(pullRequests.id, opened.id))
+      .run();
+
+    const first = await publishForgePr(db, events, getPr(db, opened.id)!, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+    expect(first.pr.status).toBe('DRAFT');
+    expect(first.pr.firstReviewAt).toBe(stamp);
+
+    const second = await openPr(
+      db,
+      events,
+      { ...prInput(source.branch), workItemId: item.id },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(second.status).toBe('DRAFT');
+    expect(second.firstReviewAt).toBe(stamp);
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, opened.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
+    sqlite.close();
+  });
+
   it('keeps provider checks when re-adopting the same PR URL', () => {
     const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {

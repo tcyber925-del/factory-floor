@@ -3,7 +3,7 @@ import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { createWorkItem } from '../../src/core/work-items';
 import { openLocalPr, recordHumanPush, updatePrStatus } from '../../src/core/pull-requests';
-import { auditLog } from '../../src/db/schema';
+import { auditLog, pullRequests } from '../../src/db/schema';
 import { EventBus } from '../../src/server/events';
 import type { DomainEvent } from '../../src/shared/types';
 
@@ -355,6 +355,39 @@ describe('pull requests', () => {
     const reopened = updatePrStatus(db, events, opened.id, 'OPEN');
 
     expect(reopened.firstReviewAt).toBe(opened.firstReviewAt);
+    sqlite.close();
+  });
+
+  it('clears a provisional stamp when updatePrStatus demotes the row', () => {
+    const { sqlite, db, events, item } = fixture();
+    openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    const provisional = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    expect(provisional.status).toBe('OPEN');
+    const before = db.select().from(pullRequests).all().find((row) => row.id === provisional.id)!;
+    expect(before.firstReviewProvisional).toBe(true);
+
+    const demoted = updatePrStatus(db, events, provisional.id, 'DRAFT');
+
+    expect(demoted.status).toBe('DRAFT');
+    expect(demoted.firstReviewAt).toBeNull();
+    const after = db.select().from(pullRequests).all().find((row) => row.id === provisional.id)!;
+    expect(after.firstReviewProvisional).toBe(false);
     sqlite.close();
   });
 
