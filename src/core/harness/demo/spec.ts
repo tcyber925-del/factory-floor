@@ -9,7 +9,7 @@ import { listFiles } from './fixtures';
 
 const SPEC_CODE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py'];
 const CLI_PROMPT_PATTERN =
-  /\b(?:cli|command|commands|subcommand|argv|argparse|flags?|terminal|console)\b|--[a-z][\w-]*/i;
+  /\b(?:cli|command|commands|subcommand|argv|argparse|terminal|console)\b|--[a-z][\w-]*/i;
 const CLI_PATH_PATTERN =
   /(^|\/)(?:test_)?(?:cli|commands?|main|__main__)(?:[._-][^/]*)?\.(?:py|ts|tsx|js|jsx|mjs|cjs)$/i;
 const CLI_CONTENT_PATTERN =
@@ -91,6 +91,7 @@ export function validateSpec(root: string, prompt: string): SpecValidation {
   const cliPrompt = CLI_PROMPT_PATTERN.test(prompt);
   if (cliPrompt) {
     for (const path of files) {
+      if (affectedFiles.length >= MAX_AFFECTED_FILES) break;
       if (isCodeFile(path) && isCliFile(root, path)) addFile(path);
     }
   }

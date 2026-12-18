@@ -511,6 +511,16 @@ describe('demo harness', () => {
       expect(result.pullRequest).toBeUndefined();
       expect(specContent(result)).toContain('cannot be determined');
     });
+
+    it('does not treat a feature flag as a CLI change', async () => {
+      const result = await spec(
+        baseContext(workspace, 'Add a feature flag to the refunds flow', { stage: 'SPEC' }),
+      );
+
+      expect(result.status).toBe('SUCCEEDED');
+      expect(result.error).toBeUndefined();
+      expect(specContent(result)).toContain('src/refunds.ts');
+    });
   });
 
   it('implement commits a change and returns a commit sha', async () => {
