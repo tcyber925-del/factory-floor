@@ -6,6 +6,7 @@ import type { RemoteBranchState } from '../../src/core/git';
 import { readFactoryConfig } from '../../src/core/harness/factory-config';
 import {
   OpenHandsHarness,
+  parseGhPrCandidate,
   type OpenHandsConfig,
   type OpenHandsHarnessOptions,
 } from '../../src/core/harness/live/openhands';
@@ -264,23 +265,12 @@ function successfulRunReplies(prJson: string, events: unknown[] = []): Reply[] {
     const parsed = JSON.parse(prJson) as unknown;
     usablePr =
       Array.isArray(parsed) &&
-      parsed.some((candidate) => {
-        if (typeof candidate !== 'object' || candidate === null) return false;
-        const record = candidate as Record<string, unknown>;
-        const url = typeof record.url === 'string' ? record.url : '';
-        const urlNumber = Number.parseInt(/\/pull\/(\d+)/i.exec(url)?.[1] ?? '', 10);
-        const fieldNumber =
-          typeof record.number === 'number' && Number.isInteger(record.number) && record.number > 0
-            ? record.number
-            : urlNumber;
-        const base = typeof record.baseRefName === 'string' ? record.baseRefName : 'main';
-        return (
-          url.toLowerCase().startsWith('https://github.com/acme/payments/pull/') &&
-          Number.isInteger(fieldNumber) &&
-          fieldNumber > 0 &&
-          base === 'main'
-        );
-      });
+      parsed.some(
+        (candidate) =>
+          typeof candidate === 'object' &&
+          candidate !== null &&
+          parseGhPrCandidate(candidate, 'acme/payments', 'main').pr !== undefined,
+      );
   } catch {
     usablePr = false;
   }
