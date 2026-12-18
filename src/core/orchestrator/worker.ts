@@ -508,7 +508,8 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   } finally {
     const deleteRef =
-      deleteSpecBranch && (outcome.kind !== 'result' || outcome.value.commitSha === undefined);
+      deleteSpecBranch &&
+      (outcome.kind !== 'result' || outcome.value.pullRequest === undefined);
     cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces, branch, deleteRef);
   }
 
@@ -615,7 +616,7 @@ async function finalizeSuccessfulRun(
         authorType: 'AGENT',
         url: result.pullRequest.url ?? null,
         number: result.pullRequest.number ?? null,
-        draft: result.pullRequest.draft,
+        draft: run.stage === 'IMPLEMENT' ? false : result.pullRequest.draft,
       },
       {
         liveMode: deps.config?.liveMode ?? deps.liveMode === true,

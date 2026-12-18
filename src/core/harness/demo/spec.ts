@@ -173,7 +173,7 @@ export async function spec(ctx: HarnessContext): Promise<HarnessResult> {
 
   if (!validation.specPullRequest) {
     return {
-      summary: `Produced spec artifact for ${ctx.workItem.uid} without touching the target repository.`,
+      summary: `Produced spec artifact for ${ctx.workItem.uid} without committing or opening a pull request in the target repository.`,
       artifacts: [{ kind: 'SPEC', name: 'spec.md', content, mime: 'text/markdown' }],
       branch,
       baseBranch,

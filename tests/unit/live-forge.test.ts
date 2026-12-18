@@ -2654,6 +2654,54 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('marks a discovered draft PR ready when implementation adopts it', async () => {
+    let patched: unknown = null;
+    const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/pulls/16')) {
+        if (init?.method === 'PATCH') {
+          patched = JSON.parse(String(init.body));
+          return new Response('{}', { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: true,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const updated = await openPr(
+      db,
+      events,
+      {
+        ...prInput('feature'),
+        workItemId: item.id,
+        url: 'https://github.com/acme/payments/pull/16',
+        number: 16,
+        draft: false,
+      },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: null },
+    );
+
+    expect(updated.status).toBe('OPEN');
+    expect(patched).toEqual({ draft: false });
+    sqlite.close();
+  });
+
   it('reverts a failed draft-to-ready promotion to DRAFT without a review stamp', async () => {
     const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).endsWith('/pulls/16')) {
