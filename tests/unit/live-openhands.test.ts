@@ -667,6 +667,52 @@ describe('openhands harness', () => {
     expect(log?.content).toContain('pull request: https://github.com/acme/payments/pull/7');
   });
 
+  it('rejects a gh candidate whose URL has no PR number', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply(
+        '[{"url":"https://github.com/acme/payments/pull/not-a-number","number":7,"isDraft":false,"baseRefName":"main"}]',
+      ),
+      json([]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its number could not be read');
+  });
+
+  it('rejects a gh candidate whose number disagrees with its URL', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply(
+        '[{"url":"https://github.com/acme/payments/pull/8","number":7,"isDraft":false,"baseRefName":"main"}]',
+      ),
+      json([]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its number does not match its URL');
+  });
+
   it('keeps the run alive when the forge lookup times out', async () => {
     const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
     stubFetch([

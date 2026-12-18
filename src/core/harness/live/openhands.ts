@@ -263,15 +263,15 @@ function matchForgePr(
   }
   const fieldNumber = candidate.number;
   const urlNumber = pullRequestNumber(url);
-  const number =
-    fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0
-      ? fieldNumber
-      : urlNumber !== null && Number.isInteger(urlNumber) && urlNumber > 0
-        ? urlNumber
-        : null;
-  if (number === null) {
+  if (urlNumber === null || !Number.isInteger(urlNumber) || urlNumber <= 0) {
     return { ignored: `ignored ${url} because its number could not be read` };
   }
+  const hasFieldNumber =
+    fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0;
+  if (hasFieldNumber && fieldNumber !== urlNumber) {
+    return { ignored: `ignored ${url} because its number does not match its URL` };
+  }
+  const number = hasFieldNumber ? fieldNumber : urlNumber;
   if (candidate.baseRef !== baseBranch && (candidate.baseRef !== undefined || options.requireScope)) {
     return {
       ignored: `ignored ${url} because its base is ${candidate.baseRef ?? 'unknown'}, not ${baseBranch}`,
@@ -1109,7 +1109,8 @@ export class OpenHandsHarness implements Harness {
         commitSha !== ''
           ? `/commits/${encodeURIComponent(commitSha)}/pulls?per_page=10`
           : `/pulls?state=open&head=${encodeURIComponent(`${primary.owner}:${branch}`)}&per_page=10`;
-      const apiUrl = `https://api.github.com/repos/${repository}${apiPath}`;
+      const apiRepository = repository.split('/').map(encodeURIComponent).join('/');
+      const apiUrl = `https://api.github.com/repos/${apiRepository}${apiPath}`;
       try {
         const response = await liveRequest({
           url: apiUrl,
