@@ -22,6 +22,7 @@ export interface SpecValidation {
   testCommand: string;
   affectedFiles: string[];
   errors: string[];
+  specPullRequest: boolean;
 }
 
 function isCodeFile(path: string): boolean {
@@ -55,7 +56,8 @@ function promptPaths(prompt: string): string[] {
  */
 export function validateSpec(root: string, prompt: string): SpecValidation {
   const files = listFiles(root);
-  const testCommand = (readFactoryConfig(root).testCommand ?? '').trim();
+  const config = readFactoryConfig(root);
+  const testCommand = (config.testCommand ?? '').trim();
   const errors: string[] = [];
   const affectedFiles: string[] = [];
 
@@ -112,10 +114,10 @@ export function validateSpec(root: string, prompt: string): SpecValidation {
     );
   }
 
-  return { testCommand, affectedFiles, errors };
+  return { testCommand, affectedFiles, errors, specPullRequest: config.specPullRequest === true };
 }
 
-/** §10.2 Spec: write a spec document into the worktree and commit it. */
+/** §10.2 Spec: produce a spec artifact; commit and open a PR only when configured. */
 export async function spec(ctx: HarnessContext): Promise<HarnessResult> {
   const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
   const branch = branchNameFor(ctx.workItem.uid, slug || 'spec');
@@ -157,6 +159,28 @@ export async function spec(ctx: HarnessContext): Promise<HarnessResult> {
       : []),
   ].join('\n');
 
+  if (validation.errors.length > 0) {
+    const error = `Spec incomplete: ${validation.errors.join(' ')}`;
+    return {
+      summary: error,
+      artifacts: [{ kind: 'SPEC', name: 'spec.md', content, mime: 'text/markdown' }],
+      branch,
+      baseBranch,
+      status: 'BLOCKED',
+      error,
+    };
+  }
+
+  if (!validation.specPullRequest) {
+    return {
+      summary: `Produced spec artifact for ${ctx.workItem.uid} without committing or opening a pull request in the target repository.`,
+      artifacts: [{ kind: 'SPEC', name: 'spec.md', content, mime: 'text/markdown' }],
+      branch,
+      baseBranch,
+      status: 'SUCCEEDED',
+    };
+  }
+
   await ctx.emit({ type: 'step', title: `Writing ${relPath}` });
   mkdirSync(dirname(join(ctx.workspace, relPath)), { recursive: true });
   writeFileSync(join(ctx.workspace, relPath), content);
@@ -164,19 +188,6 @@ export async function spec(ctx: HarnessContext): Promise<HarnessResult> {
     ctx.workspace,
     `docs: add spec for ${ctx.workItem.title}\n\nWork item ${ctx.workItem.uid}, run ${ctx.run.uid}.`,
   );
-
-  if (validation.errors.length > 0) {
-    const error = `Spec incomplete: ${validation.errors.join(' ')}`;
-    return {
-      summary: error,
-      artifacts: [{ kind: 'SPEC', name: relPath, content, mime: 'text/markdown', path: relPath }],
-      branch,
-      baseBranch,
-      commitSha,
-      status: 'BLOCKED',
-      error,
-    };
-  }
 
   return {
     summary: `Wrote ${relPath} and committed the spec.`,

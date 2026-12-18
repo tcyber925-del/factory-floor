@@ -17,7 +17,8 @@ import { deriveKey } from '../crypto';
 import { normalizeModelOrHarness } from '../defaults';
 import { parseJson } from '../json';
 import { createArtifact } from '../artifacts';
-import { createWorktree, diffAgainstBase, removeWorktree } from '../git';
+import { branchExists, createWorktree, deleteBranch, diffAgainstBase, removeWorktree } from '../git';
+import { readFactoryConfig } from '../harness/factory-config';
 import { getHarness } from '../harness/registry';
 import type { HarnessContext, HarnessEvent, HarnessResult } from '../harness/types';
 import { openPr } from '../pull-requests';
@@ -125,8 +126,9 @@ function branchForWorkItem(run: RunDto, workItem: WorkItemDto): string {
 }
 
 /**
- * REVIEW reads the run branch, so it needs a worktree checked out at that
- * branch; running it in the repo's main checkout would diff an unchanged tree.
+ * SPEC isolates harness side effects; REVIEW reads the run branch; IMPLEMENT and
+ * VERIFY operate on the branch. Running them in the main checkout would mutate
+ * it or diff an unchanged tree.
  */
 function usesWorktree(stage: RunStage): boolean {
   return stage === 'SPEC' || stage === 'IMPLEMENT' || stage === 'REVIEW' || stage === 'VERIFY';
@@ -157,12 +159,26 @@ function loadSecrets(deps: WorkerDeps, agent: AgentDto): Record<string, string> 
   }
 }
 
-function cleanup(repoDir: string | null, workspace: string, created: boolean, keep: boolean): void {
+function cleanup(
+  repoDir: string | null,
+  workspace: string,
+  created: boolean,
+  keep: boolean,
+  branch: string,
+  deleteRef: boolean,
+): void {
   if (!repoDir || !created || keep) return;
   try {
     removeWorktree(repoDir, workspace);
   } catch {
     // A leftover worktree is harmless; never fail a completed run on cleanup.
+  }
+  if (deleteRef) {
+    try {
+      deleteBranch(repoDir, branch);
+    } catch {
+      // A leftover branch is harmless; never fail a completed run on cleanup.
+    }
   }
 }
 
@@ -346,6 +362,8 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     });
   }
 
+  const branchExistedBefore = repoDir !== null && branchExists(repoDir, branch);
+  const deleteSpecBranch = run.stage === 'SPEC' && !branchExistedBefore;
   let worktreeCreated = false;
   if (repoDir && usesWs) {
     try {
@@ -418,7 +436,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     // finish the run rather than leave it INPROGRESS holding a global slot.
     const message = error instanceof Error ? error.message : String(error);
     await emit({ type: 'error', title: 'Harness threw', detail: message });
-    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
+    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces, branch, deleteSpecBranch);
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   }
   clearInterval(watcher);
@@ -431,7 +449,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     // A harness that ignores the signal keeps running in the background; its
     // result is discarded, so it must not reject unhandled.
     harnessPromise.catch(() => undefined);
-    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
+    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces, branch, deleteSpecBranch);
     if (stopReason === 'timeout') {
       await emit({
         type: 'error',
@@ -468,9 +486,13 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     const error = outcome.error;
     const message = error instanceof Error ? error.message : String(error);
     await emit({ type: 'error', title: 'Harness threw', detail: message });
-    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
+    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces, branch, deleteSpecBranch);
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   }
+
+  const allowSpecPr =
+    run.stage !== 'SPEC' ||
+    readFactoryConfig(workspace).specPullRequest === true;
 
   let finalized: RunDto;
   try {
@@ -486,6 +508,7 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
       usesWs,
       worktreeCreated,
       primaryRepo,
+      allowSpecPr,
       emit,
     });
   } catch (error) {
@@ -496,7 +519,10 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     await emit({ type: 'error', title: 'Run finalization failed', detail: message });
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   } finally {
-    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces);
+    const deleteRef =
+      deleteSpecBranch &&
+      (outcome.kind !== 'result' || outcome.value.pullRequest === undefined || !allowSpecPr);
+    cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces, branch, deleteRef);
   }
 
   // §9.1/§8.5: nothing else queues the next stage, so a run that advanced the
@@ -532,6 +558,7 @@ interface FinalizeSuccessfulInput {
   usesWs: boolean;
   worktreeCreated: boolean;
   primaryRepo: { id: string } | null;
+  allowSpecPr: boolean;
   emit(event: HarnessEvent): Promise<void>;
 }
 
@@ -582,7 +609,7 @@ async function finalizeSuccessfulRun(
   }
 
   let pullRequestId: string | null = null;
-  if (result.pullRequest && primaryRepo) {
+  if (result.pullRequest && primaryRepo && input.allowSpecPr) {
     const pr = await openPr(
       deps.db,
       deps.events,
@@ -602,7 +629,7 @@ async function finalizeSuccessfulRun(
         authorType: 'AGENT',
         url: result.pullRequest.url ?? null,
         number: result.pullRequest.number ?? null,
-        draft: result.pullRequest.draft,
+        draft: run.stage === 'IMPLEMENT' ? false : result.pullRequest.draft,
       },
       {
         liveMode: deps.config?.liveMode ?? deps.liveMode === true,

@@ -9,6 +9,8 @@ export interface FactoryConfig {
   appUrl?: string;
   verifySelector?: string;
   appStartTimeoutMs?: number;
+  /** Opt in to committing the spec into the target repo and opening a spec PR. */
+  specPullRequest?: boolean;
 }
 
 const STRING_FIELDS = [
@@ -40,6 +42,9 @@ export function parseFactoryConfig(raw: string): FactoryConfig {
     record.appStartTimeoutMs > 0
   ) {
     config.appStartTimeoutMs = record.appStartTimeoutMs;
+  }
+  if (typeof record.specPullRequest === 'boolean') {
+    config.specPullRequest = record.specPullRequest;
   }
   return config;
 }

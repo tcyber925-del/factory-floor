@@ -22,6 +22,7 @@ import {
   fetchForgeChecks,
   fetchForgePr,
   forgePrEnabled,
+  markForgePrReady,
   openForgePr,
   type ForgePr,
   type ForgePrState,
@@ -216,13 +217,18 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         existing.status === 'DRAFT' &&
         existing.url === null &&
         !existing.forgeDraftIntent;
+      const promotesForgeDraft =
+        !input.url && input.draft === false && existing.status === 'DRAFT';
+      const promotesToOpen = opensLocally || promotesForgeDraft;
       const status = input.url
         ? input.draft === true
           ? 'DRAFT'
           : input.draft === false
-            ? 'OPEN'
+            ? existing.status === 'DRAFT' || existing.status === 'OPEN'
+              ? 'OPEN'
+              : existing.status
             : existing.status
-        : opensLocally
+        : promotesToOpen
           ? 'OPEN'
           : existing.status;
       const clearingProvisional = existing.firstReviewProvisional && status !== 'OPEN';
@@ -256,11 +262,13 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
             ? false
             : input.url
               ? status === 'OPEN'
-                ? false
+                ? existing.status === 'DRAFT' && existing.firstReviewAt === null
                 : existing.firstReviewProvisional
-              : opensLocally
-                ? existing.firstReviewAt === null
-                : existing.firstReviewProvisional,
+              : promotesForgeDraft
+                ? true
+                : opensLocally
+                  ? existing.firstReviewAt === null
+                  : existing.firstReviewProvisional,
           ...(input.url ? { forgeDraftIntent: false } : {}),
           checks,
           runId: input.runId ?? existing.runId,
@@ -308,7 +316,8 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
       .all();
     const maxNumber = siblings.reduce((max, row) => Math.max(max, row.number), 0);
     const number = nextPrNumber(siblings, null, input.number, maxNumber + 1);
-    const status = input.url && input.draft === false ? 'OPEN' : 'DRAFT';
+    const status = input.draft === false ? 'OPEN' : 'DRAFT';
+    const provisional = status === 'OPEN';
     tx.insert(pullRequests)
       .values({
         id,
@@ -325,7 +334,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         status,
         url: input.url ?? null,
         firstReviewAt: firstReviewAtOnOpen(status, null, timestamp),
-        firstReviewProvisional: false,
+        firstReviewProvisional: provisional,
         checks: input.url
           ? JSON.stringify([
               {
@@ -355,7 +364,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         forgeNumber: input.number ?? null,
         branch: input.branch,
         status,
-        draft: input.url ? (input.draft ?? null) : null,
+        draft: input.draft ?? null,
       },
     });
   });
@@ -515,6 +524,40 @@ async function publishForgePrInner(
     }
     if (state?.state === 'open') {
       if (state.baseRef === pr.baseBranch) {
+        if (pr.status === 'OPEN' && state.draft === true) {
+          if (state.nodeId === null) {
+            return {
+              pr: recordForgeFailure(
+                db,
+                events,
+                pr,
+                `pull request #${number} has no node id for a ready mutation`,
+                secrets,
+              ),
+              published: true,
+            };
+          }
+          try {
+            await markForgePrReady({
+              number,
+              nodeId: state.nodeId,
+              token,
+              baseUrl: forge.baseUrl,
+            });
+            state = { ...state, draft: false };
+          } catch (error) {
+            return {
+              pr: recordForgeFailure(
+                db,
+                events,
+                pr,
+                `could not mark pull request #${number} ready: ${errorMessage(error)}`,
+                secrets,
+              ),
+              published: true,
+            };
+          }
+        }
         const reconciled = reconcileVerifiedForge(db, events, pr, state);
         return { pr: reconciled.pr, published: reconciled.changed };
       }
@@ -773,7 +816,11 @@ function recordForgeFailure(
     // it DRAFT again, or criterion 5 no longer holds on the second stage. Only
     // a stamp from that provisional transition is cleared; an earlier
     // legitimate review stamp survives the demotion.
-    if (!preserveStatus && row.status === 'OPEN' && row.url === null) {
+    if (
+      !preserveStatus &&
+      row.status === 'OPEN' &&
+      (row.url === null || row.firstReviewProvisional)
+    ) {
       update.status = 'DRAFT';
       if (row.firstReviewProvisional) {
         update.firstReviewAt = null;

@@ -286,6 +286,7 @@ export async function implement(ctx: HarnessContext): Promise<HarnessResult> {
       body: `Demo implementation for ${ctx.workItem.uid} (${plan} plan).\n\n\`\`\`\n${testOutput.slice(0, 2000)}\n\`\`\``,
       branch,
       baseBranch,
+      draft: false,
     },
     status: 'SUCCEEDED',
   };

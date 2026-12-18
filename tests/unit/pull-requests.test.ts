@@ -92,6 +92,30 @@ describe('pull requests', () => {
     sqlite.close();
   });
 
+  it('creates a non-draft local PR as OPEN', () => {
+    const { sqlite, db, events, item } = fixture();
+    const pr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      draft: false,
+    });
+
+    expect(pr.status).toBe('OPEN');
+    expect(pr.url).toBeNull();
+    const opened = db
+      .select()
+      .from(auditLog)
+      .all()
+      .find((row) => row.action === 'pull_request.opened' && row.subjectId === pr.id);
+    expect(JSON.parse(opened!.detail)).toMatchObject({ status: 'OPEN', draft: false });
+    sqlite.close();
+  });
+
   it('adopts a forge PR URL and number as an OPEN row', () => {
     const { sqlite, db, events, item } = fixture();
     const pr = openLocalPr(db, events, {
@@ -159,6 +183,36 @@ describe('pull requests', () => {
       .all()
       .find((row) => row.action === 'pull_request.opened' && row.subjectId === pr.id);
     expect(JSON.parse(opened!.detail)).toMatchObject({ status: 'DRAFT', draft: true });
+    sqlite.close();
+  });
+
+  it('does not reuse a CLOSED spec PR for the implementation branch', () => {
+    const { sqlite, db, events, item } = fixture();
+    const specPr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Spec: Ship it',
+      branch: 'factory/ship-it',
+      baseBranch: 'main',
+    });
+    updatePrStatus(db, events, specPr.id, 'CLOSED');
+
+    const implementationPr = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Ship it',
+      branch: 'factory/ship-it',
+      baseBranch: 'main',
+      draft: false,
+    });
+
+    expect(implementationPr.id).not.toBe(specPr.id);
+    expect(implementationPr.status).toBe('OPEN');
+    expect(implementationPr.number).toBe(2);
     sqlite.close();
   });
 

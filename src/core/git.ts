@@ -27,6 +27,11 @@ export function worktreeList(repoDir: string): string[] {
     .map((line) => line.slice('worktree '.length).trim());
 }
 
+export function deleteBranch(repoDir: string, branch: string): void {
+  if (!branchExists(repoDir, branch)) return;
+  run(repoDir, ['branch', '-D', branch]);
+}
+
 export function branchExists(repoDir: string, branch: string): boolean {
   try {
     run(repoDir, ['rev-parse', '--verify', `refs/heads/${branch}`]);

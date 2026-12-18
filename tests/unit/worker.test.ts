@@ -196,11 +196,17 @@ describe('orchestrator worker', () => {
     expect(reviews[0]!.status).toBe('PENDING');
     const attention = f.db.select().from(attentionItems).all();
     expect(attention.some((row) => row.kind === 'SPEC_REVIEW')).toBe(true);
+    expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).toBe('');
   });
 
-  it('blocks an incomplete SPEC without creating a spec review', async () => {
-    writeFileSync(join(f.repoDir, 'src/cli.py'), 'def main():\n    return 0\n');
-    git(f.repoDir, 'rm', 'factory.config.json');
+  it('keeps the spec branch and opens a draft PR when specPullRequest is enabled', async () => {
+    writeFileSync(
+      join(f.repoDir, 'factory.config.json'),
+      JSON.stringify({
+        testCommand: 'node -e "process.exit(0)"',
+        specPullRequest: true,
+      }),
+    );
     git(f.repoDir, 'add', '-A');
     git(
       f.repoDir,
@@ -210,7 +216,43 @@ describe('orchestrator worker', () => {
       'user.email=t@t',
       'commit',
       '-m',
-      'no test command',
+      'enable spec PR',
+    );
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    await runOnce(f.deps);
+    const specRun = await runOnce(f.deps);
+
+    expect(specRun!.status).toBe('SUCCEEDED');
+    expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).not.toBe('');
+    const prs = f.db.select().from(pullRequests).all();
+    expect(prs).toHaveLength(1);
+    expect(prs[0]!.status).toBe('DRAFT');
+  });
+
+  it('blocks an incomplete SPEC without creating a spec review', async () => {
+    writeFileSync(join(f.repoDir, 'src/cli.py'), 'def main():\n    return 0\n');
+    writeFileSync(
+      join(f.repoDir, 'factory.config.json'),
+      JSON.stringify({ testCommand: '  ', specPullRequest: true }),
+    );
+    git(f.repoDir, 'add', '-A');
+    git(
+      f.repoDir,
+      '-c',
+      'user.name=T',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-m',
+      'no test command, spec PR enabled',
     );
 
     const item = makeItem('Refactor the architecture across multiple services in src/cli.py');
@@ -237,6 +279,7 @@ describe('orchestrator worker', () => {
     expect(row.checkpoint).not.toBe('SPEC_APPROVAL');
     const attention = f.db.select().from(attentionItems).all();
     expect(attention.some((entry) => entry.kind === 'SPEC_REVIEW')).toBe(false);
+    expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).toBe('');
   });
 
   it('does not dispatch IMPLEMENT while a spec approval is pending', async () => {
