@@ -136,8 +136,7 @@ jobs:
         # argument: "run"` (run 50212909779). 1.19.6 is the version that last
         # produced a successful review.
         run: |
-          npm install --global opencode-ai@1.19.6 --allow-scripts=opencode-ai \
-            || npm install --global opencode-ai@1.19.6
+          npm install --global opencode-ai@1.19.6 --allow-scripts=opencode-ai
           opencode --version
       - name: Run OpenCode review
         env:
