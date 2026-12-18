@@ -2652,6 +2652,39 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('clears a provisional stamp when a ready local PR cannot be pushed', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+
+    const pr = await openPr(
+      db,
+      events,
+      { ...prInput('missing-branch'), workItemId: item.id, draft: false },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: source.path },
+    );
+
+    expect(pr.status).toBe('DRAFT');
+    expect(pr.firstReviewAt).toBeNull();
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
+    expect(
+      db
+        .select()
+        .from(auditLog)
+        .all()
+        .some((entry) => entry.action === 'pull_request.forge_failed' && entry.subjectId === pr.id),
+    ).toBe(true);
+    sqlite.close();
+  });
+
   it('keeps an OPEN row OPEN when replacing a closed PR link fails', async () => {
     const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith('/pulls/16')) {

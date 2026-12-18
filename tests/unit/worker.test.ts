@@ -201,7 +201,10 @@ describe('orchestrator worker', () => {
 
   it('blocks an incomplete SPEC without creating a spec review', async () => {
     writeFileSync(join(f.repoDir, 'src/cli.py'), 'def main():\n    return 0\n');
-    git(f.repoDir, 'rm', 'factory.config.json');
+    writeFileSync(
+      join(f.repoDir, 'factory.config.json'),
+      JSON.stringify({ testCommand: '  ', specPullRequest: true }),
+    );
     git(f.repoDir, 'add', '-A');
     git(
       f.repoDir,
@@ -211,7 +214,7 @@ describe('orchestrator worker', () => {
       'user.email=t@t',
       'commit',
       '-m',
-      'no test command',
+      'no test command, spec PR enabled',
     );
 
     const item = makeItem('Refactor the architecture across multiple services in src/cli.py');
@@ -238,6 +241,7 @@ describe('orchestrator worker', () => {
     expect(row.checkpoint).not.toBe('SPEC_APPROVAL');
     const attention = f.db.select().from(attentionItems).all();
     expect(attention.some((entry) => entry.kind === 'SPEC_REVIEW')).toBe(false);
+    expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).toBe('');
   });
 
   it('does not dispatch IMPLEMENT while a spec approval is pending', async () => {

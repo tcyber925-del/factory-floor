@@ -309,6 +309,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
     const maxNumber = siblings.reduce((max, row) => Math.max(max, row.number), 0);
     const number = nextPrNumber(siblings, null, input.number, maxNumber + 1);
     const status = input.draft === false ? 'OPEN' : 'DRAFT';
+    const provisional = status === 'OPEN' && !input.url;
     tx.insert(pullRequests)
       .values({
         id,
@@ -325,7 +326,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         status,
         url: input.url ?? null,
         firstReviewAt: firstReviewAtOnOpen(status, null, timestamp),
-        firstReviewProvisional: false,
+        firstReviewProvisional: provisional,
         checks: input.url
           ? JSON.stringify([
               {
