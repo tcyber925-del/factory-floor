@@ -648,7 +648,6 @@ async function finalizeSuccessfulRun(
     branch: result.branch ?? branch,
     baseBranch: result.baseBranch ?? baseBranch,
     pullRequestId,
-    allowSpecPr: input.allowSpecPr,
   });
 
 }
@@ -661,7 +660,6 @@ interface FinalizeInput {
   branch: string;
   baseBranch: string;
   pullRequestId: string | null;
-  allowSpecPr: boolean;
 }
 
 /**
