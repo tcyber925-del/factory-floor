@@ -15,6 +15,7 @@ import { DemoHarness } from '../../src/core/harness/demo';
 import { decideForeman } from '../../src/core/harness/demo/foreman';
 import { implement } from '../../src/core/harness/demo/implement';
 import { review } from '../../src/core/harness/demo/review';
+import { spec } from '../../src/core/harness/demo/spec';
 import { triage } from '../../src/core/harness/demo/triage';
 import { chromiumAvailable, verify } from '../../src/core/harness/demo/verify';
 import { getHarness, isHarnessAvailable } from '../../src/core/harness/registry';
@@ -424,6 +425,92 @@ describe('demo harness', () => {
     expect(files.length).toBeGreaterThanOrEqual(2);
     expect(files.length).toBeLessThanOrEqual(4);
     expect(findings!.content).toMatch(/Complexity: \*\*(low|medium|high)\*\*/);
+  });
+
+  describe('spec validation', () => {
+    function writePythonCli(): void {
+      writeFileSync(
+        join(workspace, 'factory.config.json'),
+        JSON.stringify({ testCommand: 'python3 -m pytest -q' }),
+      );
+      mkdirSync(join(workspace, 'src/pm_pilot_todo'), { recursive: true });
+      writeFileSync(
+        join(workspace, 'src/pm_pilot_todo/cli.py'),
+        'import argparse\n\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument("--version")\n',
+      );
+      mkdirSync(join(workspace, 'tests'), { recursive: true });
+      writeFileSync(
+        join(workspace, 'tests/test_cli.py'),
+        'def test_version():\n    assert True\n',
+      );
+      commitAll(workspace, 'python cli');
+    }
+
+    function specContent(result: { artifacts: { kind: string; content: string }[] }): string {
+      return result.artifacts.find((artifact) => artifact.kind === 'SPEC')!.content;
+    }
+
+    it('names the configured command and the Python CLI source and test files', async () => {
+      writePythonCli();
+      const result = await spec(
+        baseContext(workspace, 'Add a --version flag to the CLI', { stage: 'SPEC' }),
+      );
+
+      expect(result.status).toBe('SUCCEEDED');
+      expect(result.error).toBeUndefined();
+      expect(result.pullRequest).toBeDefined();
+      const content = specContent(result);
+      expect(content).toContain('`python3 -m pytest -q` passes.');
+      expect(content).toContain('src/pm_pilot_todo/cli.py');
+      expect(content).toContain('tests/test_cli.py');
+    });
+
+    it('is BLOCKED and states no test command is configured', async () => {
+      writePythonCli();
+      writeFileSync(join(workspace, 'factory.config.json'), JSON.stringify({ testCommand: '  ' }));
+      commitAll(workspace, 'blank test command');
+
+      const result = await spec(
+        baseContext(workspace, 'Add a --version flag to the CLI', { stage: 'SPEC' }),
+      );
+
+      expect(result.status).toBe('BLOCKED');
+      expect(result.error).toMatch(/No test command is configured/);
+      expect(result.pullRequest).toBeUndefined();
+      const content = specContent(result);
+      expect(content).not.toContain('The configured test command passes');
+      expect(content).toContain('No test command is configured');
+    });
+
+    it('is BLOCKED when the workspace has no matching code files', async () => {
+      git(workspace, 'rm', 'README.md', 'src/refunds.ts');
+      commitAll(workspace, 'docs and config only');
+
+      const result = await spec(
+        baseContext(workspace, 'Document the refunds workflow', { stage: 'SPEC' }),
+      );
+
+      expect(result.status).toBe('BLOCKED');
+      expect(result.error).toMatch(/No matching code files/);
+      expect(result.pullRequest).toBeUndefined();
+      expect(specContent(result)).toContain('None — no matching code file');
+    });
+
+    it('is BLOCKED when a CLI prompt only matches docs and config', async () => {
+      git(workspace, 'rm', 'src/refunds.ts');
+      writeFileSync(join(workspace, 'README.md'), '# Payments CLI\n\nRun the CLI commands.\n');
+      commitAll(workspace, 'cli docs only');
+
+      const result = await spec(
+        baseContext(workspace, 'Improve the CLI commands in the README', { stage: 'SPEC' }),
+      );
+
+      expect(result.status).toBe('BLOCKED');
+      expect(result.error).toMatch(/CLI source or test file/);
+      expect(result.error).toMatch(/cannot be determined/);
+      expect(result.pullRequest).toBeUndefined();
+      expect(specContent(result)).toContain('cannot be determined');
+    });
   });
 
   it('implement commits a change and returns a commit sha', async () => {

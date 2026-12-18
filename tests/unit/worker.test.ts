@@ -171,7 +171,7 @@ describe('orchestrator worker', () => {
   });
 
   it('stops a SPEC run at SPEC_APPROVAL when approval is required', async () => {
-    const item = makeItem('Refactor the architecture across multiple services in a large migration');
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
     // Move to SPEC via a triage run first.
     enqueueRun(f.db, f.events, {
       factoryId: 'fac_1',
@@ -198,8 +198,49 @@ describe('orchestrator worker', () => {
     expect(attention.some((row) => row.kind === 'SPEC_REVIEW')).toBe(true);
   });
 
+  it('blocks an incomplete SPEC without creating a spec review', async () => {
+    writeFileSync(join(f.repoDir, 'src/cli.py'), 'def main():\n    return 0\n');
+    git(f.repoDir, 'rm', 'factory.config.json');
+    git(f.repoDir, 'add', '-A');
+    git(
+      f.repoDir,
+      '-c',
+      'user.name=T',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-m',
+      'no test command',
+    );
+
+    const item = makeItem('Refactor the architecture across multiple services in src/cli.py');
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    await runOnce(f.deps);
+    const specRun = await runOnce(f.deps);
+
+    expect(specRun!.stage).toBe('SPEC');
+    expect(specRun!.status).toBe('BLOCKED');
+    expect(specRun!.error).toMatch(/No test command is configured/);
+    expect(f.db.select().from(specReviews).all()).toHaveLength(0);
+    const row = f.sqlite
+      .prepare('select stage, status, checkpoint from work_items where id=?')
+      .get(item.id) as { stage: string; status: string; checkpoint: string };
+    expect(row.stage).toBe('SPEC');
+    expect(row.status).toBe('BLOCKED');
+    expect(row.checkpoint).not.toBe('SPEC_APPROVAL');
+    const attention = f.db.select().from(attentionItems).all();
+    expect(attention.some((entry) => entry.kind === 'SPEC_REVIEW')).toBe(false);
+  });
+
   it('does not dispatch IMPLEMENT while a spec approval is pending', async () => {
-    const item = makeItem('Refactor the architecture across multiple services in a large migration');
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
     enqueueRun(f.db, f.events, {
       factoryId: 'fac_1',
       workItemId: item.id,
@@ -222,7 +263,7 @@ describe('orchestrator worker', () => {
   });
 
   it('dispatches IMPLEMENT after the spec is approved', async () => {
-    const item = makeItem('Refactor the architecture across multiple services in a large migration');
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
     enqueueRun(f.db, f.events, {
       factoryId: 'fac_1',
       workItemId: item.id,
@@ -856,7 +897,7 @@ describe('orchestrator worker', () => {
     // A created work item starts at TRIAGE; the initial run is queued by the
     // create route. Once triage advances to SPEC, the worker must queue the SPEC
     // run itself, or the item stalls at SPEC forever with no gate to release it.
-    const item = makeItem('Refactor the architecture across multiple services in a large migration');
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
     enqueueRun(f.db, f.events, {
       factoryId: 'fac_1',
       workItemId: item.id,
@@ -885,7 +926,7 @@ describe('orchestrator worker', () => {
   });
 
   it('does not chain a run while the item sits at a human gate', async () => {
-    const item = makeItem('Refactor the architecture across multiple services in a large migration');
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
     enqueueRun(f.db, f.events, {
       factoryId: 'fac_1',
       workItemId: item.id,
