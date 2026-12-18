@@ -249,7 +249,7 @@ function harness(options: OpenHandsHarnessOptions = {}) {
 const WORKER_BRANCH = 'factory/abcdef12-add-a-file';
 
 function successfulRunReplies(prJson: string, events: unknown[] = []): Reply[] {
-  return [
+  const replies: Reply[] = [
     ...conversationReplies(),
     bashReply('/workspace/project\n/workspace/project/payments/\n'),
     bashReply(`origin/main\n${BASE_SHA}\n`),
@@ -258,8 +258,10 @@ function successfulRunReplies(prJson: string, events: unknown[] = []): Reply[] {
     bashReply(`${COMMIT}\n`),
     bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
     bashReply(prJson),
-    json({ items: events }),
   ];
+  if (prJson.trim() === '[]') replies.push(json([]));
+  replies.push(json({ items: events }));
+  return replies;
 }
 
 function stageContext(
@@ -596,6 +598,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -606,6 +609,102 @@ describe('openhands harness', () => {
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('pull request: could not be read');
     expect(log?.content).toContain('gh: not logged in');
+  });
+
+  it('finds the PR through the forge API when gh pr list is empty', async () => {
+    const requests = stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 7,
+          html_url: 'https://github.com/acme/payments/pull/7',
+          draft: false,
+          base: { ref: 'main' },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest).toMatchObject({
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+      draft: false,
+    });
+    const apiRequest = requests.find((request) =>
+      request.url.includes(`/commits/${COMMIT}/pulls`),
+    );
+    expect(apiRequest?.headers.authorization).toBe('Bearer gh-test');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: https://github.com/acme/payments/pull/7');
+  });
+
+  it('recovers through the forge API after gh reports an auth failure', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json([
+        {
+          number: 7,
+          html_url: 'https://github.com/acme/payments/pull/7',
+          draft: true,
+          base: { ref: 'main' },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest).toMatchObject({
+      url: 'https://github.com/acme/payments/pull/7',
+      number: 7,
+      draft: true,
+    });
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('recovered by forge API after gh pr list exited 1');
+    expect(log?.content).toContain('gh: not logged in');
+  });
+
+  it('reports both gh and forge API errors when neither can find the PR', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      json({ exit_code: 1, stdout: '', stderr: 'gh: not logged in' }),
+      json({ message: 'Bad credentials' }, 401),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('pull request: could not be read');
+    expect(log?.content).toContain('gh: not logged in');
+    expect(log?.content).toContain('forge API HTTP 401');
+    expect(log?.content).toContain('Bad credentials');
   });
 
   it('redacts gh pr list stderr before truncating it', async () => {
@@ -620,6 +719,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       json({ exit_code: 1, stdout: '', stderr }),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -809,6 +909,7 @@ describe('openhands harness', () => {
       bashReply(''),
       bashReply(''),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -829,6 +930,7 @@ describe('openhands harness', () => {
       bashReply(''),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+uncommitted\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -849,6 +951,7 @@ describe('openhands harness', () => {
       json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+uncommitted\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -890,6 +993,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -923,6 +1027,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -953,6 +1058,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -1015,6 +1121,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -1034,6 +1141,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({
         items: [
           {
@@ -1089,6 +1197,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -1178,6 +1287,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -1200,6 +1310,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -1264,6 +1375,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({
         events: [
           {
@@ -2031,6 +2143,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({}, 500),
     ]);
 
@@ -2053,6 +2166,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -2108,6 +2222,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -2127,6 +2242,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -2147,6 +2263,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ events: [] }),
     ]);
 
@@ -2173,6 +2290,7 @@ describe('openhands harness', () => {
       bashReply(`${startSha}\n`),
       bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
       bashReply('[]'),
+      json([]),
       json({ items: [] }),
     ]);
 
@@ -2248,6 +2366,7 @@ describe('openhands harness', () => {
       bashReply(`${COMMIT}\n`),
       bashReply(`diff --git a/src/added.ts b/src/added.ts\n+${API_KEY} ${SESSION_KEY}\n`),
       bashReply('[]'),
+      json([]),
       json({
         items: [
           {

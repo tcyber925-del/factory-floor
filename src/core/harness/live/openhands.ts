@@ -211,6 +211,42 @@ function pullRequestNumber(url: string): number | null {
   return digits ? Number.parseInt(digits, 10) : null;
 }
 
+function parseGitHubApiPr(
+  value: unknown,
+  repository: string,
+  baseBranch: string,
+): { pr?: { url: string; number: number; draft?: boolean }; ignored?: string } {
+  if (!isRecord(value)) return {};
+  const url = textField(value, 'html_url') ?? textField(value, 'url');
+  if (!url) return {};
+  const expectedUrlPrefix = `https://github.com/${repository}/pull/`.toLowerCase();
+  if (!url.toLowerCase().startsWith(expectedUrlPrefix)) {
+    return { ignored: `ignored ${url} because it is not a ${repository} pull request` };
+  }
+  const fieldNumber = numberField(value, 'number');
+  const urlNumber = pullRequestNumber(url);
+  const number =
+    fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0
+      ? fieldNumber
+      : urlNumber !== null && Number.isInteger(urlNumber) && urlNumber > 0
+        ? urlNumber
+        : null;
+  if (number === null) {
+    return { ignored: `ignored ${url} because its number could not be read` };
+  }
+  const base = isRecord(value.base) ? textField(value.base, 'ref') : undefined;
+  if (base !== undefined && base !== baseBranch) {
+    return { ignored: `ignored ${url} because its base is ${base}, not ${baseBranch}` };
+  }
+  return {
+    pr: {
+      url,
+      number,
+      ...(typeof value.draft === 'boolean' ? { draft: value.draft } : {}),
+    },
+  };
+}
+
 const NOT_CONFIGURED_TEST_OUTPUT = 'No test command configured.\n';
 
 function configuredTestCommand(ctx: HarnessContext): string {
@@ -955,67 +991,115 @@ export class OpenHandsHarness implements Harness {
 
     let forgePr: { url: string; number: number; draft?: boolean } | null = null;
     let forgePrNote = '';
+    let ghDiscoveryError = '';
+    let ghIgnored: string[] = [];
     try {
       const prList = await bash(
         `gh pr list --repo ${shellQuote(repository)} --head ${shellQuote(branch)} --json url,number,isDraft,baseRefName`,
       );
       if (prList.exitCode !== 0) {
         const stderr = redact(prList.stderr.trim(), secrets).slice(0, MAX_ERROR_BODY_CHARS);
-        throw new Error(
-          `gh pr list exited ${prList.exitCode ?? 'unknown'}${stderr === '' ? '' : `: ${stderr}`}`,
-        );
-      }
-      const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
-      const candidates = Array.isArray(parsed) ? parsed : [];
-      const ignoredBase: string[] = [];
-      const ignoredNumber: string[] = [];
-      const ignoredRepository: string[] = [];
-      const expectedUrlPrefix = `https://github.com/${repository}/pull/`.toLowerCase();
-      for (const candidate of candidates) {
-        if (!isRecord(candidate)) continue;
-        const url = textField(candidate, 'url');
-        if (!url) continue;
-        if (!url.toLowerCase().startsWith(expectedUrlPrefix)) {
-          ignoredRepository.push(url);
-          continue;
+        ghDiscoveryError = `gh pr list exited ${prList.exitCode ?? 'unknown'}${stderr === '' ? '' : `: ${stderr}`}`;
+      } else {
+        const parsed: unknown = JSON.parse(prList.stdout.trim() === '' ? '[]' : prList.stdout);
+        const candidates = Array.isArray(parsed) ? parsed : [];
+        const ignoredBase: string[] = [];
+        const ignoredNumber: string[] = [];
+        const ignoredRepository: string[] = [];
+        const expectedUrlPrefix = `https://github.com/${repository}/pull/`.toLowerCase();
+        for (const candidate of candidates) {
+          if (!isRecord(candidate)) continue;
+          const url = textField(candidate, 'url');
+          if (!url) continue;
+          if (!url.toLowerCase().startsWith(expectedUrlPrefix)) {
+            ignoredRepository.push(url);
+            continue;
+          }
+          const fieldNumber = numberField(candidate, 'number');
+          const urlNumber = pullRequestNumber(url);
+          const number =
+            fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0
+              ? fieldNumber
+              : urlNumber !== null && Number.isInteger(urlNumber) && urlNumber > 0
+                ? urlNumber
+                : null;
+          const baseRef = textField(candidate, 'baseRefName');
+          if (baseRef !== undefined && baseRef !== baseBranch) {
+            ignoredBase.push(`${url} because its base is ${baseRef}, not ${baseBranch}`);
+            continue;
+          }
+          if (number === null) {
+            ignoredNumber.push(url);
+            continue;
+          }
+          forgePr = {
+            url,
+            number,
+            ...(typeof candidate.isDraft === 'boolean' ? { draft: candidate.isDraft } : {}),
+          };
+          break;
         }
-        const fieldNumber = numberField(candidate, 'number');
-        const urlNumber = pullRequestNumber(url);
-        const number =
-          fieldNumber !== null && Number.isInteger(fieldNumber) && fieldNumber > 0
-            ? fieldNumber
-            : urlNumber !== null && Number.isInteger(urlNumber) && urlNumber > 0
-              ? urlNumber
-              : null;
-        const baseRef = textField(candidate, 'baseRefName');
-        if (baseRef !== undefined && baseRef !== baseBranch) {
-          ignoredBase.push(`${url} because its base is ${baseRef}, not ${baseBranch}`);
-          continue;
-        }
-        if (number === null) {
-          ignoredNumber.push(url);
-          continue;
-        }
-        forgePr = {
-          url,
-          number,
-          ...(typeof candidate.isDraft === 'boolean' ? { draft: candidate.isDraft } : {}),
-        };
-        break;
-      }
-      const ignored = [
-        ...ignoredRepository.map(
-          (url) => `ignored ${url} because it is not a ${repository} pull request`,
-        ),
-        ...ignoredBase.map((entry) => `ignored ${entry}`),
-        ...ignoredNumber.map((url) => `ignored ${url} because its number could not be read`),
-      ];
-      if (!forgePr && ignored.length > 0) {
-        forgePrNote = `pull request: ${ignored.join('; ')}`;
+        ghIgnored = [
+          ...ignoredRepository.map(
+            (url) => `ignored ${url} because it is not a ${repository} pull request`,
+          ),
+          ...ignoredBase.map((entry) => `ignored ${entry}`),
+          ...ignoredNumber.map((url) => `ignored ${url} because its number could not be read`),
+        ];
       }
     } catch (error) {
-      const detail = redact(errorMessage(error), secrets).slice(0, MAX_ERROR_BODY_CHARS);
-      forgePrNote = `pull request: could not be read (${detail})`;
+      ghDiscoveryError = redact(errorMessage(error), secrets).slice(0, MAX_ERROR_BODY_CHARS);
+    }
+
+    // The agent may open the PR after the run's last observable action, or `gh`
+    // may be unauthenticated. Retry through the forge API using the head SHA.
+    if (!forgePr) {
+      let apiError = '';
+      const apiPath =
+        commitSha !== ''
+          ? `/commits/${commitSha}/pulls?per_page=10`
+          : `/pulls?state=open&head=${encodeURIComponent(`${primary.owner}:${branch}`)}&per_page=10`;
+      const apiUrl = `https://api.github.com/repos/${repository}${apiPath}`;
+      try {
+        const remaining = ensureBudget();
+        const response = await liveRequest({
+          url: apiUrl,
+          method: 'GET',
+          headers: {
+            accept: 'application/vnd.github+json',
+            'x-github-api-version': '2022-11-28',
+            'user-agent': 'factory-floor',
+            ...(config.githubToken ? { authorization: `Bearer ${config.githubToken}` } : {}),
+          },
+          timeoutMs: Math.min(remaining, DEFAULT_REQUEST_TIMEOUT_MS),
+          signal: ctx.signal,
+        });
+        if (response.status < 200 || response.status >= 300) {
+          const detail = redact(response.body, secrets).slice(0, MAX_ERROR_BODY_CHARS).trim();
+          apiError = `HTTP ${response.status}${detail === '' ? '' : `: ${detail}`}`;
+        } else {
+          for (const candidate of rowsOf(readJson<unknown>(response.body))) {
+            const parsed = parseGitHubApiPr(candidate, repository, baseBranch);
+            if (parsed.pr) {
+              forgePr = parsed.pr;
+              break;
+            }
+            if (parsed.ignored) ghIgnored.push(parsed.ignored);
+          }
+        }
+      } catch (error) {
+        apiError = redact(errorMessage(error), secrets).slice(0, MAX_ERROR_BODY_CHARS);
+      }
+      if (ghDiscoveryError) {
+        forgePrNote = forgePr
+          ? `pull request: recovered by forge API after ${ghDiscoveryError}`
+          : `pull request: could not be read (${ghDiscoveryError}${apiError === '' ? '' : `; forge API ${apiError}`})`;
+      } else if (apiError !== '' && !forgePr) {
+        forgePrNote = `pull request: could not be read (forge API ${apiError})`;
+      }
+    }
+    if (!forgePr && ghIgnored.length > 0) {
+      forgePrNote = `pull request: ${ghIgnored.join('; ')}`;
     }
 
     const commitFailure =
