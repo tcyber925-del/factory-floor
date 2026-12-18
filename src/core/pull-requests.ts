@@ -217,17 +217,18 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         existing.status === 'DRAFT' &&
         existing.url === null &&
         !existing.forgeDraftIntent;
+      const promotesForgeDraft =
+        !input.url && input.draft === false && existing.status === 'DRAFT' && existing.url !== null;
+      const promotesToOpen = opensLocally || promotesForgeDraft;
       const status = input.url
         ? input.draft === true
           ? 'DRAFT'
           : input.draft === false
             ? 'OPEN'
             : existing.status
-        : input.draft === false
+        : promotesToOpen
           ? 'OPEN'
-          : opensLocally
-            ? 'OPEN'
-            : existing.status;
+          : existing.status;
       const clearingProvisional = existing.firstReviewProvisional && status !== 'OPEN';
       const checks = input.url
         ? JSON.stringify([
@@ -261,7 +262,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
               ? status === 'OPEN'
                 ? false
                 : existing.firstReviewProvisional
-              : opensLocally
+              : promotesToOpen
                 ? existing.firstReviewAt === null
                 : existing.firstReviewProvisional,
           ...(input.url ? { forgeDraftIntent: false } : {}),
@@ -800,7 +801,11 @@ function recordForgeFailure(
     // it DRAFT again, or criterion 5 no longer holds on the second stage. Only
     // a stamp from that provisional transition is cleared; an earlier
     // legitimate review stamp survives the demotion.
-    if (!preserveStatus && row.status === 'OPEN' && row.url === null) {
+    if (
+      !preserveStatus &&
+      row.status === 'OPEN' &&
+      (row.url === null || row.firstReviewProvisional)
+    ) {
       update.status = 'DRAFT';
       if (row.firstReviewProvisional) {
         update.firstReviewAt = null;

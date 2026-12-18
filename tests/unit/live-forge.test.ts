@@ -2654,6 +2654,62 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('reverts a failed draft-to-ready promotion to DRAFT without a review stamp', async () => {
+    const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/pulls/16')) {
+        if (init?.method === 'PATCH') {
+          return new Response('{"message":"boom"}', { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: true,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    openLocalPr(db, events, {
+      ...prInput('feature'),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: true,
+    });
+
+    const updated = await openPr(
+      db,
+      events,
+      { ...prInput('feature'), workItemId: item.id, draft: false },
+      { liveMode: true, githubToken: 'ghp-test', repoDir: null },
+    );
+
+    expect(updated.status).toBe('DRAFT');
+    expect(updated.firstReviewAt).toBeNull();
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, updated.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
+    expect(
+      db
+        .select()
+        .from(auditLog)
+        .all()
+        .some((entry) => entry.action === 'pull_request.forge_failed' && entry.subjectId === updated.id),
+    ).toBe(true);
+    sqlite.close();
+  });
+
   it('marks an existing draft PR ready when implementation promotes it', async () => {
     let patched: unknown = null;
     const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
