@@ -391,6 +391,48 @@ describe('pull requests', () => {
     sqlite.close();
   });
 
+  it('clears a provisional stamp when an adopted PR is a draft', () => {
+    const { sqlite, db, events, item } = fixture();
+    openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Draft spec',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    const provisional = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+    });
+    expect(provisional.status).toBe('OPEN');
+
+    const adopted = openLocalPr(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      runId: null,
+      repositoryId: 'repo_1',
+      title: 'Add refunds',
+      branch: 'factory/refunds',
+      baseBranch: 'main',
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: true,
+    });
+
+    expect(adopted.status).toBe('DRAFT');
+    expect(adopted.firstReviewAt).toBeNull();
+    const row = db.select().from(pullRequests).all().find((entry) => entry.id === adopted.id)!;
+    expect(row.firstReviewProvisional).toBe(false);
+    sqlite.close();
+  });
+
   it('records the forge number when a local collision bumps the adopted number', () => {
     const { sqlite, db, events, item } = fixture();
     const draft = openLocalPr(db, events, {

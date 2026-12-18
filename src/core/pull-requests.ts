@@ -225,6 +225,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         : opensLocally
           ? 'OPEN'
           : existing.status;
+      const clearingProvisional = existing.firstReviewProvisional && status !== 'OPEN';
       const checks = input.url
         ? JSON.stringify([
             ...(input.url === existing.url
@@ -244,18 +245,22 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
           body: input.body ?? existing.body,
           status,
           url: input.url ?? existing.url,
-          firstReviewAt: firstReviewAtOnOpen(
-            status as PullRequestStatus,
-            existing.firstReviewAt,
-            timestamp,
-          ),
-          firstReviewProvisional: input.url
-            ? status === 'OPEN'
-              ? false
-              : existing.firstReviewProvisional
-            : opensLocally
-              ? existing.firstReviewAt === null
-              : existing.firstReviewProvisional,
+          firstReviewAt: clearingProvisional
+            ? null
+            : firstReviewAtOnOpen(
+                status as PullRequestStatus,
+                existing.firstReviewAt,
+                timestamp,
+              ),
+          firstReviewProvisional: clearingProvisional
+            ? false
+            : input.url
+              ? status === 'OPEN'
+                ? false
+                : existing.firstReviewProvisional
+              : opensLocally
+                ? existing.firstReviewAt === null
+                : existing.firstReviewProvisional,
           ...(input.url ? { forgeDraftIntent: false } : {}),
           checks,
           runId: input.runId ?? existing.runId,
@@ -803,6 +808,8 @@ function recordForgeSuccess(
     const from = row?.status ?? null;
     const status =
       opened.draft === true ? 'DRAFT' : opened.draft === false ? 'OPEN' : undefined;
+    const provisional = row?.firstReviewProvisional ?? false;
+    const clearingProvisional = opened.draft === true && provisional;
     const timestamp = new Date().toISOString();
     tx.update(pullRequests)
       .set({
@@ -811,15 +818,17 @@ function recordForgeSuccess(
         ...(status
           ? {
               status,
-              firstReviewAt: firstReviewAtOnOpen(
-                status,
-                row?.firstReviewAt ?? null,
-                timestamp,
-              ),
+              firstReviewAt: clearingProvisional
+                ? null
+                : firstReviewAtOnOpen(
+                    status,
+                    row?.firstReviewAt ?? null,
+                    timestamp,
+                  ),
             }
           : {}),
         forgeDraftIntent: false,
-        firstReviewProvisional: false,
+        firstReviewProvisional: opened.draft === undefined ? provisional : false,
         checks: JSON.stringify([
           ...checks,
           {

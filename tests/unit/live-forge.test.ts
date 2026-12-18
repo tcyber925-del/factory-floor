@@ -2147,6 +2147,72 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('clears a provisional stamp when a 422 adoption returns a draft PR', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              message: 'Validation Failed',
+              errors: [
+                {
+                  resource: 'PullRequest',
+                  code: 'custom',
+                  field: 'head',
+                  message: 'A pull request already exists for acme:feature.',
+                },
+              ],
+            }),
+            { status: 422, headers: { 'content-type': 'application/json' } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify([
+              {
+                number: 7,
+                html_url: 'https://github.com/acme/payments/pull/7',
+                state: 'open',
+                base: { ref: 'main' },
+                draft: true,
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        ),
+    );
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    openLocalPr(db, events, { ...prInput(source.branch), workItemId: item.id });
+    const provisional = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+    });
+    expect(provisional.status).toBe('OPEN');
+
+    const result = await publishForgePr(db, events, provisional, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('DRAFT');
+    expect(result.pr.firstReviewAt).toBeNull();
+    const row = db.select().from(pullRequests).where(eq(pullRequests.id, provisional.id)).get()!;
+    expect(row.firstReviewProvisional).toBe(false);
+    sqlite.close();
+  });
+
   it('reconciles OPEN to DRAFT and preserves review states', async () => {
     const source = sourceRepo();
     const remote = bareRemote();
