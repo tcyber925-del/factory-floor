@@ -1070,6 +1070,94 @@ describe('openPr', () => {
     sqlite.close();
   });
 
+  it('backfills first_review_at when re-verifying an OPEN row that lacks a stamp', async () => {
+    const source = sourceRepo();
+    const remote = bareRemote();
+    routeGithubTo(source.path, remote);
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/pulls/16')) {
+        return new Response(
+          JSON.stringify({
+            number: 16,
+            html_url: 'https://github.com/acme/payments/pull/16',
+            state: 'open',
+            base: { ref: 'main' },
+            draft: false,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return forgeResponse(7);
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const opened = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    });
+    db.update(pullRequests)
+      .set({ firstReviewAt: null })
+      .where(eq(pullRequests.id, opened.id))
+      .run();
+
+    const result = await publishForgePr(db, events, getPr(db, opened.id)!, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('OPEN');
+    expect(result.pr.firstReviewAt).not.toBeNull();
+    sqlite.close();
+  });
+
+  it('preserves a legitimate first_review_at when a failed forge demotes an OPEN row', async () => {
+    const source = sourceRepo();
+    const missing = join(tempDir('wf-forge-missing-'), 'gone.git');
+    routeGithubTo(source.path, missing);
+    const fetchStub = vi.fn(async () => forgeResponse(7));
+    vi.stubGlobal('fetch', fetchStub);
+    const { sqlite, db, events } = fixture(GITHUB_CLONE);
+    const item = createWorkItem(db, {
+      factoryId: 'fac_1',
+      requesterUserId: 'usr_1',
+      title: 'Ship it',
+      prompt: 'Ship the thing',
+    });
+    const opened = openLocalPr(db, events, {
+      ...prInput(source.branch),
+      workItemId: item.id,
+      url: 'https://github.com/acme/payments/pull/16',
+      number: 16,
+      draft: false,
+    });
+    expect(opened.firstReviewAt).not.toBeNull();
+    const stamp = opened.firstReviewAt;
+    db.update(pullRequests)
+      .set({ url: null, firstReviewProvisional: false })
+      .where(eq(pullRequests.id, opened.id))
+      .run();
+
+    const result = await publishForgePr(db, events, getPr(db, opened.id)!, {
+      liveMode: true,
+      githubToken: 'ghp-test',
+      repoDir: source.path,
+    });
+
+    expect(result.pr.status).toBe('DRAFT');
+    expect(result.pr.firstReviewAt).toBe(stamp);
+    sqlite.close();
+  });
+
   it('keeps provider checks when re-adopting the same PR URL', () => {
     const { sqlite, db, events } = fixture(GITHUB_CLONE);
     const item = createWorkItem(db, {

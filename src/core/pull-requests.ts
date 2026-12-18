@@ -211,13 +211,18 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         .where(eq(pullRequests.repositoryId, input.repositoryId))
         .all();
       const number = nextPrNumber(siblings, existing.id, input.number, existing.number);
+      const opensLocally =
+        !input.url &&
+        existing.status === 'DRAFT' &&
+        existing.url === null &&
+        !existing.forgeDraftIntent;
       const status = input.url
         ? input.draft === true
           ? 'DRAFT'
           : input.draft === false
             ? 'OPEN'
             : existing.status
-        : existing.status === 'DRAFT' && existing.url === null && !existing.forgeDraftIntent
+        : opensLocally
           ? 'OPEN'
           : existing.status;
       const checks = input.url
@@ -244,6 +249,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
             existing.firstReviewAt,
             timestamp,
           ),
+          firstReviewProvisional: opensLocally ? true : existing.firstReviewProvisional,
           ...(input.url ? { forgeDraftIntent: false } : {}),
           checks,
           runId: input.runId ?? existing.runId,
@@ -308,6 +314,7 @@ export function openLocalPr(db: Db, events: EventPublisher, input: OpenLocalPrIn
         status,
         url: input.url ?? null,
         firstReviewAt: firstReviewAtOnOpen(status, null, timestamp),
+        firstReviewProvisional: false,
         checks: input.url
           ? JSON.stringify([
               {
@@ -674,8 +681,10 @@ function reconcileVerifiedForge(
           ? 'OPEN'
           : row.status;
     const statusChanged = nextStatus !== row.status;
-    if (checks.length === current.length && !statusChanged) return;
+    const stampFirstReview = nextStatus === 'OPEN' && row.firstReviewAt === null;
+    if (checks.length === current.length && !statusChanged && !stampFirstReview) return;
     changed = true;
+    const timestamp = new Date().toISOString();
     tx.update(pullRequests)
       .set({
         checks: JSON.stringify(checks),
@@ -685,10 +694,13 @@ function reconcileVerifiedForge(
               firstReviewAt: firstReviewAtOnOpen(
                 nextStatus as PullRequestStatus,
                 row.firstReviewAt,
-                new Date().toISOString(),
+                timestamp,
               ),
+              firstReviewProvisional: false,
             }
-          : {}),
+          : stampFirstReview
+            ? { firstReviewAt: timestamp, firstReviewProvisional: false }
+            : {}),
       })
       .where(eq(pullRequests.id, pr.id))
       .run();
@@ -719,16 +731,24 @@ function recordForgeFailure(
     const row = tx.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
     if (!row) return;
     const checks = withoutForgeCheck(parseJson<unknown[]>(row.checks, []));
-    const update: { status?: 'DRAFT'; firstReviewAt?: null; checks: string } = {
+    const update: {
+      status?: 'DRAFT';
+      firstReviewAt?: null;
+      firstReviewProvisional?: false;
+      checks: string;
+    } = {
       checks: JSON.stringify([...checks, { name: 'forge', status: 'failure', summary: message }]),
     };
     // openLocalPr flips a reused DRAFT row to OPEN. A failed forge must leave
-    // it DRAFT again, or criterion 5 no longer holds on the second stage. The
-    // provisional OPEN never reached a real forge, so it must not feed the
-    // review-stage medians.
+    // it DRAFT again, or criterion 5 no longer holds on the second stage. Only
+    // a stamp from that provisional transition is cleared; an earlier
+    // legitimate review stamp survives the demotion.
     if (!preserveStatus && row.status === 'OPEN' && row.url === null) {
       update.status = 'DRAFT';
-      update.firstReviewAt = null;
+      if (row.firstReviewProvisional) {
+        update.firstReviewAt = null;
+        update.firstReviewProvisional = false;
+      }
     }
     tx.update(pullRequests).set(update).where(eq(pullRequests.id, pr.id)).run();
     writeAudit(tx, {
@@ -790,6 +810,7 @@ function recordForgeSuccess(
             }
           : {}),
         forgeDraftIntent: false,
+        firstReviewProvisional: false,
         checks: JSON.stringify([
           ...checks,
           {
@@ -946,6 +967,8 @@ export function updatePrStatus(
       .set({
         status,
         firstReviewAt: firstReviewAtOnOpen(status, row.firstReviewAt, timestamp),
+        firstReviewProvisional:
+          status === 'OPEN' && row.firstReviewAt !== null ? row.firstReviewProvisional : false,
         mergedAt: status === 'MERGED' ? timestamp : row.mergedAt,
         closedAt: status === 'CLOSED' ? timestamp : row.closedAt,
       })

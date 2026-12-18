@@ -487,6 +487,9 @@ export const pullRequests = sqliteTable(
     humanPushCount: integer('human_push_count').notNull().default(0),
     createdAt: text('created_at').notNull(),
     firstReviewAt: text('first_review_at'),
+    firstReviewProvisional: integer('first_review_provisional', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     mergedAt: text('merged_at'),
     closedAt: text('closed_at'),
   },
