@@ -131,14 +131,14 @@ jobs:
         with:
           persist-credentials: true
       - name: Install OpenCode
-        # Pin the CLI. The composite action installs the latest release, and
-        # 2.6.3 rejects `opencode github run` with `Unexpected positional
-        # argument: "run"` (run 50212909779). 2.6.1 is the version that last
+        # Pin the CLI. The composite action installed the latest release, and
+        # 2.6.x rejects `opencode github run` with `Unexpected positional
+        # argument: "run"` (run 50212909779). 1.19.6 is the version that last
         # produced a successful review.
         run: |
-          curl -fsSL https://opencode.ai/install | bash -s -- --version 2.6.1 --no-modify-path
-          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
-          "$HOME/.opencode/bin/opencode" --version
+          npm install --global opencode-ai@1.19.6 --allow-scripts=opencode-ai \
+            || npm install --global opencode-ai@1.19.6
+          opencode --version
       - name: Run OpenCode review
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
