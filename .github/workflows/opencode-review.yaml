@@ -131,8 +131,8 @@ jobs:
         # (#233).
         run: |
           npm install --global opencode-ai@1.19.6 --allow-scripts=opencode-ai
-          opencode --version
-          opencode github run --help >/dev/null
+          test "$(opencode --version)" = "1.19.6"
+          opencode github run --help | grep -q "opencode github run"
       # Credentials must persist: `opencode github run` fetches the branch, and
       # without persisted credentials its `git fetch origin <branch>` fails with
       # "could not read Username for 'https://github.com'".
