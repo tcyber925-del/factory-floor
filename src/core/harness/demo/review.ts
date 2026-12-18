@@ -11,7 +11,7 @@ const SOURCE_PATTERN = /\.(ts|tsx|js|jsx|py)$/;
 const SECRET_PATTERN = /(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{8,}['"]/i;
 const UNSAFE_SHELL_PATTERN = /child_process\.(exec|execSync)\s*\(/;
 
-const JS_RUNNER_CONFIGS = [
+const JS_RUNNER_CONFIG_NAMES = new Set([
   'vitest.config.ts',
   'vitest.config.js',
   'vitest.config.mts',
@@ -22,9 +22,15 @@ const JS_RUNNER_CONFIGS = [
   'jest.config.cjs',
   'jest.config.json',
   'playwright.config.ts',
-];
-const PYTHON_TEST_CONFIGS = ['pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg', 'conftest.py'];
-const MAKE_CONFIGS = ['Makefile', 'makefile', 'GNUmakefile'];
+]);
+const PYTHON_TEST_CONFIG_NAMES = new Set([
+  'pytest.ini',
+  'pyproject.toml',
+  'tox.ini',
+  'setup.cfg',
+  'conftest.py',
+]);
+const MAKE_CONFIG_NAMES = new Set(['Makefile', 'makefile', 'GNUmakefile']);
 
 function isTestFile(path: string): boolean {
   return (
@@ -38,29 +44,28 @@ function isTestFile(path: string): boolean {
  * untouched, so they are blocking. Test files themselves are intentionally not
  * listed: a change is expected to touch them.
  */
-function testEntrypointFiles(command: string): string[] {
+function isTestEntrypoint(path: string, command: string): boolean {
   const lower = command.toLowerCase();
-  const paths = new Set<string>();
-  if (/\b(?:npm|pnpm|yarn|bun)\b/.test(lower)) {
-    paths.add('package.json');
-    for (const path of JS_RUNNER_CONFIGS) paths.add(path);
+  const name = path.split('/').pop() ?? path;
+  if (
+    /\b(?:npm|pnpm|yarn|bun|vitest|jest)\b/.test(lower) &&
+    (name === 'package.json' || JS_RUNNER_CONFIG_NAMES.has(name))
+  ) {
+    return true;
   }
-  if (/\b(?:vitest|jest)\b/.test(lower)) {
-    for (const path of JS_RUNNER_CONFIGS) paths.add(path);
+  if (/\b(?:make|gmake)\b/.test(lower) && MAKE_CONFIG_NAMES.has(name)) return true;
+  if (
+    (/\b(?:pytest|tox)\b/.test(lower) || /\bpython3?\s+-m\s+pytest\b/.test(lower)) &&
+    PYTHON_TEST_CONFIG_NAMES.has(name)
+  ) {
+    return true;
   }
-  if (/\b(?:make|gmake)\b/.test(lower)) {
-    for (const path of MAKE_CONFIGS) paths.add(path);
+  if (/\bcargo\b/.test(lower) && name === 'Cargo.toml') return true;
+  if (/\b(?:mvn|mvnw)\b/.test(lower) && name === 'pom.xml') return true;
+  if (/\b(?:gradle|gradlew)\b/.test(lower) && (name === 'build.gradle' || name === 'build.gradle.kts')) {
+    return true;
   }
-  if (/\b(?:pytest|tox)\b/.test(lower) || /\bpython3?\s+-m\s+pytest\b/.test(lower)) {
-    for (const path of PYTHON_TEST_CONFIGS) paths.add(path);
-  }
-  if (/\bcargo\b/.test(lower)) paths.add('Cargo.toml');
-  if (/\b(?:mvn|mvnw)\b/.test(lower)) paths.add('pom.xml');
-  if (/\b(?:gradle|gradlew)\b/.test(lower)) {
-    paths.add('build.gradle');
-    paths.add('build.gradle.kts');
-  }
-  return [...paths];
+  return false;
 }
 
 /**
@@ -166,14 +171,14 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
 
   const config = readBaseFactoryConfig(ctx.workspace, base);
   const testCommand = config.testCommand?.trim() ?? '';
-  const changedPaths = new Set(files.map((file) => file.path));
-  for (const path of testEntrypointFiles(testCommand)) {
-    if (!changedPaths.has(path)) continue;
+  for (const file of files) {
+    if (!isTestEntrypoint(file.path, testCommand)) continue;
     findings.push({
-      path,
+      path: file.path,
       line: null,
       severity: 'blocking',
-      message: 'The configured test entrypoint configuration changed; verification cannot be trusted.',
+      message:
+        'The configured test entrypoint configuration changed; verification cannot be trusted.',
     });
   }
   let testOutput: string;
