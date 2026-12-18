@@ -158,6 +158,7 @@ function baseContext(overrides: Partial<HarnessContext> = {}): HarnessContext {
 interface Reply {
   status: number;
   body: string;
+  throws?: unknown;
 }
 
 interface CapturedRequest {
@@ -192,6 +193,7 @@ function stubFetch(
       const reply = replies[index];
       index += 1;
       if (!reply) throw new Error('stub fetch exhausted');
+      if (reply.throws !== undefined) throw reply.throws;
       return new Response(reply.body, {
         status: reply.status,
         headers: { 'content-type': 'application/json' },
@@ -663,6 +665,116 @@ describe('openhands harness', () => {
     expect(apiRequest?.headers.authorization).toBe('Bearer gh-test');
     const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
     expect(log?.content).toContain('pull request: https://github.com/acme/payments/pull/7');
+  });
+
+  it('keeps the run alive when the forge lookup times out', async () => {
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      { status: 0, body: '', throws: timeout },
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.status).toBe('SUCCEEDED');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('forge API');
+    expect(log?.content).toContain('timed out');
+  });
+
+  it('rethrows an aborted forge lookup', async () => {
+    const controller = new AbortController();
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    stubFetch(
+      [
+        ...conversationReplies(),
+        bashReply('/workspace/project\n/workspace/project/payments/\n'),
+        bashReply(`origin/main\n${BASE_SHA}\n`),
+        bashReply(' M src/added.ts\n'),
+        bashReply('1\n'),
+        bashReply(`${COMMIT}\n`),
+        bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+        bashReply('[]'),
+        { status: 0, body: '', throws: timeout },
+        json({ items: [] }),
+      ],
+      (request) => {
+        if (request.url.includes('/commits/')) controller.abort();
+      },
+    );
+
+    const result = await harness().run(baseContext({ signal: controller.signal }));
+
+    expect(result.status).toBe('FAILED');
+    expect(result.error).toContain('aborted');
+  });
+
+  it('ignores a forge API PR whose head branch cannot be read', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 14,
+          html_url: 'https://github.com/acme/payments/pull/14',
+          state: 'open',
+          draft: false,
+          base: { ref: 'main' },
+          head: {},
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its head branch could not be read');
+  });
+
+  it('ignores a forge API PR whose head repository cannot be read', async () => {
+    stubFetch([
+      ...conversationReplies(),
+      bashReply('/workspace/project\n/workspace/project/payments/\n'),
+      bashReply(`origin/main\n${BASE_SHA}\n`),
+      bashReply(' M src/added.ts\n'),
+      bashReply('1\n'),
+      bashReply(`${COMMIT}\n`),
+      bashReply('diff --git a/src/added.ts b/src/added.ts\n+export const added = 1;\n'),
+      bashReply('[]'),
+      json([
+        {
+          number: 15,
+          html_url: 'https://github.com/acme/payments/pull/15',
+          state: 'open',
+          draft: false,
+          base: { ref: 'main' },
+          head: { ref: WORKER_BRANCH },
+        },
+      ]),
+      json({ items: [] }),
+    ]);
+
+    const result = await harness().run(baseContext());
+
+    expect(result.pullRequest?.url ?? null).toBeNull();
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain('its head repository could not be read');
   });
 
   it('ignores a forge API PR from a fork', async () => {
