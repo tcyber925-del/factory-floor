@@ -147,6 +147,11 @@ export function detachWorktree(workspacePath: string): void {
   run(workspacePath, ['checkout', '--detach']);
 }
 
+/** Drops registrations for worktrees whose directory disappeared. */
+export function pruneWorktrees(repoDir: string): void {
+  run(repoDir, ['worktree', 'prune']);
+}
+
 export interface RemoteGitOptions {
   /** Remote name or URL; defaults to `origin`. */
   url?: string;

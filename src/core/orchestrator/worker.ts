@@ -23,6 +23,7 @@ import {
   deleteBranch,
   detachWorktree,
   diffAgainstBase,
+  pruneWorktrees,
   removeWorktree,
 } from '../git';
 import { readFactoryConfig } from '../harness/factory-config';
@@ -192,8 +193,13 @@ function cleanup(
     try {
       detachWorktree(workspace);
     } catch {
-      return;
+      // Fall through to prune: a stale registration may still block the delete.
     }
+  }
+  try {
+    pruneWorktrees(repoDir);
+  } catch {
+    // A stale registration is harmless on its own; never fail a completed run.
   }
   try {
     deleteBranch(repoDir, branch);
@@ -539,12 +545,10 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     await emit({ type: 'error', title: 'Run finalization failed', detail: message });
     return finishRun(deps.db, deps.events, runId, { status: 'FAILED', error: message });
   } finally {
-    // Keep the spec branch only when this run will actually open a PR; without
-    // a primary repository finalizeSuccessfulRun cannot open one.
+    // Keep the spec branch only when this run will actually open a PR.
     const deleteRef =
       deleteSpecBranch &&
-      (primaryRepo === null ||
-        outcome.kind !== 'result' ||
+      (outcome.kind !== 'result' ||
         outcome.value.pullRequest === undefined ||
         !allowSpecPr);
     cleanup(repoDir, workspace, worktreeCreated, deps.keepWorkspaces, branch, deleteRef);

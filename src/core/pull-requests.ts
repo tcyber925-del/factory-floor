@@ -204,8 +204,8 @@ function findReusableRow(
  * promotion that fails.
  */
 export interface ForgePromotion {
-  /** This call moved the row from DRAFT to OPEN. */
-  promoted: boolean;
+  /** This call left the row OPEN when it was not OPEN before. */
+  opened: boolean;
   /** This call created the first-review stamp; the row had none before. */
   stampAdded: boolean;
 }
@@ -426,7 +426,7 @@ export async function openPr(
   const before = findReusableRow(db, input.repositoryId, input.branch);
   const pr = openLocalPr(db, events, input);
   const promotion: ForgePromotion = {
-    promoted: before?.status === 'DRAFT' && pr.status === 'OPEN',
+    opened: (before?.status ?? null) !== 'OPEN' && pr.status === 'OPEN',
     stampAdded: (before?.firstReviewAt ?? null) === null && pr.firstReviewAt !== null,
   };
   const result = await publishForgePr(db, events, pr, forge, promotion);
@@ -789,7 +789,7 @@ function recordForgeFailure(
     // was cleared first, because the OPEN status itself is still unverified.
     const demote =
       row.status === 'OPEN' &&
-      (promotion?.promoted === true ||
+      (promotion?.opened === true ||
         (!preserveStatus && (row.url === null || row.firstReviewProvisional)));
     if (demote) {
       update.status = 'DRAFT';
