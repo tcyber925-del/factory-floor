@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
@@ -395,6 +395,14 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     try {
       createWorktree(repoDir, workspace, branch, baseBranch);
       worktreeCreated = true;
+      // `factory.config.json` is local configuration, not tracked source. A new
+      // worktree does not inherit it, and the harness needs it before the first
+      // command (the demo REVIEW otherwise reports "no test command").
+      const configSource = join(repoDir, 'factory.config.json');
+      const configTarget = join(workspace, 'factory.config.json');
+      if (existsSync(configSource) && !existsSync(configTarget)) {
+        copyFileSync(configSource, configTarget);
+      }
     } catch (error) {
       await emit({ type: 'error', title: 'Workspace setup failed', detail: String(error) });
       return finishRun(deps.db, deps.events, runId, {
