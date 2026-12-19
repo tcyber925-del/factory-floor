@@ -275,6 +275,30 @@ describe('orchestrator worker', () => {
     expect(existsSync(workspacePathFor(f.deps.dataDir, specRun!.id))).toBe(true);
   });
 
+  it('detaches a kept IMPLEMENT worktree so REVIEW can check out its branch', async () => {
+    f.deps.keepWorkspaces = true;
+    const item = makeItem();
+    f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const implementRun = await runOnce(f.deps);
+    expect(implementRun!.status).toBe('SUCCEEDED');
+
+    const implementWorkspace = workspacePathFor(f.deps.dataDir, implementRun!.id);
+    expect(existsSync(implementWorkspace)).toBe(true);
+    expect(git(implementWorkspace, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('HEAD');
+
+    const reviewRun = await runOnce(f.deps);
+    expect(reviewRun!.stage).toBe('REVIEW');
+    expect(reviewRun!.status).toBe('SUCCEEDED');
+  });
+
   it('keeps the spec branch and opens a draft PR when specPullRequest is enabled', async () => {
     writeFileSync(
       join(f.repoDir, 'factory.config.json'),

@@ -185,10 +185,9 @@ function cleanup(
       // A leftover worktree is harmless; never fail a completed run on cleanup.
     }
   }
-  if (!deleteRef) return;
-  // A branch checked out in a surviving worktree cannot be deleted. Detach the
-  // worktree first so an artifact-only branch is removed even when the
-  // worktree is kept for debugging or removal failed.
+  // A branch checked out in a surviving worktree cannot be deleted, and the
+  // next stage cannot check it out either. Detach first so the branch is free
+  // even when the worktree is kept for debugging or removal failed.
   if (worktreePresent) {
     try {
       detachWorktree(workspace);
@@ -196,6 +195,7 @@ function cleanup(
       // Fall through to prune: a stale registration may still block the delete.
     }
   }
+  if (!deleteRef) return;
   try {
     pruneWorktrees(repoDir);
   } catch {
