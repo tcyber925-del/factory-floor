@@ -8,9 +8,11 @@ import {
   commitAll,
   createWorktree,
   currentSha,
+  deleteBranch,
   diffAgainstBase,
   fetchRemoteBranch,
   mergeBranch,
+  pruneWorktrees,
   remoteBranchState,
   removeWorktree,
   syncBaseBranch,
@@ -78,6 +80,15 @@ describe('git workspace layer', () => {
     createWorktree(repo, workspace, 'factory/ghi-slug', 'main');
     removeWorktree(repo, workspace);
     expect(worktreeList(repo).some((entry) => entry.includes('run_3'))).toBe(false);
+  });
+
+  it('prunes a worktree registration whose directory disappeared before deleting its branch', () => {
+    const workspace = join(root, 'workspaces', 'run_stale');
+    createWorktree(repo, workspace, 'factory/stale-slug', 'main');
+    rmSync(workspace, { recursive: true, force: true });
+    expect(() => deleteBranch(repo, 'factory/stale-slug')).toThrow();
+    pruneWorktrees(repo);
+    expect(() => deleteBranch(repo, 'factory/stale-slug')).not.toThrow();
   });
 
   it('moves a worktree to a branch that a remote conversation pushed', async () => {

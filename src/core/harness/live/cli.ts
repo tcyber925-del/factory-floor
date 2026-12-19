@@ -5,6 +5,7 @@ import { diffAgainstBase } from '../../git';
 import { redact } from '../../live/http';
 import { binaryOnPath, probeHarness } from '../../live/probe';
 import { branchNameFor, primaryRepository } from '../../workspaces';
+import { readFactoryConfig } from '../factory-config';
 import type {
   ArtifactInput,
   Harness,
@@ -129,12 +130,14 @@ function extractFinalText(stdout: string, id: CliHarnessId): string {
   return lastMeaningfulLine(stdout);
 }
 
-function buildPrompt(ctx: HarnessContext): string {
+function buildPrompt(ctx: HarnessContext, commitRequired: boolean): string {
   const guidance = !ctx.allowCommands
     ? 'Commands are disabled: this is a read-only run. Inspect the repository and finish with a clear summary; do not modify files.'
     : ctx.run.stage === 'IMPLEMENT'
       ? 'This is an IMPLEMENT run: make the change, run the tests, and commit the result. A commit and a non-empty diff against the base branch are required.'
-      : `This is a ${ctx.run.stage} run: inspect the repository and produce the stage output. A commit is not required.`;
+      : commitRequired
+        ? 'This is a SPEC run with specPullRequest enabled: write the spec into the repository, commit it, and describe the change. A commit and a non-empty diff against the base branch are required.'
+        : `This is a ${ctx.run.stage} run: inspect the repository and produce the stage output. A commit is not required.`;
   return [
     ctx.instructions,
     `Work item: ${ctx.workItem.title}`,
@@ -193,9 +196,16 @@ function isPushableBranch(branch: string, baseBranch: string): boolean {
  * not mutate anything. The CLI has full host shell privileges, so the only
  * safe option is to refuse before spawning rather than rely on the prompt.
  */
-function unsafeRunReason(ctx: HarnessContext, label: string): string | null {
+function unsafeRunReason(
+  ctx: HarnessContext,
+  label: string,
+  specPullRequest: boolean,
+): string | null {
   if (ctx.run.stage === 'TRIAGE') {
     return `The ${label} CLI is not run for TRIAGE: TRIAGE runs share the primary repository checkout and must not mutate it.`;
+  }
+  if (ctx.run.stage === 'SPEC' && !specPullRequest) {
+    return `The ${label} CLI is not run for an artifact-only SPEC: the CLI cannot be held read-only. Set specPullRequest to true in factory.config.json to commit the spec and open a pull request.`;
   }
   if (!ctx.allowCommands) {
     return `The ${label} CLI is not run when ALLOW_AGENT_COMMANDS is false: the run is read-only.`;
@@ -359,7 +369,8 @@ export class CliHarness implements Harness {
     } catch (error) {
       return failed(errorMessage(error));
     }
-    const refusal = unsafeRunReason(ctx, this.label);
+    const specPullRequest = readFactoryConfig(ctx.workspace).specPullRequest === true;
+    const refusal = unsafeRunReason(ctx, this.label, specPullRequest);
     if (refusal !== null) return failed(refusal);
     const secrets = [...Object.values(ctx.secrets), ...secretValues(config)];
     const probe = await this.isAvailable();
@@ -367,13 +378,17 @@ export class CliHarness implements Harness {
       return failed(probe.reason ?? `${this.label} is not available.`);
     }
     try {
-      return await this.execute(ctx, secrets);
+      return await this.execute(ctx, secrets, specPullRequest);
     } catch (error) {
       return failed(redact(errorMessage(error), secrets));
     }
   }
 
-  private async execute(ctx: HarnessContext, secrets: string[]): Promise<HarnessResult> {
+  private async execute(
+    ctx: HarnessContext,
+    secrets: string[],
+    specPullRequest: boolean,
+  ): Promise<HarnessResult> {
     const emit = async (event: HarnessEvent) => {
       await ctx.emit({ ...event, payload: { ...event.payload, harness: this.id } });
     };
@@ -381,7 +396,9 @@ export class CliHarness implements Harness {
     const baseBranch = ctx.run.baseBranch ?? primary?.defaultBranch ?? 'main';
     const slug = ctx.workItem.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
     const fallbackBranch = ctx.run.branch ?? branchNameFor(ctx.workItem.uid, slug || 'work');
-    const requireCommit = ctx.allowCommands && ctx.run.stage === 'IMPLEMENT';
+    const requireCommit =
+      ctx.allowCommands &&
+      (ctx.run.stage === 'IMPLEMENT' || (ctx.run.stage === 'SPEC' && specPullRequest));
     const beforeSha = revParse(ctx.workspace, 'HEAD');
     const env = cliChildEnv(ctx, this.id);
     const maxDurationMs = this.options.maxDurationMs ?? MAX_TOOL_DURATION_MS;
@@ -390,7 +407,7 @@ export class CliHarness implements Harness {
 
     const result = await runCli(
       this.spec,
-      this.spec.args(buildPrompt(ctx)),
+      this.spec.args(buildPrompt(ctx, requireCommit)),
       ctx,
       env,
       maxDurationMs,
@@ -448,10 +465,11 @@ export class CliHarness implements Harness {
     const actualBranch = currentBranch(ctx.workspace);
     const branch = actualBranch ?? fallbackBranch;
 
+    const commitStage = ctx.run.stage === 'IMPLEMENT' ? 'IMPLEMENT' : 'SPEC';
     if (requireCommit && commitSha === null) {
       return {
         ...failed(
-          'This IMPLEMENT run finished without committing; a commit and a non-empty DIFF are required.',
+          `This ${commitStage} run finished without committing; a commit and a non-empty DIFF are required.`,
         ),
         artifacts: [logArtifact],
       };
@@ -472,7 +490,7 @@ export class CliHarness implements Harness {
     }
     if (requireCommit && (diff === null || diff.filesChanged === 0)) {
       return {
-        ...failed('The committed IMPLEMENT run produced no diff against the base branch.'),
+        ...failed(`The committed ${commitStage} run produced no diff against the base branch.`),
         artifacts: [logArtifact],
       };
     }

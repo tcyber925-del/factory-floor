@@ -28,6 +28,7 @@ import {
   type WorkerDeps,
 } from '../../src/core/orchestrator/worker';
 import { commitAll, createWorktree, removeWorktree } from '../../src/core/git';
+
 import { branchNameFor, workspacePathFor } from '../../src/core/workspaces';
 import { createArtifact } from '../../src/core/artifacts';
 import { createSecret, revealSecret } from '../../src/core/secrets';
@@ -43,6 +44,44 @@ import {
 import { EventBus } from '../../src/server/events';
 import { loadConfig } from '../../src/shared/config';
 import type { Db } from '../../src/db/client';
+import type { HarnessContext } from '../../src/core/harness/types';
+
+// A live harness can return a PR for SPEC even when the factory has not opted
+// in. Delegate to the real demo harness, then inject that PR so the worker's
+// opt-in guard is exercised without a network call.
+vi.mock('../../src/core/harness/registry', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/harness/registry')>();
+  return {
+    ...actual,
+    getHarness: (
+      id: string | null | undefined,
+      options?: Parameters<typeof actual.getHarness>[1],
+    ) => {
+      const real = actual.getHarness(id, options);
+      if ((id ?? 'demo') !== 'demo') return real;
+      return {
+        id: real.id,
+        label: real.label,
+        isAvailable: () => real.isAvailable(),
+        run: async (ctx: HarnessContext) => {
+          const result = await real.run(ctx);
+          if (ctx.run.stage === 'SPEC' && result.status === 'SUCCEEDED' && !result.pullRequest) {
+            return {
+              ...result,
+              pullRequest: {
+                title: 'Injected spec PR',
+                body: 'Injected',
+                branch: ctx.run.branch ?? 'factory/injected',
+                baseBranch: ctx.run.baseBranch ?? 'main',
+              },
+            };
+          }
+          return result;
+        },
+      };
+    },
+  };
+});
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -197,6 +236,43 @@ describe('orchestrator worker', () => {
     const attention = f.db.select().from(attentionItems).all();
     expect(attention.some((row) => row.kind === 'SPEC_REVIEW')).toBe(true);
     expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).toBe('');
+  });
+
+  it('ignores a live SPEC PR when specPullRequest is false', async () => {
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    await runOnce(f.deps);
+    const specRun = await runOnce(f.deps);
+
+    expect(specRun!.status).toBe('SUCCEEDED');
+    expect(f.db.select().from(pullRequests).all()).toHaveLength(0);
+    expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).toBe('');
+  });
+
+  it('deletes an artifact-only spec branch even when the workspace is kept', async () => {
+    f.deps.keepWorkspaces = true;
+    const item = makeItem('Refactor the architecture across multiple services in src/refunds.ts');
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_triage_1',
+      stage: 'TRIAGE',
+      title: 'Triage',
+      prompt: item.prompt,
+    });
+    await runOnce(f.deps);
+    const specRun = await runOnce(f.deps);
+
+    expect(specRun!.status).toBe('SUCCEEDED');
+    expect(git(f.repoDir, 'branch', '--list', 'factory/*').trim()).toBe('');
+    expect(existsSync(workspacePathFor(f.deps.dataDir, specRun!.id))).toBe(true);
   });
 
   it('keeps the spec branch and opens a draft PR when specPullRequest is enabled', async () => {
