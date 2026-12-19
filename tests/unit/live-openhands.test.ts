@@ -1338,6 +1338,7 @@ describe('openhands harness', () => {
     stubFetch([
       ...conversationReplies(),
       bashReply('/workspace/project\n/workspace/payments/\n'),
+      bashReply(`${WORKER_BRANCH}\n`),
       bashReply(`origin/main\n${BASE_SHA}\n`),
       bashReply(' M src/added.ts\n'),
       json({ exit_code: 128, stdout: '', stderr: 'fatal: bad revision' }),
@@ -1348,7 +1349,7 @@ describe('openhands harness', () => {
       json({ items: [] }),
     ]);
 
-    const result = await harness().run(stageContext('SPEC'));
+    const result = await harness().run(stageContext('REVIEW'));
 
     expect(result.status).toBe('SUCCEEDED');
     const diff = result.artifacts.find((artifact) => artifact.kind === 'DIFF');
@@ -2563,7 +2564,9 @@ describe('openhands harness', () => {
       json({ events: [] }),
     ]);
 
-    const result = await harness().run(stageContext('SPEC'));
+    const result = await harness().run(
+      stageContext('SPEC', { workspace: workspaceWithConfig({ specPullRequest: true }) }),
+    );
 
     expect(result.status).toBe('SUCCEEDED');
     const payload = requests[0]?.body as {
@@ -2573,6 +2576,33 @@ describe('openhands harness', () => {
     expect(prompt).toContain('|| true');
     expect(prompt).toContain(`git checkout -B '${WORKER_BRANCH}' 'origin/main'`);
     expect(prompt).toContain(`if git rev-parse --verify --quiet 'origin/${WORKER_BRANCH}'`);
+    expect(prompt).toContain('open a draft pull request');
+  });
+
+  it('refuses an artifact-only SPEC instead of mutating the sandbox', async () => {
+    const requests = stubFetch([]);
+
+    const result = await harness().run(stageContext('SPEC'));
+
+    expect(result.status).toBe('FAILED');
+    expect(result.summary).toContain('artifact-only SPEC');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('commits and returns the forge PR for a SPEC when specPullRequest is true', async () => {
+    const workspace = workspaceWithConfig({ specPullRequest: true });
+    stubFetch(
+      successfulRunReplies(
+        '[{"url":"https://github.com/acme/payments/pull/7","number":7,"isDraft":true,"baseRefName":"main"}]',
+      ),
+    );
+
+    const result = await harness().run(stageContext('SPEC', { workspace }));
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.commitSha).toBe(COMMIT);
+    expect(result.pullRequest?.number).toBe(7);
+    expect(result.pullRequest?.draft).toBe(true);
   });
 
   it('treats a running to idle conversation as finished', async () => {

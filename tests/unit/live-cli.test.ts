@@ -285,6 +285,56 @@ describe('CLI harnesses', () => {
     expect(JSON.stringify(events)).not.toContain(SECRET);
   });
 
+  it('refuses an artifact-only SPEC instead of mutating the checkout', async () => {
+    writeScript('claude', ['exit 0']);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      stageContext(workspace, 'SPEC'),
+    );
+
+    expect(result.status).toBe('FAILED');
+    expect(result.summary).toContain('artifact-only SPEC');
+    expect(existsSync(out('arg1.txt'))).toBe(false);
+  });
+
+  it('commits the spec and returns a pull request when specPullRequest is true', async () => {
+    writeFileSync(join(workspace, 'factory.config.json'), JSON.stringify({ specPullRequest: true }));
+    git(workspace, 'add', '-A');
+    git(workspace, 'commit', '-m', 'chore: enable spec pull requests');
+    writeScript('claude', [
+      "printf 'spec\\n' > SPEC.md",
+      'git add -A',
+      "git commit -m 'docs: add spec' >/dev/null",
+      `printf '%s\\n' '{"type":"result","result":"Wrote the spec."}'`,
+    ]);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      stageContext(workspace, 'SPEC'),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.summary).toBe('Wrote the spec.');
+    expect(result.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(result.pullRequest?.branch).toBe('factory/test');
+    expect(result.pullRequest?.baseBranch).toBe('main');
+    expect(result.pullRequest?.draft).toBeUndefined();
+  });
+
+  it('does not require a commit for REVIEW when specPullRequest is true', async () => {
+    writeFileSync(join(workspace, 'factory.config.json'), JSON.stringify({ specPullRequest: true }));
+    git(workspace, 'add', '-A');
+    git(workspace, 'commit', '-m', 'chore: enable spec pull requests');
+    writeScript('claude', [`printf '%s\\n' '{"type":"result","result":"Reviewed."}'`]);
+
+    const result = await createCliHarness('claude-code', { config: config() }).run(
+      stageContext(workspace, 'REVIEW'),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    expect(result.commitSha).toBeUndefined();
+    expect(result.pullRequest).toBeUndefined();
+  });
+
   it('runs codex exec, maps the agent secret, and passes the work-item prompt', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-env-openai-secret');
     vi.stubEnv('SESSION_SECRET', 'session-env-secret');

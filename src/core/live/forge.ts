@@ -238,11 +238,32 @@ export interface MarkForgePrReadyInput {
   baseUrl?: string;
 }
 
+/**
+ * GitHub Enterprise serves REST from `<root>/api/v3` but GraphQL from
+ * `<root>/api/graphql`; github.com uses `<root>/graphql`.
+ */
+export function graphqlEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.replace(/\/+$/, '');
+  if (/\/api\/v3$/i.test(trimmed)) {
+    return `${trimmed.slice(0, -'/v3'.length)}/graphql`;
+  }
+  return `${trimmed}/graphql`;
+}
+
+interface MarkReadyPayload {
+  errors?: unknown;
+  data?: {
+    markPullRequestReadyForReview?: {
+      pullRequest?: { isDraft?: unknown };
+    };
+  };
+}
+
 /** Marks a draft pull request ready through GitHub's GraphQL mutation. */
 export async function markForgePrReady(input: MarkForgePrReadyInput): Promise<void> {
   const baseUrl = (input.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
   const response = await liveRequest({
-    url: `${baseUrl}/graphql`,
+    url: graphqlEndpoint(baseUrl),
     method: 'POST',
     headers: githubHeaders(input.token, true),
     body: JSON.stringify({
@@ -257,12 +278,19 @@ export async function markForgePrReady(input: MarkForgePrReadyInput): Promise<vo
     );
   }
   const payload = readJson<unknown>(response.body);
-  const errors =
-    typeof payload === 'object' && payload !== null
-      ? (payload as { errors?: unknown }).errors
-      : undefined;
+  if (typeof payload !== 'object' || payload === null) {
+    throw new Error(
+      `GitHub returned an unexpected payload while marking pull request #${input.number} ready`,
+    );
+  }
+  const { errors, data } = payload as MarkReadyPayload;
   if (Array.isArray(errors) && errors.length > 0) {
     throw new Error(`GitHub rejected marking pull request #${input.number} ready`);
+  }
+  if (data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
+    throw new Error(
+      `GitHub did not confirm pull request #${input.number} as ready (isDraft was not false)`,
+    );
   }
 }
 
