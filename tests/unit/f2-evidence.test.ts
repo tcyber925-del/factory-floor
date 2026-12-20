@@ -1,0 +1,104 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const dir = 'docs/evidence/f2-security';
+const read = (name: string): string =>
+  existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '';
+
+const record = read('README.md');
+const suites = read('focused-suites.txt');
+const scan = read('persisted-secret-scan.txt');
+const manifestText = read('persisted-secret-scan.json');
+const manifest = manifestText ? JSON.parse(manifestText) : {};
+
+const evidenceFiles = ['README.md', 'focused-suites.txt', 'persisted-secret-scan.txt', 'persisted-secret-scan.json'];
+
+describe('docs/evidence/f2-security', () => {
+  it('exists with a record, the captured suite output, and the scan', () => {
+    for (const file of evidenceFiles) {
+      expect(existsSync(join(dir, file)), `${dir}/${file}`).toBe(true);
+    }
+    expect(record.length).toBeGreaterThan(1000);
+  });
+
+  it('covers every required F2 evidence area', () => {
+    for (const area of [
+      'Human-only spec approval',
+      'Human-only PR merge',
+      'Workspace and path boundaries',
+      'Command boundaries',
+      'Hostile repository content',
+      'Secret redaction in process',
+      'Secret redaction in persisted outputs',
+      'Failure consistency',
+      'Restart consistency',
+      'Webhook verification and deduplication',
+      'Outbound allowlist',
+    ]) {
+      expect(record, `missing area: ${area}`).toContain(`| ${area} |`);
+    }
+  });
+
+  it('records the tested SHA, the procedure, the result, and the limits for each area', () => {
+    expect(record).toMatch(/\| Factory Floor \| `[0-9a-f]{40}`/);
+    for (const field of [
+      '| Invariant checked | Procedure | Observed result | Evidence | What it does not prove |',
+      '## Isolation limits stated precisely',
+      '## Exit-gate assessment',
+      '## Reviewer',
+    ]) {
+      expect(record, `missing: ${field}`).toContain(field);
+    }
+    expect(record).toMatch(/`bwrap` is not installed/);
+  });
+
+  it('cites only evidence files that exist', () => {
+    const cited = [...record.matchAll(/\]\(([^)/#]+\.(?:txt|json))\)/g)].map((match) => match[1]!);
+    expect(cited.length).toBeGreaterThan(0);
+    for (const file of cited) {
+      expect(existsSync(join(dir, file)), `cited but missing: ${file}`).toBe(true);
+    }
+  });
+
+  it('captures five passing focused-suite runs', () => {
+    expect(suites.match(/^=== npx vitest run /gm) ?? []).toHaveLength(5);
+    const totals = suites.match(/^ {6}Tests {2}.+$/gm) ?? [];
+    expect(totals).toHaveLength(5);
+    for (const line of totals) expect(line).toMatch(/passed \(\d+\)$/);
+    expect(suites).not.toMatch(/\bFAIL\b|failed \(\d+\)/);
+  });
+
+  it('records a clean persisted-output scan and keeps the sentinel out of the repository', () => {
+    expect(manifest.kind).toBe('f2-persisted-output-secret-scan');
+    expect(manifest.factory_floor_sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(manifest.sentinel.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(manifest.persisted_files_enumerated).toBeGreaterThan(0);
+    expect(manifest.sentinel_matches_in_persisted_outputs).toBe(0);
+    expect(manifest.sentinel_matches_in_tracked_files).toBe(0);
+    expect(manifest.sqlite_integrity_check).toBe('ok');
+    expect(scan).toContain('--- sentinel occurrences (files) ---');
+    expect(scan).toMatch(/--- sentinel occurrences \(files\) ---\nnone/);
+    // The sentinel shape is recorded, but never an instance of it.
+    expect(`${record}${suites}${scan}${manifestText}`).not.toMatch(/f2sentinel\d+donotleak/);
+  });
+
+  it('leaves the criteria statuses and the reviewer honest', () => {
+    for (const criterion of ['PR-04', 'PR-05', 'PR-06', 'PR-07', 'PR-08']) {
+      expect(record, `missing criterion: ${criterion}`).toContain(criterion);
+    }
+    expect(record).toContain('PR-04 stays **Partial**');
+    expect(record).toContain('Unassigned');
+    expect(record).not.toMatch(/PR-0[4-8][^\n]*\*\*Verified\*\*/);
+  });
+
+  it('is linked from the release evidence matrix', () => {
+    const matrix = readFileSync('docs/PRIVATE_RELEASE_EVIDENCE.md', 'utf8');
+    expect(matrix).toContain('evidence/f2-security/README.md');
+    expect(matrix).toContain('## F2 — Security, authorization, and failure behavior');
+    for (const file of ['focused-suites.txt', 'persisted-secret-scan.txt', 'persisted-secret-scan.json']) {
+      expect(existsSync(join('docs', 'evidence', 'f2-security', file))).toBe(true);
+      expect(matrix).toContain(`evidence/f2-security/${file}`);
+    }
+  });
+});

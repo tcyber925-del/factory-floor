@@ -1,0 +1,29 @@
+# F2 focused suites — captured 2026-12-20T13:49:18Z
+# Factory Floor dba87231465408f18fd646bfffa9e3c076c392f1 on issue/158-release-f2
+# Node v24.22.3, npm 12.2.2
+
+=== npx vitest run tests/api/human-authority-matrix.test.ts tests/api/gates.test.ts tests/unit/rbac.test.ts ===
+ Test Files  3 passed (3)
+      Tests  87 passed (87)
+   Duration  28.16s (tests 94%, import 6%, transform 1%)
+
+=== npx vitest run tests/unit/live-tools.test.ts tests/unit/git-workspace.test.ts ===
+ Test Files  2 passed (2)
+      Tests  68 passed (68)
+   Duration  3.63s (tests 98%, import 1%)
+
+=== npx vitest run tests/unit/live-redaction.test.ts tests/unit/secrets.test.ts tests/api/secrets.test.ts tests/unit/outbox.test.ts tests/unit/live-senders.test.ts ===
+ Test Files  5 passed (5)
+      Tests  38 passed (38)
+   Duration  6.49s (tests 57%, import 40%, transform 3%)
+
+=== npx vitest run tests/unit/worker.test.ts tests/unit/runs-queue.test.ts tests/unit/lifecycle.test.ts ===
+ Test Files  3 passed (3)
+      Tests  91 passed (91)
+   Duration  6.36s (tests 79%, import 20%, transform 1%)
+
+=== npx vitest run tests/unit/webhook-auth.test.ts tests/unit/webhook-delivery.test.ts tests/api/webhook-endpoints.test.ts tests/api/webhooks.test.ts tests/api/restart-recovery.test.ts ===
+ Test Files  5 passed (5)
+      Tests  90 passed (90)
+   Duration  24.95s (tests 90%, import 9%, transform 1%)
+

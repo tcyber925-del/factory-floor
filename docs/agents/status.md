@@ -222,6 +222,36 @@ Actions artifact satisfies the first branch of the matrix rule, so
 `docs/PRIVATE_RELEASE_EVIDENCE.md` records PR-03 as Verified; a named human or third-party check is
 optional corroboration, not a blocker.
 
+## F2 security evidence (private release)
+
+F2, the security, authorization, and failure-behavior phase of the private release readiness plan,
+has a recorded evidence pass on Factory Floor `dba87231465408f18fd646bfffa9e3c076c392f1`
+(2026-12-20). The record is `docs/evidence/f2-security/README.md`, with the captured focused-suite
+output and a persisted-output secret scan beside it.
+
+What F2 exercised: the human-authority gate suites (agent, synthetic, inherited `ADMIN`-owned key,
+unauthenticated, `VIEWER`, and real-human cases for every enumerated REST route and the MCP
+`complete_task` tool); the workspace, repository, and command boundaries (traversal, absolute
+outside paths, `.git` internals, symlinks, poisoned `.git`, rewritten `commondir`, sibling
+worktree gitdir, rewritten HEAD, timeout, abort, environment allowlist, disabled commands, and
+fail-closed without `bwrap`); secret redaction in process and in persisted outputs; failure
+consistency (harness failure, unavailable harness, failed `VERIFY`, cancellation, timeout,
+duplicate events, stale-run recovery, and a two-process restart); and webhook signature
+verification and delivery deduplication.
+
+The persisted-output scan started a real server process in demo mode with a file-backed SQLite
+database in a throwaway data directory, wrote a factory secret whose value was a unique
+non-production sentinel through the API, then scanned the database file, its sidecars, the server
+log, the seeded definition files, and the seeded repository caches: 164 files, zero sentinel
+matches, `integrity_check` ok, and audit rows that hold the secret name and scope only.
+
+No release-blocking defect was found in the areas exercised. F2 moves no criterion: PR-04 stays
+Partial until a named human reviewer signs off, PR-05 and PR-06 stay Partial until a release host
+is observed, and PR-07 stays Partial because the restart case is a local child-process restart.
+`bwrap` is still absent here, so no command ran in a real sandbox, and no container or kernel
+isolation is claimed. The record also discloses that no outbound destination allowlist exists:
+live senders target fixed provider base URLs and are gated by `LIVE_MODE`.
+
 ## RESOLVED — what "Phase 6" means
 
 Spec §22 numbers the remaining phases **6 Developer surface** (REST API, OpenAPI, API keys, MCP
