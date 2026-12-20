@@ -85,10 +85,29 @@ describe('docs/evidence/f2-security', () => {
     expect(manifest.sentinel_matches_in_persisted_outputs).toBe(0);
     expect(manifest.sentinel_matches_in_tracked_files).toBe(0);
     expect(manifest.sqlite_integrity_check).toBe('ok');
-    expect(scan).toContain('--- sentinel occurrences (files) ---');
-    expect(scan).toMatch(/--- sentinel occurrences \(files\) ---\nnone/);
+    expect(scan).toContain('--- sentinel occurrences in persisted files ---');
+    expect(scan).toMatch(/--- sentinel occurrences in persisted files ---\nnone/);
     // The sentinel shape is recorded, but never an instance of it.
     expect(`${record}${suites}${scan}${manifestText}`).not.toMatch(/f2sentinel\d+donotleak/);
+  });
+
+  it('keeps the transcript and the manifest in agreement', () => {
+    const sha = /sentinel sha256: ([0-9a-f]{64})/.exec(scan)?.[1];
+    const started = /started at: (\S+)/.exec(scan)?.[1];
+    const completed = /completed at: (\S+)/.exec(scan)?.[1];
+    expect(sha).toBe(manifest.sentinel.sha256);
+    expect(started).toBe(manifest.started_at);
+    expect(completed).toBe(manifest.completed_at);
+    expect(scan).toContain('ciphertext_base64_chars: 40');
+    expect(scan).toContain('ciphertext_bytes: 29');
+    for (const section of [
+      '--- sentinel occurrences in persisted files ---',
+      '--- sentinel occurrences in server.log ---',
+      '--- sentinel occurrences in tracked files (git grep over the checkout) ---',
+    ]) {
+      expect(scan, `missing clean section: ${section}`).toContain(`${section}\nnone`);
+    }
+    expect(scan).toContain('--- sqlite integrity ---\nok');
   });
 
   it('leaves the criteria statuses and the reviewer honest', () => {
