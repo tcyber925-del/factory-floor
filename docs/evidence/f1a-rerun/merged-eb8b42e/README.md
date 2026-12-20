@@ -138,7 +138,7 @@ fail without their fix.
 - The factory work item is `COMPLETE`; the human PR review was approved and the
   target PR #29 was merged at `87ada0f` by the human. Agents did not merge.
 - The target branch `factory/6736eb9e-add-a-version-flag-to-the-pm-pilot-todo`
-  remains on the remote after the merge; delete it if desired.
+  was deleted after the merge.
 - The spec document is in the target diff (`specPullRequest: true`); F1A-E5
   remains open.
 - The target has no CI; local tests are the record.
