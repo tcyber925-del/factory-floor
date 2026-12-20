@@ -3,6 +3,7 @@ import {
   claimNextRun,
   enqueueRun,
   finishRun,
+  hasActiveStageAdvancingRun,
   isStageAdvancing,
   recoverStaleRuns,
   recordRunEvent,
@@ -11,7 +12,8 @@ import {
   startRun,
 } from '../../src/core/runs';
 import { openLocalPr } from '../../src/core/pull-requests';
-import { createSpecReview } from '../../src/core/orchestrator/gates';
+import { createSpecReview, dispatchGateFor } from '../../src/core/orchestrator/gates';
+import { nextDispatchFor } from '../../src/core/orchestrator/lifecycle';
 import { createWorkItem } from '../../src/core/work-items';
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
@@ -761,6 +763,144 @@ describe('run retry', () => {
     expect(() => retryRun(db, events, { run: orphaned, actorUserId: 'usr_1' })).toThrowError(
       'Work item not found',
     );
+    sqlite.close();
+  });
+
+  it('reports the status-only message for a seeded run that has not failed', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    db.update(workItems).set({ stage: 'IMPLEMENT' }).where(eq(workItems.id, item.id)).run();
+    createSpecReview(db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_1' });
+    const queued = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Seeded',
+      prompt: 'p',
+      metadata: { seeded: true },
+    });
+
+    expect(retryBlockReason(db, queued)).toBe('Run is QUEUED; only a FAILED run can be retried');
+    sqlite.close();
+  });
+
+  it('classifies a retry by the run it replaces', () => {
+    const foreman = { source: 'FOREMAN' as const, parentRunId: null, agentType: 'FOREMAN' };
+    expect(
+      isStageAdvancing({
+        source: 'RETRY',
+        parentRunId: 'run_parent',
+        agentType: 'FOREMAN',
+        parent: foreman,
+      }),
+    ).toBe(false);
+    const implement = { source: 'MANUAL' as const, parentRunId: null, agentType: 'IMPLEMENT' };
+    expect(
+      isStageAdvancing({
+        source: 'RETRY',
+        parentRunId: 'run_parent',
+        agentType: 'IMPLEMENT',
+        parent: implement,
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps a retried foreman intake run out of the stage-advancing set', () => {
+    const { sqlite, db, events } = fixture();
+    const item = makeItem(db);
+    const intake = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_foreman_1',
+      stage: 'TRIAGE',
+      title: 'Foreman decision',
+      prompt: 'p',
+      source: 'FOREMAN',
+    });
+    const failed = finishRun(db, events, intake.id, { status: 'FAILED', error: 'intake failed' });
+
+    const retry = retryRun(db, events, { run: failed, actorUserId: 'usr_1' });
+
+    expect(retry.status).toBe('QUEUED');
+    expect(hasActiveStageAdvancingRun(db, item.id)).toBe(false);
+    // The retried intake run must not block a stage-advancing run, just as the
+    // foreman run it replaced did not.
+    const spec = enqueueRun(db, events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: 'p',
+    });
+    expect(spec.status).toBe('QUEUED');
+    sqlite.close();
+  });
+
+  it('keeps a retried stage run stage-advancing', () => {
+    const { sqlite, db, events } = fixture();
+    const { failed } = failedRun(db, events);
+
+    const retry = retryRun(db, events, { run: failed, actorUserId: 'usr_1' });
+
+    expect(retry.status).toBe('QUEUED');
+    expect(hasActiveStageAdvancingRun(db, failed.workItemId)).toBe(true);
+    sqlite.close();
+  });
+
+  it('leaves no retry run behind when a retry event cannot be written', () => {
+    const { sqlite, db, events } = fixture();
+    const { failed } = failedRun(db, events);
+    // A parent row that is not in the database makes the parent's retry event
+    // fail its foreign key after the retry row is inserted, so the retry and
+    // both events must roll back together.
+    const ghost = { ...failed, id: 'run_ghost', uid: 'uid_run_ghost' };
+
+    expect(() => retryRun(db, events, { run: ghost, actorUserId: 'usr_1' })).toThrowError(
+      /FOREIGN KEY/,
+    );
+    expect(
+      db
+        .select()
+        .from(runsTable)
+        .all()
+        .filter((row) => row.source === 'RETRY'),
+    ).toHaveLength(0);
+    expect(
+      db
+        .select()
+        .from(runEvents)
+        .all()
+        .filter((row) => row.type === 'retry'),
+    ).toHaveLength(0);
+    const created = db
+      .select()
+      .from(auditLog)
+      .all()
+      .filter((row) => row.action === 'run.created');
+    expect(created).toHaveLength(1);
+    sqlite.close();
+  });
+
+  it('refuses a retry for the same gate the dispatcher enforces', () => {
+    const { sqlite, db, events } = fixture();
+    const { item, failed } = failedRun(db, events);
+    db.update(workItems)
+      .set({ status: 'WAITING_ON_HUMAN', checkpoint: 'SPEC_APPROVAL' })
+      .where(eq(workItems.id, item.id))
+      .run();
+
+    const gateInput = {
+      workItemId: item.id,
+      stage: 'IMPLEMENT' as const,
+      checkpoint: 'SPEC_APPROVAL' as const,
+      status: 'WAITING_ON_HUMAN',
+      isBenchmark: false,
+    };
+    expect(dispatchGateFor(db, gateInput)).toBe('human_checkpoint');
+    expect(retryBlockReason(db, failed)).toMatch(/waiting on a human checkpoint/);
+    expect(nextDispatchFor(db, { factoryId: 'fac_1', ...gateInput })).toBeNull();
     sqlite.close();
   });
 });

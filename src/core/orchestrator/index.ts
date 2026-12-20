@@ -14,6 +14,7 @@ export {
   answerQuestion,
   createQuestion,
   createSpecReview,
+  dispatchGateFor,
   hasApprovedSpec,
   latestSpecReview,
   openPrForWorkItem,
@@ -23,4 +24,6 @@ export {
   requireSpecApproval,
   resolveQuestion,
   resolveSpecReview,
+  type DispatchGate,
+  type DispatchGateInput,
 } from './gates';

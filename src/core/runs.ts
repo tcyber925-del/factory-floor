@@ -16,9 +16,9 @@ import { createAttention } from './attention';
 import { normalizeModelOrHarness } from './defaults';
 import { newId, uuid } from './ids';
 import { parseJson } from './json';
-import { requireSpecApproval } from './orchestrator/gates';
+import { dispatchGateFor, type DispatchGate } from './orchestrator/gates';
 import { isBenchmarkWorkItem } from './orchestrator/lifecycle';
-import { recordRunEvent } from './run-events';
+import { insertRunEvent, publishRunEvent, recordRunEvent, type RecordRunEventInput } from './run-events';
 import { isTerminalStage, transitionWorkItem, type EventPublisher } from './work-items';
 
 export { recordRunEvent, listRunEvents } from './run-events';
@@ -76,6 +76,12 @@ export interface StageAdvancingInput {
   source: RunSource;
   parentRunId?: string | null;
   agentType?: string | null;
+  /**
+   * The run this one retries, resolved by the caller that can read the database.
+   * A RETRY inherits its parent's classification, so a retried root foreman
+   * intake run stays exempt from the one-advancing-run guard.
+   */
+  parent?: StageAdvancingInput | null;
 }
 
 /**
@@ -84,6 +90,7 @@ export interface StageAdvancingInput {
  * foreman), so either can run alongside the stage-advancing run.
  */
 export function isStageAdvancing(run: StageAdvancingInput): boolean {
+  if (run.source === 'RETRY' && run.parent) return isStageAdvancing(run.parent);
   if (run.source === 'VERIFY' || run.source === 'FOREMAN') return false;
   if (run.parentRunId == null && run.agentType === 'FOREMAN') return false;
   return true;
@@ -101,13 +108,27 @@ function shouldFailWorkItem(db: Db, workItemId: string, runStage: WorkItemStage)
   return stage === runStage && !isTerminalStage(stage);
 }
 
-function runIsStageAdvancing(db: Db, row: typeof runs.$inferSelect): boolean {
-  const agent = db.select().from(agents).where(eq(agents.id, row.agentId)).get();
-  return isStageAdvancing({
+function agentTypeOf(db: Db, agentId: string): string | null {
+  return db.select().from(agents).where(eq(agents.id, agentId)).get()?.agentType ?? null;
+}
+
+/**
+ * Resolves a run row into its classification input, following the RETRY chain
+ * so a retry is classified by the run it ultimately replaces.
+ */
+function stageAdvancingInputFor(db: Db, row: typeof runs.$inferSelect): StageAdvancingInput {
+  const input: StageAdvancingInput = {
     source: row.source as RunSource,
     parentRunId: row.parentRunId,
-    agentType: agent?.agentType ?? null,
-  });
+    agentType: agentTypeOf(db, row.agentId),
+  };
+  if (input.source !== 'RETRY' || !row.parentRunId) return input;
+  const parent = db.select().from(runs).where(eq(runs.id, row.parentRunId)).get();
+  return parent ? { ...input, parent: stageAdvancingInputFor(db, parent) } : input;
+}
+
+function runIsStageAdvancing(db: Db, row: typeof runs.$inferSelect): boolean {
+  return isStageAdvancing(stageAdvancingInputFor(db, row));
 }
 
 /** Work-item stage a run's stage maps to; a VERIFY run reports against REVIEW. */
@@ -308,6 +329,12 @@ export function hasActiveStageAdvancingRun(db: Db, workItemId: string): boolean 
     .some((row) => runIsStageAdvancing(db, row));
 }
 
+export interface RunEventLink {
+  /** The new run, or the run named by `parentRunId`. */
+  target: 'self' | 'parent';
+  event: RecordRunEventInput;
+}
+
 export interface EnqueueRunInput {
   factoryId: string;
   workItemId: string;
@@ -322,6 +349,12 @@ export interface EnqueueRunInput {
   metadata?: Record<string, unknown>;
   branch?: string | null;
   baseBranch?: string | null;
+  /**
+   * Extra timeline entries committed with the run row, its audit row, and its
+   * own `created` event. Called with the new run so a linking event can name it.
+   * They are published after the commit, in order, after `created`.
+   */
+  linkedEvents?: (run: { id: string; uid: string }) => RunEventLink[];
 }
 
 export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInput): RunDto {
@@ -347,10 +380,15 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
   }
 
   const source: RunSource = input.source ?? 'MANUAL';
+  const parentRunId = input.parentRunId ?? null;
+  const parentRow = parentRunId
+    ? db.select().from(runs).where(eq(runs.id, parentRunId)).get()
+    : undefined;
   const incomingAdvances = isStageAdvancing({
     source,
-    parentRunId: input.parentRunId ?? null,
+    parentRunId,
     agentType: agent.agentType,
+    parent: parentRow ? stageAdvancingInputFor(db, parentRow) : null,
   });
   if (incomingAdvances && hasActiveStageAdvancingRun(db, input.workItemId)) {
     throw new AppError('conflict', 'This work item already has an active run', 409);
@@ -360,14 +398,21 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
   const uid = uuid();
   const timestamp = new Date().toISOString();
   const harness = normalizeModelOrHarness(input.harness) ?? normalizeModelOrHarness(agent.harness) ?? 'demo';
-  db.transaction((tx) => {
+  const linkedEvents = (input.linkedEvents?.({ id, uid }) ?? []).map((link) => {
+    if (link.target === 'self') return { runId: id, event: link.event };
+    if (!parentRunId) {
+      throw new AppError('invalid_request', 'A parent run event needs a parent run', 400);
+    }
+    return { runId: parentRunId, event: link.event };
+  });
+  const written = db.transaction((tx) => {
     tx.insert(runs)
       .values({
         id,
         uid,
         factoryId: input.factoryId,
         workItemId: input.workItemId,
-        parentRunId: input.parentRunId ?? null,
+        parentRunId,
         agentId: input.agentId,
         title: input.title,
         prompt: input.prompt,
@@ -391,8 +436,24 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
       subjectId: id,
       detail: { uid, stage: input.stage, source },
     });
+    // The run, its audit row, and its whole timeline commit together, so a
+    // failure cannot leave a run without the events that explain it.
+    const entries = [
+      {
+        runId: id,
+        event: insertRunEvent(tx, id, {
+          type: 'created',
+          title: `Run queued for ${input.stage}`,
+          payload: { stage: input.stage, source },
+        }),
+      },
+    ];
+    for (const link of linkedEvents) {
+      entries.push({ runId: link.runId, event: insertRunEvent(tx, link.runId, link.event) });
+    }
+    return entries;
   });
-  // The lifecycle event goes out before the first run event so a stream sees
+  // The lifecycle event goes out before the run events so a stream sees
   // run.created, then run.event, then run.updated in causal order.
   events.publish({
     type: 'run.created',
@@ -401,33 +462,33 @@ export function enqueueRun(db: Db, events: EventPublisher, input: EnqueueRunInpu
     workItemUid: workItem.uid,
     data: { runUid: uid, stage: input.stage },
   });
-  recordRunEvent(
-    db,
-    id,
-    {
-      type: 'created',
-      title: `Run queued for ${input.stage}`,
-      payload: { stage: input.stage, source },
-    },
-    events,
-  );
+  for (const entry of written) publishRunEvent(db, events, entry.runId, entry.event);
   return getRun(db, id)!;
 }
+
+const RETRY_GATE_MESSAGES: Record<DispatchGate, string> = {
+  benchmark: 'Benchmark trial runs cannot be retried',
+  human_checkpoint: 'Work item is waiting on a human checkpoint; resolve it before retrying',
+  spec_approval: 'Work item has no approved spec; approve the spec before retrying IMPLEMENT',
+};
 
 /**
  * Why a run cannot be retried, or `null` when it can. A retry re-dispatches the
  * same stage, so it needs a FAILED run that still owns its item's stage: a live
  * run already holds the stage, a stopped run was ended by a person, and a
- * VERIFY child reports against REVIEW without owning it. The dispatcher's human
- * and spec gates apply to a retry too, so a retry cannot jump a checkpoint.
+ * VERIFY child reports against REVIEW without owning it. The dispatcher's gates
+ * apply to a retry too (`dispatchGateFor`), so a retry cannot jump a checkpoint
+ * or an unapproved spec, and a new dispatcher gate applies here automatically.
  */
 export function retryBlockReason(db: Db, run: RunDto): string | null {
+  // Status first: a seeded run that has not failed is refused for its status,
+  // not for being seeded.
+  if (run.status !== 'FAILED') {
+    return `Run is ${run.status}; only a FAILED run can be retried`;
+  }
   const row = db.select().from(runs).where(eq(runs.id, run.id)).get();
   if (row && isSeededRunRow(row)) {
     return 'Seeded demo runs cannot be retried';
-  }
-  if (run.status !== 'FAILED') {
-    return `Run is ${run.status}; only a FAILED run can be retried`;
   }
   if (run.source === 'VERIFY') {
     return 'A VERIFY run is a review sub-run, so it cannot be retried';
@@ -445,16 +506,14 @@ export function retryBlockReason(db: Db, run: RunDto): string | null {
   if (item.stage !== run.stage) {
     return `Work item has moved to ${item.stage}; a retry of ${run.stage} would not apply`;
   }
-  if (isBenchmarkWorkItem(item.sourceRef)) {
-    return 'Benchmark trial runs cannot be retried';
-  }
-  if (item.status === 'WAITING_ON_HUMAN' && item.checkpoint !== 'NONE') {
-    return 'Work item is waiting on a human checkpoint; resolve it before retrying';
-  }
-  if (item.stage === 'IMPLEMENT' && requireSpecApproval(db, item.id)) {
-    return 'Work item has no approved spec; approve the spec before retrying IMPLEMENT';
-  }
-  return null;
+  const gate = dispatchGateFor(db, {
+    workItemId: item.id,
+    stage: item.stage as WorkItemStage,
+    checkpoint: item.checkpoint as Checkpoint,
+    status: item.status,
+    isBenchmark: isBenchmarkWorkItem(item.sourceRef),
+  });
+  return gate ? RETRY_GATE_MESSAGES[gate] : null;
 }
 
 export interface RetryRunInput {
@@ -466,12 +525,13 @@ export interface RetryRunInput {
  * Re-dispatches a failed run as a RETRY child of that run. The title and prompt
  * are copied unchanged, so recovery never renames the work item or stacks a
  * `Follow-up on …` prefix the way a follow-up does. The parent link and the
- * events on both runs carry the relationship.
+ * events on both runs carry the relationship, and both events commit with the
+ * retry run so a crash cannot leave one without the other.
  */
 export function retryRun(db: Db, events: EventPublisher, input: RetryRunInput): RunDto {
   const blocker = retryBlockReason(db, input.run);
   if (blocker) throw new AppError('conflict', blocker, 409);
-  const retry = enqueueRun(db, events, {
+  return enqueueRun(db, events, {
     factoryId: input.run.factoryId,
     workItemId: input.run.workItemId,
     agentId: input.run.agentId,
@@ -485,28 +545,21 @@ export function retryRun(db: Db, events: EventPublisher, input: RetryRunInput): 
     branch: input.run.branch,
     baseBranch: input.run.baseBranch,
     metadata: { retryOf: input.run.uid },
+    linkedEvents: (retry) => [
+      {
+        target: 'parent',
+        event: { type: 'retry', title: 'Retry queued', payload: { runUid: retry.uid } },
+      },
+      {
+        target: 'self',
+        event: {
+          type: 'retry',
+          title: 'Retry of a failed run',
+          payload: { parentRunUid: input.run.uid },
+        },
+      },
+    ],
   });
-  recordRunEvent(
-    db,
-    input.run.id,
-    {
-      type: 'retry',
-      title: 'Retry queued',
-      payload: { runUid: retry.uid },
-    },
-    events,
-  );
-  recordRunEvent(
-    db,
-    retry.id,
-    {
-      type: 'retry',
-      title: 'Retry of a failed run',
-      payload: { parentRunUid: input.run.uid },
-    },
-    events,
-  );
-  return retry;
 }
 
 function countActive(db: Db, factoryId?: string): number {

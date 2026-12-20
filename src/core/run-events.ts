@@ -26,9 +26,41 @@ export interface RecordRunEventInput {
   payload?: Record<string, unknown>;
 }
 
+/** A root `Db` or a Drizzle transaction handle; both support these calls. */
+type EventDb = Pick<Db, 'insert' | 'select'>;
+
 /**
- * Appends to a run's event log. `seq` is computed inside the same transaction as
- * the insert so two events for one run can never share a sequence number.
+ * Appends one event inside the caller's transaction and returns it without
+ * publishing. `seq` is computed in that transaction, so two events for one run
+ * can never share a sequence number. A caller that commits the event with the
+ * rows it describes publishes it with `publishRunEvent` after the commit, so a
+ * failure rolls the event back with them.
+ */
+export function insertRunEvent(db: EventDb, runId: string, input: RecordRunEventInput): RunEventDto {
+  const last = db
+    .select()
+    .from(runEvents)
+    .where(eq(runEvents.runId, runId))
+    .all()
+    .reduce((max, row) => Math.max(max, row.seq), 0);
+  const dto: RunEventDto = {
+    id: newId.runEvent(),
+    runId,
+    seq: last + 1,
+    type: input.type,
+    title: input.title,
+    detail: input.detail ?? '',
+    payload: input.payload ?? {},
+    createdAt: new Date().toISOString(),
+  };
+  db.insert(runEvents)
+    .values({ ...dto, payload: JSON.stringify(dto.payload) })
+    .run();
+  return dto;
+}
+
+/**
+ * Appends to a run's event log in its own transaction.
  *
  * Pass `events` to also push the entry onto the domain bus as `run.event`; the
  * SSE route then filters it by factory like any other domain event.
@@ -39,33 +71,18 @@ export function recordRunEvent(
   input: RecordRunEventInput,
   events?: EventPublisher,
 ): RunEventDto {
-  const id = newId.runEvent();
-  db.transaction((tx) => {
-    const last = tx
-      .select()
-      .from(runEvents)
-      .where(eq(runEvents.runId, runId))
-      .all()
-      .reduce((max, row) => Math.max(max, row.seq), 0);
-    tx.insert(runEvents)
-      .values({
-        id,
-        runId,
-        seq: last + 1,
-        type: input.type,
-        title: input.title,
-        detail: input.detail ?? '',
-        payload: JSON.stringify(input.payload ?? {}),
-        createdAt: new Date().toISOString(),
-      })
-      .run();
-  });
-  const dto = toDto(db.select().from(runEvents).where(eq(runEvents.id, id)).get()!);
+  const dto = db.transaction((tx) => insertRunEvent(tx, runId, input));
   if (events) publishRunEvent(db, events, runId, dto);
   return dto;
 }
 
-function publishRunEvent(db: Db, events: EventPublisher, runId: string, dto: RunEventDto): void {
+/** Publishes an already committed event as a `run.event` bus message. */
+export function publishRunEvent(
+  db: Pick<Db, 'select'>,
+  events: EventPublisher,
+  runId: string,
+  dto: RunEventDto,
+): void {
   const run = db.select().from(runs).where(eq(runs.id, runId)).get();
   if (!run) return;
   const factory = db.select().from(factories).where(eq(factories.id, run.factoryId)).get();

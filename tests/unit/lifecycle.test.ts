@@ -8,6 +8,7 @@ import {
 import { createDb } from '../../src/db/client';
 import { migrate } from '../../src/db/migrate';
 import { isBenchmarkWorkItem, nextDispatchFor } from '../../src/core/orchestrator/lifecycle';
+import { createSpecReview } from '../../src/core/orchestrator/gates';
 import { auditLog, workItems } from '../../src/db/schema';
 import { EventBus } from '../../src/server/events';
 
@@ -298,9 +299,11 @@ describe('benchmark trial dispatch guard', () => {
   });
 
   it('dispatches an ordinary IMPLEMENT item but never a benchmark trial', () => {
-    const { sqlite, db } = withImplementAgent();
+    const { sqlite, db, item } = withImplementAgent();
+    createSpecReview(db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_1' });
     const ordinary = nextDispatchFor(db, {
       factoryId: 'fac_1',
+      workItemId: item.id,
       stage: 'IMPLEMENT',
       checkpoint: 'NONE',
       status: 'ACTIVE',
@@ -310,12 +313,29 @@ describe('benchmark trial dispatch guard', () => {
 
     const trial = nextDispatchFor(db, {
       factoryId: 'fac_1',
+      workItemId: item.id,
       stage: 'IMPLEMENT',
       checkpoint: 'NONE',
       status: 'ACTIVE',
       isBenchmark: true,
     });
     expect(trial).toBeNull();
+    sqlite.close();
+  });
+
+  it('refuses an IMPLEMENT dispatch until the spec is approved', () => {
+    const { sqlite, db, item } = withImplementAgent();
+    const input = {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      stage: 'IMPLEMENT' as const,
+      checkpoint: 'NONE' as const,
+      status: 'ACTIVE',
+      isBenchmark: false,
+    };
+    expect(nextDispatchFor(db, input)).toBeNull();
+    createSpecReview(db, { workItemId: item.id, status: 'APPROVED', requestedBy: 'usr_1' });
+    expect(nextDispatchFor(db, input)?.stage).toBe('IMPLEMENT');
     sqlite.close();
   });
 });

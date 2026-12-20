@@ -3,6 +3,7 @@ import { agents } from '../../db/schema';
 import type { AgentDto, AgentType, Checkpoint, RunStage, WorkItemStage } from '../../shared/types';
 import { normalizeModelOrHarness } from '../defaults';
 import { parseJson } from '../json';
+import { dispatchGateFor } from './gates';
 
 const STAGE_FOR_RUN: Record<RunStage, WorkItemStage> = {
   TRIAGE: 'TRIAGE',
@@ -47,6 +48,7 @@ function pickAgent(pool: AgentDto[], agentType: string): AgentDto | null {
 
 export interface NextDispatchInput {
   factoryId: string;
+  workItemId: string;
   stage: WorkItemStage;
   checkpoint: Checkpoint;
   status: string;
@@ -78,12 +80,11 @@ export function isBenchmarkWorkItem(sourceRef: string | null | undefined): boole
 
 /**
  * §8.5 stage → agent mapping. Returns the stage-advancing run to enqueue, or
- * `null` when the work item sits at a human gate, is terminal, is a benchmark
- * trial, or the factory has no agent of the required type.
+ * `null` when the work item sits at a gate (`dispatchGateFor`), or the factory
+ * has no agent of the required type.
  */
 export function nextDispatchFor(db: Db, input: NextDispatchInput): Dispatch | null {
-  if (input.isBenchmark) return null;
-  if (input.status === 'WAITING_ON_HUMAN' && input.checkpoint !== 'NONE') return null;
+  if (dispatchGateFor(db, input)) return null;
   const pool = enabledAgents(db, input.factoryId);
   switch (input.stage) {
     case 'TRIAGE': {
