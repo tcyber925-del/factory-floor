@@ -8,8 +8,9 @@ configured tests, and a negative path that visibly fails.
 ## Result
 
 F1a is acceptance-ready on the merged build `eb8b42e` (merge of PR #239 on
-`a80e148`). PR #239 is merged; agents did not merge it. The target PR #29 is open and unmerged. The factory work item is at
-the human PR review gate, and the human review is approved.
+`a80e148`). PR #239 is merged; agents did not merge it. The target PR #29 is
+merged at `87ada0f`. The factory work item is `COMPLETE`; the human review was
+approved and the target PR merged.
 
 - Factory Floor: `eb8b42e` (`main`, merge of PR #239); base `a80e148`; code commits `b098734`, `34fae5e`, `02dddee`
 - Target: `tcyber925-del/pm-pilot-todo`, baseline
@@ -19,8 +20,9 @@ the human PR review gate, and the human review is approved.
 - SPEC run: `a353ba15-94a6-45bb-9256-b5c2dea13760`, harness `openhands`,
   `SUCCEEDED`, commit `9888da648f5f40893be74137ee9c80d811ffc791`
 - Target PR: [#29](https://github.com/tcyber925-del/pm-pilot-todo/pull/29),
-  `OPEN`, head `50f248f5b9ab40996fea50095a14889efac9c1ac`, base `main`,
-  3 files, `+182/-0`
+  `MERGED` at `87ada0f868da2be4c9d08ef249f669095eeab865`, head `35da81c`;
+  the factory's last run commit `50f248f5b9ab40996fea50095a14889efac9c1ac`;
+  base `main`
 - Final IMPLEMENT run: `05103316-c88a-4b13-b8b7-bdb28102afc9`, harness
   `openhands`, `SUCCEEDED`, commit `50f248f5b9ab40996fea50095a14889efac9c1ac`
 - REVIEW run: `729d7c69-326d-40ac-a20b-10cf8ae8832c`, harness `demo`,
@@ -43,8 +45,8 @@ recur on this build.
 The PR review was approved by the human operator on `2026-12-18` (the
 conversation record) and recorded as a work item message
 `conv_01MA8MEGASGEC6HD1XJWKWGNYJ` (`USER`, posted through the operator session).
-The factory work item stays at `REVIEW / WAITING_ON_HUMAN / PR_REVIEW` until the
-human merges the target PR; the merge is a separate human release action.
+The human merged the target PR at `87ada0f`; the factory work item moved to
+`COMPLETE`.
 
 ## Implementation and review
 
@@ -84,9 +86,9 @@ test command (F1A-E9).
 
 ## Independent verification
 
-A detached worktree at `50f248f` ran `pytest -q` -> **61 passed**. The target
-baseline `bd70478` ran **56 passed** in the earlier evidence. The version check
-on the same worktree printed `pm-pilot-todo 0.1.0` with exit 0:
+A detached worktree at the factory run's `50f248f` ran `pytest -q` -> **61
+passed**. The merged target main `87ada0f` ran **62 passed**. The version check
+on the merged target printed `pm-pilot-todo 0.1.0` with exit 0:
 
 ```
 $ PYTHONPATH=src .venv/bin/python -m pm_pilot_todo --version
@@ -95,11 +97,12 @@ $ echo $?
 0
 ```
 
-The target diff is three files, `+182/-0`: the spec document
+The factory run's diff at `50f248f` is three files, `+182/-0`: the spec document
 `docs/factory/6736eb9e-spec.md`, `src/pm_pilot_todo/cli.py`, and
-`tests/test_cli.py`. The spec document is in the diff because the factory was
-configured with `specPullRequest: true`; F1A-E5 remains the tracking issue for
-that design.
+`tests/test_cli.py`. The target PR head `35da81c` adds a test commit, and the
+merged target main `87ada0f` is three files, `+194/-0`. The spec document is in
+the diff because the factory was configured with `specPullRequest: true`;
+F1A-E5 remains the tracking issue for that design.
 
 ## Negative path
 
@@ -132,9 +135,10 @@ fail without their fix.
 - The demo REVIEW reads the test command from the base commit. The target main
   now tracks `factory.config.json`; an untracked local config is still ignored
   by design, so the config must stay tracked.
-- The factory work item is at `PR_REVIEW`; the human PR review is approved, but
-  the target PR #29 is open and unmerged. The merge is a human release action,
-  and agents cannot merge.
+- The factory work item is `COMPLETE`; the human PR review was approved and the
+  target PR #29 was merged at `87ada0f` by the human. Agents did not merge.
+- The target branch `factory/6736eb9e-add-a-version-flag-to-the-pm-pilot-todo`
+  remains on the remote after the merge; delete it if desired.
 - The spec document is in the target diff (`specPullRequest: true`); F1A-E5
   remains open.
 - The target has no CI; local tests are the record.
