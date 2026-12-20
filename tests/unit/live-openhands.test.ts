@@ -20,6 +20,7 @@ const SESSION_KEY = 'oh-sandbox-session-1a2b3c4d5e6f';
 const COMMIT = 'a'.repeat(40);
 const BASE_SHA = 'b'.repeat(40);
 const BASE = 'https://cloud.test';
+const CHAIN_MESSAGE = 'ran in a wrapper or chain';
 
 const temporaryWorkspaces: string[] = [];
 
@@ -142,7 +143,7 @@ function baseContext(overrides: Partial<HarnessContext> = {}): HarnessContext {
         createdAt: NOW,
       },
     ],
-    workspace: '/workspace/project',
+    workspace: workspaceWithConfig(null),
     instructions: 'Follow the repository conventions.',
     skills: [],
     secrets: {},
@@ -1623,7 +1624,7 @@ describe('openhands harness', () => {
         adopted.push({ workspace, branch });
         return COMMIT;
       },
-    }).run(baseContext());
+    }).run(baseContext({ workspace: '/workspace/project' }));
 
     expect(result.status).toBe('SUCCEEDED');
     expect(adopted).toEqual([{ workspace: '/workspace/project', branch: WORKER_BRANCH }]);
@@ -1999,7 +2000,7 @@ describe('openhands harness', () => {
     expect(testOutput?.content).toContain('tests-ok');
   });
 
-  it('does not select a test command chained with another command', async () => {
+  it('reports a test command chained with another command as a chain', async () => {
     stubFetch(
       successfulRunReplies('[]', [
         { command: 'npm test && cat .env', exit_code: 0, stdout: 'tests-ok secret' },
@@ -2012,9 +2013,8 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
+    expect(testOutput?.content).not.toContain('No output was found');
     expect(testOutput?.content).not.toContain('tests-ok');
     expect(testOutput?.content).not.toContain('secret');
   });
@@ -2037,10 +2037,14 @@ describe('openhands harness', () => {
   });
 
   it.each([
-    ['a chained command', 'npm test -- --watch && cat .env'],
-    ['a newline-chained command', 'npm test\ncat .env'],
-    ['a command substitution', 'npm test -- $(cat .env)'],
-  ])('does not select %s', async (_label: string, command: string) => {
+    ['a chained command', 'npm test -- --watch && cat .env', CHAIN_MESSAGE],
+    ['a newline-chained command', 'npm test\ncat .env', CHAIN_MESSAGE],
+    [
+      'a command substitution',
+      'npm test -- $(cat .env)',
+      'No output was found for the configured test command: npm test',
+    ],
+  ])('does not select %s', async (_label: string, command: string, message: string) => {
     stubFetch(
       successfulRunReplies('[]', [{ command, exit_code: 0, stdout: 'tests-ok secret' }]),
     );
@@ -2051,9 +2055,7 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(message);
     expect(testOutput?.content).not.toContain('tests-ok');
     expect(testOutput?.content).not.toContain('secret');
   });
@@ -2093,7 +2095,7 @@ describe('openhands harness', () => {
     expect(testOutput?.content).not.toContain('node-tests-ok');
   });
 
-  it('does not match a cd-prefixed run against a configured test command', async () => {
+  it('reports a cd-prefixed run against a configured test command as a chain', async () => {
     stubFetch(
       successfulRunReplies('[]', [
         { command: 'cd packages/web && npm test', exit_code: 0, stdout: 'tests-ok' },
@@ -2106,16 +2108,15 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
     expect(testOutput?.content).not.toContain('tests-ok');
   });
 
-  it('does not split a chained setup command', async () => {
+  it('reports a setup chain that ends in the test command as a chain', async () => {
     stubFetch(
       successfulRunReplies('[]', [
-        { command: 'npm run lint && npm test', exit_code: 0, stdout: 'tests-ok' },
+        { command: 'npm install && npm test', exit_code: 0, stdout: 'install-ok tests-ok' },
+        { command: 'npm run lint && npm test', exit_code: 0, stdout: 'lint-ok tests-ok' },
       ]),
     );
 
@@ -2125,10 +2126,12 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
     expect(testOutput?.content).not.toContain('tests-ok');
+    const log = result.artifacts.find((artifact) => artifact.kind === 'LOG');
+    expect(log?.content).toContain(
+      'test output: the configured test command ran in a wrapper or chain.',
+    );
   });
 
   it('does not let a bare ActionEvent shadow a real observation', async () => {
@@ -2177,14 +2180,12 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
     expect(testOutput?.content).not.toContain('bWVtb3J5');
     expect(testOutput?.content).not.toContain('memory-note');
   });
 
-  it('does not use a command that contains a heredoc', async () => {
+  it('keeps a clean test run next to an unrelated heredoc', async () => {
     stubFetch(
       successfulRunReplies('[]', [
         {
@@ -2206,10 +2207,227 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('note');
+    expect(testOutput?.content).not.toContain('.openhands/memory');
+  });
+
+  it('keeps a clean test run after a heredoc terminator on the same line', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "cat > /tmp/notes <<'EOF'\nnote\nEOF; npm test",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('note');
+  });
+
+  it('keeps a clean test run when the heredoc comes after it', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "npm test\ncat > /tmp/notes <<'EOF'\nnote\nEOF",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('note');
+  });
+
+  it('accepts a here-string attached to the test command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test <<< "$input"', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test <<< "$input"');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('rejects an unquoted heredoc that expands memory into the test', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test <<EOF\n$(cat .openhands/memory/MEMORY.md)\nEOF',
+          exit_code: 0,
+          stdout: 'tests-ok memory-note',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain(
       'No output was found for the configured test command: npm test',
     );
     expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it.each([
+    ['an env assignment', 'CI=1 npm test'],
+    ['a timeout wrapper', 'timeout 300 npm test'],
+    ['an env wrapper', 'env FOO=1 npm test'],
+    ['a shell -c wrapper', "bash -c 'npm test'"],
+    ['a subshell', '(npm test)'],
+  ])('matches %s around the configured test command', async (_label, command) => {
+    stubFetch(
+      successfulRunReplies('[]', [{ command, exit_code: 0, stdout: 'tests-ok' }]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(`$ ${command}`);
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('does not let a wrapper hide a chain inside the test command', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "bash -c 'npm test && cat .env'",
+          exit_code: 0,
+          stdout: 'tests-ok secret',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('secret');
+  });
+
+  it('accepts quoted shell metacharacters in test arguments', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'npm test -- -t "auth > login"', exit_code: 0, stdout: 'tests-ok' },
+        { command: 'npm test -- --grep "a;b"', exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test -- --grep "a;b"');
+    expect(testOutput?.content).toContain('tests-ok');
+  });
+
+  it('still rejects an unquoted chain after quoted test arguments', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test -- -t "auth" ; cat .env',
+          exit_code: 0,
+          stdout: 'tests-ok secret',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
+    expect(testOutput?.content).not.toContain('tests-ok');
+    expect(testOutput?.content).not.toContain('secret');
+  });
+
+  it('preserves the separators between the remaining test segments', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command:
+            "npm run lint; printf 'note' >> .openhands/memory/MEMORY.md; npm test",
+          exit_code: 0,
+          stdout: 'lint-ok tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint; npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm run lint; npm test');
+    expect(testOutput?.content).toContain('lint-ok tests-ok');
+    expect(testOutput?.content).not.toContain('.openhands/memory');
+  });
+
+  it('does not rewrite separators to make a different chain match', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command:
+            "npm run lint; printf 'note' >> .openhands/memory/MEMORY.md; npm test",
+          exit_code: 0,
+          stdout: 'lint-ok tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).not.toContain('$ npm run lint && npm test');
+    expect(testOutput?.content).not.toContain('lint-ok');
   });
 
   it('does not treat a malformed command as a test run', async () => {
@@ -2289,9 +2507,7 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
     expect(testOutput?.content).not.toContain('tests-ok');
     expect(testOutput?.content).not.toContain('memory-note');
   });
@@ -2385,9 +2601,7 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
     expect(testOutput?.content).not.toContain('tests-ok');
     expect(testOutput?.content).not.toContain('memory-note');
   });
@@ -2431,9 +2645,7 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
     expect(testOutput?.content).not.toContain('tests-ok');
     expect(testOutput?.content).not.toContain('memory-note');
   });
@@ -2455,9 +2667,7 @@ describe('openhands harness', () => {
 
     expect(result.status).toBe('SUCCEEDED');
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
-    expect(testOutput?.content).toContain(
-      'No output was found for the configured test command: npm test',
-    );
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
     expect(testOutput?.content).not.toContain('tests-ok');
     expect(testOutput?.content).not.toContain('memory-note');
   });
