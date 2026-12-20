@@ -155,10 +155,10 @@ approval. The remaining open defects
 are limitations outside the F1a acceptance criteria; they are not evidence of a failed run.
 
 
-## Candidate `a80e148` + PR #239
+## Merged build `eb8b42e`
 
 The new rerun is recorded in
-[candidate-a80e148-pr239/README.md](candidate-a80e148-pr239/README.md). It uses
+[merged-eb8b42e/README.md](merged-eb8b42e/README.md). It uses
 the merged `a80e148` build plus the worktree fixes in PR #239, a real operator
 login and SPEC approval, and a REVIEW that ran the tracked pytest command
 (61 passed). The target PR #29 is open and unmerged; the human PR review is
