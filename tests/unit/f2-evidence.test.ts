@@ -91,6 +91,25 @@ describe('docs/evidence/f2-security', () => {
     expect(`${record}${suites}${scan}${manifestText}`).not.toMatch(/f2sentinel\d+donotleak/);
   });
 
+  it('agrees on the tested SHA and the file count across every artifact', () => {
+    const sha = manifest.factory_floor_sha as string;
+    for (const [name, text] of [
+      ['README.md', record],
+      ['focused-suites.txt', suites],
+      ['persisted-secret-scan.txt', scan],
+    ] as const) {
+      expect(text, `${name} does not name the tested SHA`).toContain(sha);
+    }
+    const listed = (scan.match(/^<scan>\//gm) ?? []).length;
+    expect(listed).toBe(manifest.persisted_files_enumerated);
+  });
+
+  it('discloses the plan step 3 scope gap and the independent-review gap', () => {
+    expect(record).toContain('does not test the other two');
+    expect(record).toContain('inspection result, not a fixture');
+    expect(record).toMatch(/review persisted test outputs\s+and audit records independently[\s\S]*not met/);
+  });
+
   it('keeps the transcript and the manifest in agreement', () => {
     const sha = /sentinel sha256: ([0-9a-f]{64})/.exec(scan)?.[1];
     const started = /started at: (\S+)/.exec(scan)?.[1];
