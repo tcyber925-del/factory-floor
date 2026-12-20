@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const dir = 'docs/evidence/f2-security';
@@ -53,11 +53,15 @@ describe('docs/evidence/f2-security', () => {
     expect(record).toMatch(/`bwrap` is not installed/);
   });
 
-  it('cites only evidence files that exist', () => {
-    const cited = [...record.matchAll(/\]\(([^)/#]+\.(?:txt|json))\)/g)].map((match) => match[1]!);
-    expect(cited.length).toBeGreaterThan(0);
-    for (const file of cited) {
-      expect(existsSync(join(dir, file)), `cited but missing: ${file}`).toBe(true);
+  it('cites only links that resolve', () => {
+    const links = [...record.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]!);
+    expect(links.length).toBeGreaterThan(0);
+    const relative = links.filter((target) => !/^https?:/.test(target));
+    expect(relative.length).toBeGreaterThanOrEqual(3);
+    for (const target of relative) {
+      const pathPart = target.split('#')[0]!;
+      expect(pathPart, `empty link target: ${target}`).not.toBe('');
+      expect(existsSync(resolve(dir, pathPart)), `cited but missing: ${target}`).toBe(true);
     }
   });
 
@@ -74,6 +78,10 @@ describe('docs/evidence/f2-security', () => {
     expect(manifest.factory_floor_sha).toMatch(/^[0-9a-f]{40}$/);
     expect(manifest.sentinel.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.persisted_files_enumerated).toBeGreaterThan(0);
+    expect(manifest.started_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(manifest.completed_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(manifest.stored_secret_row.ciphertext_base64_chars).toBe(40);
+    expect(manifest.stored_secret_row.ciphertext_bytes).toBe(29);
     expect(manifest.sentinel_matches_in_persisted_outputs).toBe(0);
     expect(manifest.sentinel_matches_in_tracked_files).toBe(0);
     expect(manifest.sqlite_integrity_check).toBe('ok');
