@@ -8,7 +8,7 @@ configured tests, and a negative path that visibly fails.
 ## Result
 
 F1a is acceptance-ready on this candidate. The candidate is `a80e148` plus PR
-#239 (`b098734`, `34fae5e`); PR #239 is open and mergeable, and agents cannot
+#239 (`b098734`, `34fae5e`, `02dddee`); PR #239 is open and mergeable, and agents cannot
 merge it. The target PR #29 is open and unmerged. The factory work item is at
 the human PR review gate, and the human review is approved.
 
@@ -115,16 +115,17 @@ with an `openai` agent and no `OPENAI_API_KEY`. Run
 
 ## Gate
 
-On the candidate (`a80e148` + PR #239, commit `34fae5e`):
+On the candidate (`a80e148` + PR #239, commit `02dddee`):
 
 - `npm run typecheck` — 0
 - `npm run lint` — 0
-- `npm test` — **105 files / 1693 tests passed**
+- `npm test` — **105 files / 1694 tests passed**
 - `npm run test:e2e` — **45 passed** (Playwright, Chromium)
 
-The full unit suite includes the two new worker tests: the kept IMPLEMENT
-worktree is detached before REVIEW, and an untracked factory config is copied
-into a new worktree. Both tests fail without their fix.
+The full unit suite includes the three new worker tests: the kept IMPLEMENT
+worktree is detached before REVIEW, an untracked factory config is copied into
+a new worktree, and a config-copy failure keeps the run alive. All three tests
+fail without their fix.
 
 ## Limitations
 
