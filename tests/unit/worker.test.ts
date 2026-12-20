@@ -327,6 +327,36 @@ describe('orchestrator worker', () => {
     expect(existsSync(join(workspace, 'factory.config.json'))).toBe(true);
   });
 
+  it('keeps the run alive when the factory config cannot be copied', async () => {
+    f.deps.keepWorkspaces = true;
+    git(f.repoDir, 'rm', '--cached', 'factory.config.json');
+    git(f.repoDir, 'commit', '-m', 'untrack factory config');
+    writeFileSync(join(f.repoDir, '.git/info/exclude'), 'factory.config.json\n', { flag: 'a' });
+    // A directory at the source path makes copyFileSync throw EISDIR after the
+    // worktree exists. That must not be reported as a workspace setup failure.
+    rmSync(join(f.repoDir, 'factory.config.json'));
+    mkdirSync(join(f.repoDir, 'factory.config.json'));
+
+    const item = makeItem();
+    f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const run = await runOnce(f.deps);
+    expect(run!.status).toBe('SUCCEEDED');
+    const events = f.sqlite
+      .prepare('select title from run_events where run_id = ?')
+      .all(run!.id) as Array<{ title: string }>;
+    expect(events.some((event) => event.title === 'Factory config not copied')).toBe(true);
+    const workspace = workspacePathFor(f.deps.dataDir, run!.id);
+    expect(existsSync(workspace)).toBe(true);
+  });
+
   it('keeps the spec branch and opens a draft PR when specPullRequest is enabled', async () => {
     writeFileSync(
       join(f.repoDir, 'factory.config.json'),

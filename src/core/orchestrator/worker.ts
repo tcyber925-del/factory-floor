@@ -395,20 +395,26 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
     try {
       createWorktree(repoDir, workspace, branch, baseBranch);
       worktreeCreated = true;
-      // `factory.config.json` is local configuration, not tracked source. A new
-      // worktree does not inherit it, and the harness needs it before the first
-      // command (the demo REVIEW otherwise reports "no test command").
-      const configSource = join(repoDir, 'factory.config.json');
-      const configTarget = join(workspace, 'factory.config.json');
-      if (existsSync(configSource) && !existsSync(configTarget)) {
-        copyFileSync(configSource, configTarget);
-      }
     } catch (error) {
       await emit({ type: 'error', title: 'Workspace setup failed', detail: String(error) });
       return finishRun(deps.db, deps.events, runId, {
         status: 'FAILED',
         error: 'workspace setup failed',
       });
+    }
+    // `factory.config.json` is local configuration, not tracked source. A new
+    // worktree does not inherit it, and the harness needs it before the first
+    // command (the demo REVIEW otherwise reports "no test command"). The copy is
+    // best-effort: a failed copy must not strand the just-created worktree, and
+    // the harness reports the missing config itself.
+    try {
+      const configSource = join(repoDir, 'factory.config.json');
+      const configTarget = join(workspace, 'factory.config.json');
+      if (existsSync(configSource) && !existsSync(configTarget)) {
+        copyFileSync(configSource, configTarget);
+      }
+    } catch (error) {
+      await emit({ type: 'step', title: 'Factory config not copied', detail: String(error) });
     }
   }
 
