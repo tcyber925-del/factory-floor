@@ -275,6 +275,88 @@ describe('orchestrator worker', () => {
     expect(existsSync(workspacePathFor(f.deps.dataDir, specRun!.id))).toBe(true);
   });
 
+  it('detaches a kept IMPLEMENT worktree so REVIEW can check out its branch', async () => {
+    f.deps.keepWorkspaces = true;
+    const item = makeItem();
+    f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const implementRun = await runOnce(f.deps);
+    expect(implementRun!.status).toBe('SUCCEEDED');
+
+    const implementWorkspace = workspacePathFor(f.deps.dataDir, implementRun!.id);
+    expect(existsSync(implementWorkspace)).toBe(true);
+    expect(git(implementWorkspace, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('HEAD');
+
+    const reviewRun = await runOnce(f.deps);
+    expect(reviewRun!.stage).toBe('REVIEW');
+    expect(reviewRun!.status).toBe('SUCCEEDED');
+  });
+
+  it('copies an untracked factory config into a new worktree', async () => {
+    f.deps.keepWorkspaces = true;
+    // The real factory keeps its config untracked (hidden with
+    // .git/info/exclude), so a fresh worktree does not contain it.
+    git(f.repoDir, 'rm', '--cached', 'factory.config.json');
+    git(f.repoDir, 'commit', '-m', 'untrack factory config');
+    writeFileSync(join(f.repoDir, '.git/info/exclude'), 'factory.config.json\n', { flag: 'a' });
+    writeFileSync(
+      join(f.repoDir, 'factory.config.json'),
+      JSON.stringify({ testCommand: 'node -e "process.exit(0)"' }),
+    );
+
+    const item = makeItem();
+    f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const run = await runOnce(f.deps);
+    expect(run!.status).toBe('SUCCEEDED');
+    const workspace = workspacePathFor(f.deps.dataDir, run!.id);
+    expect(existsSync(join(workspace, 'factory.config.json'))).toBe(true);
+  });
+
+  it('keeps the run alive when the factory config cannot be copied', async () => {
+    f.deps.keepWorkspaces = true;
+    git(f.repoDir, 'rm', '--cached', 'factory.config.json');
+    git(f.repoDir, 'commit', '-m', 'untrack factory config');
+    writeFileSync(join(f.repoDir, '.git/info/exclude'), 'factory.config.json\n', { flag: 'a' });
+    // A directory at the source path makes copyFileSync throw EISDIR after the
+    // worktree exists. That must not be reported as a workspace setup failure.
+    rmSync(join(f.repoDir, 'factory.config.json'));
+    mkdirSync(join(f.repoDir, 'factory.config.json'));
+
+    const item = makeItem();
+    f.sqlite.prepare("update work_items set stage='IMPLEMENT' where id=?").run(item.id);
+    enqueueRun(f.db, f.events, {
+      factoryId: 'fac_1',
+      workItemId: item.id,
+      agentId: 'agt_impl_1',
+      stage: 'IMPLEMENT',
+      title: 'Implement',
+      prompt: item.prompt,
+    });
+    const run = await runOnce(f.deps);
+    expect(run!.status).toBe('SUCCEEDED');
+    const events = f.sqlite
+      .prepare('select title from run_events where run_id = ?')
+      .all(run!.id) as Array<{ title: string }>;
+    expect(events.some((event) => event.title === 'Factory config not copied')).toBe(true);
+    const workspace = workspacePathFor(f.deps.dataDir, run!.id);
+    expect(existsSync(workspace)).toBe(true);
+  });
+
   it('keeps the spec branch and opens a draft PR when specPullRequest is enabled', async () => {
     writeFileSync(
       join(f.repoDir, 'factory.config.json'),

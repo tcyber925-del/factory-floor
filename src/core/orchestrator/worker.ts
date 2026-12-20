@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
@@ -185,10 +185,9 @@ function cleanup(
       // A leftover worktree is harmless; never fail a completed run on cleanup.
     }
   }
-  if (!deleteRef) return;
-  // A branch checked out in a surviving worktree cannot be deleted. Detach the
-  // worktree first so an artifact-only branch is removed even when the
-  // worktree is kept for debugging or removal failed.
+  // A branch checked out in a surviving worktree cannot be deleted, and the
+  // next stage cannot check it out either. Detach first so the branch is free
+  // even when the worktree is kept for debugging or removal failed.
   if (worktreePresent) {
     try {
       detachWorktree(workspace);
@@ -196,6 +195,7 @@ function cleanup(
       // Fall through to prune: a stale registration may still block the delete.
     }
   }
+  if (!deleteRef) return;
   try {
     pruneWorktrees(repoDir);
   } catch {
@@ -401,6 +401,20 @@ async function executeRun(deps: WorkerDeps, input: ExecuteRunInput): Promise<Run
         status: 'FAILED',
         error: 'workspace setup failed',
       });
+    }
+    // `factory.config.json` is local configuration, not tracked source. A new
+    // worktree does not inherit it, and the harness needs it before the first
+    // command (the demo REVIEW otherwise reports "no test command"). The copy is
+    // best-effort: a failed copy must not strand the just-created worktree, and
+    // the harness reports the missing config itself.
+    try {
+      const configSource = join(repoDir, 'factory.config.json');
+      const configTarget = join(workspace, 'factory.config.json');
+      if (existsSync(configSource) && !existsSync(configTarget)) {
+        copyFileSync(configSource, configTarget);
+      }
+    } catch (error) {
+      await emit({ type: 'step', title: 'Factory config not copied', detail: String(error) });
     }
   }
 
