@@ -127,6 +127,8 @@ Status definitions, from §25:
 |---|---|---|---|
 | `VERIFY` agents | Implemented | `src/core/harness/demo/verify.ts` | |
 | Local verification evidence | Implemented | `src/core/harness/demo/verify.ts` | |
+| `REVIEW` test verification | Partial | `src/core/harness/demo/review.ts` | Runs the configured command against the branch's own test files, so a pass means the command ran, not that the tests are trustworthy. |
+| Python source and test detection | Partial | `src/core/harness/demo/review.ts` | `REVIEW` detects Python source and tests, but demo `IMPLEMENT` targets JS/TS and generates TypeScript tests, so a Python change gets no generated Python test. |
 
 ## Developer surface
 

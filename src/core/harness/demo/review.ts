@@ -6,6 +6,9 @@ import { runCommand } from './fixtures';
 
 const TEST_PATTERN = /(^|\/)(tests?|__tests__)\//;
 const TEST_FILE_PATTERN = /\.(test|spec)\.(ts|tsx|js|jsx)$/;
+// Python is detected for REVIEW only. Demo IMPLEMENT targets JS/TS and generates
+// TypeScript tests, so a Python source change has no generated Python test; the
+// review-only limit is documented in docs/FEATURE_MATRIX.md.
 const PYTHON_TEST_FILE_PATTERN = /(^|\/)(test_[^/]*|[^/]*_test)\.py$/;
 const SOURCE_PATTERN = /\.(ts|tsx|js|jsx|py)$/;
 const SECRET_PATTERN = /(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{8,}['"]/i;
@@ -31,6 +34,11 @@ const PYTHON_TEST_CONFIG_NAMES = new Set([
   'conftest.py',
 ]);
 const MAKE_CONFIG_NAMES = new Set(['Makefile', 'makefile', 'GNUmakefile']);
+
+/** Bounds on reading the base config so a hung or oversized git read fails fast. */
+const GIT_SHOW_TIMEOUT_MS = 10_000;
+const GIT_SHOW_MAX_BUFFER = 1024 * 1024;
+const MISSING_PATH_PATTERN = /does not exist in|exists on disk, but not in/;
 
 function isTestFile(path: string): boolean {
   return (
@@ -68,20 +76,53 @@ function isTestEntrypoint(path: string, command: string): boolean {
   return false;
 }
 
+export interface GitReadLimits {
+  timeoutMs?: number;
+  maxBuffer?: number;
+}
+
+export type BaseConfigRead =
+  | { kind: 'ok'; config: FactoryConfig }
+  | { kind: 'missing' }
+  | { kind: 'error'; message: string };
+
+function gitReportsMissingPath(error: unknown): boolean {
+  const err = error as { stderr?: unknown };
+  return typeof err.stderr === 'string' && MISSING_PATH_PATTERN.test(err.stderr);
+}
+
+function describeGitError(error: unknown): string {
+  const err = error as { message?: unknown; stderr?: unknown; code?: unknown };
+  const stderr = typeof err.stderr === 'string' ? err.stderr.trim() : '';
+  if (stderr !== '') return stderr.split('\n')[0]!;
+  if (typeof err.code === 'string' && err.code !== '') return err.code;
+  if (typeof err.message === 'string') return err.message.split('\n')[0]!;
+  return 'unknown git error';
+}
+
 /**
  * The review config comes from the base ref, never the branch under review:
  * otherwise the change could add or edit `testCommand` to weaken verification.
+ * A missing file and a git read failure are distinct outcomes so a bad ref,
+ * `ENOBUFS`, or a timeout is never mistaken for a repository with no config.
  */
-function readBaseFactoryConfig(root: string, base: string): FactoryConfig {
+export function readBaseFactoryConfig(
+  root: string,
+  base: string,
+  limits: GitReadLimits = {},
+): BaseConfigRead {
   try {
     const raw = execFileSync('git', ['show', `${base}:factory.config.json`], {
       cwd: root,
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: limits.timeoutMs ?? GIT_SHOW_TIMEOUT_MS,
+      maxBuffer: limits.maxBuffer ?? GIT_SHOW_MAX_BUFFER,
     });
-    return parseFactoryConfig(raw);
-  } catch {
-    return {};
+    return { kind: 'ok', config: parseFactoryConfig(raw) };
+  } catch (error) {
+    if (gitReportsMissingPath(error)) return { kind: 'missing' };
+    return { kind: 'error', message: describeGitError(error) };
   }
 }
 
@@ -169,21 +210,33 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
     }
   }
 
-  const config = readBaseFactoryConfig(ctx.workspace, base);
-  const testCommand = config.testCommand?.trim() ?? '';
-  for (const file of files) {
-    if (!isTestEntrypoint(file.path, testCommand)) continue;
-    findings.push({
-      path: file.path,
-      line: null,
-      severity: 'blocking',
-      message:
-        'The configured test entrypoint configuration changed; verification cannot be trusted.',
-    });
+  const baseConfig = readBaseFactoryConfig(ctx.workspace, base);
+  const testCommand =
+    baseConfig.kind === 'ok' ? (baseConfig.config.testCommand?.trim() ?? '') : '';
+  if (baseConfig.kind !== 'error') {
+    for (const file of files) {
+      if (!isTestEntrypoint(file.path, testCommand)) continue;
+      findings.push({
+        path: file.path,
+        line: null,
+        severity: 'blocking',
+        message:
+          'The configured test entrypoint configuration changed; verification cannot be trusted.',
+      });
+    }
   }
   let testOutput: string;
   let verification: string;
-  if (!testCommand) {
+  if (baseConfig.kind === 'error') {
+    testOutput = `Verification failed: could not read factory.config.json from ${base}.\n${baseConfig.message}`;
+    verification = `Failed — the base \`factory.config.json\` could not be read from \`${base}\` (${baseConfig.message}), so verification was not possible.`;
+    findings.push({
+      path: '(tests)',
+      line: null,
+      severity: 'blocking',
+      message: `Verification failed: could not read the base \`factory.config.json\` (${baseConfig.message}).`,
+    });
+  } else if (!testCommand) {
     testOutput = 'No test command configured.';
     verification = 'Not run — no test command is configured, so verification was not possible.';
     findings.push({
@@ -225,6 +278,8 @@ export async function review(ctx: HarnessContext): Promise<HarnessResult> {
     '',
     '## Verification',
     verification,
+    '',
+    "Test files are branch-controlled: REVIEW runs the configured command against the branch's own tests, so a pass means the command ran, not that the tests are trustworthy.",
     '',
     '## Findings',
     ...(findings.length

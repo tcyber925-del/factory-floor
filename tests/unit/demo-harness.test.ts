@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DemoHarness } from '../../src/core/harness/demo';
 import { decideForeman } from '../../src/core/harness/demo/foreman';
 import { implement } from '../../src/core/harness/demo/implement';
-import { review } from '../../src/core/harness/demo/review';
+import { readBaseFactoryConfig, review } from '../../src/core/harness/demo/review';
 import { spec } from '../../src/core/harness/demo/spec';
 import { triage } from '../../src/core/harness/demo/triage';
 import { chromiumAvailable, verify } from '../../src/core/harness/demo/verify';
@@ -889,6 +889,78 @@ describe('demo harness', () => {
 
     const result = await review(baseContext(workspace, 'Fix the refunds rounding bug'));
     expect(result.status).toBe('SUCCEEDED');
+  });
+
+  it('readBaseFactoryConfig reports a bad base ref as a git read failure, not a missing file', () => {
+    const read = readBaseFactoryConfig(workspace, 'no-such-ref');
+    expect(read.kind).toBe('error');
+    if (read.kind === 'error') expect(read.message).toContain('invalid object name');
+  });
+
+  it('readBaseFactoryConfig reports a buffer overflow as a git read failure', () => {
+    // A buffer smaller than the config body makes `git show` fail with ENOBUFS.
+    expect(readBaseFactoryConfig(workspace, 'main', { maxBuffer: 16 }).kind).toBe('error');
+  });
+
+  it('readBaseFactoryConfig returns the parsed base config when the file exists', () => {
+    expect(readBaseFactoryConfig(workspace, 'main')).toEqual({
+      kind: 'ok',
+      config: { testCommand: 'node -e "process.exit(0)"' },
+    });
+  });
+
+  it('review reports a git read failure as a verification failure, not a missing config', async () => {
+    // The base config exceeds the bounded `git show` buffer, so the read fails.
+    writeFileSync(
+      join(repo, 'factory.config.json'),
+      JSON.stringify({
+        testCommand: 'node -e "process.exit(0)"',
+        padding: 'x'.repeat(2 * 1024 * 1024),
+      }),
+    );
+    commitAll(repo, 'oversized base config');
+    writeFileSync(join(workspace, 'src/refunds.ts'), 'export const refund = () => 42;\n');
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export {};\n');
+    commitAll(workspace, 'branch change over an unreadable base config');
+
+    const events: HarnessEvent[] = [];
+    const result = await review(
+      baseContext(workspace, 'Fix the refunds rounding bug', { events }),
+    );
+
+    expect(result.status).toBe('BLOCKED');
+    const findings = (events.find((event) => event.type === 'review')!.payload!
+      .findings ?? []) as Finding[];
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        path: '(tests)',
+        severity: 'blocking',
+        message: expect.stringContaining('could not read the base'),
+      }),
+    );
+    const report = result.artifacts.find((artifact) => artifact.kind === 'REVIEW')!;
+    expect(report.content).toContain('could not be read');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT')!;
+    expect(testOutput.content).toContain('could not read');
+    expect(testOutput.content).not.toContain('No test command configured.');
+  });
+
+  it('review passes a branch that edits only test files and states the limit', async () => {
+    // Only test files change: REVIEW runs the branch's own tests, so it cannot
+    // tell an honest test from a weakened one, and the report must say so.
+    mkdirSync(join(workspace, 'tests'), { recursive: true });
+    writeFileSync(join(workspace, 'tests/refunds.test.ts'), 'export const x = 1;\n');
+    commitAll(workspace, 'tests only');
+
+    const result = await review(baseContext(workspace, 'Fix the refunds rounding bug'));
+
+    expect(result.status).toBe('SUCCEEDED');
+    const report = result.artifacts.find((artifact) => artifact.kind === 'REVIEW')!;
+    expect(report.content).toContain('branch-controlled');
+    expect(report.content).toContain('not that the tests are trustworthy');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT')!;
+    expect(testOutput.content).toContain('$ node -e "process.exit(0)"');
   });
 
   it('verify reports BLOCKED when no start command is documented, never a pass', async () => {
