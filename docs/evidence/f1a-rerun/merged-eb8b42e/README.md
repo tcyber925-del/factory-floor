@@ -1,4 +1,4 @@
-# F1a live rerun — candidate `a80e148` + PR #239
+# F1a live rerun — merged build `eb8b42e`
 
 This is the F1a evidence for issue #196 on the merged `a80e148` build plus the
 worktree-lifecycle fixes in PR #239. It records a real human SPEC approval, a
@@ -7,12 +7,11 @@ configured tests, and a negative path that visibly fails.
 
 ## Result
 
-F1a is acceptance-ready on this candidate. The candidate is `a80e148` plus PR
-#239 (`b098734`, `34fae5e`, `02dddee`); PR #239 is open and mergeable, and agents cannot
-merge it. The target PR #29 is open and unmerged. The factory work item is at
+F1a is acceptance-ready on the merged build `eb8b42e` (merge of PR #239 on
+`a80e148`). PR #239 is merged; agents did not merge it. The target PR #29 is open and unmerged. The factory work item is at
 the human PR review gate, and the human review is approved.
 
-- Factory Floor: `a80e148` (`main`) + PR #239
+- Factory Floor: `eb8b42e` (`main`, merge of PR #239); base `a80e148`; code commits `b098734`, `34fae5e`, `02dddee`
 - Target: `tcyber925-del/pm-pilot-todo`, baseline
   `bd7047861e528dc65931ee7634012aaa7560a543`; test config `4ce8f00` on `main`
   (a tracked `factory.config.json`, added as test setup)
@@ -115,7 +114,7 @@ with an `openai` agent and no `OPENAI_API_KEY`. Run
 
 ## Gate
 
-On the candidate (`a80e148` + PR #239, commit `02dddee`):
+On the merged build `eb8b42e`:
 
 - `npm run typecheck` — 0
 - `npm run lint` — 0
