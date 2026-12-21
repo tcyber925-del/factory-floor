@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { Config } from '../../../shared/config';
 import { loadConfig, secretValues } from '../../../shared/config';
 import {
@@ -410,8 +411,9 @@ function matchesConfiguredTestCommand(command: string, configured: string): bool
 
 function referencesMemory(command: string): boolean {
   return (
-    /(?:^|[\s"'=/<>(])\.openhands\/memory(?:\/|\b)/i.test(command) ||
-    /\bMEMORY\.md\b/i.test(command)
+    /\.openhands(?:[\/\\]|$)/i.test(command) ||
+    /(?:^|[\s"'=/<>(])\.openhands/i.test(command) ||
+    /\bMEMORY(?:[?*.]|$)/i.test(command)
   );
 }
 
@@ -448,6 +450,9 @@ function extractHeredocs(line: string): { cleaned: string; specs: HeredocSpec[] 
       cleaned += char;
       quote = char;
       continue;
+    }
+    if (char === '#' && (index === 0 || /[\s;&|()]/.test(line[index - 1]!))) {
+      break;
     }
     if (
       char === '<' &&
@@ -665,12 +670,11 @@ function writeTargets(segment: string): string[] {
 }
 
 function isFdAlias(value: string): boolean {
-  const normalized = value.replace(/\/+/g, '/');
+  const normalized = posix.normalize(value.replace(/\\(.)/g, '$1').replace(/["']/g, ''));
   if (/^\/dev\/(?:stdout|stderr)$/.test(normalized)) return true;
-  const fd = normalized.match(/^\/(?:dev|proc\/self)\/fd\/(\d+)$/);
-  if (!fd) return false;
-  const number = Number.parseInt(fd[1] ?? '', 10);
-  return number === 1 || number === 2;
+  if (/^\/dev\/fd\/\d+$/.test(normalized)) return true;
+  if (/^\/proc\/(?:self|thread-self)\/fd\/\d+$/.test(normalized)) return true;
+  return /\/fd\/\d+(?:\/|$)/.test(normalized);
 }
 
 function isSafeMemoryTarget(target: string): boolean {
@@ -870,6 +874,13 @@ function matchShellCommand(
     if (nested.kind === 'chain') return { kind: 'chain' };
     return { kind: 'none' };
   }
+  const gapsDiffer = kept.some((index, position) => {
+    if (position === 0) return false;
+    const previous = kept[position - 1]!;
+    if (index - previous <= 1) return false;
+    return segments[index]!.separator !== segments[previous + 1]!.separator;
+  });
+  if (gapsDiffer) return { kind: 'chain' };
   const candidate = joinSegments(segments, kept);
   if (matchesConfiguredTestCommand(candidate, configured)) {
     return { kind: 'matched', command: candidate };
