@@ -411,9 +411,8 @@ function matchesConfiguredTestCommand(command: string, configured: string): bool
 
 function referencesMemory(command: string): boolean {
   return (
-    /\.openhands(?:[\/\\]|$)/i.test(command) ||
-    /(?:^|[\s"'=/<>(])\.openhands/i.test(command) ||
-    /\bMEMORY(?:[?*.]|$)/i.test(command)
+    /(?:^|[\/\s"'=<>(])\.openhand/i.test(command) ||
+    /\bMEMOR/i.test(command)
   );
 }
 
@@ -583,13 +582,13 @@ function splitCommandSegments(command: string): CommandSegment[] {
       push(';');
       continue;
     }
-    if ((char === '&' || char === '|') && command[index + 1] === char) {
-      push(char + char);
-      index += 1;
-      continue;
-    }
-    if (char === '|') {
-      push('|');
+    if (char === '&' || char === '|') {
+      if (command[index + 1] === char) {
+        push(char + char);
+        index += 1;
+      } else {
+        push(char);
+      }
       continue;
     }
     current += char;
@@ -619,6 +618,53 @@ function unquote(value: string): string {
   return value.replace(/^["']|["']$/g, '');
 }
 
+function readShellWord(text: string, start: number): { value: string; end: number } {
+  let value = '';
+  let cursor = start;
+  while (cursor < text.length) {
+    const char = text[cursor]!;
+    if (char === '$' && (text[cursor + 1] === "'" || text[cursor + 1] === '"')) {
+      const quote = text[cursor + 1]!;
+      cursor += 2;
+      while (cursor < text.length && text[cursor] !== quote) {
+        if (text[cursor] === '\\' && cursor + 1 < text.length) {
+          value += text[cursor + 1]!;
+          cursor += 2;
+          continue;
+        }
+        value += text[cursor];
+        cursor += 1;
+      }
+      cursor += 1;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      const quote = char;
+      cursor += 1;
+      while (cursor < text.length && text[cursor] !== quote) {
+        if (text[cursor] === '\\' && quote === '"' && cursor + 1 < text.length) {
+          value += text[cursor + 1]!;
+          cursor += 2;
+          continue;
+        }
+        value += text[cursor];
+        cursor += 1;
+      }
+      cursor += 1;
+      continue;
+    }
+    if (char === '\\' && cursor + 1 < text.length) {
+      value += text[cursor + 1]!;
+      cursor += 2;
+      continue;
+    }
+    if (/[\s;&|]/.test(char)) break;
+    value += char;
+    cursor += 1;
+  }
+  return { value, end: cursor };
+}
+
 function writeTargets(segment: string): string[] {
   const targets: string[] = [];
   let quote: '"' | "'" | null = null;
@@ -645,36 +691,20 @@ function writeTargets(segment: string): string[] {
     let cursor = index + 1;
     if (segment[cursor] === '>') cursor += 1;
     while (segment[cursor] === ' ' || segment[cursor] === '\t') cursor += 1;
-    const next = segment[cursor];
-    let target = '';
-    if (next === '"' || next === "'") {
-      const closing = next;
-      cursor += 1;
-      while (cursor < segment.length && segment[cursor] !== closing) {
-        if (segment[cursor] === '\\' && closing !== "'") cursor += 1;
-        if (cursor < segment.length) {
-          target += segment[cursor];
-          cursor += 1;
-        }
-      }
-    } else {
-      while (cursor < segment.length && !/[\s;&|]/.test(segment[cursor]!)) {
-        target += segment[cursor];
-        cursor += 1;
-      }
-    }
+    const { value: target, end } = readShellWord(segment, cursor);
     if (target !== '') targets.push(target);
-    index = cursor - 1;
+    index = end - 1;
   }
   return targets;
 }
 
 function isFdAlias(value: string): boolean {
   const normalized = posix.normalize(value.replace(/\\(.)/g, '$1').replace(/["']/g, ''));
-  if (/^\/dev\/(?:stdout|stderr)$/.test(normalized)) return true;
-  if (/^\/dev\/fd\/\d+$/.test(normalized)) return true;
-  if (/^\/proc\/(?:self|thread-self)\/fd\/\d+$/.test(normalized)) return true;
-  return /\/fd\/\d+(?:\/|$)/.test(normalized);
+  const rooted = normalized.replace(/^\/proc\/(?:self|thread-self)\/root/, '');
+  if (/^\/dev\/(?:stdout|stderr|tty|console)$/.test(rooted)) return true;
+  if (/^\/dev\/fd\/\d+$/.test(rooted)) return true;
+  if (/^\/proc\/(?:self|thread-self)\/fd\/\d+$/.test(rooted)) return true;
+  return /\/fd\/\d+(?:\/|$)/.test(rooted);
 }
 
 function isSafeMemoryTarget(target: string): boolean {
@@ -767,7 +797,12 @@ function isBalancedSubshell(command: string): boolean {
 function unwrapWrapper(command: string): string | null {
   const trimmed = command.trim();
   if (trimmed === '') return null;
-  if (trimmed.startsWith('(') && trimmed.endsWith(')') && isBalancedSubshell(trimmed)) {
+  if (
+    trimmed.startsWith('(') &&
+    !trimmed.startsWith('((') &&
+    trimmed.endsWith(')') &&
+    isBalancedSubshell(trimmed)
+  ) {
     const inner = trimmed.slice(1, -1).trim();
     if (inner !== '') return inner;
   }
@@ -778,7 +813,9 @@ function unwrapWrapper(command: string): string | null {
     const inner = (shell[2] ?? '').trim();
     if (inner !== '') return inner;
   }
-  const env = trimmed.match(/^env\s+(?:-[su]\s+\S+\s+|--?[A-Za-z][\w-]*(?:=\S+)?\s+)*/);
+  const env = trimmed.match(
+    /^env\s+(?:-[su]\s+[^\s$`<>]+\s+|--?[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+)*/,
+  );
   if (env) {
     const rest = trimmed
       .slice(env[0].length)
@@ -787,7 +824,7 @@ function unwrapWrapper(command: string): string | null {
     if (rest !== '' && rest !== trimmed) return rest;
   }
   const timeout = trimmed.match(
-    /^timeout\s+(?:-[su]\s+\S+\s+|--?[A-Za-z][\w-]*(?:=\S+)?\s+)*[0-9]+(?:\.[0-9]+)?[smhd]?\s+/,
+    /^timeout\s+(?:-[su]\s+[^\s$`<>]+\s+|--?[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+)*[0-9]+(?:\.[0-9]+)?[smhd]?\s+/,
   );
   if (timeout) {
     const rest = trimmed.slice(timeout[0].length).trim();
@@ -859,6 +896,13 @@ function matchShellCommand(
   depth: number,
 ): TestCommandMatch {
   if (depth > 8) return { kind: 'none' };
+  const trimmedCommand = command.trim();
+  if (
+    /^(?:\||&|;)/.test(trimmedCommand) ||
+    /(?:&&|\|\||[|&])$/.test(trimmedCommand)
+  ) {
+    return { kind: 'none' };
+  }
   const segments = splitCommandSegments(command);
   const kept = dropSafeSilentSetups(segments, configured, depth);
   if (kept.length === 0) return { kind: 'none' };
