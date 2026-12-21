@@ -2213,11 +2213,32 @@ describe('openhands harness', () => {
     expect(testOutput?.content).not.toContain('.openhands/memory');
   });
 
-  it('keeps a clean test run after a heredoc terminator on the same line', async () => {
+  it('does not treat a heredoc terminator with trailing text as terminating the heredoc', async () => {
     stubFetch(
       successfulRunReplies('[]', [
         {
           command: "cat > /tmp/notes <<'EOF'\nnote\nEOF; npm test",
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content ?? '').not.toContain('$ npm test');
+    expect(testOutput?.content ?? '').not.toContain('tests-ok');
+  });
+
+  it('keeps a clean test run when the heredoc comes after it', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: "npm test && cat > /tmp/notes <<'EOF'\nnote\nEOF",
           exit_code: 0,
           stdout: 'tests-ok',
         },
@@ -2235,11 +2256,92 @@ describe('openhands harness', () => {
     expect(testOutput?.content).not.toContain('note');
   });
 
-  it('keeps a clean test run when the heredoc comes after it', async () => {
+  it('does not treat quoted text as a redirection', async () => {
     stubFetch(
       successfulRunReplies('[]', [
         {
-          command: "npm test\ncat > /tmp/notes <<'EOF'\nnote\nEOF",
+          command: "cat .openhands/memory/MEMORY.md ' > /dev/null'; npm test",
+          exit_code: 0,
+          stdout: 'memory-note tests-ok',
+        },
+        {
+          command: "echo ' > /dev/null'; npm test",
+          exit_code: 0,
+          stdout: 'echoed tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
+    expect(testOutput?.content).not.toContain('memory-note');
+    expect(testOutput?.content).not.toContain('echoed');
+  });
+
+  it('rejects stdout and stderr fd aliases in silent setups', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'cat .openhands/memory/MEMORY.md > /proc/self/fd/1 && npm test',
+          exit_code: 0,
+          stdout: 'memory-note tests-ok',
+        },
+        {
+          command: 'cat .openhands/memory/MEMORY.md > /proc/self/fd/2 && npm test',
+          exit_code: 0,
+          stdout: 'memory-note tests-ok',
+        },
+        {
+          command: 'cat .openhands/memory/MEMORY.md > /dev/fd/01 && npm test',
+          exit_code: 0,
+          stdout: 'memory-note tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('does not drop a setup that can change whether the test ran', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        { command: 'echo setup > /tmp/y || npm test', exit_code: 0, stdout: 'setup' },
+        {
+          command: 'cat missing > /dev/null && npm test',
+          exit_code: 1,
+          stderr: 'cat: missing: No such file',
+        },
+        { command: 'npm test | cat > /tmp/x', exit_code: 0, stdout: '' },
+        { command: "npm test || printf '' > /dev/null", exit_code: 0, stdout: 'tests-ok' },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
+  });
+
+  it('still drops a setup before the test on a plain semicolon', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'cat .openhands/memory/MEMORY.md > /dev/null; npm test',
           exit_code: 0,
           stdout: 'tests-ok',
         },
@@ -2254,7 +2356,55 @@ describe('openhands harness', () => {
     const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
     expect(testOutput?.content).toContain('$ npm test');
     expect(testOutput?.content).toContain('tests-ok');
-    expect(testOutput?.content).not.toContain('note');
+    expect(testOutput?.content).not.toContain('memory-note');
+  });
+
+  it('does not drop a setup whose separator changes the configured chain', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm run lint; echo x > /tmp/y && npm test',
+          exit_code: 0,
+          stdout: 'tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({
+        workspace: workspaceWithConfig({ testCommand: 'npm run lint && npm test' }),
+      }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain(CHAIN_MESSAGE);
+  });
+
+  it('rejects command substitution and redirection in wrapper assignments', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'CI="$(cat .openhands/memory/MEMORY.md)" npm test',
+          exit_code: 0,
+          stdout: 'memory-note tests-ok',
+        },
+        {
+          command: 'CI=$(cat<.openhands/memory/MEMORY.md) npm test',
+          exit_code: 0,
+          stdout: 'memory-note tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content ?? '').not.toContain('$ npm test');
+    expect(testOutput?.content ?? '').not.toContain('memory-note');
   });
 
   it('accepts a here-string attached to the test command', async () => {
@@ -2542,7 +2692,7 @@ describe('openhands harness', () => {
       successfulRunReplies('[]', [
         {
           command:
-            "printf 'note' >> .openhands/memory/MEMORY.md && npm run lint && npm test",
+            "printf 'note' >> .openhands/memory/MEMORY.md; npm run lint && npm test",
           exit_code: 0,
           stdout: 'lint-ok tests-ok',
         },

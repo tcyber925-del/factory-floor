@@ -521,13 +521,6 @@ function stripHeredocs(command: string): string | null {
       if (!spec.quoted && referencesMemory(line)) return null;
       if (candidate === spec.delimiter) {
         pending.shift();
-        continue;
-      }
-      const trailing = candidate.slice(spec.delimiter.length);
-      if (candidate.startsWith(spec.delimiter) && /^[;&|]/.test(trailing)) {
-        pending.shift();
-        output.push(trailing);
-        continue;
       }
       continue;
     }
@@ -600,15 +593,15 @@ function splitCommandSegments(command: string): CommandSegment[] {
   return segments;
 }
 
-function joinSegments(segments: CommandSegment[]): string {
-  return segments
-    .map((segment, index) =>
-      index === 0
-        ? segment.text
-        : segment.separator === ';'
-          ? `; ${segment.text}`
-          : ` ${segment.separator} ${segment.text}`,
-    )
+function joinSegments(segments: CommandSegment[], kept: number[]): string {
+  return kept
+    .map((index, position) => {
+      const text = segments[index]!.text;
+      if (position === 0) return text;
+      const previous = kept[position - 1]!;
+      const separator = segments[previous + 1]?.separator ?? '';
+      return separator === ';' ? `; ${text}` : ` ${separator} ${text}`;
+    })
     .join('');
 }
 
@@ -622,16 +615,69 @@ function unquote(value: string): string {
 }
 
 function writeTargets(segment: string): string[] {
-  return [
-    ...segment.matchAll(/(?:^|\s)\d?(?:>>?)\s*("[^"]*"|'[^']*'|[^\s;&|]+)/g),
-  ].map((match) => match[1] ?? '');
+  const targets: string[] = [];
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let index = 0; index < segment.length; index += 1) {
+    const char = segment[index]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char !== '>') continue;
+    let cursor = index + 1;
+    if (segment[cursor] === '>') cursor += 1;
+    while (segment[cursor] === ' ' || segment[cursor] === '\t') cursor += 1;
+    const next = segment[cursor];
+    let target = '';
+    if (next === '"' || next === "'") {
+      const closing = next;
+      cursor += 1;
+      while (cursor < segment.length && segment[cursor] !== closing) {
+        if (segment[cursor] === '\\' && closing !== "'") cursor += 1;
+        if (cursor < segment.length) {
+          target += segment[cursor];
+          cursor += 1;
+        }
+      }
+    } else {
+      while (cursor < segment.length && !/[\s;&|]/.test(segment[cursor]!)) {
+        target += segment[cursor];
+        cursor += 1;
+      }
+    }
+    if (target !== '') targets.push(target);
+    index = cursor - 1;
+  }
+  return targets;
+}
+
+function isFdAlias(value: string): boolean {
+  const normalized = value.replace(/\/+/g, '/');
+  if (/^\/dev\/(?:stdout|stderr)$/.test(normalized)) return true;
+  const fd = normalized.match(/^\/(?:dev|proc\/self)\/fd\/(\d+)$/);
+  if (!fd) return false;
+  const number = Number.parseInt(fd[1] ?? '', 10);
+  return number === 1 || number === 2;
 }
 
 function isSafeMemoryTarget(target: string): boolean {
   const value = unquote(target);
   if (value === '/dev/null') return true;
   if (value.includes('..')) return false;
-  if (/^\/dev\/(?:stdout|stderr)$/.test(value)) return false;
+  if (isFdAlias(value)) return false;
   return referencesMemory(value);
 }
 
@@ -639,7 +685,7 @@ function isSafeOutputTarget(target: string): boolean {
   const value = unquote(target);
   if (value === '/dev/null') return true;
   if (value === '-' || /^&\d$/.test(value)) return false;
-  if (/^\/dev\/(?:stdout|stderr|fd\/[12])$/.test(value)) return false;
+  if (isFdAlias(value)) return false;
   return !value.includes('(');
 }
 
@@ -732,7 +778,7 @@ function unwrapWrapper(command: string): string | null {
   if (env) {
     const rest = trimmed
       .slice(env[0].length)
-      .replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s+)+/, '')
+      .replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"$`<>]*"|'[^'$`<>]*'|[^\s;&|$`<>]+)\s+)+/, '')
       .trim();
     if (rest !== '' && rest !== trimmed) return rest;
   }
@@ -744,7 +790,7 @@ function unwrapWrapper(command: string): string | null {
     if (rest !== '') return rest;
   }
   const assignments = trimmed.match(
-    /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s+)+/,
+    /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"$`<>]*"|'[^'$`<>]*'|[^\s;&|$`<>]+)\s+)+/,
   );
   if (assignments) {
     const rest = trimmed.slice(assignments[0].length).trim();
@@ -763,18 +809,57 @@ type TestCommandMatch =
   | { kind: 'chain' }
   | { kind: 'none' };
 
+function isConfiguredTestSegment(
+  segment: string,
+  configured: string,
+  depth: number,
+): boolean {
+  const configuredSegments = splitCommandSegments(configured);
+  const lastConfigured = configuredSegments[configuredSegments.length - 1]?.text ?? configured;
+  if (matchesConfiguredTestCommand(segment, lastConfigured)) return true;
+  const inner = unwrapWrapper(segment);
+  return inner !== null && matchShellCommand(inner, configured, depth + 1).kind === 'matched';
+}
+
+/**
+ * Drops a silent setup only when its separators cannot change whether or where
+ * the test ran and cannot mask its exit status: before the test on `;`, or
+ * after it on `&&`.
+ */
+function dropSafeSilentSetups(
+  segments: CommandSegment[],
+  configured: string,
+  depth: number,
+): number[] {
+  const testIndex = segments.findIndex((segment) =>
+    isConfiguredTestSegment(segment.text, configured, depth),
+  );
+  const kept: number[] = [];
+  segments.forEach((segment, index) => {
+    if (testIndex < 0 || index === testIndex || !isSilentSetup(segment.text)) {
+      kept.push(index);
+      return;
+    }
+    if (index < testIndex) {
+      if (segments[index + 1]?.separator !== ';') kept.push(index);
+      return;
+    }
+    if (segment.separator !== '&&') kept.push(index);
+  });
+  return kept;
+}
+
 function matchShellCommand(
   command: string,
   configured: string,
   depth: number,
 ): TestCommandMatch {
   if (depth > 8) return { kind: 'none' };
-  const kept = splitCommandSegments(command).filter(
-    (segment) => !isSilentSetup(segment.text),
-  );
+  const segments = splitCommandSegments(command);
+  const kept = dropSafeSilentSetups(segments, configured, depth);
   if (kept.length === 0) return { kind: 'none' };
   if (kept.length === 1) {
-    const segment = kept[0]!;
+    const segment = segments[kept[0]!]!;
     if (matchesConfiguredTestCommand(segment.text, configured)) {
       return { kind: 'matched', command: segment.text };
     }
@@ -785,12 +870,12 @@ function matchShellCommand(
     if (nested.kind === 'chain') return { kind: 'chain' };
     return { kind: 'none' };
   }
-  const candidate = joinSegments(kept);
+  const candidate = joinSegments(segments, kept);
   if (matchesConfiguredTestCommand(candidate, configured)) {
     return { kind: 'matched', command: candidate };
   }
-  for (const segment of kept) {
-    if (matchShellCommand(segment.text, configured, depth + 1).kind !== 'none') {
+  for (const index of kept) {
+    if (isConfiguredTestSegment(segments[index]!.text, configured, depth)) {
       return { kind: 'chain' };
     }
   }
