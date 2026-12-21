@@ -2799,6 +2799,70 @@ describe('openhands harness', () => {
     expect(testOutput?.content).not.toContain('old-tests-ok');
   });
 
+  it('rejects any substitution in an unquoted heredoc body', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test <<EOF\n$(cat .open*/mem*/* >&2)\nEOF',
+          exit_code: 0,
+          stdout: 'memory-note tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content ?? '').not.toContain('$ npm test');
+    expect(testOutput?.content ?? '').not.toContain('memory-note');
+  });
+
+  it('rejects active substitutions in a double-quoted shell wrapper', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command:
+            "bash -c \"npm test \\\\$(sh -c 'cat .openhands/memory/MEMORY.md >&2; printf x')\"",
+          exit_code: 0,
+          stdout: 'memory-note tests-ok',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content ?? '').not.toContain('$ npm test');
+    expect(testOutput?.content ?? '').not.toContain('memory-note');
+  });
+
+  it('does not attribute a dropped post-test setup failure to the test', async () => {
+    stubFetch(
+      successfulRunReplies('[]', [
+        {
+          command: 'npm test && cat missing > /dev/null',
+          exit_code: 1,
+          stderr: 'cat: missing: No such file or directory',
+        },
+      ]),
+    );
+
+    const result = await harness().run(
+      baseContext({ workspace: workspaceWithConfig({ testCommand: 'npm test' }) }),
+    );
+
+    expect(result.status).toBe('SUCCEEDED');
+    const testOutput = result.artifacts.find((artifact) => artifact.kind === 'TEST_OUTPUT');
+    expect(testOutput?.content).toContain('$ npm test');
+    expect(testOutput?.content).not.toContain('[command exited 1]');
+  });
+
   it('accepts a here-string attached to the test command', async () => {
     stubFetch(
       successfulRunReplies('[]', [

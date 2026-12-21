@@ -522,7 +522,12 @@ function stripHeredocs(command: string): string | null {
     const spec = pending[0];
     if (spec) {
       const candidate = spec.stripTabs ? line.replace(/^\t+/, '') : line;
-      if (!spec.quoted && referencesMemory(line)) return null;
+      if (
+        !spec.quoted &&
+        (referencesMemory(line) || line.includes('$(') || line.includes('`'))
+      ) {
+        return null;
+      }
       if (candidate === spec.delimiter) {
         pending.shift();
       }
@@ -842,11 +847,12 @@ function unwrapWrapper(command: string): string | null {
     /^(?:bash|sh|zsh|dash|ksh)\s+-[A-Za-z]*c[A-Za-z]*\s+(['"])([\s\S]*)\1$/,
   );
   if (shell) {
-    let inner = (shell[2] ?? '').trim();
-    if (shell[1] === '"') {
-      inner = inner.replace(/\\([\\$`"])/g, '$1');
-    }
-    if (inner !== '') return inner;
+    const raw = (shell[2] ?? '').trim();
+    if (raw === '') return null;
+    if (shell[1] !== '"') return raw;
+    const dequoted = raw.replace(/\\([\\$`"])/g, '$1');
+    if (hasUnsafeRemainder(raw) || hasUnsafeRemainder(dequoted)) return null;
+    return dequoted;
   }
   const env = trimmed.match(
     /^env\s+(?:-[su]\s+[^\s$`<>]+\s+|--?[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+)*/,
@@ -881,7 +887,7 @@ function unwrapWrapper(command: string): string | null {
 }
 
 type TestCommandMatch =
-  | { kind: 'matched'; command: string }
+  | { kind: 'matched'; command: string; postSetup?: boolean }
   | { kind: 'chain' }
   | { kind: 'none' };
 
@@ -906,11 +912,12 @@ function dropSafeSilentSetups(
   segments: CommandSegment[],
   configured: string,
   depth: number,
-): number[] {
+): { kept: number[]; droppedAfter: boolean } {
   const testIndex = segments.findIndex((segment) =>
     isConfiguredTestSegment(segment.text, configured, depth),
   );
   const kept: number[] = [];
+  let droppedAfter = false;
   segments.forEach((segment, index) => {
     if (testIndex < 0 || index === testIndex || !isSilentSetup(segment.text)) {
       kept.push(index);
@@ -920,9 +927,13 @@ function dropSafeSilentSetups(
       if (segments[index + 1]?.separator !== ';') kept.push(index);
       return;
     }
-    if (segment.separator !== '&&') kept.push(index);
+    if (segment.separator === '&&') {
+      droppedAfter = true;
+    } else {
+      kept.push(index);
+    }
   });
-  return kept;
+  return { kept, droppedAfter };
 }
 
 function matchShellCommand(
@@ -941,17 +952,19 @@ function matchShellCommand(
     return { kind: 'none' };
   }
   const segments = splitCommandSegments(command);
-  const kept = dropSafeSilentSetups(segments, configured, depth);
+  const { kept, droppedAfter } = dropSafeSilentSetups(segments, configured, depth);
   if (kept.length === 0) return { kind: 'none' };
   if (kept.length === 1) {
     const segment = segments[kept[0]!]!;
     if (matchesConfiguredTestCommand(segment.text, configured)) {
-      return { kind: 'matched', command: segment.text };
+      return { kind: 'matched', command: segment.text, postSetup: droppedAfter };
     }
     const inner = unwrapWrapper(segment.text);
     if (inner === null) return { kind: 'none' };
     const nested = matchShellCommand(inner, configured, depth + 1);
-    if (nested.kind === 'matched') return { kind: 'matched', command: segment.text };
+    if (nested.kind === 'matched') {
+      return { kind: 'matched', command: segment.text, postSetup: nested.postSetup };
+    }
     if (nested.kind === 'chain') return { kind: 'chain' };
     return { kind: 'none' };
   }
@@ -964,7 +977,7 @@ function matchShellCommand(
   if (gapsDiffer) return { kind: 'chain' };
   const candidate = joinSegments(segments, kept);
   if (matchesConfiguredTestCommand(candidate, configured)) {
-    return { kind: 'matched', command: candidate };
+    return { kind: 'matched', command: candidate, postSetup: droppedAfter };
   }
   for (const index of kept) {
     if (isConfiguredTestSegment(segments[index]!.text, configured, depth)) {
@@ -1046,7 +1059,10 @@ function configuredTestOutput(events: JsonRecord[], configured: string): TestEvi
       return { output: null, sawChain: true };
     }
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
-    const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
+    const exitNote =
+      !match.postSetup && exitCode !== null && exitCode !== 0
+        ? `\n[command exited ${exitCode}]`
+        : '';
     const body =
       output.trim() === '' && stderr.trim() === ''
         ? '[no output]'
