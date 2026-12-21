@@ -36,9 +36,8 @@ const PYTHON_TEST_CONFIG_NAMES = new Set([
 const MAKE_CONFIG_NAMES = new Set(['Makefile', 'makefile', 'GNUmakefile']);
 
 /** Bounds on reading the base config so a hung or oversized git read fails fast. */
-const GIT_SHOW_TIMEOUT_MS = 10_000;
-const GIT_SHOW_MAX_BUFFER = 1024 * 1024;
-const MISSING_PATH_PATTERN = /does not exist in|exists on disk, but not in/;
+const GIT_READ_TIMEOUT_MS = 10_000;
+const GIT_READ_MAX_BUFFER = 1024 * 1024;
 
 function isTestFile(path: string): boolean {
   return (
@@ -86,9 +85,16 @@ export type BaseConfigRead =
   | { kind: 'missing' }
   | { kind: 'error'; message: string };
 
-function gitReportsMissingPath(error: unknown): boolean {
-  const err = error as { stderr?: unknown };
-  return typeof err.stderr === 'string' && MISSING_PATH_PATTERN.test(err.stderr);
+type BaseConfigProbe =
+  | { kind: 'present' }
+  | { kind: 'absent' }
+  | { kind: 'error'; message: string };
+
+function readLimits(limits: GitReadLimits): { timeout: number; maxBuffer: number } {
+  return {
+    timeout: limits.timeoutMs ?? GIT_READ_TIMEOUT_MS,
+    maxBuffer: limits.maxBuffer ?? GIT_READ_MAX_BUFFER,
+  };
 }
 
 function describeGitError(error: unknown): string {
@@ -101,27 +107,48 @@ function describeGitError(error: unknown): string {
 }
 
 /**
+ * Whether `factory.config.json` exists at the base ref. `git ls-tree` exits 0
+ * with empty output when the path is absent and non-zero when the ref cannot be
+ * read, so existence is decided structurally rather than from git's stderr text.
+ */
+function probeBaseConfig(root: string, base: string, limits: GitReadLimits): BaseConfigProbe {
+  try {
+    const output = execFileSync('git', ['ls-tree', base, '--', 'factory.config.json'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...readLimits(limits),
+    });
+    return output.trim() === '' ? { kind: 'absent' } : { kind: 'present' };
+  } catch (error) {
+    return { kind: 'error', message: describeGitError(error) };
+  }
+}
+
+/**
  * The review config comes from the base ref, never the branch under review:
  * otherwise the change could add or edit `testCommand` to weaken verification.
- * A missing file and a git read failure are distinct outcomes so a bad ref,
- * `ENOBUFS`, or a timeout is never mistaken for a repository with no config.
+ * An absent file is `missing`; a failed `ls-tree` probe or `git show` is
+ * `error`, so a bad ref, `ENOBUFS`, or a timeout is never mistaken for a
+ * repository with no config.
  */
 export function readBaseFactoryConfig(
   root: string,
   base: string,
   limits: GitReadLimits = {},
 ): BaseConfigRead {
+  const probe = probeBaseConfig(root, base, limits);
+  if (probe.kind === 'error') return probe;
+  if (probe.kind === 'absent') return { kind: 'missing' };
   try {
     const raw = execFileSync('git', ['show', `${base}:factory.config.json`], {
       cwd: root,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: limits.timeoutMs ?? GIT_SHOW_TIMEOUT_MS,
-      maxBuffer: limits.maxBuffer ?? GIT_SHOW_MAX_BUFFER,
+      ...readLimits(limits),
     });
     return { kind: 'ok', config: parseFactoryConfig(raw) };
   } catch (error) {
-    if (gitReportsMissingPath(error)) return { kind: 'missing' };
     return { kind: 'error', message: describeGitError(error) };
   }
 }

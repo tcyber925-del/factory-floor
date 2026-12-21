@@ -891,14 +891,18 @@ describe('demo harness', () => {
     expect(result.status).toBe('SUCCEEDED');
   });
 
-  it('readBaseFactoryConfig reports a bad base ref as a git read failure, not a missing file', () => {
-    const read = readBaseFactoryConfig(workspace, 'no-such-ref');
-    expect(read.kind).toBe('error');
-    if (read.kind === 'error') expect(read.message).toContain('invalid object name');
+  it('readBaseFactoryConfig reports an absent base config as missing', () => {
+    execFileSync('git', ['rm', 'factory.config.json'], { cwd: repo });
+    commitAll(repo, 'remove the base config');
+    expect(readBaseFactoryConfig(workspace, 'main')).toEqual({ kind: 'missing' });
+  });
+
+  it('readBaseFactoryConfig reports a bad base ref as a git read failure', () => {
+    expect(readBaseFactoryConfig(workspace, 'no-such-ref').kind).toBe('error');
   });
 
   it('readBaseFactoryConfig reports a buffer overflow as a git read failure', () => {
-    // A buffer smaller than the config body makes `git show` fail with ENOBUFS.
+    // A buffer smaller than the config body makes the bounded read fail.
     expect(readBaseFactoryConfig(workspace, 'main', { maxBuffer: 16 }).kind).toBe('error');
   });
 
