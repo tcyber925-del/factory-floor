@@ -35,7 +35,7 @@ import { revealSecret } from '../secrets';
 import { branchNameFor, primaryRepository, repoPathFor, workspacePathFor } from '../workspaces';
 import { createAttention } from '../attention';
 import { bumpRevision, transitionWorkItem, type EventPublisher } from '../work-items';
-import { createSpecReview, requireSpecApproval } from './gates';
+import { createSpecReview } from './gates';
 import { hasVerifyAgent, isBenchmarkWorkItem, nextDispatchFor } from './lifecycle';
 
 export interface WorkerDeps {
@@ -872,13 +872,12 @@ export interface DispatchAfterInput {
 export function dispatchNextRun(deps: WorkerDeps, input: DispatchAfterInput): RunDto | null {
   const row = deps.db.select().from(workItems).where(eq(workItems.id, input.workItemId)).get();
   if (!row) return null;
-  // §8.4: the gate is the source of truth for IMPLEMENT, not the checkpoint
-  // alone. A cleared checkpoint with no approved spec still must not implement.
-  if (row.stage === 'IMPLEMENT' && requireSpecApproval(deps.db, input.workItemId)) {
-    return null;
-  }
+  // Every gate — including the §8.4 spec approval the IMPLEMENT stage needs even
+  // when its checkpoint is clear — lives in `nextDispatchFor`, so a retry and a
+  // fresh dispatch cannot drift apart.
   const dispatch = nextDispatchFor(deps.db, {
     factoryId: input.factoryId,
+    workItemId: input.workItemId,
     stage: row.stage as WorkItemDto['stage'],
     checkpoint: row.checkpoint as WorkItemDto['checkpoint'],
     status: row.status,

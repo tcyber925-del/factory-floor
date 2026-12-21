@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import { pullRequests, questions, specReviews } from '../../db/schema';
-import type { SpecReviewStatus } from '../../shared/types';
+import type { Checkpoint, SpecReviewStatus, WorkItemStage } from '../../shared/types';
 import { AppError } from '../../shared/errors';
 import { writeAudit } from '../audit';
 import { newId } from '../ids';
@@ -233,6 +233,29 @@ export function openPrForWorkItem(db: Db, workItemId: string): typeof pullReques
  */
 export function requireSpecApproval(db: Db, workItemId: string): boolean {
   return !hasApprovedSpec(db, workItemId);
+}
+
+export type DispatchGate = 'benchmark' | 'human_checkpoint' | 'spec_approval';
+
+export interface DispatchGateInput {
+  workItemId: string;
+  stage: WorkItemStage;
+  checkpoint: Checkpoint;
+  status: string;
+  isBenchmark: boolean;
+}
+
+/**
+ * The gate that stops the dispatcher from advancing a work item, or `null` when
+ * it may dispatch. `nextDispatchFor` and `retryBlockReason` share this one
+ * predicate, so a gate added here applies to a retry too; each caller renders
+ * its own message for the gate.
+ */
+export function dispatchGateFor(db: Db, input: DispatchGateInput): DispatchGate | null {
+  if (input.isBenchmark) return 'benchmark';
+  if (input.status === 'WAITING_ON_HUMAN' && input.checkpoint !== 'NONE') return 'human_checkpoint';
+  if (input.stage === 'IMPLEMENT' && requireSpecApproval(db, input.workItemId)) return 'spec_approval';
+  return null;
 }
 
 export function requirePrReview(db: Db, workItemId: string): boolean {
