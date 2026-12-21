@@ -582,12 +582,31 @@ function splitCommandSegments(command: string): CommandSegment[] {
       push(';');
       continue;
     }
-    if (char === '&' || char === '|') {
-      if (command[index + 1] === char) {
-        push(char + char);
+    if (char === '&') {
+      const previous = command[index - 1];
+      const next = command[index + 1];
+      if (previous === '>' || previous === '<' || next === '>' || previous === '|') {
+        current += char;
+        continue;
+      }
+      if (next === '&') {
+        push('&&');
         index += 1;
       } else {
-        push(char);
+        push('&');
+      }
+      continue;
+    }
+    if (char === '|') {
+      if (command[index - 1] === '>') {
+        current += char;
+        continue;
+      }
+      if (command[index + 1] === '|') {
+        push('||');
+        index += 1;
+      } else {
+        push('|');
       }
       continue;
     }
@@ -624,6 +643,7 @@ function readShellWord(text: string, start: number): { value: string; end: numbe
   while (cursor < text.length) {
     const char = text[cursor]!;
     if (char === '$' && (text[cursor + 1] === "'" || text[cursor + 1] === '"')) {
+      value += '$';
       const quote = text[cursor + 1]!;
       cursor += 2;
       while (cursor < text.length && text[cursor] !== quote) {
@@ -658,7 +678,7 @@ function readShellWord(text: string, start: number): { value: string; end: numbe
       cursor += 2;
       continue;
     }
-    if (/[\s;&|]/.test(char)) break;
+    if (/[\s;&|<>]/.test(char)) break;
     value += char;
     cursor += 1;
   }
@@ -688,6 +708,17 @@ function writeTargets(segment: string): string[] {
       continue;
     }
     if (char !== '>') continue;
+    if (segment[index - 1] === '<') continue;
+    let fd = '';
+    let back = index - 1;
+    while (back >= 0 && /[0-9]/.test(segment[back]!)) {
+      fd = segment[back]! + fd;
+      back -= 1;
+    }
+    if (back >= 0 && segment[back] === '&' && !/[0-9]/.test(segment[back - 1] ?? '')) {
+      fd = '&';
+    }
+    if (fd !== '' && fd !== '1' && fd !== '&') continue;
     let cursor = index + 1;
     if (segment[cursor] === '>') cursor += 1;
     while (segment[cursor] === ' ' || segment[cursor] === '\t') cursor += 1;
@@ -710,7 +741,7 @@ function isFdAlias(value: string): boolean {
 function isSafeMemoryTarget(target: string): boolean {
   const value = unquote(target);
   if (value === '/dev/null') return true;
-  if (value.includes('..')) return false;
+  if (value.includes('..') || /[$`*?{}\[\]~]/.test(value)) return false;
   if (isFdAlias(value)) return false;
   return referencesMemory(value);
 }
@@ -719,6 +750,7 @@ function isSafeOutputTarget(target: string): boolean {
   const value = unquote(target);
   if (value === '/dev/null') return true;
   if (value === '-' || /^&\d$/.test(value)) return false;
+  if (value.includes('..') || /[$`*?{}\[\]~]/.test(value)) return false;
   if (isFdAlias(value)) return false;
   return !value.includes('(');
 }
@@ -810,7 +842,10 @@ function unwrapWrapper(command: string): string | null {
     /^(?:bash|sh|zsh|dash|ksh)\s+-[A-Za-z]*c[A-Za-z]*\s+(['"])([\s\S]*)\1$/,
   );
   if (shell) {
-    const inner = (shell[2] ?? '').trim();
+    let inner = (shell[2] ?? '').trim();
+    if (shell[1] === '"') {
+      inner = inner.replace(/\\([\\$`"])/g, '$1');
+    }
     if (inner !== '') return inner;
   }
   const env = trimmed.match(
@@ -899,7 +934,9 @@ function matchShellCommand(
   const trimmedCommand = command.trim();
   if (
     /^(?:\||&|;)/.test(trimmedCommand) ||
-    /(?:&&|\|\||[|&])$/.test(trimmedCommand)
+    /(?:&&|\|\||[|&])$/.test(trimmedCommand) ||
+    /;;/.test(trimmedCommand) ||
+    /;\s*;/.test(trimmedCommand)
   ) {
     return { kind: 'none' };
   }
@@ -983,7 +1020,6 @@ function configuredTestOutput(events: JsonRecord[], configured: string): TestEvi
     if (toolCallId) actionsByToolCall.set(toolCallId, event);
   }
 
-  let sawChain = false;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (!event) continue;
@@ -1007,8 +1043,7 @@ function configuredTestOutput(events: JsonRecord[], configured: string): TestEvi
     const match = matchTestCommand(command, configured);
     if (match.kind === 'none') continue;
     if (match.kind === 'chain') {
-      sawChain = true;
-      continue;
+      return { output: null, sawChain: true };
     }
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
@@ -1018,7 +1053,7 @@ function configuredTestOutput(events: JsonRecord[], configured: string): TestEvi
         : `${output}${stderr === '' ? '' : `\n${stderr}`}`;
     return { output: `$ ${match.command}\n${body}${exitNote}`, sawChain: false };
   }
-  return { output: null, sawChain };
+  return { output: null, sawChain: false };
 }
 
 function startTaskStep(row: JsonRecord): PollStep {
