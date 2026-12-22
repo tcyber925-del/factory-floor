@@ -746,18 +746,9 @@ function isFdAlias(value: string): boolean {
 function isSafeMemoryTarget(target: string): boolean {
   const value = unquote(target);
   if (value === '/dev/null') return true;
-  if (value.includes('..') || /[$`*?{}\[\]~]/.test(value)) return false;
+  if (value.includes('..') || /[$`*?{}\[\]~()]/.test(value)) return false;
   if (isFdAlias(value)) return false;
   return referencesMemory(value);
-}
-
-function isSafeOutputTarget(target: string): boolean {
-  const value = unquote(target);
-  if (value === '/dev/null') return true;
-  if (value === '-' || /^&\d$/.test(value)) return false;
-  if (value.includes('..') || /[$`*?{}\[\]~]/.test(value)) return false;
-  if (isFdAlias(value)) return false;
-  return !value.includes('(');
 }
 
 function hasUnsafeFdRedirect(segment: string): boolean {
@@ -765,10 +756,19 @@ function hasUnsafeFdRedirect(segment: string): boolean {
   return matches.some((match) => match !== '2>&1');
 }
 
+function hasUnsafeSubstitution(segment: string): boolean {
+  return (
+    segment.includes('`') ||
+    segment.includes('$(') ||
+    segment.includes('>(') ||
+    segment.includes('<(')
+  );
+}
+
 function isPureMemoryWrite(segment: string): boolean {
   if (!referencesMemory(segment)) return false;
   if (hasUnsafeFdRedirect(segment)) return false;
-  if (segment.includes('`') || segment.includes('$(')) return false;
+  if (hasUnsafeSubstitution(segment)) return false;
   if (/\btee\b/i.test(segment)) return false;
   if (/(?:^|\s)(?:1?>&2)\b/.test(segment)) return false;
   if (/(?:^|\s)(?:-v|--verbose)\b/i.test(segment)) return false;
@@ -793,15 +793,7 @@ function isPureMemoryWrite(segment: string): boolean {
  * prints nothing, so its output cannot carry memory content into TEST_OUTPUT.
  */
 function isSilentSetup(segment: string): boolean {
-  if (hasUnsafeFdRedirect(segment)) return false;
-  if (isPureMemoryWrite(segment)) return true;
-  if (!/^(?:cat|printf|echo)\b/i.test(segment)) return false;
-  if (segment.includes('`') || segment.includes('$(')) return false;
-  if (/\btee\b/i.test(segment)) return false;
-  if (/(?:^|\s)&\s*>/.test(segment)) return false;
-  if (/(?:^|\s)(?:-v|--verbose)\b/i.test(segment)) return false;
-  const targets = writeTargets(segment);
-  return targets.length > 0 && targets.every(isSafeOutputTarget);
+  return isPureMemoryWrite(segment);
 }
 
 function isBalancedSubshell(command: string): boolean {
@@ -861,7 +853,7 @@ function unwrapWrapper(command: string): string | null {
     return dequoted;
   }
   const env = trimmed.match(
-    /^env\s+(?:-[su]\s+[^\s$`<>]+\s+|--?[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+)*/,
+    /^env\s+(?:(?:-[su]\s+[^\s$`<>]+\s+)|(?:--?(?!help\b|version\b|h\b|V\b)[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+))*/,
   );
   if (env) {
     const rest = trimmed
@@ -871,7 +863,7 @@ function unwrapWrapper(command: string): string | null {
     if (rest !== '' && rest !== trimmed) return rest;
   }
   const timeout = trimmed.match(
-    /^timeout\s+(?:-[su]\s+[^\s$`<>]+\s+|--?[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+)*[0-9]+(?:\.[0-9]+)?[smhd]?\s+/,
+    /^timeout\s+(?:(?:-[su]\s+[^\s$`<>]+\s+)|(?:--?(?!help\b|version\b|h\b|V\b)[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+))*[0-9]+(?:\.[0-9]+)?[smhd]?\s+/,
   );
   if (timeout) {
     const rest = trimmed.slice(timeout[0].length).trim();
