@@ -524,7 +524,7 @@ function stripHeredocs(command: string): string | null {
       const candidate = spec.stripTabs ? line.replace(/^\t+/, '') : line;
       if (
         !spec.quoted &&
-        (referencesMemory(line) || line.includes('$(') || line.includes('`'))
+        (referencesMemory(line) || line.includes('$') || line.includes('`'))
       ) {
         return null;
       }
@@ -760,8 +760,14 @@ function isSafeOutputTarget(target: string): boolean {
   return !value.includes('(');
 }
 
+function hasUnsafeFdRedirect(segment: string): boolean {
+  const matches = segment.match(/\d*>&\d*/g) ?? [];
+  return matches.some((match) => match !== '2>&1');
+}
+
 function isPureMemoryWrite(segment: string): boolean {
   if (!referencesMemory(segment)) return false;
+  if (hasUnsafeFdRedirect(segment)) return false;
   if (segment.includes('`') || segment.includes('$(')) return false;
   if (/\btee\b/i.test(segment)) return false;
   if (/(?:^|\s)(?:1?>&2)\b/.test(segment)) return false;
@@ -787,12 +793,12 @@ function isPureMemoryWrite(segment: string): boolean {
  * prints nothing, so its output cannot carry memory content into TEST_OUTPUT.
  */
 function isSilentSetup(segment: string): boolean {
+  if (hasUnsafeFdRedirect(segment)) return false;
   if (isPureMemoryWrite(segment)) return true;
   if (!/^(?:cat|printf|echo)\b/i.test(segment)) return false;
   if (segment.includes('`') || segment.includes('$(')) return false;
   if (/\btee\b/i.test(segment)) return false;
   if (/(?:^|\s)&\s*>/.test(segment)) return false;
-  if (/(?:^|\s)\d?>&\s*\d/.test(segment)) return false;
   if (/(?:^|\s)(?:-v|--verbose)\b/i.test(segment)) return false;
   const targets = writeTargets(segment);
   return targets.length > 0 && targets.every(isSafeOutputTarget);
@@ -887,7 +893,7 @@ function unwrapWrapper(command: string): string | null {
 }
 
 type TestCommandMatch =
-  | { kind: 'matched'; command: string; postSetup?: boolean }
+  | { kind: 'matched'; command: string }
   | { kind: 'chain' }
   | { kind: 'none' };
 
@@ -912,12 +918,11 @@ function dropSafeSilentSetups(
   segments: CommandSegment[],
   configured: string,
   depth: number,
-): { kept: number[]; droppedAfter: boolean } {
+): number[] {
   const testIndex = segments.findIndex((segment) =>
     isConfiguredTestSegment(segment.text, configured, depth),
   );
   const kept: number[] = [];
-  let droppedAfter = false;
   segments.forEach((segment, index) => {
     if (testIndex < 0 || index === testIndex || !isSilentSetup(segment.text)) {
       kept.push(index);
@@ -927,13 +932,9 @@ function dropSafeSilentSetups(
       if (segments[index + 1]?.separator !== ';') kept.push(index);
       return;
     }
-    if (segment.separator === '&&') {
-      droppedAfter = true;
-    } else {
-      kept.push(index);
-    }
+    kept.push(index);
   });
-  return { kept, droppedAfter };
+  return kept;
 }
 
 function matchShellCommand(
@@ -952,18 +953,18 @@ function matchShellCommand(
     return { kind: 'none' };
   }
   const segments = splitCommandSegments(command);
-  const { kept, droppedAfter } = dropSafeSilentSetups(segments, configured, depth);
+  const kept = dropSafeSilentSetups(segments, configured, depth);
   if (kept.length === 0) return { kind: 'none' };
   if (kept.length === 1) {
     const segment = segments[kept[0]!]!;
     if (matchesConfiguredTestCommand(segment.text, configured)) {
-      return { kind: 'matched', command: segment.text, postSetup: droppedAfter };
+      return { kind: 'matched', command: segment.text };
     }
     const inner = unwrapWrapper(segment.text);
     if (inner === null) return { kind: 'none' };
     const nested = matchShellCommand(inner, configured, depth + 1);
     if (nested.kind === 'matched') {
-      return { kind: 'matched', command: segment.text, postSetup: nested.postSetup };
+      return { kind: 'matched', command: segment.text };
     }
     if (nested.kind === 'chain') return { kind: 'chain' };
     return { kind: 'none' };
@@ -977,7 +978,7 @@ function matchShellCommand(
   if (gapsDiffer) return { kind: 'chain' };
   const candidate = joinSegments(segments, kept);
   if (matchesConfiguredTestCommand(candidate, configured)) {
-    return { kind: 'matched', command: candidate, postSetup: droppedAfter };
+    return { kind: 'matched', command: candidate };
   }
   for (const index of kept) {
     if (isConfiguredTestSegment(segments[index]!.text, configured, depth)) {
@@ -1059,10 +1060,7 @@ function configuredTestOutput(events: JsonRecord[], configured: string): TestEvi
       return { output: null, sawChain: true };
     }
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
-    const exitNote =
-      !match.postSetup && exitCode !== null && exitCode !== 0
-        ? `\n[command exited ${exitCode}]`
-        : '';
+    const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
     const body =
       output.trim() === '' && stderr.trim() === ''
         ? '[no output]'
@@ -1784,7 +1782,7 @@ export class OpenHandsHarness implements Harness {
       (testCommand === ''
         ? NOT_CONFIGURED_TEST_OUTPUT
         : testEvidence?.sawChain
-          ? `The configured test command ran in a wrapper or chain; no clean output was recorded: ${testCommand}\n`
+          ? `The configured test command appears in a wrapper or chain; it may not have run, and no clean output was recorded: ${testCommand}\n`
           : `No output was found for the configured test command: ${testCommand}\n`);
     const notes = [
       `conversation: ${conversationId}`,
@@ -1806,7 +1804,7 @@ export class OpenHandsHarness implements Harness {
             testCommand === ''
               ? 'test output: no test command configured in factory.config.json.'
               : testEvidence?.sawChain
-                ? 'test output: the configured test command ran in a wrapper or chain.'
+                ? 'test output: the configured test command appears in a wrapper or chain.'
                 : 'test output: no output was found for the configured test command.',
           ]),
     ];
