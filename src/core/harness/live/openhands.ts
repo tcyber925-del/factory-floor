@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { Config } from '../../../shared/config';
 import { loadConfig, secretValues } from '../../../shared/config';
 import {
@@ -351,6 +352,53 @@ function normalizeCommand(command: string): string {
   return command.replace(/\s+/g, ' ').trim();
 }
 
+/** Rejects unquoted shell syntax in the extra arguments of a test command. */
+function hasUnsafeRemainder(text: string): boolean {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (char === '"') {
+        quote = null;
+        continue;
+      }
+      if (char === '`') return true;
+      if (char === '$' && text[index + 1] === '(') return true;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === '`') return true;
+    if (char === '$' && text[index + 1] === '(') return true;
+    if (char === ';' || char === '&' || char === '|' || char === '>') return true;
+    if (char === '<') {
+      // A here-string (`<<<`) feeds stdin; it neither prints nor chains.
+      if (text[index + 1] === '<' && text[index + 2] === '<') {
+        index += 2;
+        continue;
+      }
+      return true;
+    }
+  }
+  // An unterminated quote hides the rest of the line from a naive scan.
+  return quote !== null;
+}
+
 function matchesConfiguredTestCommand(command: string, configured: string): boolean {
   if (/[\r\n]/.test(command)) return false;
   const target = normalizeCommand(configured);
@@ -358,26 +406,161 @@ function matchesConfiguredTestCommand(command: string, configured: string): bool
   const candidate = normalizeCommand(command);
   if (candidate === target) return true;
   if (!candidate.startsWith(`${target} `)) return false;
-  const remainder = candidate.slice(target.length).trimStart();
-  return !/[;&|<>]|\$\(|`/.test(remainder);
+  return !hasUnsafeRemainder(candidate.slice(target.length).trimStart());
 }
 
 function referencesMemory(command: string): boolean {
   return (
-    /(?:^|[\s"'=/<>(])\.openhands\/memory(?:\/|\b)/i.test(command) ||
-    /\bMEMORY\.md\b/i.test(command)
+    /(?:^|[\/\s"'=<>(])\.openhand/i.test(command) ||
+    /\bMEMOR/i.test(command)
   );
 }
 
-/**
- * Splits a command on unquoted `;`, `&&`, `||`, and `|`. Returns `null` for a
- * heredoc, where splitting raw text would treat the body as commands.
- */
-function splitCommandSegments(command: string): string[] | null {
-  const segments: string[] = [];
-  let current = '';
+interface HeredocSpec {
+  delimiter: string;
+  stripTabs: boolean;
+  quoted: boolean;
+}
+
+/** Removes `<<DELIM` operators from one line and reports the heredocs they open. */
+function extractHeredocs(line: string): { cleaned: string; specs: HeredocSpec[] } {
+  let cleaned = '';
+  const specs: HeredocSpec[] = [];
   let quote: '"' | "'" | null = null;
   let escaped = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    if (escaped) {
+      cleaned += char;
+      escaped = false;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      cleaned += char;
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      cleaned += char;
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      cleaned += char;
+      quote = char;
+      continue;
+    }
+    if (char === '#' && (index === 0 || /[\s;&|()]/.test(line[index - 1]!))) {
+      break;
+    }
+    if (
+      char === '<' &&
+      line[index + 1] === '<' &&
+      line[index + 2] !== '<' &&
+      line[index - 1] !== '<'
+    ) {
+      let cursor = index + 2;
+      const stripTabs = line[cursor] === '-';
+      if (stripTabs) cursor += 1;
+      while (line[cursor] === ' ' || line[cursor] === '\t') cursor += 1;
+      let delimiter = '';
+      let delimiterQuote: '"' | "'" | null = null;
+      let quoted = false;
+      while (cursor < line.length) {
+        const part = line[cursor]!;
+        if (delimiterQuote !== null) {
+          if (part === delimiterQuote) {
+            delimiterQuote = null;
+            cursor += 1;
+            continue;
+          }
+          if (part === '\\' && delimiterQuote === '"' && cursor + 1 < line.length) {
+            delimiter += line[cursor + 1]!;
+            cursor += 2;
+            continue;
+          }
+          delimiter += part;
+          cursor += 1;
+          continue;
+        }
+        if (part === '"' || part === "'") {
+          quoted = true;
+          delimiterQuote = part;
+          cursor += 1;
+          continue;
+        }
+        if (part === '\\' && cursor + 1 < line.length) {
+          quoted = true;
+          delimiter += line[cursor + 1]!;
+          cursor += 2;
+          continue;
+        }
+        if (/[\s;&|<>]/.test(part)) break;
+        delimiter += part;
+        cursor += 1;
+      }
+      if (delimiter === '') return { cleaned: line, specs };
+      specs.push({ delimiter, stripTabs, quoted });
+      index = cursor - 1;
+      continue;
+    }
+    cleaned += char;
+  }
+  return { cleaned, specs };
+}
+
+/**
+ * Removes heredoc bodies so a heredoc cannot hide or fake a test run. Returns
+ * `null` for an unterminated heredoc, or for an unquoted body that references
+ * agent memory, where shell expansion could feed memory to the command.
+ */
+function stripHeredocs(command: string): string | null {
+  const lines = command.split('\n');
+  const output: string[] = [];
+  const pending: HeredocSpec[] = [];
+  for (const line of lines) {
+    const spec = pending[0];
+    if (spec) {
+      const candidate = spec.stripTabs ? line.replace(/^\t+/, '') : line;
+      if (
+        !spec.quoted &&
+        (referencesMemory(line) || line.includes('$') || line.includes('`'))
+      ) {
+        return null;
+      }
+      if (candidate === spec.delimiter) {
+        pending.shift();
+      }
+      continue;
+    }
+    const { cleaned, specs } = extractHeredocs(line);
+    output.push(cleaned);
+    pending.push(...specs);
+  }
+  return pending.length === 0 ? output.join('\n') : null;
+}
+
+interface CommandSegment {
+  text: string;
+  separator: string;
+}
+
+/**
+ * Splits a command on unquoted `;`, `&&`, `||`, and `|`, keeping the separator
+ * that preceded each segment so a rendered command keeps its real chaining.
+ */
+function splitCommandSegments(command: string): CommandSegment[] {
+  const segments: CommandSegment[] = [];
+  let current = '';
+  let separator = '';
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  const push = (next: string): void => {
+    const text = normalizeCommand(current);
+    if (text !== '') segments.push({ text, separator });
+    separator = next;
+    current = '';
+  };
   for (let index = 0; index < command.length; index += 1) {
     const char = command[index]!;
     if (escaped) {
@@ -400,27 +583,54 @@ function splitCommandSegments(command: string): string[] | null {
       quote = char;
       continue;
     }
-    if (char === '<' && command[index + 1] === '<') return null;
     if (char === ';' || char === '\n') {
-      segments.push(current);
-      current = '';
+      push(';');
       continue;
     }
-    if ((char === '&' || char === '|') && command[index + 1] === char) {
-      segments.push(current);
-      current = '';
-      index += 1;
+    if (char === '&') {
+      const previous = command[index - 1];
+      const next = command[index + 1];
+      if (previous === '>' || previous === '<' || next === '>' || previous === '|') {
+        current += char;
+        continue;
+      }
+      if (next === '&') {
+        push('&&');
+        index += 1;
+      } else {
+        push('&');
+      }
       continue;
     }
     if (char === '|') {
-      segments.push(current);
-      current = '';
+      if (command[index - 1] === '>') {
+        current += char;
+        continue;
+      }
+      if (command[index + 1] === '|') {
+        push('||');
+        index += 1;
+      } else {
+        push('|');
+      }
       continue;
     }
     current += char;
   }
-  segments.push(current);
-  return segments.map(normalizeCommand).filter((segment) => segment !== '');
+  push('');
+  return segments;
+}
+
+function joinSegments(segments: CommandSegment[], kept: number[]): string {
+  return kept
+    .map((index, position) => {
+      const text = segments[index]!.text;
+      if (position === 0) return text;
+      const previous = kept[position - 1]!;
+      const separator = segments[previous + 1]?.separator ?? '';
+      return separator === ';' ? `; ${text}` : ` ${separator} ${text}`;
+    })
+    .join('');
 }
 
 /**
@@ -432,24 +642,138 @@ function unquote(value: string): string {
   return value.replace(/^["']|["']$/g, '');
 }
 
+function readShellWord(text: string, start: number): { value: string; end: number } {
+  let value = '';
+  let cursor = start;
+  while (cursor < text.length) {
+    const char = text[cursor]!;
+    if (char === '$' && (text[cursor + 1] === "'" || text[cursor + 1] === '"')) {
+      value += '$';
+      const quote = text[cursor + 1]!;
+      cursor += 2;
+      while (cursor < text.length && text[cursor] !== quote) {
+        if (text[cursor] === '\\' && cursor + 1 < text.length) {
+          value += text[cursor + 1]!;
+          cursor += 2;
+          continue;
+        }
+        value += text[cursor];
+        cursor += 1;
+      }
+      cursor += 1;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      const quote = char;
+      cursor += 1;
+      while (cursor < text.length && text[cursor] !== quote) {
+        if (text[cursor] === '\\' && quote === '"' && cursor + 1 < text.length) {
+          value += text[cursor + 1]!;
+          cursor += 2;
+          continue;
+        }
+        value += text[cursor];
+        cursor += 1;
+      }
+      cursor += 1;
+      continue;
+    }
+    if (char === '\\' && cursor + 1 < text.length) {
+      value += text[cursor + 1]!;
+      cursor += 2;
+      continue;
+    }
+    if (/[\s;&|<>]/.test(char)) break;
+    value += char;
+    cursor += 1;
+  }
+  return { value, end: cursor };
+}
+
+function writeTargets(segment: string): string[] {
+  const targets: string[] = [];
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let index = 0; index < segment.length; index += 1) {
+    const char = segment[index]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char !== '>') continue;
+    if (segment[index - 1] === '<') continue;
+    let fd = '';
+    let back = index - 1;
+    while (back >= 0 && /[0-9]/.test(segment[back]!)) {
+      fd = segment[back]! + fd;
+      back -= 1;
+    }
+    if (back >= 0 && segment[back] === '&' && !/[0-9]/.test(segment[back - 1] ?? '')) {
+      fd = '&';
+    }
+    if (fd !== '' && fd !== '1' && fd !== '&') continue;
+    let cursor = index + 1;
+    if (segment[cursor] === '>') cursor += 1;
+    while (segment[cursor] === ' ' || segment[cursor] === '\t') cursor += 1;
+    const { value: target, end } = readShellWord(segment, cursor);
+    if (target !== '') targets.push(target);
+    index = end - 1;
+  }
+  return targets;
+}
+
+function isFdAlias(value: string): boolean {
+  const normalized = posix.normalize(value.replace(/\\(.)/g, '$1').replace(/["']/g, ''));
+  const rooted = normalized.replace(/^\/proc\/(?:self|thread-self)\/root/, '');
+  if (/^\/dev\/(?:stdout|stderr|tty|console)$/.test(rooted)) return true;
+  if (/^\/dev\/fd\/\d+$/.test(rooted)) return true;
+  if (/^\/proc\/(?:self|thread-self)\/fd\/\d+$/.test(rooted)) return true;
+  return /\/fd\/\d+(?:\/|$)/.test(rooted);
+}
+
 function isSafeMemoryTarget(target: string): boolean {
   const value = unquote(target);
   if (value === '/dev/null') return true;
-  if (value.includes('..')) return false;
-  if (/^\/dev\/(?:stdout|stderr)$/.test(value)) return false;
+  if (value.includes('..') || /[$`*?{}\[\]~()]/.test(value)) return false;
+  if (isFdAlias(value)) return false;
   return referencesMemory(value);
+}
+
+function hasUnsafeFdRedirect(segment: string): boolean {
+  const matches = segment.match(/\d*>&\d*/g) ?? [];
+  return matches.some((match) => match !== '2>&1');
+}
+
+function hasUnsafeSubstitution(segment: string): boolean {
+  return (
+    segment.includes('`') ||
+    segment.includes('$(') ||
+    segment.includes('>(') ||
+    segment.includes('<(')
+  );
 }
 
 function isPureMemoryWrite(segment: string): boolean {
   if (!referencesMemory(segment)) return false;
-  if (segment.includes('`') || segment.includes('$(')) return false;
+  if (hasUnsafeFdRedirect(segment)) return false;
+  if (hasUnsafeSubstitution(segment)) return false;
   if (/\btee\b/i.test(segment)) return false;
   if (/(?:^|\s)(?:1?>&2)\b/.test(segment)) return false;
   if (/(?:^|\s)(?:-v|--verbose)\b/i.test(segment)) return false;
   if (/^(?:printf|echo)\b/i.test(segment)) {
-    const targets = [
-      ...segment.matchAll(/(?:^|\s)[12]?(?:>>?)\s*("[^"]*"|'[^']*'|[^\s;&|]+)/g),
-    ].map((match) => match[1] ?? '');
+    const targets = writeTargets(segment);
     return targets.length > 0 && targets.every(isSafeMemoryTarget);
   }
   if (/^(?:cp|mv)\b/i.test(segment)) {
@@ -457,36 +781,228 @@ function isPureMemoryWrite(segment: string): boolean {
     const destination = tokens[tokens.length - 1] ?? '';
     return isSafeMemoryTarget(destination);
   }
+  if (/^cat\b/i.test(segment)) {
+    const targets = writeTargets(segment);
+    return targets.length > 0 && targets.every(isSafeMemoryTarget);
+  }
   return /^rm\b/i.test(segment);
 }
 
 /**
- * Returns the test command to render when the observation is safe. A command
- * that only writes memory after (or before) a clean test run is accepted and
- * renders just the test segment, so the memory command never enters
- * TEST_OUTPUT. Any other memory segment can mix memory content into stdout and
- * is rejected.
+ * A setup segment is safe to drop only when it provably writes to a file and
+ * prints nothing, so its output cannot carry memory content into TEST_OUTPUT.
  */
-function matchedTestCommand(command: string, configured: string): string | null {
-  if (/[\r\n]/.test(command)) return null;
-  if (!referencesMemory(command)) {
-    if (command.includes('<<')) return null;
-    return matchesConfiguredTestCommand(command, configured) ? command : null;
-  }
-  if (command.includes('<<')) return null;
-  const segments = splitCommandSegments(command);
-  if (segments === null) return null;
-  const remaining = segments.filter((segment) => !isPureMemoryWrite(segment));
-  if (remaining.length === 0) return null;
-  const candidate = remaining.join(' && ');
-  return matchesConfiguredTestCommand(candidate, configured) ? candidate : null;
+function isSilentSetup(segment: string): boolean {
+  return isPureMemoryWrite(segment);
 }
+
+function isBalancedSubshell(command: string): boolean {
+  let depth = 0;
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === '(') depth += 1;
+    if (char === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+      if (depth === 0 && index !== command.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+
+/** Strips one common wrapper around a whole command, or returns `null`. */
+function unwrapWrapper(command: string): string | null {
+  const trimmed = command.trim();
+  if (trimmed === '') return null;
+  if (
+    trimmed.startsWith('(') &&
+    !trimmed.startsWith('((') &&
+    trimmed.endsWith(')') &&
+    isBalancedSubshell(trimmed)
+  ) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (inner !== '') return inner;
+  }
+  const shell = trimmed.match(
+    /^(?:bash|sh|zsh|dash|ksh)\s+-[A-Za-z]*c[A-Za-z]*\s+(['"])([\s\S]*)\1$/,
+  );
+  if (shell) {
+    const raw = (shell[2] ?? '').trim();
+    if (raw === '') return null;
+    if (shell[1] !== '"') return raw;
+    const dequoted = raw.replace(/\\([\\$`"])/g, '$1');
+    if (hasUnsafeRemainder(raw) || hasUnsafeRemainder(dequoted)) return null;
+    return dequoted;
+  }
+  const env = trimmed.match(
+    /^env\s+(?:(?:-[su]\s+[^\s$`<>]+\s+)|(?:--?(?!help\b|version\b|h\b|V\b)[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+))*/,
+  );
+  if (env) {
+    const rest = trimmed
+      .slice(env[0].length)
+      .replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"$`<>]*"|'[^'$`<>]*'|[^\s;&|$`<>]+)\s+)+/, '')
+      .trim();
+    if (rest !== '' && rest !== trimmed) return rest;
+  }
+  const timeout = trimmed.match(
+    /^timeout\s+(?:(?:-[su]\s+[^\s$`<>]+\s+)|(?:--?(?!help\b|version\b|h\b|V\b)[A-Za-z][\w-]*(?:=[^\s$`<>]+)?\s+))*[0-9]+(?:\.[0-9]+)?[smhd]?\s+/,
+  );
+  if (timeout) {
+    const rest = trimmed.slice(timeout[0].length).trim();
+    if (rest !== '') return rest;
+  }
+  const assignments = trimmed.match(
+    /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"$`<>]*"|'[^'$`<>]*'|[^\s;&|$`<>]+)\s+)+/,
+  );
+  if (assignments) {
+    const rest = trimmed.slice(assignments[0].length).trim();
+    if (rest !== '') return rest;
+  }
+  const prefix = trimmed.match(/^(?:nohup|command|exec|nice(?:\s+-n\s+\d+)?)\s+/);
+  if (prefix) {
+    const rest = trimmed.slice(prefix[0].length).trim();
+    if (rest !== '') return rest;
+  }
+  return null;
+}
+
+type TestCommandMatch =
+  | { kind: 'matched'; command: string }
+  | { kind: 'chain' }
+  | { kind: 'none' };
+
+function isConfiguredTestSegment(
+  segment: string,
+  configured: string,
+  depth: number,
+): boolean {
+  const configuredSegments = splitCommandSegments(configured);
+  const lastConfigured = configuredSegments[configuredSegments.length - 1]?.text ?? configured;
+  if (matchesConfiguredTestCommand(segment, lastConfigured)) return true;
+  const inner = unwrapWrapper(segment);
+  return inner !== null && matchShellCommand(inner, configured, depth + 1).kind === 'matched';
+}
+
+/**
+ * Drops a silent setup only when its separators cannot change whether or where
+ * the test ran and cannot mask its exit status: before the test on `;`, or
+ * after it on `&&`.
+ */
+function dropSafeSilentSetups(
+  segments: CommandSegment[],
+  configured: string,
+  depth: number,
+): number[] {
+  const testIndex = segments.findIndex((segment) =>
+    isConfiguredTestSegment(segment.text, configured, depth),
+  );
+  const kept: number[] = [];
+  segments.forEach((segment, index) => {
+    if (testIndex < 0 || index === testIndex || !isSilentSetup(segment.text)) {
+      kept.push(index);
+      return;
+    }
+    if (index < testIndex) {
+      if (segments[index + 1]?.separator !== ';') kept.push(index);
+      return;
+    }
+    kept.push(index);
+  });
+  return kept;
+}
+
+function matchShellCommand(
+  command: string,
+  configured: string,
+  depth: number,
+): TestCommandMatch {
+  if (depth > 8) return { kind: 'none' };
+  const trimmedCommand = command.trim();
+  if (
+    /^(?:\||&|;)/.test(trimmedCommand) ||
+    /(?:&&|\|\||[|&])$/.test(trimmedCommand) ||
+    /;;/.test(trimmedCommand) ||
+    /;\s*;/.test(trimmedCommand)
+  ) {
+    return { kind: 'none' };
+  }
+  const segments = splitCommandSegments(command);
+  const kept = dropSafeSilentSetups(segments, configured, depth);
+  if (kept.length === 0) return { kind: 'none' };
+  if (kept.length === 1) {
+    const segment = segments[kept[0]!]!;
+    if (matchesConfiguredTestCommand(segment.text, configured)) {
+      return { kind: 'matched', command: segment.text };
+    }
+    const inner = unwrapWrapper(segment.text);
+    if (inner === null) return { kind: 'none' };
+    const nested = matchShellCommand(inner, configured, depth + 1);
+    if (nested.kind === 'matched') {
+      return { kind: 'matched', command: segment.text };
+    }
+    if (nested.kind === 'chain') return { kind: 'chain' };
+    return { kind: 'none' };
+  }
+  const gapsDiffer = kept.some((index, position) => {
+    if (position === 0) return false;
+    const previous = kept[position - 1]!;
+    if (index - previous <= 1) return false;
+    return segments[index]!.separator !== segments[previous + 1]!.separator;
+  });
+  if (gapsDiffer) return { kind: 'chain' };
+  const candidate = joinSegments(segments, kept);
+  if (matchesConfiguredTestCommand(candidate, configured)) {
+    return { kind: 'matched', command: candidate };
+  }
+  for (const index of kept) {
+    if (isConfiguredTestSegment(segments[index]!.text, configured, depth)) {
+      return { kind: 'chain' };
+    }
+  }
+  return { kind: 'none' };
+}
+
+/**
+ * Classifies one observation command. A clean test run, optionally wrapped in an
+ * env/timeout/subshell wrapper or chained only with silent setup and memory
+ * writes, is matched. A test that ran inside an arbitrary wrapper or chain is
+ * reported as a chain so the artifact can say it ran but was not captured.
+ */
+function matchTestCommand(command: string, configured: string): TestCommandMatch {
+  const stripped = stripHeredocs(command);
+  if (stripped === null) return { kind: 'none' };
+  return matchShellCommand(stripped, configured, 0);
+}
+
 
 const OBSERVATION_FIELDS = ['exit_code', 'stdout', 'stderr', 'output', 'content'] as const;
 
 function isObservationBearing(event: JsonRecord): boolean {
   if (isRecord(event.observation)) return true;
   return OBSERVATION_FIELDS.some((field) => field in event);
+}
+
+interface TestEvidence {
+  output: string | null;
+  sawChain: boolean;
 }
 
 /**
@@ -496,9 +1012,10 @@ function isObservationBearing(event: JsonRecord): boolean {
  * `observation.content` text blocks (or `stdout`/`stderr` in older shapes);
  * older shapes flatten the command and output onto one row. It never falls back
  * to arbitrary shell output, so memory writes and setup commands cannot be
- * labelled as test evidence.
+ * labelled as test evidence. `sawChain` records that the configured command ran
+ * inside a wrapper or chain that could not be rendered as clean evidence.
  */
-function configuredTestOutput(events: JsonRecord[], configured: string): string | null {
+function configuredTestOutput(events: JsonRecord[], configured: string): TestEvidence {
   const actionsById = new Map<string, JsonRecord>();
   const actionsByToolCall = new Map<string, JsonRecord>();
   for (const event of events) {
@@ -529,17 +1046,20 @@ function configuredTestOutput(events: JsonRecord[], configured: string): string 
     const command =
       eventCommand(action) ?? eventCommand(event) ?? textField(observation, 'command');
     if (command === undefined) continue;
-    const matchedCommand = matchedTestCommand(command, configured);
-    if (matchedCommand === null) continue;
+    const match = matchTestCommand(command, configured);
+    if (match.kind === 'none') continue;
+    if (match.kind === 'chain') {
+      return { output: null, sawChain: true };
+    }
     const exitCode = numberField(observation, 'exit_code') ?? numberField(event, 'exit_code');
     const exitNote = exitCode !== null && exitCode !== 0 ? `\n[command exited ${exitCode}]` : '';
     const body =
       output.trim() === '' && stderr.trim() === ''
         ? '[no output]'
         : `${output}${stderr === '' ? '' : `\n${stderr}`}`;
-    return `$ ${matchedCommand}\n${body}${exitNote}`;
+    return { output: `$ ${match.command}\n${body}${exitNote}`, sawChain: false };
   }
-  return null;
+  return { output: null, sawChain: false };
 }
 
 function startTaskStep(row: JsonRecord): PollStep {
@@ -1248,12 +1768,14 @@ export class OpenHandsHarness implements Harness {
       eventsError = `The conversation events could not be read: ${redact(errorMessage(error), secrets)}`;
     }
 
-    const testOutput = testCommand === '' ? null : configuredTestOutput(events, testCommand);
+    const testEvidence = testCommand === '' ? null : configuredTestOutput(events, testCommand);
     const testOutputText =
-      testOutput ??
+      testEvidence?.output ??
       (testCommand === ''
         ? NOT_CONFIGURED_TEST_OUTPUT
-        : `No output was found for the configured test command: ${testCommand}\n`);
+        : testEvidence?.sawChain
+          ? `The configured test command appears in a wrapper or chain; it may not have run, and no clean output was recorded: ${testCommand}\n`
+          : `No output was found for the configured test command: ${testCommand}\n`);
     const notes = [
       `conversation: ${conversationId}`,
       `sandbox: ${sandboxId ?? 'unknown'}`,
@@ -1268,12 +1790,14 @@ export class OpenHandsHarness implements Harness {
         ? [`remote branch: ${adoptedRemote ? 'adopted' : 'not adopted'}`]
         : []),
       ...(eventsError ? [`events: ${eventsError}`] : []),
-      ...(testOutput
+      ...(testEvidence?.output
         ? []
         : [
             testCommand === ''
               ? 'test output: no test command configured in factory.config.json.'
-              : 'test output: no output was found for the configured test command.',
+              : testEvidence?.sawChain
+                ? 'test output: the configured test command appears in a wrapper or chain.'
+                : 'test output: no output was found for the configured test command.',
           ]),
     ];
     const eventsJson =
