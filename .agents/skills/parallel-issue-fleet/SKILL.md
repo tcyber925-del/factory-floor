@@ -1,12 +1,23 @@
 ---
 name: parallel-issue-fleet
-description: This skill should be used when the user asks to "run multiple agents in parallel", "spin up workers for several issues", "orchestrate a coordinator and workers", "dispatch one conversation per issue", "run issues in parallel in OpenHands Cloud", "fan out GitHub issues to agents", or wants several coding tasks worked at the same time with separate branches and sandboxes. Also use when a coordinator conversation must launch, monitor, review, or clean up worker conversations.
+description: This skill should be used when the user asks to "run multiple agents in parallel", "spin up workers for several issues", "orchestrate a coordinator and workers", "dispatch one conversation per issue", "run issues in parallel in OpenHands Cloud", "run issues in parallel in Devin", "fan out GitHub issues to agents", "fan out Linear issues to agents", or wants several coding tasks worked at the same time with separate branches and sandboxes. Also use when a coordinator conversation must launch, monitor, review, or clean up worker conversations.
 ---
 
 # Parallel Issue Fleet
 
 Run one coordinator conversation that dispatches several worker conversations, each working a
 different issue in parallel with its own sandbox and its own branch.
+
+## Running on Devin
+
+The rest of this file describes OpenHands Cloud and `scripts/fleet.py`. When the coordinator is a
+Devin session, use **`scripts/devin_fleet.py`** and follow **`references/devin.md`** instead for
+dispatch, status, review, follow-up, and cleanup. Devin workers are started with the built-in
+session tools, so no API key is needed; there is no quota endpoint and no shared-sandbox fallback.
+The readiness gate, the cap of 4, the approval gate, review against acceptance criteria, and the
+no-merge rule below apply unchanged.
+On Devin, issues can also come from Linear: `brief --source linear` embeds the issue text read
+with the Linear tool (see "Linear issues" in `references/devin.md`).
 
 ## What Cloud actually provides
 
@@ -492,6 +503,8 @@ PR is merged or abandoned.
   rerun in the same sandbox, integrate, and post-merge cleanup.
 - **`references/cloud-api.md`** — endpoints, payloads, status codes, and observed quirks.
 - **`references/prompts.md`** — coordinator and worker prompts, ready to adapt.
+- **`references/devin.md`** — running the fleet on Devin: capability mapping, status mapping,
+  workflow, and what is not yet verified live.
 
 ### Scripts
 
@@ -499,6 +512,9 @@ PR is merged or abandoned.
   `readiness`. Stdlib only; prints JSON. `dispatch` enforces `--max-workers` (default 4) and a
   quota pre-check that refuses with exit 8 when the quota cannot be verified
   (`--allow-unknown-quota` overrides).
+- **`scripts/devin_fleet.py`** — the Devin provider: `brief`, `record`, `launch-failed`, `update`,
+  `status`, `diff`, `verify-isolation`, `followup`, `close`, `readiness`. Stdlib only; prints
+  JSON, including the Devin tool call the coordinator must make.
 
 ### Tests
 
